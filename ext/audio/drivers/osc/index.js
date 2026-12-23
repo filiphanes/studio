@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { MAKES, spectrumFrame } from '../../lib/model.js';
 import { createQueries, createTable } from '../table.js';
 import { GAIN, LAYOUTS, PHANTOM } from './layout.js';
-import { decode, encode } from './osc.js';
+import { decode, encode } from '../../../../sdk/node/osc.js';
 
 /** The desk drops who has not asked for reports in ten seconds. */
 const REPORTS_MS = 8000;

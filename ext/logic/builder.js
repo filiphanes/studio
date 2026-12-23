@@ -13,13 +13,14 @@
  */
 import { commandIdOf, commandKey, isCommandKey, keyKind } from '@studio/keyexpr';
 import { parseLink, resolveLink } from '@studio/link';
-import { commandTitle, extensionCommands, extensionTitle } from '@studio/extensions';
+import { commandTitle, contributions, extensionCommands, extensionTitle, onExtensionsChange } from '@studio/extensions';
 import { recordForm, schemaEditor, segmented, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly } from '@studio/schema-registry';
 import { busSchemaFor, commandSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete, rafThrottle } from '@studio/ui-kit';
 import { compileRule, conditionsOf, conversionOf, CONVERSIONS, isSourceName, isUnary, nameFor, OPERATORS, preview, renameSource, ruleProblems, sourceOf } from './common.js';
 import { FUNCTION_NAMES } from './formula.js';
+import { learn } from './learn.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -66,7 +67,7 @@ const typeOf = (p) => (Array.isArray(p?.type) ? p.type.find((x) => x !== 'null')
 
 export function ruleBuilder(ctx, { get, edit }) {
   const t = (key, params) => ctx.t(key, params);
-  const { div, span, input, select, option } = ctx.van.tags;
+  const { div, span, input, select, option, button } = ctx.van.tags;
   const uid = `lg-${ctx.instanceId}`;
   const suggest = suggestFrom((endpoint, data) => ctx.bus.request(endpoint, data), { kv: ctx.kv, labels: { none: t('noMatches'), down: ctx.t('common.backendDown') } });
   const el = div({ class: 'lg-builder' });
@@ -289,6 +290,55 @@ export function ruleBuilder(ctx, { get, edit }) {
     return [Number.isFinite(p?.minimum) ? p.minimum : 0, Number.isFinite(p?.maximum) ? p.maximum : 1];
   };
 
+  // ── learning a source ───────────────────────────────────────────────
+  let learning = null; // { name (of the source), stop }
+  const learnButtons = new Map(); // source → its button's paint
+  const paintLearn = () => {
+    for (const fn of learnButtons.values()) fn();
+  };
+  const stopLearning = () => {
+    learning?.stop();
+    learning = null;
+    paintLearn();
+  };
+  const startLearning = (name) => {
+    stopLearning();
+    const offers = contributions('logic.learn');
+    const stop = learn(ctx.bus, offers, {
+      onFound: (key, value) => {
+        stopLearning();
+        if (!(name in (get().in ?? {}))) return;
+        setAddress(name, key);
+        live.set(key, value); // what was just played, until the next message
+        paint();
+      },
+      onNothing: () => {
+        stopLearning();
+        ctx.toast?.(t('learnNothing', { from: [...new Set(offers.map((o) => extensionTitle(o.extension)))].join(', ') }), 'warn');
+      },
+    });
+    learning = { name, stop };
+    paintLearn();
+  };
+  const learnBtn = (name) => {
+    if (!contributions('logic.learn').length) return null;
+    const text = span();
+    const node = button({ class: 'sc-btn sc-btn-xs lg-learn', type: 'button', title: t('learnTitle'), onclick: () => (learning?.name === name ? stopLearning() : startLearning(name)) }, ctx.ui.iconEl('crosshair', { size: 11 }), text);
+    learnButtons.set(name, () => {
+      const on = learning?.name === name;
+      text.textContent = on ? t('learning') : t('learn');
+      node.setAttribute('aria-pressed', String(on));
+    });
+    learnButtons.get(name)();
+    return node;
+  };
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !learning) return;
+    e.stopPropagation();
+    stopLearning();
+  });
+  const offSuspend = ctx.onSuspend?.(stopLearning); // a hidden panel hears nothing
+
   // ── lines ───────────────────────────────────────────────────────────
   const names = () => Object.keys(get().in ?? {});
   const addressFor = (name) => sourceOf(get().in?.[name]).address;
@@ -306,6 +356,16 @@ export function ruleBuilder(ctx, { get, edit }) {
     const node = input({ class: 'sc-input lg-formula', value: value ?? '', spellcheck: false, autocomplete: 'off', placeholder, 'aria-label': label, 'data-role': 'formula', maxlength: '2000', oninput: (e) => onText(e.target.value) });
     marks.push({ field, el: node, filled: () => !!node.value.trim(), title: t('formulaTitle', { names: names().join(', '), functions: FUNCTION_NAMES.join(', ') }) });
     return node;
+  };
+
+  /** Another address for a source; a name nobody chose follows it. */
+  const setAddress = (name, next) => {
+    const { address, hasDefault, def } = sourceOf(get().in[name]);
+    const others = names().filter((n) => n !== name);
+    const automatic = name === nameFor(address, others);
+    let rule = { ...get(), in: { ...get().in, [name]: hasDefault ? [next, def] : next } };
+    if (automatic && next) rule = renameSource(rule, name, nameFor(next, others));
+    put(rule, { rebuild: true });
   };
 
   const sourceRow = (name, i) => {
@@ -338,17 +398,14 @@ export function ruleBuilder(ctx, { get, edit }) {
     return div(
       { class: 'lg-line lg-source-line' },
       nameInput,
+      learnBtn(name), // before the address: Tab leaves that for the value to use while there is none
       addressInput({
         value: address,
         label: t('sourceAddress'),
         field: `in.${name}`,
         onAddress: (next) => {
-          const spec = hasDefault ? [next, def] : next;
-          // A name nobody chose follows the address.
-          const automatic = name === nameFor(address, others);
-          let rule = { ...get(), in: { ...get().in, [name]: spec } };
-          if (automatic && next) rule = renameSource(rule, name, nameFor(next, others));
-          put(rule, { rebuild: true });
+          if (learning?.name === name) stopLearning(); // typed after all
+          setAddress(name, next);
         },
       }),
       input({
@@ -544,6 +601,8 @@ export function ruleBuilder(ctx, { get, edit }) {
     const next = at + (field?.dataset.role === 'address' ? 1 : 0); // an address is done once it is chosen
     marks = [];
     paints = [];
+    learnButtons.clear();
+    if (learning && !(learning.name in (rule.in ?? {}))) stopLearning();
     const { any, list } = conditionsOf(rule);
     const mode = segmented({
       options: [
@@ -615,6 +674,15 @@ export function ruleBuilder(ctx, { get, edit }) {
     watchDomains();
     refresh();
   });
+  // The Learn buttons come and go with the extensions that offer something.
+  let offered = !!contributions('logic.learn').length;
+  const offExtensions = onExtensionsChange(() => {
+    const now = !!contributions('logic.learn').length;
+    if (now === offered) return;
+    offered = now;
+    if (!now) stopLearning();
+    refresh();
+  });
   render();
 
   return {
@@ -623,6 +691,9 @@ export function ruleBuilder(ctx, { get, edit }) {
     focus: () => el.querySelector(names().length ? '[data-role="address"]' : '.lg-in button')?.focus(),
     dispose: () => {
       offSchemas();
+      offExtensions();
+      offSuspend?.();
+      stopLearning();
       window.removeEventListener('pointerdown', pressed, true);
       for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, released, true);
       for (const off of [...watched.values(), ...domains.values()]) off();

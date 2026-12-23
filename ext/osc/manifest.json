@@ -1,0 +1,185 @@
+{
+  "id": "osc",
+  "name": "OSC",
+  "version": "0.1.0",
+  "description": "Open Sound Control over UDP: messages from QLab, TouchOSC and other control software and surfaces set values, run commands and feed Logic rules, and cues and rules send messages to devices. Every machine listens for itself. Stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "OSC",
+      "description": "Open Sound Control cez UDP: správy z QLabu, TouchOSC a iných ovládacích programov a pultov nastavujú hodnoty, spúšťajú príkazy a sú vstupom pravidiel Logiky; narážky a pravidlá posielajú správy zariadeniam. Každý stroj počúva sám za seba. Zostáva vypnuté, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "instances": "agent",
+  "config": {
+    "port": 9000
+  },
+  "contributes": {
+    "rundown.cue": {
+      "message": {
+        "icon": "send",
+        "address": "osc/@command/send",
+        "value": {
+          "device": "",
+          "address": "/",
+          "args": []
+        },
+        "order": 60
+      }
+    },
+    "rundown.check": {
+      "machine": {
+        "request": "osc/{agent}/@check"
+      }
+    },
+    "logic.learn": {
+      "in": {
+        "key": "osc/@in/**",
+        "except": [
+          "osc/@in/set/**",
+          "osc/@in/command/**"
+        ]
+      }
+    }
+  },
+  "properties": {
+    "osc/*/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "descriptionKey": "schemas.status.description",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "listening",
+            "error"
+          ],
+          "titleKey": "schemas.status.state"
+        },
+        "port": {
+          "type": "integer",
+          "titleKey": "schemas.status.port"
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.status.error"
+        }
+      },
+      "required": [
+        "state",
+        "port"
+      ]
+    },
+    "config/osc/*": {
+      "type": "object",
+      "titleKey": "schemas.device",
+      "descriptionKey": "schemas.device.description",
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.device.name",
+          "maxLength": 60
+        },
+        "machine": {
+          "type": "string",
+          "titleKey": "schemas.device.machine",
+          "descriptionKey": "schemas.device.machine.description",
+          "maxLength": 64
+        },
+        "host": {
+          "type": "string",
+          "titleKey": "schemas.device.host",
+          "maxLength": 253
+        },
+        "port": {
+          "type": "integer",
+          "titleKey": "schemas.device.port",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "numbers": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "float"
+          ],
+          "default": "auto",
+          "titleKey": "schemas.device.numbers",
+          "descriptionKey": "schemas.device.numbers.description",
+          "x-ui": {
+            "labels": {
+              "auto": "schemas.device.numbers.auto",
+              "float": "schemas.device.numbers.float"
+            }
+          }
+        }
+      },
+      "required": [
+        "name",
+        "machine"
+      ]
+    }
+  },
+  "commands": {
+    "send": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "titleKey": "schemas.device",
+            "x-ui": {
+              "suggest": "config/osc/*"
+            }
+          },
+          "address": {
+            "type": "string",
+            "pattern": "^/",
+            "titleKey": "schemas.send.address"
+          },
+          "args": {
+            "type": "array",
+            "titleKey": "schemas.send.args",
+            "items": {
+              "type": [
+                "number",
+                "string",
+                "boolean"
+              ]
+            }
+          },
+          "types": {
+            "type": "string",
+            "pattern": "^[ifshdTFNI]*$",
+            "titleKey": "schemas.send.types",
+            "descriptionKey": "schemas.send.types.description"
+          }
+        },
+        "required": [
+          "device",
+          "address"
+        ]
+      }
+    }
+  },
+  "events": {
+    "error": {},
+    "in": {
+      "key": "osc/@in/**",
+      "data": {
+        "descriptionKey": "events.in.description"
+      }
+    },
+    "out": {
+      "key": "osc/@out/*/**",
+      "data": {
+        "descriptionKey": "events.out.description"
+      }
+    }
+  }
+}

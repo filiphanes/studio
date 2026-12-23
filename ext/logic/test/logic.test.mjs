@@ -209,6 +209,24 @@ test('logic: a rule that acts once fires on the change, never on a start or an e
   assert.deepEqual(calls, ['button']);
   await bus.kv.set('probe/later', 2);
   await until(() => calls.length === 2, { what: 'its next value' });
+
+  // Every message on a stream is one: the same value again, and a press whose release comes right behind it.
+  calls = [];
+  bus.publish('probe/@button', 1);
+  bus.publish('probe/@button', 1);
+  await until(() => calls.length === 2, { what: 'the same message twice' });
+  await put(bus, 'pad', { once: true, in: { pad: 'probe/@pad' }, when: { all: [{ formula: 'pad > 0' }] }, then: [{ to: 'probe/@command/go', value: 'pad' }] });
+  bus.publish('probe/@pad', 127);
+  bus.publish('probe/@pad', 0);
+  await until(() => calls.length === 3, { what: 'the press' });
+
+  // A stream one rule publishes reaches the next rule once, not again as its own echo.
+  await put(bus, 'relay', { once: true, in: { b: 'probe/@relay' }, then: [{ to: 'probe/@relayed', from: 'b' }] });
+  await put(bus, 'relayed', { once: true, in: { b: 'probe/@relayed' }, then: [{ to: 'probe/@command/go', value: 'relayed' }] });
+  bus.publish('probe/@relay', 1);
+  await until(() => calls.length === 4, { what: 'the relayed message' });
+  await wait(300);
+  assert.deepEqual(calls, ['button', 'button', 'pad', 'relayed']);
 });
 
 test('logic: fields, parameter links, refusals, unfinished and old rules', { timeout: 60_000 }, async (t) => {

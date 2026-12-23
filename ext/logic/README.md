@@ -60,7 +60,9 @@ formula language.
 - **Follow** (the default): the targets are written when the conditions start to hold, and then whenever a result
   changes, until they no longer hold; the targets then keep their last value.
 - **Act once** (`once: true`): everything in `then` is written each time the conditions *become* true; without
-  conditions, each time a source changes. Only such a rule can run a command, `<ext>/@command/<id>`: `value` is the
+  conditions, each time a stored source changes and at every message of a stream, also when it says the same again
+  (a button pressed twice). With conditions the same message again changes nothing: `cue = 3` was true already, so a
+  trigger that repeats belongs in the address (`osc/@in/cue/3`), not in a condition. Only such a rule can run a command, `<ext>/@command/<id>`: `value` is the
   command's argument, and `<ext>/@command/<id>#<field>` fills one field of it. Lines for one command are one call.
 - **Nothing fires by itself:** the first look after a start, or after the rule was edited or enabled, only notes where
   things stand. The first value of a stored key is no change either; the first message of a stream is.
@@ -104,6 +106,10 @@ about a run is written to KV, so a busy rule cannot flood persistence.
   studio holds and declares, each with its value now; a new source is named after its address, and renaming it renames
   it in every condition and formula. **Conditions** show a dot that is lit while each holds. **Targets** show what would
   be written; a fixed value and a command's argument are edited with the form their extension declares.
+- **Learn**, on a source's line while an extension offers it (OSC, MIDI), takes the source from a device: press it, then
+  press the key or move the control. It chooses 0.4 s after the first message, and the control that sent the most wins
+  (`learn.js`); Esc or a second press ends it, and so do 30 s without a message. The gesture is a real one: other rules
+  that use that control act on it.
 - Edits save themselves with revision checks; a competing edit from another station offers **Reload** or **Overwrite**.
   An enabled rule is saved only while it has no mistakes, so the version that runs is never a half-typed one.
 
@@ -114,7 +120,8 @@ What limits a rule:
 1. **The loop guard.** `config.maxRunsPerSecond` (100) is the only cap that is there on purpose. A legitimate
    stream faster than 100 Hz needs it raised.
 2. **A hot KV key is coalesced.** KV keeps one value per key, so a rule sees the newest value, not every one. Use
-   a stream (a key with an `@` chunk, `probe/@level`) when every message matters.
+   a stream (a key with an `@` chunk, `probe/@level`) when every message matters: a rule that acts once takes them one
+   by one, in order. A rule that follows takes the newest.
 3. **Output writes.** Each output is one put on the backend's Zenoh session; the engine itself costs a few
    microseconds per rule.
 

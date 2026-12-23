@@ -1059,7 +1059,8 @@ export class NativeSession {
     }
     const qos = qosValue(opts.priority ?? 5, block, !!opts.express);
 
-    const echo = this._subs.size > 0 && this._subs.anyMatching(k);
+    // Locality.REMOTE: every subscriber but this session's own.
+    const echo = opts.allowedDestination !== 1 && this._subs.size > 0 && this._subs.anyMatching(k);
     const wirePayload = echo ? toBytes(payload) : toWirePayload(payload);
     if (echo) this._echoes.push(new Sample(k, localBody(false, wirePayload, encId, encSchema, ntp64, tsId)));
 

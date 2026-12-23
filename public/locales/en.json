@@ -299,5 +299,8 @@
   "problems.restarting": "is restarting",
   "problems.stopped": "is stopped",
   "problems.offline": "is not connected",
-  "sc.problems": "Show the problems"
+  "sc.problems": "Show the problems",
+  "received.empty": "Nothing yet",
+  "received.copy": "Copy the key for a Logic rule",
+  "received.copied": "Copied: {key}"
 }

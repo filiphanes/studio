@@ -39,11 +39,12 @@ core/release/    the release tool (cargo rel): payload, per-target builds, smoke
 core/spike/      the Zenoh measurements behind docs/MESH.md (cargo spike); its own crate, not shipped
 sdk/node/        host.js runs a JS backend: ctx.params/channels/commands/files/presenter over the bus client;
                  describe.js serves its self-description (<id>/@info, @manifest, @ui/**, node/<id>/<instance>)
+                 osc.js: OSC packets (ext/osc, the X32 driver of ext/audio); pace.js: thins out faders (osc, midi)
 public/          the browser (no build; importmap.json maps @studio/*): shell.js, layout-engine.js, panel-ctx.js,
                  bus-client.js + kv.js + services.js, zenoh-native/ (our Zenoh client, shared with Node),
                  schema-registry.js + schema-form.js, ui-kit.js, table.js, icons.js, i18n.js, locales/
 ext/<id>/        manifest.json, backend.js, panels/<id>.js, inspect/, locales/, test/, README.md
-                 shell lyrics bible ograf media rundown recorder logic chat browser-windows playout gst dmx audio
+                 shell lyrics bible ograf media rundown recorder logic osc midi chat browser-windows playout gst dmx audio
 ext/gst/engine/  the GStreamer engine (Rust)      ext/dmx/engine/  the lighting engine (C, zenoh-pico)
 files/           file storage root; tracked: files/ograf/graphics, files/ograf/paper-shaders
 data/            runtime state (gitignored); edit only when asked
@@ -106,7 +107,7 @@ Several hubs (agents) with the same `--namespace` are one show ([docs/MESH.md](d
 ## Code rules
 
 - **No build step, no `.ts`, no dependency that needs one** outside the core (with its release tool and `core/spike`) and the native engines (`ext/gst/engine`, `ext/dmx/engine`). `node --check` is the only "compiler" for JS.
-- **Vendored code stays unmodified.** Only VanJS is vendored (`public/vendor/`). The Zenoh client in `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol. On a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
+- **Vendored code stays unmodified.** VanJS is vendored in `public/vendor/`, RtMidi's prebuilt binaries in `ext/midi/vendor/`. The Zenoh client in `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol. On a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
 - **One implementation per concept, per language.** Key expressions exist twice, kept identical: `public/keyexpr.js` and `core/src/keyexpr.rs`. The link grammar is `public/link.js`. Extend these instead of copying them.
 - **Do not add a hub-specific protocol or a translating gateway.** If a client needs something, it is a key, a queryable, a KV key, or (for bootstrapping only) `/api/info`. Keep `public/bus-client.js`'s public API stable.
 - **No migrations or compatibility shims (for now).** When a key, format, id or URL changes, change it everywhere and delete the old one; reset `data/state/` instead of converting. The one exception is `ext/rundown/address.js`: rundown files are user content.

@@ -1,0 +1,189 @@
+{
+  "id": "midi",
+  "name": "MIDI",
+  "version": "0.1.0",
+  "description": "MIDI in and out: keyboards, pads, control surfaces and other programs feed Logic rules, which set values, run commands and light buttons or move faders back; cues send messages, and MIDI timecode can run the lighting. A device belongs to the machine it is plugged into and is found again when it comes back. Stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "MIDI",
+      "description": "MIDI vstup a výstup: klaviatúry, pady, ovládacie pulty a iné programy sú vstupom pravidiel Logiky, ktoré nastavujú hodnoty, spúšťajú príkazy a späť rozsvecujú tlačidlá či posúvajú fadery; narážky posielajú správy a MIDI timecode môže riadiť svetlá. Zariadenie patrí stroju, ku ktorému je pripojené, a po opätovnom pripojení sa samo nájde. Zostáva vypnuté, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "instances": "agent",
+  "contributes": {
+    "rundown.cue": {
+      "message": {
+        "icon": "music",
+        "address": "midi/@command/send",
+        "value": {
+          "device": "",
+          "message": "program/1/0"
+        },
+        "order": 61
+      }
+    },
+    "rundown.check": {
+      "machine": {
+        "request": "midi/{agent}/@check"
+      }
+    },
+    "logic.learn": {
+      "in": {
+        "key": "midi/@in/**",
+        "except": [
+          "midi/@in/*/pressure/**"
+        ]
+      }
+    }
+  },
+  "properties": {
+    "midi/*/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "descriptionKey": "schemas.status.description",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "error"
+          ],
+          "titleKey": "schemas.status.state"
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.status.error"
+        },
+        "inputs": {
+          "type": "array",
+          "titleKey": "schemas.status.inputs",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "titleKey": "schemas.status.outputs",
+          "items": {
+            "type": "string"
+          }
+        },
+        "devices": {
+          "type": "object",
+          "titleKey": "schemas.status.devices",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "open",
+                "missing",
+                "busy"
+              ]
+            }
+          }
+        }
+      },
+      "required": [
+        "state",
+        "inputs",
+        "outputs",
+        "devices"
+      ]
+    },
+    "config/midi/*": {
+      "type": "object",
+      "titleKey": "schemas.device",
+      "descriptionKey": "schemas.device.description",
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.device.name",
+          "maxLength": 60
+        },
+        "machine": {
+          "type": "string",
+          "titleKey": "schemas.device.machine",
+          "descriptionKey": "schemas.device.machine.description",
+          "maxLength": 64
+        },
+        "input": {
+          "type": "string",
+          "titleKey": "schemas.device.input",
+          "descriptionKey": "schemas.device.input.description",
+          "maxLength": 200
+        },
+        "output": {
+          "type": "string",
+          "titleKey": "schemas.device.output",
+          "descriptionKey": "schemas.device.output.description",
+          "maxLength": 200
+        },
+        "timecode": {
+          "type": "boolean",
+          "default": false,
+          "titleKey": "schemas.device.timecode",
+          "descriptionKey": "schemas.device.timecode.description"
+        }
+      },
+      "required": [
+        "name",
+        "machine"
+      ]
+    }
+  },
+  "commands": {
+    "send": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "minLength": 1,
+            "titleKey": "schemas.device",
+            "x-ui": {
+              "suggest": "config/midi/*"
+            }
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "titleKey": "schemas.send.message",
+            "descriptionKey": "schemas.send.message.description"
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16383,
+            "titleKey": "schemas.send.value",
+            "descriptionKey": "schemas.send.value.description"
+          }
+        },
+        "required": [
+          "device",
+          "message"
+        ]
+      }
+    }
+  },
+  "events": {
+    "error": {},
+    "in": {
+      "key": "midi/@in/*/**",
+      "data": {
+        "descriptionKey": "events.in.description"
+      }
+    },
+    "out": {
+      "key": "midi/@out/*/**",
+      "data": {
+        "descriptionKey": "events.out.description"
+      }
+    }
+  }
+}

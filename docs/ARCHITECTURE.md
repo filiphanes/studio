@@ -75,6 +75,8 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
 - **rundown**: cue lists that record and replay state.
 - **recorder**: generic capture of KV and bus traffic.
 - **logic**: rules built without code: values that follow others, converted on the way, and actions when conditions become true.
+- **osc**: Open Sound Control in and out over UDP (one instance per agent). It carries messages and maps nothing: Logic converts, cues send.
+- **midi**: MIDI in and out (one instance per agent), through RtMidi's prebuilt binaries. Logic converts, cues send, and a device's timecode goes straight to the lighting engine.
 - **browser-windows**: browser windows on the monitors of the show's machines (one instance per agent), controlled over CDP.
 - **playout** and **gst**: live video, described below.
 

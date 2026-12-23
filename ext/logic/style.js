@@ -65,6 +65,8 @@ export const CSS = String.raw`
 .lg-builder .bad { border-color:var(--err); }
 .lg-name { flex:0 1 9em; font:11px var(--mono); }
 .lg-address { flex:1 1 12em; font:11px var(--mono); }
+.lg-learn { flex:none; height:24px; }
+.lg-learn[aria-pressed="true"] { background:var(--accent-fill); color:#fff; }
 .lg-fallback { flex:0 1 7.5em; font:11px var(--mono); }
 .lg-live { flex:0 1 11em; min-width:4em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right;
   font:11px var(--mono); color:var(--ok, var(--text)); }

@@ -11,7 +11,8 @@
  *   get(key)       a KV key's stored value, or a bus key's queryable answer (another rule's bus output)
  *   pub(key, { path, onError })   value => write: a request on set/<key> to the owner of a KV key (one in flight, the
  *                  newest value waiting; docs/MESH.md "Rule 1"; with `path`, only that field: `?merge`), a put of a
- *                  document, a publish on the bus (dropped when congested), or a command run with the value as its
+ *                  document, a publish on the bus (dropped when congested, and not delivered to this session's own
+ *                  sub: the engine hands it to its rules itself), or a command run with the value as its
  *                  argument (never kept for later: a cue that comes late is worse than none). onError gets a refusal;
  *                  close() on a state writer once nothing writes with it
  *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a stream a rule publishes)
@@ -19,7 +20,7 @@
  *
  * attach(session) after every (re)connect declares everything again; detach() when the session is gone.
  */
-import { CongestionControl, ConsolidationMode, QueryTarget, SampleKind } from '../../public/zenoh.js';
+import { CongestionControl, ConsolidationMode, Locality, QueryTarget, SampleKind } from '../../public/zenoh.js';
 import { codeOf } from '../../public/codes.js';
 import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
 import { isCommandKey, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
@@ -93,7 +94,8 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
         handler: async (query) => {
           const bytes = query.payload()?.toBytes();
           const arg = bytes?.length ? decode(bytes, query.encoding()) : undefined;
-          const key = String(query.keyExpr());
+          // A question with wildcards (every stream of a device) is answered with the key it is about.
+          const key = q.key.includes('*') ? String(query.keyExpr()) : q.key;
           try {
             const res = await q.fn(arg, key);
             if (res !== undefined) {
@@ -211,11 +213,11 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
 
     pub(key, { path = '', onError } = {}) {
       if (isCommandKey(key)) return (value) => (session ? ask(key, value, { timeout: COMMAND_TIMEOUT_MS, onError }) : onError?.(new Error(`${key}: offline`)));
-      const put = (value, congestionControl) => {
+      const put = (value, congestionControl, allowedDestination) => {
         const { data, encoding } = encodePayload(value);
-        return session.put(key, data, { encoding, congestionControl })?.catch?.((err) => onError?.(err));
+        return session.put(key, data, { encoding, congestionControl, allowedDestination })?.catch?.((err) => onError?.(err));
       };
-      if (!isKv(key)) return (value) => session && put(value, CongestionControl.DROP);
+      if (!isKv(key)) return (value) => session && put(value, CongestionControl.DROP, Locality.REMOTE);
       if (ownerOf(key) != null) return latest((value) => ask(setKey(key), path ? atPath(path, value) : value, { parameters: path ? 'merge' : '', onError }));
       return latest(async (value) => put(path ? mergePatch(await this.get(key), atPath(path, value)) : value, CongestionControl.BLOCK));
     },

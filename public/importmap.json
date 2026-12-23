@@ -25,6 +25,7 @@
     "@studio/schema-registry": "/schema-registry.js",
     "@studio/schemas": "/schemas.js",
     "@studio/keyexpr": "/keyexpr.js",
+    "@studio/received": "/received.js",
     "@studio/station": "/station.js",
     "@studio/table": "/table.js",
     "@studio/ui-kit": "/ui-kit.js",

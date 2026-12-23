@@ -51,6 +51,10 @@ import { formatLink, splitLink } from './link.js';
 import { sortable } from './reorder.js';
 import { fold, isObj } from './util.js';
 
+/** What a text typed into a field is: the number it reads as where the type takes numbers and texts, else the text. */
+export const typedValue = (p, text) =>
+  Array.isArray(p?.type) && p.type.includes('string') && (p.type.includes('number') || p.type.includes('integer')) && /^-?(\d+\.?\d*|\.\d+)$/.test(text.trim()) ? Number(text) : text;
+
 /** The control kind for one schema property: select | checkbox | color | number | textarea | json | file | filelist | text. */
 export const fieldKind = (p) => {
   const gdd = p.gddType ?? '';
@@ -953,7 +957,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     let field;
     if (suggests && ui.pick === true) field = pickField(attrs, { emit, labelOf: labelOf ?? undefined, accept: p.pattern ? (text) => new RegExp(p.pattern).test(text) : isFullPath });
     else {
-      const input = el('input', { ...attrs, spellcheck: false, oninput: (e) => emit(e.target.value) });
+      const input = el('input', { ...attrs, spellcheck: false, oninput: (e) => emit(typedValue(p, e.target.value)) });
       field = { el: input, set: (v) => document.activeElement !== input && (input.value = v ?? ''), pick: (v) => ((input.value = v), emit(v)) };
     }
     // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.

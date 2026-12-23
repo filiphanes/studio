@@ -20,6 +20,7 @@ import { intersects, keyKind, matchKey } from '../public/keyexpr.js';
 import { Kv } from '../public/kv.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
+import { Locality } from '../public/zenoh-native/types.js';
 import { until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -253,6 +254,16 @@ test('native sessions over TCP and WebSocket', { timeout: 60_000 }, async (t) =>
         await A.declareSubscriber('t/own', { handler: (s) => own.push(s.payload().toString()) });
         A.put('t/own', 'mine');
         await until(() => own.length === 1, { what: 'own sample' });
+
+        // Except those it sends to the others only: Logic's streams, which must not come back as a new message.
+        const others = [];
+        await B.declareSubscriber('t/own', { handler: (s) => others.push(s.payload().toString()) });
+        await wait(100);
+        A.put('t/own', 'yours', { allowedDestination: Locality.REMOTE });
+        A.put('t/own', 'ours');
+        await until(() => others.length === 2 && own.length >= 2, { what: 'both puts' });
+        assert.deepEqual(others, ['yours', 'ours']);
+        assert.deepEqual(own, ['mine', 'ours']);
 
         // Queries: a remote queryable with payload and an error reply; a local one; nobody serving.
         await A.declareQueryable('q/echo', {

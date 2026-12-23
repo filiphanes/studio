@@ -65,6 +65,8 @@ Each extension has its own README for operators and developers. Its parameters, 
 | [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension; ✓ checks the whole show before GO. A cue can go by itself at a planned time |
 | [recorder](ext/recorder/README.md) | Records every song, verse and scripture shown; captures and replays KV changes |
 | [logic](ext/logic/README.md) | Rules built without code: values that follow others (ranges, tables, formulas), and commands when conditions become true |
+| [osc](ext/osc/README.md) | Open Sound Control over UDP: QLab, TouchOSC and other control software set values, run commands and feed Logic; cues and rules send messages to devices. Off by default |
+| [midi](ext/midi/README.md) | MIDI in and out: keyboards, pads and control surfaces drive Logic rules, which light their buttons and move their faders; cues send messages, and MIDI timecode can run the lighting. Off by default |
 | [chat](ext/chat/README.md) | Operator chat |
 | [mcp](ext/mcp/README.md) | A Model Context Protocol endpoint on `/mcp`: agents discover the show's extensions, commands and keys, then read, write and request them |
 | [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |

@@ -7,15 +7,21 @@
  *   sub(key, (value, key) => void) => () => void          undefined on a delete
  *   get(key) => Promise<any>                              the value when a rule starts to read a key
  *   pub(key, { path, onError }) => (value) => void        writes a state key (or one field of it), publishes on a
- *                                                         stream, or runs a command with the value as its argument
+ *                                                         stream (which does not come back through sub), or runs a
+ *                                                         command with the value as its argument
  *   serve?(key, fn) => () => void                         answers a get on a stream a rule publishes
  *   now?() => ms
  *
  * Every due rule runs once per event-loop turn, and a rule fed by another's target runs in the same turn. A rule that
  * runs more than `maxRunsPerSecond` times a second is stopped as a loop until it is edited.
+ *
+ * A stored value is a state: only its newest value matters. A message on a stream may be a button, so a rule that acts
+ * once looks at every message in turn: the same value again is another message, and a press is seen although its
+ * release came in the same turn. A rule that follows takes the newest value of either.
  */
 import { createRequire } from 'node:module';
 import { compileRule, isOldRule, ruleProblems } from './common.js';
+import { isStateKey } from '../../public/keyexpr.js';
 import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
 import { zenohTransport } from './transport.js';
 
@@ -60,7 +66,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
   const delay = Math.max(0, Math.floor(Number(debounceMs) || 0));
   const burst = Math.max(1, Math.floor(Number(maxRunsPerSecond) || 200));
 
-  const topics = new Map(); // key → { key, value (undefined: none), hydrated, rules, unsub }
+  const topics = new Map(); // key → { key, stream, value (undefined: none), hydrated, rules, unsub }
   const outputs = new Map(); // target address → { target, value, written, rule (the last writer), refs, put, unserve }
   const rules = new Map(); // id → rule
   const dirty = [];
@@ -77,8 +83,10 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
   };
 
   // ── batches ─────────────────────────────────────────────────────────
+  /** Whether a rule runs at all now: enabled, not stopped as a loop, and every source has been asked for its value. */
+  const isListening = (rule) => rule.enabled && !rule.tripped && !disposed && rule.topics.every((t) => t.hydrated);
   const schedule = (rule) => {
-    if (rule.queued || !rule.enabled || rule.tripped || disposed || !rule.topics.every((t) => t.hydrated)) return;
+    if (rule.queued || !isListening(rule)) return;
     rule.queued = true;
     dirty.push(rule);
     if (!flushing && flushHandle === null) flushHandle = delay ? setTimeout(flush, delay) : setImmediate(flush);
@@ -98,6 +106,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       rule.lastTick = now;
       if (rule.tokens < 0) {
         rule.tripped = true;
+        rule.messages.length = 0;
         reportError(rule, new Error(`tripped: exceeded ${burst} runs/s (possible feedback loop)`));
         continue;
       }
@@ -108,6 +117,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       } catch (err) {
         reportError(rule, err);
       }
+      if (rule.messages.length) schedule(rule); // the next message, in this batch
     }
     dirty.length = 0;
     flushing = false;
@@ -124,15 +134,19 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 
   function step(rule) {
     const { plan } = rule;
-    const values = plan.read(current);
+    // The first look only says where things stand: starting, or editing a rule, never fires it. A message that came
+    // before it waits for the next step.
+    const message = rule.looked ? rule.messages.shift() : undefined;
+    rule.looked = true;
+    if (message) rule.at.set(message.key, message.value);
+    const values = plan.read((key) => (rule.at.has(key) ? rule.at.get(key) : current(key)));
     const met = plan.met(values);
     const began = met && !rule.met;
     rule.met = met;
     if (plan.once) {
-      // The first look only says where things stand: starting, or editing a rule, never fires it.
-      const first = !rule.primed;
+      const counts = !!message || rule.primed;
       rule.primed ||= isPrimed(rule);
-      if (!first && (plan.conditional ? began : true)) apply(rule, values, true);
+      if (counts && (plan.conditional ? began : true)) apply(rule, values, true);
     } else if (met) apply(rule, values, began);
   }
 
@@ -160,24 +174,32 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
   }
 
   // ── sources and targets, shared by the rules ────────────────────────
-  const take = (topic, value) => {
+  /** A source's new value; `message`: it came on a stream (not read when a rule started, and not a deletion). */
+  const take = (topic, value, message = topic.stream && value !== undefined) => {
     const changed = !topic.hydrated || !same(topic.value, value);
     topic.hydrated = true;
-    if (!changed) return;
-    topic.value = deepFreeze(value);
-    for (const rule of topic.rules) schedule(rule);
+    if (changed) topic.value = deepFreeze(value);
+    for (const rule of topic.rules) {
+      if (message && rule.plan.once && isListening(rule)) {
+        rule.messages.push({ key: topic.key, value: topic.value });
+        schedule(rule);
+        continue;
+      }
+      if (topic.stream) rule.at.set(topic.key, topic.value);
+      if (changed) schedule(rule);
+    }
   };
 
   const acquireTopic = (key) => {
     let topic = topics.get(key);
     if (topic) return topic;
-    topic = { key, value: undefined, hydrated: false, rules: new Set(), unsub: null };
+    topic = { key, stream: !isStateKey(key), value: undefined, hydrated: false, rules: new Set(), unsub: null };
     topics.set(key, topic);
     const mine = () => !disposed && topics.get(key) === topic;
     topic.unsub = transport.sub(key, (value) => mine() && take(topic, value));
     Promise.resolve(transport.get(key))
       .catch(() => undefined)
-      .then((value) => mine() && !topic.hydrated && take(topic, value));
+      .then((value) => mine() && !topic.hydrated && take(topic, value, false));
     return topic;
   };
 
@@ -229,6 +251,9 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       plan,
       topics: [...new Set(plan.sources.map((s) => s.key))].map(acquireTopic),
       outputs: plan.targets.map(acquireOutput),
+      at: null, // stream key → its value for this rule: that of the message it is at
+      messages: [], // the stream messages a rule that acts once has still to look at: { key, value }
+      looked: false,
       met: false,
       primed: false,
       queued: false,
@@ -240,6 +265,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       lastError: null,
       errorAt: -Infinity,
     };
+    rule.at = new Map(rule.topics.filter((topic) => topic.stream).map((topic) => [topic.key, topic.value]));
     for (const topic of rule.topics) topic.rules.add(rule);
     deleteRule(id); // after the new version has its keys: what both use stays subscribed
     rules.set(id, rule);

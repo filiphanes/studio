@@ -306,5 +306,8 @@
   "problems.restarting": "sa reštartuje",
   "problems.stopped": "je zastavené",
   "problems.offline": "nie je pripojené",
-  "sc.problems": "Zobraziť problémy"
+  "sc.problems": "Zobraziť problémy",
+  "received.empty": "Zatiaľ nič",
+  "received.copy": "Kopírovať kľúč do pravidla Logiky",
+  "received.copied": "Skopírované: {key}"
 }

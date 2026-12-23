@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, unitOf } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -21,6 +21,14 @@ test('other field types keep their controls', () => {
   assert.equal(fieldKind({ type: 'number' }), 'number');
   assert.equal(fieldKind({ type: 'object' }), 'json');
   assert.equal(fieldKind({ type: 'string' }), 'text');
+});
+
+test('a number typed where a type takes numbers and texts is a number', () => {
+  const mixed = { type: ['number', 'string', 'boolean'] };
+  assert.deepEqual(['1', '-0.5', '.5', ' 2 ', '1.'].map((v) => typedValue(mixed, v)), [1, -0.5, 0.5, 2, 1]);
+  assert.deepEqual(['', '-', 'go', '1 2', '1e3', '0x10'].map((v) => typedValue(mixed, v)), ['', '-', 'go', '1 2', '1e3', '0x10']);
+  assert.equal(typedValue({ type: 'string' }, '1'), '1');
+  assert.equal(typedValue({}, '1'), '1');
 });
 
 // ── live links: the strings a link menu renders and copies (the grammar's owner is the extension) ──
