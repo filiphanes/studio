@@ -1,6 +1,6 @@
 /**
  * The Inspector's value bars (`@studio/schema-form`) for live parameters: ones that other stations, the engine or a
- * cue move too, while the operator holds the bar. Used by the Programmer and by the Inspector's Live section.
+ * cue move too, while the operator holds the bar. Used by the Programmer and by the Inspector's live controls.
  */
 import { fieldRow, paramSlider } from '@studio/schema-form';
 import { levelField } from './levels.js';

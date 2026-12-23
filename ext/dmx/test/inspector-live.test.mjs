@@ -1,6 +1,6 @@
 /**
- * The Inspector's Live section in headless Chromium against a real hub and dmx-host: its rows and bars are the form's,
- * they write the live parameters and follow whoever else writes them.
+ * The Inspector's live controls in headless Chromium against a real hub and dmx-host: above the form, in its rows and bars,
+ * they write the live parameters and follow whoever else writes them. A fixture has none, only the end of its address range.
  *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/inspector-live.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
@@ -38,7 +38,7 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
     for (const c of typed) await press(c);
     await press('Enter');
   };
-  /** Click a row or tile of a panel and wait for its Live section. */
+  /** Click a row or tile of a panel and wait for its live controls. */
   const pick = async (js, id) => {
     await until(() => page.eval(`!!${js}`), { what: js });
     await page.eval(`${js}.click()`);
@@ -78,6 +78,11 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
   await reads('level', '20%');
 
+  // Every object that has live controls shows them under its name, before what is stored.
+  const hasLive = () => page.eval(`!!document.querySelector('.dmx-insp-live')`);
+  const liveFirst = async (what) => assert.equal(await page.eval(`(() => { const [a, b] = ['.dmx-insp-live', '.sf-form'].map((s) => document.querySelector('.dmx-insp ' + s).getBoundingClientRect()); return a.height > 0 && a.bottom <= b.top; })()`), true, what);
+  await liveFirst('a group');
+
   // A cuelist: level, current cue, transport.
   await page.eval(`(() => { const s = [...document.querySelectorAll('.pane-toolbar select')].find((e) => [...e.options].some((o) => o.value === '1')); s.value = s.options[0].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await pick(`document.querySelector('[data-cuelist="1"]')`, 'level');
@@ -90,6 +95,7 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   await page.eval(`document.querySelector('.dmx-insp-btns .sc-btn-primary').click()`);
   await holds('cuelist/1/current', 4);
   await until(() => page.eval(`${cue}.value === '4'`), { what: 'the cue after GO' });
+  await liveFirst('a cuelist');
   await page.shot('live-cuelist');
 
   // An effect's level and a speed master's tempo.
@@ -97,6 +103,7 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   await pick(effects(demo['effect/1'].name), 'level');
   await enter('level', '30');
   await holds('effect/1/level', 0.3);
+  await liveFirst('an effect');
   await page.shot('live-effect');
   await pick(`[...document.querySelectorAll('.pane')].find((p) => p.textContent.startsWith('Speed masters')).querySelector('.sc-tbl-body .sc-tbl-row')`, 'bpm');
   await reads('bpm', '120 bpm');
@@ -117,6 +124,23 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   await page.eval(`(async () => { const b = ${bar('bpm')}.closest('.sc-field').querySelector('.sc-btn'); for (let i = 0; i < 3; i++) { b.click(); await new Promise((r) => setTimeout(r, 400)); } })()`);
   await until(async () => { const v = await bus.kv.fetch('dmx/speed-master/1/bpm'); return v > 130 && v < 151; }, { what: 'the tapped tempo' });
   await reads('bpm', `${await bus.kv.fetch('dmx/speed-master/1/bpm')} bpm`);
+  await liveFirst('a speed master');
   await page.shot('live-bpm');
+
+  // A fixture has nothing live: its address says where it ends and whom it overlaps. The tile selects fixtures 3 to 6.
+  await pick(`[...document.querySelectorAll('.sc-tile')].find((e) => e.textContent.includes('${demo['group/2'].name}'))`);
+  const end = () => page.eval(`document.querySelector('.dmx-insp .sc-field:has([id$="root-address"]) .dmx-insp-text')?.innerText.replace(/\\s+/g, ' ').trim()`);
+  const ends = (want) => until(async () => (await end()) === want, { timeout: 5000, interval: 30, what: want }).catch(async (err) => assert.fail(`${err.message}, shows ${await end()}`));
+  await ends('– 5');
+  assert.equal(await hasLive(), false);
+  await page.shot('fixture-end');
+  await bus.kv.put('dmx/fixture/3', { address: 20 }, { merge: true });
+  await ends('– 22');
+  await bus.kv.put('dmx/fixture/3', { address: 3 }, { merge: true });
+  await ends('– 5');
+  const spot = demo['fixture-type/2'];
+  await bus.kv.put('dmx/fixture-type/2', { ...spot, channels: [...spot.channels, { ...spot.channels[0], channelType: 1, dmxChannel: 4 }] });
+  await ends('– 6 ⚠ 4');
+  await page.shot('fixture-overlap');
   assert.deepEqual(page.errors(), []);
 });

@@ -8,8 +8,9 @@
  *  - A preset's values are the `dmxPreset` widget: a bar per channel type, and a cue's effects `dmxCueEffects`: a bar
  *    per effect (level-list.js). A cue's values are `dmxValues`: a sheet of fixtures by channel types (values.js). An effect's channels are `dmxEffect`: one form for all of them or
  *    for one, with their curves (effect.js).
- *  - Live: a group's master, a cuelist's level, current cue and GO / BACK / OFF, a cue's GO and Update, an
- *    effect's start, stop and level, a speed master's BPM, a fixture's address range and overlaps.
+ *  - Live controls, above the form and set off from it, the buttons first: a group's master, a cuelist's BACK / GO / OFF,
+ *    level and current cue, a cue's Take and Update, an effect's start, stop and level, a speed master's BPM.
+ *  - A fixture's address says beside it where the fixture ends and which others it overlaps.
  * A multi-fixture selection edits its first fixture and says so. The editor follows the layout's DMX selection
  * itself while the Inspector keeps it mounted.
  */
@@ -29,7 +30,8 @@ import { valuesWidget } from './values.js';
 import { formSchema, imageWidget, injectStyles, kindTitle, label, newListItem, playback, putRecord } from '../lib/ui.js';
 
 const CSS = `
-.dmx-insp-btns { display:flex; gap:1px; }
+.dmx-insp-live { margin-bottom:8px; }
+.dmx-insp-btns { display:flex; gap:1px; margin-bottom:1px; }
 .dmx-insp-btns > .sc-btn { flex:1; height:auto; min-height:var(--cell-h, 24px); }
 .dmx-insp-text { display:flex; align-items:center; gap:8px; min-height:var(--cell-h, 24px); padding:0 6px; background:var(--bg-deep); }
 .dmx-insp-text[hidden] { display:none; }
@@ -107,7 +109,7 @@ export function mount(el, ctx) {
 
     // ── live controls ──
     const live = liveControls(kind, parsed);
-    if (live) root.append(live.el);
+    if (live) sec.append(live.el);
 
     // ── the record form ──
     // A fixture nobody has placed shows where it hangs on the stage's grid, and an edit of one axis starts from there.
@@ -127,6 +129,7 @@ export function mount(el, ctx) {
     };
     const commit = ctx.ui.debounce(write, 180);
     const effect = effectWidget(ctx, show, parsed.id);
+    const end = kind === 'fixture' ? addressEnd(parsed.id) : null;
     const form = recordForm(f.schema, placed(ctx.kv.get(key)) ?? emptyValue(f.schema, f.root), {
       root: f.root,
       t: f.t,
@@ -141,6 +144,7 @@ export function mount(el, ctx) {
         else insert([item]);
         return true;
       },
+      fieldActions: end && ((name, path) => (path.length === 1 && name === 'address' ? end.el : null)),
       onChange: (segments, value) => {
         if (f.readOnly) return;
         edits.set(pathKey(segments), { segments, value });
@@ -163,8 +167,29 @@ export function mount(el, ctx) {
       },
       update() {
         live?.update();
+        end?.update();
       },
     };
+  }
+
+  /** The last address a fixture takes and the fixtures it overlaps: { el, update() }. */
+  function addressEnd(id) {
+    const last = h('span', { class: 'dmx-mono' });
+    const warn = h('span', { class: 'dmx-warn' });
+    const el = h('div', { class: 'dmx-insp-text' }, last, warn);
+    const update = () => {
+      const fx = get(model, 'fixture', id);
+      const n = fx ? footprintOf(model.rec['fixture-type'].get(fx.fixtureType)) : 0;
+      const others = n ? overlaps(list(model, 'fixture'), model.rec['fixture-type'], fx) : [];
+      el.hidden = !n;
+      last.textContent = n ? `– ${fx.address + n - 1}` : '';
+      last.title = `${t('fixtures.end')} · ${t('fixtures.footprint')}: ${n}`;
+      warn.textContent = others.length ? `⚠ ${others.join(', ')}` : '';
+      warn.title = others.length ? t('fixtures.overlapTitle', { ids: others.join(', ') }) : '';
+      warn.hidden = !others.length;
+    };
+    update();
+    return { el, update };
   }
 
   /** The live parameters of an object, or null. { el, update(), dispose? } */
@@ -235,15 +260,15 @@ export function mount(el, ctx) {
         break;
       }
       case 'cuelist': {
-        const syncLevel = level(t('schemas.cuelistLevel'), `dmx/cuelist/${id}/level`, () => model.live.level.get(id) ?? 1);
-        const cur = h('select', { id: `${idPrefix}-current`, class: 'sc-input' });
-        cur.addEventListener('change', () => pb.take(id, Number(cur.value)));
-        row(t('schemas.current'), cur);
         buttons(
           Btn({ icon: 'chevronLeft', label: t('playback.back'), size: 'sm', onClick: () => pb.back(id) }),
           Btn({ label: 'GO', class: 'sc-btn-primary', size: 'sm', title: t('playback.go'), onClick: () => pb.go(id) }),
           Btn({ icon: 'stop', label: t('playback.off'), size: 'sm', onClick: () => pb.off(id) }),
         );
+        const syncLevel = level(t('schemas.cuelistLevel'), `dmx/cuelist/${id}/level`, () => model.live.level.get(id) ?? 1);
+        const cur = h('select', { id: `${idPrefix}-current`, class: 'sc-input' });
+        cur.addEventListener('change', () => pb.take(id, Number(cur.value)));
+        row(t('schemas.current'), cur);
         let optsKey = '';
         sync = () => {
           syncLevel();
@@ -278,25 +303,11 @@ export function mount(el, ctx) {
         sync = () => (isLive.hidden = currentOf(model, k.cuelist) !== k.cue);
         break;
       }
-      case 'fixture': {
-        const range = h('span', { class: 'dmx-mono' });
-        const warn = h('span', { class: 'dmx-warn' });
-        text(t('inspect.channels'), range, warn);
-        sync = () => {
-          const fx = get(model, 'fixture', id);
-          if (!fx) return;
-          const fp = footprintOf(model.rec['fixture-type'].get(fx.fixtureType));
-          range.textContent = fp ? `${fx.universe}.${fx.address}–${fx.universe}.${fx.address + fp - 1} (${fp})` : '—';
-          const o = overlaps(list(model, 'fixture'), model.rec['fixture-type'], fx);
-          warn.textContent = o.length ? `⚠ ${t('fixtures.overlapTitle', { ids: o.join(', ') })}` : '';
-        };
-        break;
-      }
       default:
         return null;
     }
     const needsBackend = kind === 'cuelist' || kind === 'cue';
-    const el = Section({ title: t('inspect.live') }, needsBackend ? banner : null, h('div', {}, ...rows));
+    const el = h('div', { class: 'dmx-insp-live' }, ...(needsBackend ? [banner] : []), ...rows);
     const update = () => {
       banner.hidden = ctx.backend.online;
       sync();

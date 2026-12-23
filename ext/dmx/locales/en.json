@@ -309,7 +309,6 @@
   "inspect.live": "Live",
   "inspect.tap": "Tap",
   "inspect.takeCue": "Take",
-  "inspect.channels": "Channels",
   "values.addFixture": "Add a fixture",
   "values.channel": "Channel",
   "values.addChannel": "Add a channel",
