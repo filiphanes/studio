@@ -1,12 +1,13 @@
 /**
- * Lyrics Verses panel (./LyricsOperator): the loaded song as a plain top-down list.
+ * Lyrics Song panel (./LyricsOperator): the loaded song as a plain top-down list.
  * Click a verse to send it live. Empty slides frame the song (before the first verse, after the last) and step
  * like verses, so NEXT clears the screen at the end. A Rundown cue loads songs during the service; the header search
  * loads an ad-hoc song (title, folder or lyric line) without leaving the panel.
  *
  * Header: song search, the section-label toggle (off by default, saved per panel), then the presenter transport
  * shared with the Bible (ctx.presenter.transport): previous, NEXT and BLANK (the two controls used all service)
- * and clear (held). The loaded song is a heading above the verses.
+ * and clear (held). The loaded song is a heading above the verses. Its edit button, the context menu of a verse or of
+ * the heading, and the command "Edit the loaded song" open it in the Inspector's editor (inspect/song.js), at that verse.
  * Commands (see the manifest; keys are reassignable in the Commands panel): H blank (anywhere) · with the panel
  * focused: → ↓ Space PgDn next, ← ↑ PgUp previous, Esc clear, / focuses the song search. Clicking a verse sends it live.
  */
@@ -46,21 +47,25 @@ export function mount(el, ctx) {
     // restyles the affected rows instead of rebuilding every verse node.
     const rowClass = (i, ...extra) => () => {
       const li = liveIndexHere();
-      const isLive = li === i;
+      // A verse edited out of the song while on air is still on the screen: then no row is it, only the next one shows.
+      const isLive = li === i && (live.val.text ?? '') === (c.sections[i]?.text ?? '');
       const isNext = li !== null && li + 1 === i;
       return cx('lyr-v', ...extra, isLive && 'live', isLive && live.val?.blank && 'blanked', isNext && 'next');
+    };
+    const Verse = (s, i) => {
+      const row = div(
+        { class: rowClass(i), 'data-index': String(i), tabindex: '-1', title: t('sendLive'), onclick: () => clickVerse(i) },
+        () => (showLabels.val && s.name ? div({ class: 'lbl' }, s.name) : span({ hidden: true })),
+        div({ class: 'txt' }, s.text),
+      );
+      ui.contextMenu(row, () => [{ icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(c.path, { verse: i }) }]);
+      return row;
     };
     const EmptySlide = (i, title) => div({ class: rowClass(i, 'empty'), 'data-index': String(i), tabindex: '-1', title, onclick: () => clickVerse(i) });
     return div(
       {},
       startsEmpty ? null : EmptySlide(-1, t('blankSlide')),
-      c.sections.map((s, i) =>
-        div(
-          { class: rowClass(i), 'data-index': String(i), tabindex: '-1', title: t('sendLive'), onclick: () => clickVerse(i) },
-          () => (showLabels.val && s.name ? div({ class: 'lbl' }, s.name) : span({ hidden: true })),
-          div({ class: 'txt' }, s.text),
-        ),
-      ),
+      c.sections.map(Verse),
       endsEmpty ? null : EmptySlide(n, t('endSlide')),
     );
   };
@@ -68,6 +73,14 @@ export function mount(el, ctx) {
   // The loaded song: a heading above the verse list, folder · format · verse count in its tooltip.
   const songTitle = span({ class: 'lyr-title' }, t('noSong'));
   const songHead = div({ class: 'lyr-head empty' }, songTitle);
+  /** The loaded song in the editor, at the verse on air when it is this song's. */
+  const editLoaded = () => {
+    const i = liveIndexHere();
+    if (current.val) L.edit(current.val.path, { verse: i >= 0 ? i : null });
+  };
+  const editBtn = ui.IconBtn({ class: 'lyr-edit', icon: 'edit', title: t('songs.edit'), onClick: editLoaded });
+  editBtn.hidden = true;
+  ctx.addDisposer(ui.contextMenu(songHead, () => (current.val ? [{ icon: 'edit', label: t('songs.edit'), onClick: editLoaded }] : [])));
   // The tally warns that the output is blanked (amber), also while the operator browses another song.
   // Clicking it loads the blanked song back into the panel. A live song elsewhere shows no tally.
   let jumpToLive = false;
@@ -84,7 +97,7 @@ export function mount(el, ctx) {
     L.load(l.path);
   };
   const tally = button({ type: 'button', class: 'lyr-tally', hidden: true, onclick: jumpToLiveSong });
-  songHead.append(tally);
+  songHead.append(tally, editBtn);
   // Space is the panel's NEXT shortcut, so the button would never receive it: a handler scoped to the
   // tally itself makes Space (and Enter, natively) jump back instead of stepping the live verse.
   const hadNext = commands.has('lyrics.next');
@@ -116,6 +129,7 @@ export function mount(el, ctx) {
   const showSong = (c) => {
     songTitle.textContent = c?.title ?? t('noSong');
     songHead.classList.toggle('empty', !c);
+    editBtn.hidden = !c;
     songTitle.title = c ? `${c.title}\n${c.folder} · ${c.format} · ${t('verses', { n: c.sections.length })}` : '';
     if (!jumpToLive || !c || live.val?.path !== c.path) return;
     // The tally was clicked: reveal the live verse in the reloaded list. It stays blank if it was blanked.
@@ -173,6 +187,8 @@ export function mount(el, ctx) {
   // define it while the panel is mounted.
   ctx.commands.define({ id: 'lyrics.labels' });
   ctx.commands.handle('lyrics.labels', () => setLabels((labelsToggle.value = !labelsToggle.value)));
+  ctx.commands.define({ id: 'lyrics.editSong' });
+  ctx.commands.handle('lyrics.editSong', editLoaded);
   ctx.kv.watch('lyrics/current', (_k, v) => {
     if (v?.path !== current.val?.path) follow.restart(); // a new song starts at the top and follows its live verse
     current.val = v ?? null;

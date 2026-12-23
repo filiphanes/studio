@@ -2,7 +2,7 @@
   "id": "lyrics",
   "name": "Lyrics",
   "version": "1.0.0",
-  "description": "Song lyrics presenter over the show's song library (files/lyrics/songs). The Songs panel browses the whole song collection for ad-hoc songs, the Verses panel searches it from the header, and Rundown cues load songs during the service. Output pages are registered as Web panel shortcuts.",
+  "description": "Song lyrics presenter over the show's song library (files/lyrics/songs). The Songs panel browses the whole song collection for ad-hoc songs, the Song panel searches it from the header, and Rundown cues load songs during the service. Output pages are registered as Web panel shortcuts.",
   "i18n": {
     "sk": {
       "name": "Texty piesní",
@@ -34,6 +34,14 @@
       "setlists": {
         "icon": "list",
         "request": "lyrics/@setlists"
+      }
+    },
+    "shell.inspector": {
+      "song": {
+        "kinds": [
+          "lyrics.song"
+        ],
+        "module": "inspect/song.js"
       }
     }
   },
@@ -183,6 +191,18 @@
     }
   },
   "events": {
-    "error": {}
+    "error": {},
+    "changed": {
+      "data": {
+        "type": "object",
+        "descriptionKey": "events.changed.description",
+        "properties": {
+          "path": {
+            "type": "string",
+            "titleKey": "schemas.live.path"
+          }
+        }
+      }
+    }
   }
 }

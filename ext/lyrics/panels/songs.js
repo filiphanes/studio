@@ -5,10 +5,11 @@
  *  - Below it, inside a folder, its path: a folder icon opens the top level, each segment its folder.
  *  - Without a query: one level at a time, its folders (folder icon, song count) then its songs, with no headings.
  *  - With a query: the matching songs, each with the folder it lives in.
- *  - Click loads the song into the Verses panel; double-click loads it and goes live; + adds it to the end of the
+ *  - Click loads the song into the Song panel; double-click loads it and goes live; the pencil edits it; + adds it to the end of the
  *    Rundown open in this layout (the same cue a drag makes). The row's context menu (right-click, a long press)
- *    offers the same three, then Rename… (the title; the file keeps its format and folder) and Delete (hold); a
- *    folder's opens, renames or deletes it. Rundown cues of a renamed song follow it.
+ *    offers the same three, then Edit lyrics… (the Inspector's song editor), Rename… (the title; the file keeps its
+ *    format and folder) and Delete (hold); a folder's opens, renames or deletes it. Rundown cues of a renamed song follow it.
+ *  - New song (header, or an empty folder) asks for a title and opens the editor; the first save makes the file.
  *  - Upload (files dropped on the list, or the button of an empty folder) adds .txt/.md/.xml/.json song files to
  *    the open folder; a file of the same name is replaced. The backend checks that each file reads as verses.
  *  - Song order lives in the Rundown; this panel is for ad-hoc songs and browsing.
@@ -155,12 +156,39 @@ export function mount(el, ctx) {
     { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), hold: true, onClick: () => remove(item) },
   ];
 
+  /** A new song in the open folder: its title, then the editor. The backend refuses a title that is no file name. */
+  const newSong = async (anchor) => {
+    const typed = await ctx.ui.promptPopover(anchor, { label: t('songs.newTitle'), okLabel: t('songs.newOk'), cancelLabel: t('songs.cancel') });
+    const name = String(typed ?? '').trim();
+    if (!name) return;
+    const path = `${level.val ? `${level.val}/` : ''}${name}.txt`;
+    try {
+      if ((await L.open(path, { create: true })).base != null) return void ctx.toast?.(t('songs.exists', { title: name }), 'warn');
+      L.edit(path, { create: true });
+    } catch (err) {
+      failed(err);
+    }
+  };
+
   /** Append the song to the Rundown as a song cue (ui-kit's cue sink: this panel never names the Rundown). */
   const addToRundown = async (s) => {
     const res = await ctx.ui.addCue({ item: 'lyrics.song', value: s.path, title: s.title });
     if (res) ctx.toast?.(t('songs.added', { title: s.title, rundown: res.rundown ?? '' }), 'info');
     else if (!ctx.ui.canAddCue()) ctx.toast?.(t('songs.noRundown'), 'warn');
   };
+
+  /** A button in a song's row: pressing it does not load the song, and a quick second press does not take it live. */
+  const RowBtn = ({ icon, title, run }) =>
+    ctx.ui.IconBtn({
+      class: 'lyr-add',
+      icon,
+      title,
+      ondblclick: (e) => e.stopPropagation(),
+      onClick: (e) => {
+        e.stopPropagation();
+        run();
+      },
+    });
 
   /** One song row. `folder` adds the song's folder line (search results span folders; a folder view does not). */
   const Song = (s, { folder = false } = {}) => {
@@ -180,22 +208,16 @@ export function mount(el, ctx) {
         s.snippet ? div({ class: 'lyr-snip' }, `“${s.snippet}”`) : null,
         folder && s.folder ? div({ class: 'lyr-f' }, s.folder) : null,
       ),
-      ctx.ui.IconBtn({
-        class: 'lyr-add',
-        icon: 'plus',
-        title: t('songs.addToRundown'),
-        ondblclick: (e) => e.stopPropagation(), // a quick second click must not take the song live
-        onClick: (e) => {
-          e.stopPropagation(); // adding is not loading
-          addToRundown(s);
-        },
-      }),
+      RowBtn({ icon: 'edit', title: t('songs.edit'), run: () => L.edit(s.path) }),
+      RowBtn({ icon: 'plus', title: t('songs.addToRundown'), run: () => addToRundown(s) }),
     );
     return withMenu(row, () => [
       { icon: 'lyrics', label: t('songs.load'), onClick: () => L.load(s.path) },
       { icon: 'play', label: t('songs.loadAndGo'), onClick: () => L.loadAndGo(s.path) },
       { icon: 'plus', label: t('songs.addToRundown'), onClick: () => addToRundown(s) },
-      ...manage(row, { path: s.path, name: s.title }),
+      '-',
+      { icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(s.path) },
+      ...manage(row, { path: s.path, name: s.title }).slice(1),
     ]);
   };
 
@@ -298,7 +320,11 @@ export function mount(el, ctx) {
           return div(
             {},
             ctx.ui.Empty(t('songs.empty')),
-            div({ class: 'sc-row-acts' }, ctx.ui.Btn({ label: t('songs.uploadBtn'), icon: 'upload', title: t('songs.upload'), disabled: uploading.val, onClick: () => picker.click() })),
+            div(
+              { class: 'sc-row-acts' },
+              ctx.ui.Btn({ label: t('songs.new'), icon: 'plus', onClick: (e) => newSong(e.currentTarget) }),
+              ctx.ui.Btn({ label: t('songs.uploadBtn'), icon: 'upload', title: t('songs.upload'), disabled: uploading.val, onClick: () => picker.click() }),
+            ),
           );
         }
         return div({}, subs.map(Folder), songs.val.map((s) => Song(s)));
@@ -318,6 +344,7 @@ export function mount(el, ctx) {
     },
     onSubmit: (v) => search(v),
   });
+  ctx.header.addButton({ icon: 'plus', title: t('songs.new'), onClick: (_e, btn) => newSong(btn.el) });
   ctx.commands.define({ id: 'lyrics.searchSongs', scope: 'panel', keys: ['/'] });
   ctx.commands.handle('lyrics.searchSongs', () => searchBox.focus());
 
@@ -327,8 +354,9 @@ export function mount(el, ctx) {
     if (query.val.trim()) search(query.val);
   };
   ctx.bus.on('status', (s) => s === 'online' && reload());
-  // Another station renamed or deleted something: the lists follow.
+  // Something was added, renamed or deleted, here or elsewhere: the lists follow.
   const reloadSoon = debounce(() => reload(), 120);
+  ctx.bus.subscribe('event/lyrics/changed', reloadSoon);
   ctx.bus.subscribe('event/lyrics/renamed', reloadSoon);
   ctx.bus.subscribe('event/lyrics/deleted', reloadSoon);
   ctx.backend.onChange((up) => up && reload()); // a backend that starts after the panel opened

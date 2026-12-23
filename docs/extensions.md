@@ -380,7 +380,7 @@ What the bundled panels put there:
 - **Bus Monitor:** key pattern, msg/s, pause, clear.
 - **KV Browser:** key filter, key count, expand all / collapse all; double-click a writable value to edit it with its schema control (read-only values stay view-only).
 - **Bible Operator:** translation, parallel translation, a reference field and a word search field, verses at a time, then the transport.
-- **Lyrics Verses:** song search, ¶ labels and the transport in the header; the loaded song's title is a heading above the verses (folder, format and verse count in its tooltip).
+- **Lyrics Song:** song search, ¶ labels and the transport in the header; the loaded song's title is a heading above the verses (folder, format and verse count in its tooltip).
 - **Songs:** search, with the open folder's path below it (a folder icon opens the top level, each segment its folder).
 
 ### Data tables

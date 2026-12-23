@@ -1,6 +1,9 @@
 /**
- * Song files → one song model: { title?, sections: [{ name, body, note? }] }, in the order they are sung; name ''
- * when the file gives none. Read: plain text, Markdown, OpenLyrics, OpenSong and ProPresenter JSON.
+ * Song files → one song model: { title?, sections: [{ name, body, note?, at? }] }, in the order they are sung; name ''
+ * when the file gives none. Read: plain text, Markdown, OpenLyrics, OpenSong and ProPresenter JSON. In text and
+ * Markdown a heading names all that is under it, up to the next one, and with nothing under it repeats what was under
+ * the last one of that name, so a chorus is written once; `at` is where the section's words start in the file. toSections() makes the verses shown of a model, toText() writes verses
+ * as plain text. No Node modules here: the song editor (inspect/song.js) reads what is typed with the same code.
  */
 
 function decodeEntities(s) {
@@ -25,16 +28,45 @@ function normalizeBody(parts) {
     .join('\n');
 }
 
-// Plain text: one block per verse, blocks separated by a blank line,
-// each block optionally starting with `[NAME]`. Existing .txt files may also
-// contain raw HTML (`<p>`, `<h2>`); that is preserved verbatim in the body.
+const nameKey = (name) => name.replace(/\s+/g, ' ').toLowerCase();
+
+/** Add a section as Markdown writes it: a name alone repeats the last section of that name. */
+function addSection(sections, { name, body, at }) {
+  const last = name && !body ? sections.findLast((s) => s.body && nameKey(s.name) === nameKey(name)) : null;
+  if (last) sections.push({ name, body: last.body, at: last.at });
+  else if (body || name) sections.push({ name, body, at });
+}
+
+const HTML_BLOCK = /<(p|h\d|br|div)\b/i;
+
+// Plain text: one block per verse, blocks separated by a blank line. `[NAME]` above a block names it and the blocks
+// after it, up to the next `[NAME]` (`[]`: no name); alone, it repeats all that was under the last one of that name.
+// Existing .txt files may also contain raw HTML (`<p>`, `<h2>`), preserved verbatim in the body: there every block has
+// a heading of its own, so a name is only its block's.
 function readText(raw) {
+  const own = HTML_BLOCK.test(raw);
   const sections = [];
-  for (const block of raw.split(/\n\s*\n/)) {
-    const m = block.match(/^\s*\[([^\]]*)\]\s*([\s\S]*)/);
-    const name = m ? m[1].trim() : '';
-    const body = normalizeBody([m ? m[2] : block]);
-    if (body || name) sections.push({ name, body });
+  const groups = []; // what stands under each heading: { name, sections }
+  let group = { name: '', sections: [] };
+  let at = 0;
+  for (const [i, block] of raw.split(/(\n\s*\n)/).entries()) {
+    if (i % 2 === 0) {
+      const m = block.match(/^\s*\[([^\]]*)\]\s*([\s\S]*)/);
+      const body = normalizeBody([m ? m[2] : block]);
+      if (m || own) {
+        const name = m ? m[1].trim() : '';
+        const last = name && !body ? groups.findLast((g) => g.sections.length && nameKey(g.name) === nameKey(name)) : null;
+        group = { name, sections: last ? last.sections.map((s) => ({ ...s, name })) : [] };
+        groups.push(group);
+        sections.push(...group.sections);
+      }
+      if (body) {
+        const section = { name: group.name, body, at: at + block.search(/\S|$/) };
+        group.sections.push(section);
+        sections.push(section);
+      }
+    }
+    at += block.length;
   }
   return { sections };
 }
@@ -44,19 +76,17 @@ function readText(raw) {
 function readMarkdown(raw) {
   const sections = [];
   let cur = null;
-  const flush = () => {
-    if (!cur) return;
-    const body = normalizeBody(cur.lines);
-    if (body || cur.name) sections.push({ name: cur.name, body });
-  };
+  let at = 0;
+  const flush = () => cur && addSection(sections, { name: cur.name, body: normalizeBody(cur.lines), at: cur.at });
   for (const line of raw.split('\n')) {
     if (line.startsWith('#')) {
       flush();
-      cur = { name: line.replace(/^#+\s*/, '').trim(), lines: [] };
+      cur = { name: line.replace(/^#+\s*/, '').trim(), lines: [], at };
     } else {
-      if (!cur) cur = { name: '', lines: [] };
+      if (!cur) cur = { name: '', lines: [], at };
       cur.lines.push(line);
     }
+    at += line.length + 1;
   }
   flush();
   return { sections };
@@ -229,4 +259,75 @@ export function readSong(raw, opts = {}) {
     case 'propresenter': return readProPresenter(raw);
     default: return readText(raw);
   }
+}
+
+// ── the verses shown ──
+const decode = (s) =>
+  s
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, '&');
+const htmlToText = (s) => decode(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n').replace(/<[^>]+>/g, ''));
+const stripChords = (s) => s.replace(/\[[A-H][#b]?[^\]\s]{0,8}\]/g, '');
+
+/** The verses of a model as they are shown: [{ name, text, at? }], without HTML, chords and sections with no words. */
+export function toSections(model) {
+  const out = [];
+  for (const s of model.sections ?? []) {
+    let name = (s.name ?? '').trim();
+    let body = s.body ?? '';
+    const heading = !name && body.match(/^\s*<h\d[^>]*>([\s\S]*?)<\/h\d>/i);
+    if (heading) {
+      name = htmlToText(heading[1]).trim();
+      body = body.slice(heading[0].length);
+    }
+    const text = stripChords(htmlToText(body))
+      .split('\n')
+      .map((l) => l.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+    if (text) out.push({ name, text, ...(s.at != null ? { at: s.at } : {}) });
+  }
+  return out;
+}
+
+// ── editing ──
+/** Whether a file is edited as it is: Markdown, or text without HTML. Any other is edited as toText() of its verses (write.js puts them back). */
+export function isPlain(filename, raw) {
+  const format = detectFormat(filename, raw);
+  return format === 'markdown' || (format === 'text' && !HTML_BLOCK.test(raw));
+}
+
+/** Words as they stand in a file that may hold HTML: only what would read as a tag or an entity is escaped. */
+export const escapeWords = (s) => s.replace(/&(?=(?:nbsp|lt|gt|quot|amp|#\d+);)/g, '&amp;').replace(/<(?=[^>]+>)/g, '&lt;');
+
+/**
+ * Verses → the plain text that reads back as the same verses (readText): an empty line between them, `[Name]` where the
+ * name changes. Verses sung again are their name alone, so they are edited in one place.
+ */
+export function toText(sections) {
+  const verses = sections.map(({ name, text }) => ({ name: name.replace(/\s+/g, ' ').replaceAll('[', '(').replaceAll(']', ')'), text }));
+  const groups = new Map(); // name → the verses under its last heading
+  let group = { name: '', texts: [] };
+  const out = [];
+  for (let i = 0; i < verses.length; ) {
+    const { name, text } = verses[i];
+    const last = name ? groups.get(nameKey(name)) : null;
+    if (last?.every((words, k) => verses[i + k]?.name === name && verses[i + k].text === words)) {
+      group = { name, texts: [...last] };
+      out.push(`[${name}]\n`);
+      i += last.length;
+    } else {
+      const under = name === group.name && !text.startsWith('[');
+      if (!under) group = { name, texts: [] };
+      group.texts.push(text);
+      out.push(`${under ? '' : `[${name}]\n`}${escapeWords(text)}\n`);
+      i++;
+    }
+    if (name) groups.set(nameKey(name), group.texts);
+  }
+  return out.join('\n');
 }

@@ -65,7 +65,7 @@ async function startHub({ prepare = null } = {}) {
 }
 
 // Rename and delete in the Songs library: only inside the songs folder, a rename stays in its folder and keeps the
-// file's format, and the cues that load a renamed song (or a song in a renamed folder) follow it.
+// file's format, and the cues and setlists that name a renamed song (or a song in a renamed folder) follow it.
 test('songs library: rename and delete stay inside the songs folder, cues and the loaded song follow a rename', { timeout: 60_000 }, async (t) => {
   const hub = await startHub({
     async prepare(home) {
@@ -75,6 +75,9 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
       await fsp.writeFile(path.join(songs, 'Worship', 'Two.txt'), 'Second song\n');
       await fsp.writeFile(path.join(songs, 'Worship', 'Sub', 'x.txt'), 'Deep song\n');
       await fsp.writeFile(path.join(home, 'files', 'lyrics', 'secret.txt'), 'outside the songs folder\n');
+      await fsp.mkdir(path.join(home, 'files', 'lyrics', 'lists'), { recursive: true });
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'lists', 'sunday.txt'), 'Worship/Two.txt\r\n Worship/Amazing.txt\r\n\r\nWorship/Amazing.txt.old\r\nWorship/Sub/x.txt');
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'lists', 'other.readonly.txt'), 'Worship/Two.txt\n');
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -83,6 +86,7 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
     await hub.stop();
   });
   const songs = path.join(hub.home, 'files', 'lyrics', 'songs');
+  const setlist = (name) => fsp.readFile(path.join(hub.home, 'files', 'lyrics', 'lists', name), 'utf8');
   const exists = (rel) => fs.existsSync(path.join(songs, rel));
   await until(() => bus.status === 'online', { what: 'bus' });
   await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics backend' });
@@ -109,6 +113,8 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   const cues = async () => (await readRundown(bus.kv, 'set')).items.map((c) => `${c.title}=${c.actions[0].value}`);
   await until(async () => (await cues()).join() === 'Amazing Grace=Worship/Amazing Grace.txt,Deep=Worship/Sub/x.txt,Amazing=Worship/Amazing.txt', { what: 'the song cue follows (not another address)' });
 
+  assert.equal(await setlist('sunday.txt'), 'Worship/Two.txt\r\n Worship/Amazing Grace.txt\r\n\r\nWorship/Amazing.txt.old\r\nWorship/Sub/x.txt', 'its line in the setlist, and no other');
+
   // Nothing leaves the songs folder, hides a file or replaces another song.
   const refused = async (op, arg) => assert.rejects(bus.request(`lyrics/@${op}`, arg), `${op} ${JSON.stringify(arg)} is refused`);
   for (const name of ['../x', '../../secret', 'a/b', 'a\\b', '.hidden', '..', '', 'Two', 'Two.txt']) await refused('rename', { path: 'Worship/Amazing Grace.txt', name });
@@ -123,6 +129,9 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   assert.ok(exists('Praise/Sub/x.txt') && !exists('Worship'));
   await until(async () => (await cues()).join() === 'Amazing Grace=Praise/Amazing Grace.txt,Deep=Praise/Sub/x.txt,Amazing=Worship/Amazing.txt', { what: 'the cues follow the folder' });
   assert.equal(await bus.kv.fetch('lyrics/song'), 'Praise/Amazing Grace.txt');
+  assert.equal(await setlist('sunday.txt'), 'Praise/Two.txt\r\n Praise/Amazing Grace.txt\r\n\r\nPraise/Amazing.txt.old\r\nPraise/Sub/x.txt');
+  assert.equal(await setlist('other.readonly.txt'), 'Praise/Two.txt\n');
+  assert.deepEqual((await bus.request('lyrics/@setlists')).find((l) => l.name === 'sunday').cues.map((c) => c.title).filter((x) => x !== 'Amazing.txt.old'), ['Two', 'Amazing Grace', 'x']);
 
   // Delete: a song, then a folder with its songs.
   await bus.request('lyrics/@delete', { path: 'Praise/Two.txt' });

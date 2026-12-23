@@ -1,12 +1,15 @@
 /**
- * Shared bits of the lyrics panel: styles and the song-search API.
+ * Shared bits of the lyrics panels: styles, the song-search API and the library's requests.
  */
+
+/** The selection kind of a song (`id`: its path), which the Inspector opens in inspect/song.js. */
+export const SONG_KIND = 'lyrics.song';
 
 export const CSS = `
 .lyr-panel { outline:none; }
 .lyr-song { display:flex; align-items:stretch; gap:4px; padding:0 0 0 7px; min-height:max(28px, var(--target)); border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; }
 .lyr-song .lyr-main { flex:1; align-self:center; padding:3px 0; }
-/* "+ to the rundown": a square as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
+/* a row's buttons (edit, "+ to the rundown"): squares as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
 .lyr-add { flex:none; width:auto; min-width:28px; height:auto; aspect-ratio:1; padding:0; justify-content:center; color:var(--text-faint); background:transparent; }
 /* under the search: the open folder's path from the top level (an icon), every segment a way back */
 .lyr-crumbs { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:0 2px; padding:3px 4px; border-bottom:1px solid var(--border); font-size:12px; }
@@ -42,6 +45,9 @@ button.lyr-crumb:focus-visible { outline:2px solid var(--accent); outline-offset
   background:var(--panel); font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; }
 .lyr-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .lyr-head.empty { color:var(--text-faint); font-weight:600; }
+.lyr-edit { flex:none; width:max(24px, var(--target)); height:max(20px, var(--target)); margin:-2px -5px -3px 4px; padding:0; justify-content:center; color:var(--text-dim); background:transparent; }
+.lyr-edit:hover { color:var(--text); background:var(--header-2); }
+.lyr-edit[hidden] { display:none; }
 /* A compact single-item tally, amber while the output is blanked (no red "on air elsewhere" variant). Clicking
    returns to the blanked song. */
 .lyr-tally { flex:none; max-width:46%; height:18px; padding:0 5px; border:1px solid var(--warn); border-radius:0;
@@ -106,7 +112,17 @@ export function lyrics(ctx) {
     folder: (folder) => ctx.bus.request('lyrics/@folder', folder),
     upload: (song) => ctx.bus.request('lyrics/@upload', song), // { folder, name, text } → { path, title, folder, verses }
     rename: (path, name) => ctx.bus.request('lyrics/@rename', { path, name }), // a song's title (its extension stays) or a folder → { path, from }
+    retitle: (path, title) => ctx.bus.request('lyrics/@rename', { path, title, create: true }), // the title in the file too → the song as open() gives it, `was`: its base before
     remove: (path) => ctx.bus.request('lyrics/@delete', { path }), // a song, or a folder and its songs
+    open: (path, { create = false } = {}) => ctx.bus.request('lyrics/@open', { path, create }), // a song as text to edit
+    save: (song) => ctx.bus.request('lyrics/@save', song), // { path, text, base, force? } → the song as open() gives it
+    /** Edit a song in the Inspector, at a verse; `create`: a new song, whose file the first save makes. */
+    edit: (path, { verse = null, create = false } = {}) => {
+      ctx.selection.set({ kind: SONG_KIND, id: path, verse, create, asked: performance.now() });
+      const missing = () => ctx.toast?.(ctx.t('editor.noInspector'), 'warn');
+      if (!ctx.commands.run('open.shell/inspector')) return missing(); // a panel page has no other panels
+      setTimeout(() => document.querySelector('.lyr-ed') ?? missing(), 3000); // a locked layout adds none
+    },
     // State is the interface: loading a song and taking a verse are parameter writes the backend applies
     // (KV order is kept, so the song is loaded before its first verse is taken).
     load: (path) => put(ctx, 'lyrics/song', path),

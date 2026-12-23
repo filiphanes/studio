@@ -1,49 +1,28 @@
 /**
  * Lyrics backend over the show's song library, files/lyrics/songs, and setlists, files/lyrics/lists.
- * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, rename, delete. Parameters:
+ * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, open, save, rename, delete. Parameters:
  * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: lyrics/@command/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
- * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }.
+ * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }, event/lyrics/changed
+ * { path? } (a song's words, or without a path anything in the folder).
+ * A song whose file changes (the editor, an upload, any program on this machine) changes where it is shown: the loaded
+ * song, and the verse on air at once (refresh(), follow.js).
  * Library layout and parameters: ext/lyrics/README.md.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fail } from '../../public/codes.js';
 import { fold } from '../../public/util.js';
 import { resolveWithin } from '../../sdk/node/files.js';
-import { detectFormat, readSong } from './format.js';
+import { followVerse } from './follow.js';
+import { detectFormat, isPlain, readSong, toSections, toText } from './format.js';
+import { emptySong, retitleSong, rewriteSong } from './write.js';
 
 const SONG_RE = /\.(txt|md|xml|json)$/i;
-const decode = (s) =>
-  s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&amp;/g, '&');
-const htmlToText = (s) => decode(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h\d|li)>/gi, '\n').replace(/<[^>]+>/g, ''));
-const stripChords = (s) => s.replace(/\[[A-H][#b]?[^\]\s]{0,8}\]/g, '');
-
-function toSections(model) {
-  const out = [];
-  for (const s of model.sections ?? []) {
-    let name = (s.name ?? '').trim();
-    let body = s.body ?? '';
-    const heading = !name && body.match(/^\s*<h\d[^>]*>([\s\S]*?)<\/h\d>/i);
-    if (heading) {
-      name = htmlToText(heading[1]).trim();
-      body = body.slice(heading[0].length);
-    }
-    const text = stripChords(htmlToText(body))
-      .split('\n')
-      .map((l) => l.replace(/\s+/g, ' ').trim())
-      .filter(Boolean)
-      .join('\n');
-    if (text) out.push({ name, text });
-  }
-  return out;
-}
+/** The verses of a model without where they start in the file (that is the editor's). */
+const versesOf = (model) => toSections(model).map(({ name, text }) => ({ name, text }));
 
 export async function activate({ bus, kv, log, warn, config, env, files, params, events, createPresenter }) {
   const songsDir = files.path('songs');
@@ -92,11 +71,15 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   async function buildIndex() {
     const run = ++indexing;
     const t0 = Date.now();
-    const found = (await walk(songsDir)).sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    const found = (await walk(songsDir)).sort(byTitle);
     if (run !== indexing) return; // superseded by a newer reindex
     library = found;
     byPath = new Map(library.map((s) => [s.path, s]));
     log(`indexed ${library.length} songs in ${Date.now() - t0} ms; building full-text index…`);
+    for (const rel of new Set([current?.path, p.live.path])) {
+      if (byPath.has(rel)) await refresh(rel).catch((err) => warn(`${rel} changed on disk: ${err.message}`));
+    }
+    if (run !== indexing) return;
     fullText.clear();
     for (let i = 0; i < library.length; i += 16) {
       if (run !== indexing) return; // superseded by a newer reindex
@@ -166,6 +149,26 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return lists;
   }
 
+  /** A song or folder was renamed: the setlists name songs by their path, one to a line. Every other line stays as it is. */
+  async function renameInLists(moved) {
+    for (const f of await fsp.readdir(listsDir).catch(() => [])) {
+      if (!f.endsWith('.txt') || f.startsWith('.')) continue;
+      try {
+        const raw = await fsp.readFile(path.join(listsDir, f), 'utf8');
+        let n = 0;
+        const next = raw.replace(/[^\r\n]+/g, (line) => {
+          const to = moved(line.trim());
+          return to == null ? line : (n++, line.replace(line.trim(), () => to));
+        });
+        if (!n) continue;
+        await replaceFile(path.join(listsDir, f), next);
+        log(`setlist ${f}: ${n} line(s) follow the rename`);
+      } catch (err) {
+        warn(`setlist ${f} does not follow the rename: ${err.message}`);
+      }
+    }
+  }
+
   const folders = () => {
     const counts = new Map();
     for (const s of library) counts.set(s.folder, (counts.get(s.folder) ?? 0) + 1);
@@ -193,17 +196,49 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     clear: () => params.set('lyrics/index', -1),
   });
 
-  async function load(rel) {
+  // The verses the song on air had when it was last read: where its verse is after an edit is told from them.
+  let onAir = p.live.path === current?.path ? (current?.sections ?? null) : null;
+  if (!onAir && p.live.path) onAir = await readModel(p.live.path).then(({ model }) => versesOf(model), () => null);
+
+  /** A song as `lyrics/current` holds it, read from its file. */
+  async function readRecord(rel) {
     const { fmt, model } = await readModel(rel);
     const meta = byPath.get(rel);
-    current = {
+    return {
       path: rel,
       title: model.title || meta?.title || path.basename(rel).replace(SONG_RE, ''),
       folder: meta?.folder ?? path.dirname(rel),
       format: fmt,
-      sections: toSections(model),
+      sections: versesOf(model),
     };
+  }
+
+  async function load(rel) {
+    current = await readRecord(rel);
     await params.set('lyrics/current', current); // the owner writes its read-only output through params
+  }
+
+  /**
+   * A song's file changed, or moved (`from`: the path it had). The loaded song is read again, and the verse on air
+   * shows its new words at once, blanked or not; a verse that is gone stays on the screen until the next take
+   * (follow.js). Nothing is written when nothing changed. A file with no verses (another program is writing it) leaves
+   * the song as it was read.
+   */
+  async function refresh(rel, from = rel) {
+    if (current?.path !== from && p.live.path !== from) return;
+    const next = await readRecord(rel);
+    if (!next.sections.length && rel === from) return;
+    if (current?.path === from && JSON.stringify(current) !== JSON.stringify(next)) {
+      current = next;
+      await params.set('lyrics/current', current);
+    }
+    if (p.live.path !== from) return;
+    const count = next.sections.length;
+    const { index, found } = onAir ? followVerse(onAir, next.sections, p.live.index) : { index: Math.min(p.live.index, count), found: false };
+    onAir = next.sections;
+    const { name, text } = next.sections[index] ?? { name: '', text: '' }; // the empty end slide
+    const live = { path: rel, title: next.title, index, count, ...(found && index >= 0 ? { name, text } : {}) };
+    if (Object.entries(live).some(([k, v]) => p.live[k] !== v)) p.update(live);
   }
 
   // lyrics/song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
@@ -240,6 +275,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   params.on('lyrics/index', (index, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
     const n = current?.sections?.length ?? 0;
+    if (n) onAir = current.sections;
     if (index < 0) {
       p.clear();
       // the loaded song stays the live one, before its first verse: NEXT takes verse 1
@@ -272,47 +308,131 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   };
   // blank/clear/next/prev are registered by the presenter (keys, scope and input: the manifest's "commands").
 
+  // ── writing songs ──
+  const MAX_SONG_BYTES = 512 * 1024;
+  const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true });
+
+  /** What was typed or uploaded as the text of a song file; a refusal says what is wrong with it. */
+  function songText(value) {
+    const text = typeof value === 'string' ? value.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : '';
+    if (!text.trim()) throw fail('invalid', 'the file is empty');
+    if (Buffer.byteLength(text) > MAX_SONG_BYTES) throw fail('too-large', `larger than ${MAX_SONG_BYTES / 1024} KB`);
+    return text;
+  }
+
+  async function replaceFile(abs, text) {
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.${process.pid}.upload`);
+    await fsp.writeFile(tmp, text, 'utf8');
+    await fsp.rename(tmp, abs);
+  }
+
+  /**
+   * Write one song file through a temporary file and index it at once (the folder watcher reindexes later as well). A
+   * text that reads as no verse is refused, so a wrong file never joins the library as an empty song.
+   * → { path, title, folder, verses }
+   */
+  async function writeSong(rel, text) {
+    let sections;
+    try {
+      sections = versesOf(readSong(text, { filename: rel }));
+    } catch (err) {
+      throw fail('invalid', `cannot read the song (${err.message})`);
+    }
+    if (!sections.length) throw fail('invalid', 'no verses found');
+    await replaceFile(safePath(rel), text);
+
+    const title = path.basename(rel).replace(SONG_RE, '');
+    const folder = parentOf(rel);
+    library = [...library.filter((x) => x.path !== rel), { path: rel, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) }];
+    reindexed();
+    const plain = sections.map((x) => x.text).join('\n').slice(0, 6000);
+    fullText.set(rel, { plain, folded: fold(plain) });
+    return { path: rel, title, folder, verses: sections.length };
+  }
+
   /**
    * Add (or replace) one song file in the library: `{ folder, name, text }`, from the Songs panel's upload. The
-   * name keeps its extension (.txt .md .xml .json, the formats the library reads) and the text must read as at
-   * least one verse, so a wrong file is refused instead of joining the library as an empty song. Written through
-   * a temporary file, then indexed at once (the folder watcher reindexes later as well); a song that is loaded is
-   * reloaded. → { path, title, folder, verses }; an error message leaves out the file name (the caller has it).
+   * name keeps its extension (.txt .md .xml .json, the formats the library reads). A song that is loaded or on air
+   * shows the new file. → { path, title, folder, verses }; an error message leaves out the file name (the caller has it).
    */
-  const MAX_SONG_BYTES = 512 * 1024;
   async function upload(d) {
     const name = String(d?.name ?? '').trim();
     const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
-    const text = typeof d?.text === 'string' ? d.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : null;
-    if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw new Error(`not a file name: ${name || '(empty)'}`);
-    if (!SONG_RE.test(name)) throw new Error('a song is a .txt, .md, .xml or .json file');
-    if (text == null || !text.trim()) throw new Error('the file is empty');
-    if (Buffer.byteLength(text) > MAX_SONG_BYTES) throw new Error(`larger than ${MAX_SONG_BYTES / 1024} KB`);
-    if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw new Error(`not a folder: ${folder}`); // no '', '.', '..' or hidden
-    const rel = folder ? `${folder}/${name}` : name;
-    const abs = safePath(rel);
-    let sections;
-    try {
-      sections = toSections(readSong(text, { filename: rel }));
-    } catch (err) {
-      throw new Error(`cannot read the song (${err.message})`);
-    }
-    if (!sections.length) throw new Error('no verses found');
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    const tmp = path.join(path.dirname(abs), `.${name}.${process.pid}.upload`);
-    await fsp.writeFile(tmp, text, 'utf8');
-    await fsp.rename(tmp, abs);
-
-    const title = name.replace(SONG_RE, '');
-    const entry = { path: rel, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) };
-    library = [...library.filter((x) => x.path !== rel), entry].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
-    byPath = new Map(library.map((x) => [x.path, x]));
-    const plain = sections.map((x) => x.text).join('\n').slice(0, 6000);
-    fullText.set(rel, { plain, folded: fold(plain) });
-    if (current?.path === rel) await load(rel);
-    log(`uploaded ${rel} (${sections.length} verses)`);
-    return { path: rel, title, folder, verses: sections.length };
+    if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
+    if (!SONG_RE.test(name)) throw fail('invalid', 'a song is a .txt, .md, .xml or .json file');
+    if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`); // no '', '.', '..' or hidden
+    const song = await writeSong(folder ? `${folder}/${name}` : name, songText(d?.text));
+    await refresh(song.path);
+    events.emit('changed', { data: { path: song.path } });
+    log(`uploaded ${song.path} (${song.verses} verses)`);
+    return song;
   }
+
+  // ── the song editor (inspect/song.js) ──
+  const readRaw = (abs) =>
+    fsp.readFile(abs, 'utf8').catch((err) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+  /** What a save was made from: it is refused when the file is another one by then. Null: no file. */
+  const versionOf = (raw) => (raw == null ? null : createHash('sha256').update(raw).digest('hex').slice(0, 16));
+  /** The path of a song that is there or may be made: every part of it is a name, the last a song file's. */
+  function songPath(value) {
+    const { rel, abs } = libraryPath(value);
+    if (!SONG_RE.test(rel) || rel.split('/').some((s) => BAD_NAME.test(s) || s.length > 200)) throw fail('invalid', `not a song: ${rel}`);
+    return { rel, abs };
+  }
+
+  /**
+   * A song as text to edit → { path, title, folder, format: 'text' | 'markdown', text, base }. Text and Markdown are the
+   * file itself; a song in another format is its verses as text, which a save puts back into the file (write.js).
+   * `base` goes back with the save. `create`: a path with no file yet is a new, empty song (`base` null).
+   */
+  async function open(d) {
+    const { rel, abs } = songPath(d?.path);
+    const raw = await readRaw(abs);
+    const song = { path: rel, title: path.basename(rel).replace(SONG_RE, ''), folder: parentOf(rel), format: /\.md$/i.test(rel) ? 'markdown' : 'text', text: '', base: versionOf(raw) };
+    if (raw == null) {
+      if (!d?.create) throw fail('not-found', `no song ${rel}`);
+      return song;
+    }
+    if (isPlain(rel, raw)) return { ...song, text: raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') };
+    const model = readSong(raw, { filename: rel });
+    return { ...song, title: model.title || song.title, format: 'text', text: toText(toSections(model)) };
+  }
+
+  /**
+   * Save an edited song `{ path, text, base, force? }` → the song as `open` gives it, and `verses`. The file keeps its
+   * format: in one that is not edited as it is, only the edited verses change. Refused when the file is not the one that
+   * was opened (`base`): `exists` when it changed or a new song's name is taken, `not-found` when it is gone; `force`
+   * saves anyway.
+   */
+  async function saveSong(d) {
+    const { rel, abs } = songPath(d?.path);
+    const text = songText(d?.text);
+    const raw = await readRaw(abs);
+    if (!d.force && versionOf(raw) !== (d.base ?? null)) throw raw == null ? fail('not-found', `no song ${rel}`) : fail('exists', `${rel} ${d.base == null ? 'is already there' : 'was changed meanwhile'}`);
+    const held = raw ?? (/\.(xml|json)$/i.test(rel) ? emptySong(rel, path.basename(rel).replace(SONG_RE, '')) : null);
+    let file = text;
+    if (held != null && !isPlain(rel, held)) {
+      const sections = versesOf(readSong(text, { format: 'text' }));
+      if (!sections.length) throw fail('invalid', 'no verses found');
+      file = rewriteSong(held, sections, { filename: rel });
+    }
+    const { verses } = await writeSong(rel, file);
+    await refresh(rel);
+    events.emit('changed', { data: { path: rel } });
+    log(`saved ${rel} (${verses} verses)`);
+    return { ...(await open({ path: rel })), verses };
+  }
+  // One change to a song file at a time: the check of `base` and the write are one step, and a rename waits for a save.
+  let writing = Promise.resolve();
+  const inTurn = (change) => (d) => {
+    const done = writing.then(() => change(d));
+    writing = done.catch(() => {});
+    return done;
+  };
 
   // ── rename and delete: only inside the songs folder ──
   // A path is a song or folder of the library (no '', '.', '..' or hidden segment), resolved inside songsDir; a new
@@ -326,27 +446,44 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   const under = (p, from, isDir) => p === from || (isDir && p.startsWith(`${from}/`));
   const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   const reindexed = () => {
-    library.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+    library.sort(byTitle);
     byPath = new Map(library.map((x) => [x.path, x]));
   };
 
-  /** A new name for a song (its title: the extension stays) or a folder, in place → { path, from }. */
+  /**
+   * A new name in place: `{ path, name }` for a song's file (the extension stays) or a folder → { path, from }.
+   * `{ path, title }` for a song (the editor): a file that holds the title gets it too (write.js retitleSong) → the song
+   * as `open` gives it, with `from` and `was`, the `base` it had before. `create`: a song with no file yet, whose path is
+   * only checked.
+   */
   async function rename(d) {
     const { rel: from, abs } = libraryPath(d?.path);
     const st = await fsp.lstat(abs).catch(() => null);
-    if (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(from)))) throw new Error(`no song or folder ${from}`);
-    const isDir = st.isDirectory();
+    const retitled = d?.title != null && SONG_RE.test(from) && (st ? st.isFile() : !!d.create);
+    if (!retitled && (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(from))))) throw new Error(`no song or folder ${from}`);
+    const isDir = !!st?.isDirectory();
     const ext = isDir ? '' : from.match(SONG_RE)[0];
-    let name = String(d?.name ?? '').trim();
+    let name = String((retitled ? d.title : d?.name) ?? '').trim();
     if (ext && name.toLowerCase().endsWith(ext.toLowerCase())) name = name.slice(0, -ext.length).trim();
+    const raw = retitled ? await readRaw(abs) : null;
+    let file = raw;
+    if (raw != null && name) ({ raw: file, stem: name } = retitleSong(raw, name, { stem: path.basename(from).slice(0, -ext.length), filename: from }));
     if (!name || name === '.' || name === '..' || name.startsWith('.') || BAD_NAME.test(name) || name.length > 200) throw new Error(`not a name: ${name || '(empty)'}`);
     name += ext;
     const to = parentOf(from) ? `${parentOf(from)}/${name}` : name;
-    if (to === from) return { path: to, from };
+    const renamed = async () => (retitled ? { ...(await open({ path: to, create: !st })), from, was: versionOf(raw) } : { path: to, from });
+    if (to === from && file === raw) return renamed();
     const dst = safePath(to);
     const there = await fsp.lstat(dst).catch(() => null);
     // Never replaces another song or folder; a change of letter case renames the same entry.
-    if (there && !(there.ino === st.ino && there.dev === st.dev)) throw new Error(`"${name}" is already there`);
+    if (there && !(there.ino === st?.ino && there.dev === st?.dev)) throw new Error(`"${name}" is already there`);
+    if (!st) return renamed();
+    if (file !== raw) await replaceFile(abs, file);
+    if (to === from) {
+      await refresh(from);
+      events.emit('changed', { data: { path: from } });
+      return renamed();
+    }
     await fsp.rename(abs, dst);
 
     const moved = (p) => (under(p, from, isDir) ? to + p.slice(from.length) : null);
@@ -362,16 +499,14 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       const np = moved(p);
       if (np != null) fullText.delete(p), fullText.set(np, ft);
     }
-    // The loaded song follows: the parameter names the new path (a restart restores it), the live record too.
-    const loaded = current?.path != null ? moved(current.path) : null;
-    if (loaded != null) {
-      await load(loaded);
-      await params.set('lyrics/song', loaded);
-      if (p.live.path != null && moved(p.live.path) != null) p.update({ path: moved(p.live.path), title: current.title });
-    }
+    await renameInLists(moved);
+    // The loaded song and the one on air follow, then the parameter names the new path (a restart restores the song).
+    for (const song of new Set([current?.path, p.live.path])) if (song != null && moved(song) != null) await refresh(moved(song), song);
+    const song = params.get('lyrics/song');
+    if (typeof song === 'string' && moved(song) != null) await params.set('lyrics/song', moved(song));
     events.emit('renamed', { data: { address: 'lyrics/song', from, to, folder: isDir } });
     log(`renamed ${from} → ${to}`);
-    return { path: to, from };
+    return renamed();
   }
 
   /** Delete a song file, or a folder and the songs in it → { path }. */
@@ -403,8 +538,10 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
     upload: (d) => upload(d),
-    rename: (d) => rename(d),
-    delete: (d) => remove(d),
+    open: (d) => open(d),
+    save: inTurn(saveSong),
+    rename: inTurn(rename),
+    delete: inTurn(remove),
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/@${op}`, fn);
 
@@ -420,7 +557,10 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   };
   watch(songsDir, () => {
     clearTimeout(reindexTimer);
-    reindexTimer = setTimeout(() => buildIndex(), 1500);
+    reindexTimer = setTimeout(async () => {
+      await buildIndex();
+      events.emit('changed', { data: {} });
+    }, 1500);
   });
 
   buildIndex().catch((err) => warn(`indexing failed: ${err.message}`));
