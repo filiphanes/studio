@@ -910,6 +910,13 @@ impl Channel {
             .expect("level src")
             .link(&channel_pad)
             .map_err(|err| anyhow!("layer {layer}: cannot link to the channel mixer: {err:?}"))?;
+        // A layer of a channel that plays already: what is added to a running pipeline stays off until it is started, and the
+        // layer would show its picture without its sound.
+        for element in [&level, &amix] {
+            element
+                .sync_state_with_parent()
+                .with_context(|| format!("layer {layer}: cannot start its audio bus"))?;
+        }
         self.buses.insert(
             layer,
             LayerBus {

@@ -12,7 +12,7 @@ import { INSERTED, METERING, OFF_DB, detailed, effectOf, effectsOf, stripsOf } f
 import { partOf } from '../lib/parts.js';
 import { SPECTRUM_CSS, spectrumBehind } from '../lib/spectrum.js';
 import { injectStripCss } from '../lib/strip.js';
-import { deskMenu, deskSetup, followDesk, remembered, stripName, stripTitle, watchMeters } from '../lib/ui.js';
+import { deskPanel, followDesk, remembered, stripName, stripTitle, watchMeters } from '../lib/ui.js';
 import { UNIT_CSS, nameOf, openUnit, unitForm } from '../lib/unit.js';
 
 const EFFECTS_CSS = `
@@ -42,6 +42,10 @@ const EFFECTS_CSS = `
 const SIDES = ['a', 'b'];
 
 export function mount(container, ctx) {
+  deskPanel(container, ctx, openDesk);
+}
+
+function openDesk(container, ctx, deskId) {
   const { h, Btn, Empty, Select, holdable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
@@ -95,24 +99,21 @@ export function mount(container, ctx) {
   });
   const none = Empty(t('effects.none'));
   const main = h('div', { class: 'we' }, slots, h('div', { class: 'we-main' }, body, copying.el));
-  const desk = followDesk(ctx, () => render(), () => {
+  const desk = followDesk(ctx, deskId, () => render(), () => {
     unit.reset();
     copying.reset();
     follow();
   });
-  const setup = deskSetup(ctx, () => desk, () => render());
-  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none, setup.el));
+  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none));
   const unit = openUnit(ctx, desk, {
     onDef: () => build(),
     onChange: () => draw(),
-    also: new RegExp(`^audio/(rack/\\d+/model$|\\w+/\\d+/(name$|insert/)|rta/)`),
+    also: new RegExp(`^(rack/\\d+/model$|\\w+/\\d+/(name$|insert/)|rta/)`),
   });
   const spectrum = spectrumBehind(ctx, desk, () => unit.writer);
   let places = {}; // where the open unit is heard: the strip of each side, and of a unit without sides ('')
 
   const copyButton = ctx.header.addButton({ icon: 'copy', title: t('effects.copy'), onClick: () => copying.toggle() });
-  ctx.header.addSpacer();
-  deskMenu(ctx, () => setup.edit());
 
   /** Effect unit → the strips that have it inserted: [[kind, n], …]. */
   function insertedIn() {
@@ -120,7 +121,7 @@ export function mount(container, ctx) {
     places = {};
     for (const [kind, n] of stripsOf(desk.about))
       for (const leaf of desk.about.strips[kind].has) {
-        const value = INSERTED.test(`${kind}/${n}/${leaf}`) ? ctx.kv.get(`audio/${kind}/${n}/${leaf}`) : null;
+        const value = INSERTED.test(`${kind}/${n}/${leaf}`) ? desk.get(`${kind}/${n}/${leaf}`) : null;
         const slot = effectOf(value);
         // `FX5L` and `FX1A` are a unit's first half, `FX5R` and `FX1B` its second.
         if (slot && slot === unit.at?.[1]) for (const side of ['', ...(/[LA]$/.test(value) ? 'a' : /[RB]$/.test(value) ? 'b' : 'ab')]) places[side] ??= `${kind}/${n}`;
@@ -165,15 +166,15 @@ export function mount(container, ctx) {
 
   function drawSlots(units) {
     const used = insertedIn();
-    const rows = units.map(([kind, n]) => ({ n, title: stripTitle(ctx, kind, n), uses: used.get(n) ?? [], on: unit.at?.[1] === n }));
-    const now = JSON.stringify(rows.map((r) => [r, r.uses.map((s) => stripTitle(ctx, ...s))]));
+    const rows = units.map(([kind, n]) => ({ n, title: stripTitle(desk, kind, n), uses: used.get(n) ?? [], on: unit.at?.[1] === n }));
+    const now = JSON.stringify(rows.map((r) => [r, r.uses.map((s) => stripTitle(desk, ...s))]));
     if (now === slotsDrawn) return;
     slotsDrawn = now;
     const focused = document.activeElement?.dataset?.slot;
     slotBars = new Map(rows.map(({ n }) => [n, createMeter(t('effects.out.title'), { across: true })]));
     slots.replaceChildren(
       ...rows.map(({ n, title, uses: strips, on }) => {
-        const names = strips.map((s) => stripTitle(ctx, ...s)).join(', ');
+        const names = strips.map((s) => stripTitle(desk, ...s)).join(', ');
         const el = h('button', { type: 'button', class: `we-slot${on ? ' on' : ''}`, 'data-slot': n, 'aria-pressed': String(on), title: names ? t('effects.usedBy', { strips: names }) : title }, h('b', {}, n), h('span', {}, title), h('small', {}, names), slotBars.get(n).el);
         el.addEventListener('click', () => use(['rack', n]));
         return el;
@@ -182,13 +183,13 @@ export function mount(container, ctx) {
     if (focused) slots.querySelector(`[data-slot="${focused}"]`)?.focus();
     drawLevels();
     const mine = used.get(unit.at?.[1]) ?? [];
-    const names = JSON.stringify(mine.map((s) => [s, stripTitle(ctx, ...s)]));
+    const names = JSON.stringify(mine.map((s) => [s, stripTitle(desk, ...s)]));
     if (names === usesDrawn) return;
     usesDrawn = names;
     const opens = detailed(desk.about).map((s) => s.join('/'));
     uses.replaceChildren(
       ...(mine.length ? [h('span', { class: 'sc-hint' }, t('effects.inserted'))] : []),
-      ...mine.map((s) => Btn({ label: stripName(ctx, ...s), title: t('mixer.select'), disabled: !opens.includes(s.join('/')), onClick: () => ctx.selection.set({ kind: 'audio.strip', id: s.join('/') }) })),
+      ...mine.map((s) => Btn({ label: stripName(desk, ...s), title: t('mixer.select'), disabled: !opens.includes(s.join('/')), onClick: () => ctx.selection.set({ kind: 'audio.strip', channel: desk.id, id: s.join('/') }) })),
     );
   }
 
@@ -218,7 +219,7 @@ export function mount(container, ctx) {
     drawLevels();
   }
 
-  const last = remembered(ctx, 'effect');
+  const last = remembered(ctx, 'effect', desk);
   function use(next) {
     if (!unit.use(next)) return;
     last.set(next.join('/'));
@@ -227,8 +228,8 @@ export function mount(container, ctx) {
 
   function render() {
     const units = effectsOf(desk.about);
-    none.hidden = setup.shown || !desk.about || units.length > 0;
-    main.hidden = setup.shown || !units.length;
+    none.hidden = !desk.about || units.length > 0;
+    main.hidden = !units.length;
     if (!unit.at || !units.length) return;
     drawSlots(units);
     drawTakes();

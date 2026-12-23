@@ -18,7 +18,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `ograf/*/*/link/*` | string | at least 1 char |  | **Link.** The KV key whose value feeds the field: "&lt;key>" or "&lt;key>#&lt;path>", e.g. lyrics/live#text ($visible: shows and hides the source) |
 | `ograf/*/*/playing` | boolean |  |  | **Playing.** true plays the graphic from its first step, false stops it. |
 | `ograf/*/*/state` | object |  | read-only output | **Loaded instance.** Written by the OGraf backend: the loaded graphic, its instance id and step. |
-| `ograf/*/*/transform` | object or null |  |  | **Transform** Fields: `crop`: object; `h`: number (≥ 1); `opacity`: number (0–1); `rotation`: number; `w`: number (≥ 1); `x`: number; `y`: number |
+| `ograf/*/*/transform` | object or null |  |  | **Position and size** Fields: `crop`: object; `h`: number (≥ 1); `opacity`: number (0–1); `rotation`: number; `w`: number (≥ 1); `x`: number; `y`: number |
 | `ograf/*/*/visible` | boolean |  |  | **Visible** |
 | `ograf/hidden` | array of string |  |  | **Hidden graphics.** Graphics deleted in the Graphics panel or through the Server API: not listed and not loadable. Their files stay. |
 | `ograf/names` | map of string |  |  | **Graphic names.** The operators' names for graphics, by graphic id. A graphic's manifest keeps its own name. |

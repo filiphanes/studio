@@ -5,12 +5,16 @@ import { startHub, until } from '../../../test/helpers/browser-harness.mjs';
 
 export const WAIT = { timeout: 10_000, interval: 25 };
 
-export async function startAudio(type, address) {
-  const hub = await startHub({ prefix: `studio-audio-${type}-`, seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type, address } } });
+/** The records of a hub whose Audio has these desks, `{ <id>: { type, address, name? } }`, in this order. */
+export const deskSeed = (desks) => ({ 'config/ext/audio': { enabled: true }, ...Object.fromEntries(Object.entries(desks).map(([id, desk], order) => [`channel/audio/${id}`, { name: id, order, ...desk }])) });
+
+/** A hub with one desk, whose id is `desk`, connected. */
+export async function startAudio(type, address, seed = {}) {
+  const hub = await startHub({ prefix: `studio-audio-${type}-`, seed: { ...deskSeed({ desk: { type, address } }), ...seed } });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
   const get = (key) => bus.kv.fetch(key).catch(() => undefined);
-  const state = (want) => until(async () => (await get('audio/status'))?.state === want, { ...WAIT, timeout: 20_000, what: `the desk ${want}` });
-  await state('online').catch(async (err) => assert.fail(`${err.message}: ${JSON.stringify(await get('audio/status'))}`));
+  const state = (want, id = 'desk') => until(async () => (await get(`audio/${id}/status`))?.state === want, { ...WAIT, timeout: 20_000, what: `${id} ${want}` });
+  await state('online').catch(async (err) => assert.fail(`${err.message}: ${JSON.stringify(await get('audio/desk/status'))}`));
   return {
     bus,
     get,

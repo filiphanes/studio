@@ -261,6 +261,7 @@ export function createExtendContext({ shell, layoutScope }) {
       // The layout's selection (public/selection.js): listeners are released with the panel.
       selection: scopedSelection(selectionFor(layoutScope()), (fn) => ctx.addDisposer(fn)),
       mountView: (el, entry, arg) => mountView(ctx, el, entry, arg),
+      openView: (el, mount) => openView(ctx, el, def.extension, mount),
     });
     // Commands: handlers are scoped to this panel (focus) and released on unmount. A panel-defined
     // command carries its extension, so its title comes from that extension's locale catalog.
@@ -311,27 +312,21 @@ export function createExtendContext({ shell, layoutScope }) {
   };
 
   /**
-   * Mount a module another extension contributes (an Inspector editor, a Library source) inside a host panel,
-   * as a nested view of its own extension: it gets that extension's ctx (scoped bus/kv, catalog, files, backend
-   * state), the host's layout selection, the host's suspension, a namespaced slice of the host's view state and
-   * the host's pane header — every header item it adds is removed with it. `entry` is `{ extension, module }`
-   * (module relative to the extension folder); the module exports `mount(el, ctx, arg)` like a panel.
-   * Returns `{ ready, dispose() }`; `ready` resolves to the module's namespace (or rejects with the load error).
+   * A ctx of `extension` inside a host panel's: its own scoped bus/kv, listeners and disposers, the host's layout selection and
+   * suspension, and the host's pane header. `release()` ends all of it, with every header item it added.
    */
-  function mountView(host, el, { extension, module }, arg) {
-    const info = extensionInfo(extension);
+  function nestedCtx(host, el, extension, { instanceId = host.instanceId, state = host.state } = {}) {
     const disposers = new Set();
+    const suspending = new Set();
     const added = [];
-    let disposed = false;
     const track = (r) => {
       const node = r instanceof Element ? r : r?.el;
       if (node instanceof Element) added.push(node);
       return r;
     };
     const header = Object.fromEntries(Object.entries(host.header).map(([k, fn]) => [k, typeof fn === 'function' ? (...args) => track(fn(...args)) : fn]));
-    const ns = `view:${extension}`;
     const view = {
-      instanceId: `${host.instanceId}-${extension}`,
+      instanceId,
       container: el,
       header,
       get suspended() {
@@ -339,13 +334,11 @@ export function createExtendContext({ shell, layoutScope }) {
       },
       onSuspend: (fn) => {
         const off = host.onSuspend(fn);
+        suspending.add(fn);
         disposers.add(off);
         return off;
       },
-      state: {
-        get: () => structuredClone(host.state.get()[ns] ?? {}),
-        set: (patch) => host.state.set({ [ns]: { ...(host.state.get()[ns] ?? {}), ...patch } }),
-      },
+      state,
       reportError: (err) => host.reportError(err),
       listPanels: host.listPanels,
       addDisposer: (fn) => disposers.add(fn),
@@ -361,6 +354,45 @@ export function createExtendContext({ shell, layoutScope }) {
       },
     };
     extend(view, { extension });
+    if (host.suspended) for (const fn of suspending) fn(true); // made while the host is hidden: nothing is delivered to it either
+    return {
+      view,
+      release() {
+        view.dispose();
+        for (const node of added.splice(0)) node.remove();
+        el.replaceChildren();
+      },
+    };
+  }
+
+  /**
+   * A part of the panel itself that comes and goes as a whole, such as everything a panel shows of one channel: `mount(el, ctx)` gets
+   * a ctx of its own, and what it watches, holds, registers and adds to the header ends with `dispose()`. So the view of another
+   * channel starts from nothing, and no control of the last one can still write.
+   */
+  function openView(host, el, extension, mount) {
+    const { view, release } = nestedCtx(host, el, extension);
+    const ret = mount(el, view);
+    if (typeof ret === 'function') view.addDisposer(ret);
+    return { dispose: release };
+  }
+
+  /**
+   * Mount a module another extension contributes (an Inspector editor, a Library source) inside a host panel,
+   * as a nested view of its own extension: it gets that extension's ctx (`nestedCtx`: catalog, files, backend state too) and a
+   * namespaced slice of the host's view state. `entry` is `{ extension, module }` (module relative to the extension folder); the
+   * module exports `mount(el, ctx, arg)` like a panel.
+   * Returns `{ ready, dispose() }`; `ready` resolves to the module's namespace (or rejects with the load error).
+   */
+  function mountView(host, el, { extension, module }, arg) {
+    const info = extensionInfo(extension);
+    const ns = `view:${extension}`;
+    const state = {
+      get: () => structuredClone(host.state.get()[ns] ?? {}),
+      set: (patch) => host.state.set({ [ns]: { ...(host.state.get()[ns] ?? {}), ...patch } }),
+    };
+    const { view, release } = nestedCtx(host, el, extension, { instanceId: `${host.instanceId}-${extension}`, state });
+    let disposed = false;
     const ready = (async () => {
       if (!info) throw new Error(`unknown extension ${extension}`);
       if (info.locales?.length) await i18n.loadCatalogs(extension, info.baseUrl, info.locales, { rev: info.rev });
@@ -368,7 +400,7 @@ export function createExtendContext({ shell, layoutScope }) {
       const mod = await import(`${url}?rev=${info.rev ?? 0}`);
       if (disposed) return mod;
       const ret = mod.mount?.(el, view, arg);
-      if (typeof ret === 'function') disposers.add(ret);
+      if (typeof ret === 'function') view.addDisposer(ret);
       return mod;
     })();
     return {
@@ -376,9 +408,7 @@ export function createExtendContext({ shell, layoutScope }) {
       dispose() {
         if (disposed) return;
         disposed = true;
-        view.dispose();
-        for (const node of added.splice(0)) node.remove();
-        el.replaceChildren();
+        release();
       },
     };
   }

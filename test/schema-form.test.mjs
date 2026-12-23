@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLink, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLength, formatLink, formatRunningTime, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -111,6 +111,13 @@ test('durations show only their non-zero units, unpadded', () => {
   assert.equal(formatDuration(93784.25), '1d2h3m4.25s');
   assert.equal(formatDuration(-61), '-1m1s');
   assert.equal(formatDuration(null), '—');
+  assert.deepEqual([63.487, 89.96, 0.04, 0, undefined].map(formatLength), ['1m3s', '1m30s', '1s', '', ''], 'a measured length, in whole seconds');
+});
+
+test('a running time is in whole seconds that always show', () => {
+  const shown = { 0: '0s', 3.24: '3s', 59.99: '59s', 60: '1m0s', 3600: '1h0m0s', 3723.2: '1h2m3s', 31621: '8h47m1s' };
+  for (const [sec, text] of Object.entries(shown)) assert.equal(formatRunningTime(Number(sec)), text);
+  assert.equal(formatRunningTime(-1), '0s');
 });
 
 test('typed durations accept unit groups, clock notation and plain seconds', () => {
@@ -163,11 +170,11 @@ test('a full path is a value for a search field, words are a search', () => {
 });
 
 test('a key pattern offers the records that exist, by their names', async () => {
-  const kv = { fetchAll: async (pattern) => (pattern === 'audio/*/*/fader' ? new Map([['audio/ch/10/fader', 0], ['audio/ch/2/fader', 0]]) : new Map([['channel/media/program', { name: 'Program' }], ['channel/media/aux', {}]])) };
+  const kv = { fetchAll: async (pattern) => (pattern === 'audio/main/*/*/fader' ? new Map([['audio/main/ch/10/fader', 0], ['audio/main/ch/2/fader', 0]]) : new Map([['channel/media/program', { name: 'Program' }], ['channel/media/aux', {}]])) };
   assert.deepEqual(await recordChoices(kv, 'channel/media/*'), [{ value: 'aux', label: 'aux', hint: '' }, { value: 'program', label: 'Program', hint: 'program' }]);
   const nameOf = (value) => ({ 'ch/10': 'Spev\u00e1k' })[value];
-  assert.deepEqual((await recordChoices(kv, 'audio/*/*/fader', '', { nameOf })).map((x) => x.value), ['ch/2', 'ch/10'], 'numbers in their order');
-  assert.deepEqual((await recordChoices(kv, 'audio/*/*/fader', 'spevak', { nameOf })).map((x) => x.value), ['ch/10'], 'without diacritics');
+  assert.deepEqual((await recordChoices(kv, 'audio/main/*/*/fader', '', { nameOf })).map((x) => x.value), ['ch/2', 'ch/10'], 'numbers in their order');
+  assert.deepEqual((await recordChoices(kv, 'audio/main/*/*/fader', 'spevak', { nameOf })).map((x) => x.value), ['ch/10'], 'without diacritics');
   const suggest = suggestFrom(() => assert.fail('a pattern asks no extension'), { kv, delay: 0 });
   assert.deepEqual((await suggest('channel/media/*', 'prog')).map((x) => x.value), ['program']);
 });

@@ -1,7 +1,7 @@
 /**
  * Thumbnails derived from the show (pure extractors) and drawn into small canvases (painters): a preset's colour
- * swatch, a cue's micro-bars in the wire's idiom, a position preset's XY plot, a fixture type's category glyph, the
- * curves of an effect.
+ * swatch, a cue's micro-bars in the wire's idiom, a position preset's XY plot, the curves of an effect;
+ * and the symbol of a fixture type without a picture.
  * Everything comes from records the page already has; nothing crosses the network. Painters take a 2D-context-like
  * object, so tests drive them with a mock.
  */
@@ -94,26 +94,25 @@ export function cuelistThumb(show, clId) {
   return null;
 }
 
-/** A fixture type's category from its channel names: mover > strobe > blinder > fog > led > dimmer > misc. */
-export function glyphCat(show, ft) {
-  const names = ctNames(show);
-  let cat = 'misc';
-  for (const ch of ft?.channels ?? []) {
-    const n = names[ch.channelType] ?? '';
-    if (isPosition(n)) return 'mover';
-    if (/strobe/i.test(n)) cat = 'strobe';
-    else if (/blind/i.test(n) && cat !== 'strobe') cat = 'blind';
-    else if (/fog|haze/i.test(n) && !['strobe', 'blind'].includes(cat)) cat = 'fog';
-    else if ((colorRgb(n) || /pixel|led/i.test(n)) && !['strobe', 'blind', 'fog'].includes(cat)) cat = 'led';
-    else if (isIntensity(n) && cat === 'misc') cat = 'dim';
-  }
-  return cat;
+/** The symbol of a fixture type without a picture of its own, from its channel names: a moving head > strobe > blinder > haze > LED > dimmer. */
+function typeSymbol(show, ft) {
+  const names = (ft.channels ?? []).map((ch) => ctNames(show)[ch.channelType] ?? '');
+  const has = (test) => names.some(test);
+  if (has(isPosition)) return 'moving-spot';
+  if (has((n) => /strobe/i.test(n)) && !has(colorRgb)) return 'strobe';
+  if (has((n) => /blind/i.test(n))) return 'blinder-2';
+  if (has((n) => /fog|haze/i.test(n))) return 'hazer';
+  const colors = names.filter(colorRgb);
+  if (new Set(colors).size < colors.length) return 'led-bar'; // a colour per cell
+  if (colors.length || has((n) => /pixel|led/i.test(n))) return 'led-par';
+  return has(isIntensity) ? 'par' : 'bulb';
 }
 
-export const glyphThumb = (show, ftId) => {
+/** The image of a fixture type: its own, else a symbol (an image field's value; see lib/pictures.js). */
+export function typeImage(show, ftId) {
   const ft = show.rec['fixture-type'].get(Number(ftId));
-  return ft ? { kind: 'glyph', cat: glyphCat(show, ft) } : null;
-};
+  return ft ? ft.image || `icon:${typeSymbol(show, ft)}` : '';
+}
 
 /**
  * The curves of an effect's rows (all, or the numbers in `only`) over one cycle: `{ color, line, dots }` each, `line` as levels at even steps, `dots`
@@ -197,58 +196,6 @@ export function drawXy(ctx, w, h, { pts }) {
   for (const p of pts ?? []) ctx.fillRect(pad + p.x * (w - pad * 2 - 2), h - pad - p.y * (h - pad * 2 - 2), 2.5, 2.5);
 }
 
-export function drawGlyph(ctx, w, h, { cat }) {
-  const cx = w / 2;
-  const cy = h / 2;
-  const s = Math.min(w, h);
-  ctx.strokeStyle = ctx.fillStyle = '#8a94a6'; // data colour: glyph ink
-  ctx.lineWidth = 1.25;
-  const line = (pts) => {
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  };
-  switch (cat) {
-    case 'dim':
-      ctx.beginPath();
-      ctx.arc(cx, cy - s * 0.08, s * 0.26, 0, Math.PI * 2);
-      ctx.stroke();
-      line([[cx - s * 0.14, cy + s * 0.26], [cx + s * 0.14, cy + s * 0.26]]);
-      ctx.stroke();
-      break;
-    case 'led':
-      [2, 3, 4].forEach((ci, i) => {
-        ctx.fillStyle = PALETTE[ci];
-        ctx.fillRect(cx + (i - 1) * s * 0.3 - 1.5, cy - 1.5, 3, 3);
-      });
-      break;
-    case 'mover':
-      line([[cx - s * 0.32, cy + s * 0.28], [cx + s * 0.32, cy + s * 0.28]]);
-      ctx.stroke();
-      line([[cx, cy + s * 0.28], [cx, cy - s * 0.18]]);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx, cy - s * 0.24, s * 0.13, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    case 'strobe':
-      line([[cx + s * 0.1, cy - s * 0.32], [cx - s * 0.18, cy + s * 0.04], [cx + s * 0.02, cy + s * 0.04], [cx - s * 0.1, cy + s * 0.32], [cx + s * 0.18, cy - s * 0.04], [cx - s * 0.02, cy - s * 0.04]]);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    case 'blind':
-      for (let i = -1; i <= 1; i++) ctx.fillRect(cx + i * s * 0.22 - 1.25, cy - s * 0.26, 2.5, s * 0.52);
-      break;
-    case 'fog':
-      for (let i = -1; i <= 1; i++) {
-        line([[cx - s * 0.3, cy + i * s * 0.18], [cx + s * 0.3, cy + i * s * 0.18]]);
-        ctx.stroke();
-      }
-      break;
-    default:
-      ctx.strokeRect(cx - s * 0.22, cy - s * 0.22, s * 0.44, s * 0.44);
-  }
-}
-
 /** Paint a spec into a canvas (unknown kinds and null specs draw nothing). */
 export function paint(cv, spec) {
   const ctx = spec && cv?.getContext?.('2d');
@@ -258,6 +205,5 @@ export function paint(cv, spec) {
   if (spec.kind === 'swatch') drawSwatch(ctx, w, h, spec);
   else if (spec.kind === 'bars') drawBars(ctx, w, h, spec);
   else if (spec.kind === 'xy') drawXy(ctx, w, h, spec);
-  else if (spec.kind === 'glyph') drawGlyph(ctx, w, h, spec);
   else if (spec.kind === 'waves') drawWaves(ctx, w, h, spec);
 }

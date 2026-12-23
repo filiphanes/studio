@@ -99,13 +99,13 @@ export function mount(el, ctx) {
       store: 'cueCols',
       sort: { column: 'id', dir: 1 },
       columns: [
-        { ...idColumn((r) => fmtCue(r.id)), width: '64px' },
+        { ...idColumn((r) => fmtCue(r.id)), width: '48px' },
         thumbColumn(t('objects.look'), (r) => cueThumb(model, r)),
         ...schemaColumns(ctx, model, {
           kind: 'cue',
           keyOf: (r) => cueKey(cl, r.id),
           fields: ['name', 'effects', 'fadeSec', 'delaySec', 'autoFollowSec', 'timeSec', 'values'],
-          cells: { name: { cell: (r) => r.name || t('cues.unnamed') }, effects: { value: effects, cell: effects, version: effects, edit: null, width: 'minmax(80px, 1fr)', align: 'left', mono: false } },
+          cells: { name: { cell: (r) => r.name || t('cues.unnamed') }, effects: { value: effects, cell: effects, version: effects, edit: null, width: 'minmax(64px, 1fr)', align: 'left', mono: false } },
         }),
       ],
       actions: {
@@ -150,7 +150,7 @@ export function mount(el, ctx) {
         {
           id: 'current',
           title: t('schemas.current'),
-          width: 'minmax(90px, .8fr)',
+          width: 'minmax(64px, .8fr)',
           sortable: true,
           value: (r) => currentOf(model, r.id),
           cell: (r) => {
@@ -160,7 +160,7 @@ export function mount(el, ctx) {
           },
           version: (r) => currentOf(model, r.id),
         },
-        { id: 'cues', title: t('cues.count'), width: '56px', align: 'right', mono: true, value: (r) => cuesOf(model, r.id).length },
+        { id: 'cues', title: t('cues.count'), width: 'minmax(36px, .2fr)', align: 'right', mono: true, value: (r) => cuesOf(model, r.id).length },
       ],
       actions: {
         width: '120px',

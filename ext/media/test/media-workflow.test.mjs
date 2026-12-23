@@ -225,7 +225,8 @@ test('media/@suggest finds files of the shared media store by name and folder, f
   const suggest = async (q, more = {}) => (await bus.request('media/@suggest', { q, ...more })).items;
   const store = path.join(hub.home, 'files', 'ograf', 'media');
   await fsp.mkdir(path.join(store, 'summer'), { recursive: true });
-  for (const [i, p] of ['Intro loop.mp4', 'Intro still.png', 'Žalm intro.mp4', 'summer/Beach.mp4', 'notes.json'].entries()) {
+  await fsp.mkdir(path.join(store, 'recordings', '2026-12-24 10-00-00'), { recursive: true });
+  for (const [i, p] of ['Intro loop.mp4', 'Intro still.png', 'Žalm intro.mp4', 'summer/Beach.mp4', 'notes.json', 'recordings/2026-12-24 10-00-00/01 Kick.flac'].entries()) {
     await fsp.writeFile(path.join(store, p), 'x');
     await fsp.utimes(path.join(store, p), 1_700_000_000 + i, 1_700_000_000 + i);
   }
@@ -234,7 +235,8 @@ test('media/@suggest finds files of the shared media store by name and folder, f
   assert.equal(found[0].value, '/files/ograf/media/Intro%20loop.mp4', 'the value is the URL the Media panel writes');
   assert.deepEqual((await suggest('zalm')).map((x) => x.label), ['Žalm intro.mp4'], 'without diacritics');
   assert.deepEqual((await suggest('summer beach')).map((x) => [x.label, x.hint]), [['Beach.mp4', 'summer']], 'the folder counts');
-  assert.deepEqual((await suggest('')).map((x) => x.label), ['Beach.mp4', 'Žalm intro.mp4', 'Intro still.png', 'Intro loop.mp4'], 'an empty field lists the media, the newest first, and only media');
+  assert.deepEqual((await suggest('')).map((x) => x.label), ['Beach.mp4', 'Žalm intro.mp4', 'Intro still.png', 'Intro loop.mp4'], 'an empty field lists the media, the newest first, only media, and no recordings');
+  assert.deepEqual((await suggest('kick')).map((x) => [x.label, x.hint]), [['01 Kick.flac', 'recordings/2026-12-24 10-00-00']], 'a search finds those too');
   assert.deepEqual((await suggest('intro', { address: 'media/stage/file' })).map((x) => x.label), ['Intro loop.mp4', 'Žalm intro.mp4'], 'a video channel is offered videos');
   assert.deepEqual((await suggest('/files/ograf/media/Intro%20still.png')).map((x) => x.label), ['Intro still.png'], 'a chosen file finds itself');
 });

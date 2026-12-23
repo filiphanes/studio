@@ -5,7 +5,8 @@
  * `playout/input/<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
  * (server/layer.js), derives the `gst/producer/*`, `gst/channel/*` and `gst/consumer/*` keys (server/derive.js
  * with the pure builders) and writes back the read-only records: `…layer/<n>/live`, `playout/<c>/live`,
- * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`.
+ * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`. Recording by track (`playout/recording/…`) is
+ * server/tracks.js on its own: it shares the engine with the rest, and nothing else.
  *
  * The engine is one gst node (node.js): its keys are `gst/<node>/…` on the bus, named node-relative (`gst/…`) here,
  * with the node from `config/playout/node` (`main` unless set).
@@ -18,7 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { codeOf } from '../../public/codes.js';
 import { isReadOnly } from '../../public/schema-registry.js';
 import { handle } from '../../sdk/node/ext-http.js';
@@ -30,14 +31,16 @@ import { ease } from './easing.js';
 import { createDerive } from './server/derive.js';
 import { parseDeviceMode } from './server/templates.js';
 import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
-import { FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from './multiview.js';
+import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from './multiview.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
+import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
 import { isObj } from '../../public/util.js';
 import { CONFIG_KEY, nodeKv, nodeOf, wireKey } from './node.js';
+import { isListening } from './stream-address.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const execFileAsync = promisify(execFile);
@@ -101,6 +104,7 @@ export async function activate(ctx) {
   const stingers = new Map(); // channel id → the active stinger
   const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow start cannot win)
 
+  const tracks = createTracks({ bus, kv: ctx.kv, params, log, warn }); // on every node's keys, not only this one's
   let derive;
   let stopped = false;
   // No derive before the parameter replay is in: a sync on a partial snapshot would tell the engine a channel
@@ -206,6 +210,7 @@ export async function activate(ctx) {
   // state for the derive step.
   params.on('playout/**', (value, meta) => {
     const key = meta.key;
+    if (tracks.owns(key)) return;
     const at = finite(meta.updated) ?? now();
     setSnapshot(key, value, at);
     // The derive step's own status writes change nothing it reads.
@@ -414,7 +419,7 @@ export async function activate(ctx) {
   }
 
   /**
-   * An input runs while a layer references it, when its record says it must (`always`, a listener, WHIP),
+   * An input runs while a layer references it, when its record says it must (`always`, a stream that waits for its sender),
    * or while a WHEP viewer watches it directly (the Inputs multiview).
    */
   function activeInputs() {
@@ -428,7 +433,7 @@ export async function activate(ctx) {
       if (!/^playout\/input\/[^\/]+$/.test(key) || !isObj(entry.value)) continue;
       const id = key.split('/')[2];
       const rec = entry.value;
-      if (rec.always === true || (rec.kind === 'srt' && rec.mode === 'listener') || rec.kind === 'whip') active.add(id);
+      if (rec.always === true || isListening(rec)) active.add(id);
     }
     for (const id of whep?.activeInputs?.() ?? []) if (isObj(snapshotValue(`playout/input/${id}`))) active.add(id);
     return active;
@@ -592,6 +597,7 @@ export async function activate(ctx) {
       const m = /^(playout\/[^\/]+\/output\/[^\/]+)\/on$/.exec(key);
       if (m && snapshotValue(m[1]) === undefined) await dropOutputOn(key);
     }
+    await composeMultiviews();
     probeMediaFiles();
     const active = activeInputs();
     scheduleMediaEnd(active);
@@ -992,6 +998,7 @@ export async function activate(ctx) {
   function gridProblem(arg) {
     if (!isObj(arg)) return { code: 'invalid', message: 'a grid argument is an object' };
     if (!channels.has(arg.channel)) return { code: 'not-found', message: `channel "${arg.channel}" does not exist` };
+    if (isMultiview(channels.get(arg.channel))) return { code: 'invalid', message: `channel "${arg.channel}" is a multiview: it builds its own grid` };
     if (!isLayout(arg.layout)) {
       return { code: 'invalid', message: `unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})` };
     }
@@ -1080,12 +1087,10 @@ export async function activate(ctx) {
   }
 
   /**
-   * The cell transform: the layout rectangle, contained to the producer's source aspect (pillarbox/letterbox)
-   * over the layer's other transform fields, opacity forced to 1. Without a known aspect it fills the cell, as
-   * before; a vertical camera therefore no longer stretches to a 16:9 cell.
+   * The cell transform: the layout rectangle, contained to the producer's source aspect (pillarbox/letterbox), at
+   * full opacity. Without a known aspect it fills the cell.
    */
-  function gridTransform(c, n, rect, producer) {
-    const previous = snapshotValue(`${layerPrefix(c, n)}transform`);
+  function cellTransform(c, rect, producer) {
     const channel = channels.get(c);
     const W = Number.isFinite(channel?.width) ? channel.width : 1920;
     const H = Number.isFinite(channel?.height) ? channel.height : 1080;
@@ -1108,14 +1113,13 @@ export async function activate(ctx) {
         }
       }
     }
-    return {
-      ...(isObj(previous) ? clone(previous) : {}),
-      x: fit.x,
-      y: fit.y,
-      width: fit.width,
-      height: fit.height,
-      opacity: 1,
-    };
+    return { x: fit.x, y: fit.y, width: fit.width, height: fit.height, opacity: 1 };
+  }
+
+  /** The cell transform over the layer's other transform fields (a rotation, a crop). */
+  function gridTransform(c, n, rect, producer) {
+    const previous = snapshotValue(`${layerPrefix(c, n)}transform`);
+    return { ...(isObj(previous) ? clone(previous) : {}), ...cellTransform(c, rect, producer) };
   }
 
   const overlayUrl = (c) => `/n/playout/overlay.html?channel=${encodeURIComponent(c)}`;
@@ -1159,48 +1163,107 @@ export async function activate(ctx) {
     return { channel: c, layout: arg.layout, layers: rects.length, overlay: arg.overlay === true };
   }
 
-  /**
-   * `multiview`: build a real channel composition of all inputs in component order. It creates a
-   * dedicated `multiview` channel when none exists, chooses a layout that fits when the caller does not name
-   * one, and runs `grid` with the inputs as cells plus the overlay page. The channel is an ordinary playout
-   * channel: its `view` WHEP page or any stream output sees the one composed picture.
-   */
-  const FIT_LAYOUTS = ['2x2', '1+4', '1+5', '3x3', '2+8', '4x4']; // enough cells, smallest first
-  function fittingLayout(count) {
-    return FIT_LAYOUTS.find((name) => layoutCells(name).length >= count) ?? '4x4';
-  }
-
-  async function runMultiview(arg) {
-    const wanted = typeof arg?.channel === 'string' && arg.channel ? arg.channel : 'multiview';
-    if (!isId(wanted)) throw Object.assign(new Error(`invalid channel id "${wanted}"`), { code: 'invalid-id' });
-    if (arg?.layout !== undefined && !isLayout(arg.layout)) {
-      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})`), { code: 'invalid' });
-    }
-    const inputs = [...snapshot]
-      .filter(([key]) => /^playout\/input\/[^\/]+$/.test(key))
+  // ── multiviews ──
+  /** The inputs in the operator's order. */
+  const orderedInputs = () =>
+    [...snapshot]
+      .filter(([key, entry]) => /^playout\/input\/[^\/]+$/.test(key) && isObj(entry.value))
       .map(([key, entry]) => ({ id: key.slice('playout/input/'.length), record: entry.value }))
-      .filter(({ record }) => isObj(record))
       .sort(
         (a, b) =>
           (Number(a.record.order) || 0) - (Number(b.record.order) || 0) ||
           String(a.record.name ?? a.id).localeCompare(String(b.record.name ?? b.id)) ||
           a.id.localeCompare(b.id),
       );
-    let record = channels.get(wanted);
-    if (!record) {
-      const order = [...channels.values()].reduce((max, c) => Math.max(max, Number.isInteger(c?.order) ? c.order + 1 : 0), 0);
-      record = { ...DEFAULT_CHANNEL, name: wanted === 'multiview' ? 'Multiview' : wanted, tally: false, order };
-      await ctx.channels.put(wanted, record);
-      // The command may run before the channel watch has delivered the new record; the composition is built
-      // from this same record, so use it now. The watch later confirms it.
-      channels.set(wanted, record);
+
+  /** Writes what differs from `want` (`producer`, `label`, `transform`) on one layer, and turns the layer on. */
+  async function keepLayer(c, n, want) {
+    const stored = (prop) => snapshotValue(`${layerPrefix(c, n)}${prop}`);
+    if (!isDeepStrictEqual(stored('producer'), want.producer)) await step(c, n, { type: 'take', producer: want.producer });
+    if (stored('on') === false) await step(c, n, { type: 'set', prop: 'on', value: true });
+    for (const prop of ['label', 'transform']) {
+      if (want[prop] !== undefined && !isDeepStrictEqual(stored(prop), want[prop])) await step(c, n, { type: 'set', prop, value: want[prop] });
     }
-    const layout = isLayout(arg?.layout) ? arg.layout : fittingLayout(inputs.length);
+  }
+  async function emptyLayer(c, n) {
+    if (['producer', 'next', 'label', 'transform'].some((prop) => snapshot.has(`${layerPrefix(c, n)}${prop}`))) {
+      await step(c, n, { type: 'command', name: 'clear' });
+    }
+  }
+
+  /**
+   * Bring a multiview channel in step with the inputs: input n on layer n, in the operator's order, then the overlay
+   * page. Only what differs is written, so the pictures that stay where they are run on untouched. Its layers 1…17
+   * belong to it: what somebody else puts there is replaced.
+   */
+  async function composeMultiview(c, record) {
+    const inputs = orderedInputs();
+    const layout = resolveLayout(record.multiview, inputs.length);
     const rects = layoutCells(layout);
-    const cells = rects.map((_, i) => (i < inputs.length ? { type: 'input', input: inputs[i].id } : null));
-    const overlay = arg?.overlay !== false;
-    await runGrid({ channel: wanted, layout, cells, overlay });
-    return { channel: wanted, layout, inputs: Math.min(inputs.length, rects.length), layers: rects.length, overlay };
+    for (let i = 0; i < OVERLAY_LAYER - 1; i += 1) {
+      const n = String(i + 1);
+      if (!rects[i] || !inputs[i]) {
+        await emptyLayer(c, n);
+        continue;
+      }
+      const producer = { type: 'input', input: inputs[i].id };
+      await keepLayer(c, n, { producer, label: gridLabel(producer), transform: cellTransform(c, rects[i], producer) });
+    }
+    // The page needs the engine's browser source; without one the panel draws the names itself. While no engine has
+    // said what it can do, the layer stays as it is.
+    const engine = snapshotValue('gst/status');
+    const overlay = record.overlay === true && typeof engine?.browser === 'string' && engine.browser !== '';
+    const n = String(OVERLAY_LAYER);
+    if (overlay) await keepLayer(c, n, { producer: { type: 'page', url: overlayUrl(c) }, transform: { ...FULL_FRAME } });
+    else if (engine !== undefined || record.overlay !== true) await emptyLayer(c, n);
+    return { channel: c, layout, inputs: Math.min(inputs.length, rects.length), layers: rects.length, overlay };
+  }
+
+  /** Every multiview channel, before each derive: a failure is that channel's alone. */
+  async function composeMultiviews() {
+    for (const [c, record] of [...channels]) {
+      if (!isMultiview(record)) continue;
+      try {
+        await composeMultiview(c, record);
+      } catch (err) {
+        warn(`playout: multiview ${c}: ${err.message}`);
+      }
+    }
+  }
+
+  /**
+   * `multiview`: make a channel a multiview, or change the layout or overlay of one. Without a `channel` it is the
+   * first multiview there is, else the channel `multiview`, created when missing. From then on it keeps itself. The
+   * picture is an ordinary playout channel, for its `view` page and every output. A channel that feeds the tally is a
+   * program: its layers are not taken over.
+   */
+  async function runMultiview(arg) {
+    const first = [...channels].filter(([, rec]) => isMultiview(rec)).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))[0]?.[0];
+    const c = typeof arg?.channel === 'string' && arg.channel ? arg.channel : (first ?? 'multiview');
+    if (!isId(c)) throw Object.assign(new Error(`invalid channel id "${c}"`), { code: 'invalid-id' });
+    if (arg?.layout !== undefined && arg.layout !== AUTO_LAYOUT && !isLayout(arg.layout)) {
+      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${[AUTO_LAYOUT, ...layoutNames].join(', ')})`), { code: 'invalid' });
+    }
+    const current = channels.get(c);
+    if (current?.tally === true && !isMultiview(current)) {
+      throw Object.assign(new Error(`channel "${c}" is a program (it feeds the tally), not a multiview`), { code: 'invalid' });
+    }
+    const order = [...channels.values()].reduce((max, rec) => Math.max(max, Number.isInteger(rec?.order) ? rec.order + 1 : 0), 0);
+    const base = current ?? { ...DEFAULT_CHANNEL, name: c === 'multiview' ? 'Multiview' : c, tally: false, order };
+    const record = {
+      ...base,
+      multiview: arg?.layout ?? (isMultiview(base) ? base.multiview : AUTO_LAYOUT),
+      overlay: typeof arg?.overlay === 'boolean' ? arg.overlay : (base.overlay ?? true),
+    };
+    if (!isDeepStrictEqual(record, current)) {
+      await ctx.channels.put(c, record);
+      // The command may run before the channel watch has delivered the record; the watch later confirms it.
+      channels.set(c, record);
+      setSnapshot(`channel/playout/${c}`, record);
+    }
+    const result = await composeMultiview(c, record);
+    await syncNow();
+    return result;
   }
 
   /** `clear`: every layer of the channel, or only the named one (its clip's stinger is cancelled first). */
@@ -1238,6 +1301,7 @@ export async function activate(ctx) {
     stinger: (arg) => startStinger(arg), // it queues its start and cleanup phases; waiting for the clip stays outside
     clear: (arg) => serial(() => clearLayers(arg)),
     stopOutputs: (arg) => serial(() => stopAllOutputs(arg)),
+    ...tracks.commands,
   };
   await ctx.commands.registerAll(commandRuns); // the host stops serving them on shutdown
 
@@ -1392,6 +1456,8 @@ export async function activate(ctx) {
     setTimeout(begin, ENGINE_STATUS_WAIT_MS).unref?.();
   }
 
+  await tracks.start();
+
   const stopChannels = () => {
     offChannels();
     for (const off of offs) off?.();
@@ -1410,5 +1476,6 @@ export async function activate(ctx) {
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.
     void whep.closeAll().catch((err) => warn(`playout: WHEP shutdown: ${err.message}`));
+    return tracks.stop();
   };
 }

@@ -2,11 +2,11 @@
   "id": "audio",
   "name": "Audio",
   "version": "0.1.0",
-  "description": "Mixing desks: mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, copy and presets, monitor mixes on the musicians' own devices, and scenes, mutes and faders in rundown cues, the same for every make: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ. The desk is the truth: its state is read on connecting and nothing is sent to it but what an operator or a cue sets. Stays off until an operator enables it and gives the desk's address.",
+  "description": "Mixing desks: mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, copy and presets, monitor mixes on the musicians' own devices, and scenes, mutes and faders in rundown cues, the same for every make: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ, and the mixes of Playout. The desk is the truth: its state is read on connecting and nothing is sent to it but what an operator or a cue sets. Several desks can be connected at once, such as a WING and a mix of Playout. Stays off until an operator enables it and gives a desk's address.",
   "i18n": {
     "sk": {
       "name": "Zvuk",
-      "description": "Mixážne pulty: panely mixu, kanála, efektov, spektra, smerovania a stlmení, grafické ekvalizéry, ťukanie tempa, vlastné vrstvy, VCA a prepojené fadre, kopírovanie a predvoľby, odposluchy na zariadeniach hudobníkov, a scény, stlmenia a fadre v narážkach scenára, rovnako pre každý typ: Behringer WING, X32 a X-Air, Midas M32 a M-Air, Allen & Heath SQ. Platí stav pultu: po pripojení sa načíta a pultu sa posiela len to, čo nastaví operátor alebo narážka. Zostáva vypnuté, kým ho operátor nepovolí a nezadá adresu pultu."
+      "description": "Mixážne pulty: panely mixu, kanála, efektov, spektra, smerovania a stlmení, grafické ekvalizéry, ťukanie tempa, vlastné vrstvy, VCA a prepojené fadre, kopírovanie a predvoľby, odposluchy na zariadeniach hudobníkov, a scény, stlmenia a fadre v narážkach scenára, rovnako pre každý typ: Behringer WING, X32 a X-Air, Midas M32 a M-Air, Allen & Heath SQ, aj mixy Playoutu. Platí stav pultu: po pripojení sa načíta a pultu sa posiela len to, čo nastaví operátor alebo narážka. Naraz môže byť pripojených viac pultov, napríklad WING a mix Playoutu. Zostáva vypnuté, kým ho operátor nepovolí a nezadá adresu pultu."
     }
   },
   "author": "Studio",
@@ -24,50 +24,59 @@
       },
       "muteGroup": {
         "icon": "volumeOff",
-        "address": "audio/mgrp/{group}/mute",
+        "address": "audio/{channel}/mgrp/{group}/mute",
         "value": true,
-        "match": "audio/mgrp/*/mute",
+        "match": "audio/*/mgrp/*/mute",
         "order": 41,
         "targets": {
+          "channel": {
+            "titleKey": "schemas.command.desk"
+          },
           "group": {
             "titleKey": "schemas.command.group",
             "pattern": "^[1-9][0-9]*$",
-            "suggest": "audio/mgrp/{group}/mute",
-            "names": "audio/mgrp/{group}/name"
+            "suggest": "audio/{channel}/mgrp/{group}/mute",
+            "names": "audio/{channel}/mgrp/{group}/name"
           }
         }
       },
       "mute": {
         "icon": "volumeOff",
-        "address": "audio/{strip}/mute",
+        "address": "audio/{channel}/{strip}/mute",
         "value": true,
-        "match": "audio/*/*/mute",
+        "match": "audio/*/*/*/mute",
         "order": 42,
         "targets": {
+          "channel": {
+            "titleKey": "schemas.command.desk"
+          },
           "strip": {
             "titleKey": "schemas.target.strip",
             "chunks": 2,
             "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|dca|vca)/[1-9][0-9]*$",
-            "suggest": "audio/{strip}/mute",
-            "names": "audio/{strip}/name"
+            "suggest": "audio/{channel}/{strip}/mute",
+            "names": "audio/{channel}/{strip}/name"
           }
         }
       },
       "fader": {
         "icon": "faders",
-        "address": "audio/{strip}/fader",
+        "address": "audio/{channel}/{strip}/fader",
         "value": null,
-        "match": "audio/*/*/fader",
+        "match": "audio/*/*/*/fader",
         "order": 43,
         "show": "value",
         "required": true,
         "targets": {
+          "channel": {
+            "titleKey": "schemas.command.desk"
+          },
           "strip": {
             "titleKey": "schemas.target.strip",
             "chunks": 2,
             "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|dca|vca)/[1-9][0-9]*$",
-            "suggest": "audio/{strip}/fader",
-            "names": "audio/{strip}/name"
+            "suggest": "audio/{channel}/{strip}/fader",
+            "names": "audio/{channel}/{strip}/name"
           }
         }
       },
@@ -83,17 +92,28 @@
     }
   },
   "properties": {
-    "config/audio/desk": {
+    "channel/audio/*": {
       "type": "object",
       "titleKey": "schemas.desk",
       "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "titleKey": "schemas.desk.name"
+        },
+        "order": {
+          "type": "integer",
+          "default": 0,
+          "titleKey": "schemas.desk.order"
+        },
         "type": {
           "type": "string",
           "enum": [
             "wing",
             "x32",
             "xair",
-            "sq"
+            "sq",
+            "playout"
           ],
           "default": "wing",
           "titleKey": "schemas.desk.type",
@@ -102,47 +122,22 @@
               "wing": "Behringer WING",
               "x32": "Behringer X32 / Midas M32",
               "xair": "Behringer X-Air / Midas M-Air",
-              "sq": "Allen & Heath SQ"
+              "sq": "Allen & Heath SQ",
+              "playout": "Playout"
             }
           }
         },
         "address": {
           "type": "string",
-          "default": "",
+          "minLength": 1,
           "maxLength": 255,
           "titleKey": "schemas.desk.address",
           "descriptionKey": "schemas.desk.address.description"
         }
-      }
-    },
-    "config/audio/layers/*": {
-      "type": "object",
-      "titleKey": "schemas.layer",
-      "properties": {
-        "name": {
-          "type": "string",
-          "maxLength": 40,
-          "titleKey": "schemas.layer.name"
-        },
-        "order": {
-          "type": "number",
-          "default": 0,
-          "titleKey": "schemas.layer.order"
-        },
-        "strips": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "titleKey": "schemas.layer.strips"
-        },
-        "to": {
-          "type": "string",
-          "titleKey": "schemas.layer.to"
-        }
       },
       "required": [
-        "name"
+        "name",
+        "address"
       ]
     },
     "config/audio/presets/*": {
@@ -169,7 +164,7 @@
         "values"
       ]
     },
-    "audio/status": {
+    "audio/*/status": {
       "type": "object",
       "readOnly": true,
       "persist": false,
@@ -178,7 +173,6 @@
         "state": {
           "type": "string",
           "enum": [
-            "unset",
             "connecting",
             "syncing",
             "online",
@@ -220,13 +214,13 @@
         }
       }
     },
-    "audio/desk": {
+    "audio/*/about": {
       "type": "object",
       "readOnly": true,
       "persist": false,
       "titleKey": "schemas.about"
     },
-    "audio/scenes": {
+    "audio/*/scenes": {
       "type": "object",
       "readOnly": true,
       "persist": false,
@@ -263,47 +257,77 @@
         }
       }
     },
-    "audio/def/*/*": {
+    "audio/*/def/*/*": {
       "type": "object",
       "readOnly": true,
       "persist": false,
       "titleKey": "schemas.def"
     },
-    "audio/vca/*/name": {
+    "audio/*/vca/*/name": {
       "type": "string",
       "maxLength": 32,
       "titleKey": "schemas.vca.name"
     },
-    "audio/vca/*/strips": {
+    "audio/*/vca/*/strips": {
       "type": "array",
       "items": {
         "type": "string"
       },
       "titleKey": "schemas.vca.strips"
     },
-    "audio/vca/*/link": {
+    "audio/*/vca/*/link": {
       "type": "boolean",
       "default": false,
       "titleKey": "schemas.vca.link",
       "descriptionKey": "schemas.vca.link.description"
     },
-    "audio/vca/*/linkSends": {
+    "audio/*/vca/*/linkSends": {
       "type": "boolean",
       "default": false,
       "titleKey": "schemas.vca.linkSends",
       "descriptionKey": "schemas.vca.linkSends.description"
     },
-    "audio/balance": {
+    "audio/*/layer/*": {
+      "type": "object",
+      "titleKey": "schemas.layer",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 40,
+          "titleKey": "schemas.layer.name"
+        },
+        "order": {
+          "type": "number",
+          "default": 0,
+          "titleKey": "schemas.layer.order"
+        },
+        "strips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "titleKey": "schemas.layer.strips"
+        },
+        "to": {
+          "type": "string",
+          "titleKey": "schemas.layer.to"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "audio/*/balance": {
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.balance"
     },
-    "audio/*/*/mute": {
+    "audio/*/*/*/mute": {
       "type": "boolean",
       "persist": false,
       "titleKey": "schemas.mute"
     },
-    "audio/*/*/fader": {
+    "audio/*/*/*/fader": {
       "type": "number",
       "persist": false,
       "titleKey": "schemas.fader",
@@ -314,7 +338,7 @@
         "step": 0.1
       }
     },
-    "audio/*/*/send/*/*/level": {
+    "audio/*/*/*/send/*/*/level": {
       "type": "number",
       "persist": false,
       "titleKey": "schemas.level",
@@ -345,6 +369,14 @@
       "input": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          },
           "n": {
             "type": "integer",
             "titleKey": "schemas.command.group",
@@ -366,6 +398,14 @@
       "input": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          },
           "n": {
             "type": "integer",
             "titleKey": "schemas.command.dca",
@@ -387,6 +427,14 @@
       "input": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          },
           "name": {
             "type": "string",
             "titleKey": "schemas.command.scene",
@@ -408,6 +456,14 @@
       "input": {
         "type": "object",
         "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          },
           "preset": {
             "type": "string",
             "minLength": 1,
@@ -432,7 +488,41 @@
         ]
       }
     },
-    "sceneNext": {},
-    "scenePrevious": {}
+    "sceneNext": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          }
+        }
+      }
+    },
+    "scenePrevious": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.desk",
+            "descriptionKey": "schemas.command.desk.description",
+            "x-ui": {
+              "suggest": "channel/audio/*"
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -78,6 +78,30 @@ pub fn covers(pattern: &str, key: &str) -> bool {
     (1..k.len()).any(|n| match_chunks(&p, &k[..n]))
 }
 
+/// How specific a pattern is: more literal chunks, then more chunks, then fewer wildcards. As `specificity` of
+/// public/schema-registry.js.
+pub fn specificity(pattern: &str) -> (usize, usize, std::cmp::Reverse<usize>) {
+    let (mut all, mut wild) = (0, 0);
+    for chunk in pattern.split('/') {
+        all += 1;
+        wild += usize::from(chunk == "*" || chunk == "**");
+    }
+    (all - wild, all, std::cmp::Reverse(wild))
+}
+
+/// Whether some key is covered by both patterns.
+pub fn overlap(a: &str, b: &str) -> bool {
+    fn both(a: &[&str], b: &[&str]) -> bool {
+        match (a.first(), b.first()) {
+            (None, _) | (_, None) => true, // the shorter one covers everything under it
+            (Some(&"**"), _) => both(&a[1..], b) || both(a, &b[1..]),
+            (_, Some(&"**")) => both(a, &b[1..]) || both(&a[1..], b),
+            (Some(x), Some(y)) => (x == y || *x == "*" || *y == "*") && both(&a[1..], &b[1..]),
+        }
+    }
+    both(&a.split('/').collect::<Vec<_>>(), &b.split('/').collect::<Vec<_>>())
+}
+
 /// One chunk of a KV key: letters, digits and - _ = . (no separator, wildcard, whitespace or punctuation).
 /// Boundary check for an id that becomes one chunk of a key (an extension folder, an agent name), so "<prefix>/"+s
 /// names exactly one key.

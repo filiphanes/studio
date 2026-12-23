@@ -7,18 +7,14 @@
  * while scrubbing does not lose the drag.
  */
 import { clamp } from '@studio/ui-kit';
-import { formatMediaTime } from '@studio/media-channel';
+import { formatDuration, formatLength, formatRunningTime } from '@studio/schema-form';
 
 /** Seconds; neither marker may cross the other. */
 export const MIN_TRIM = 0.2;
 export const round1 = (v) => Math.round(v * 10) / 10;
 
-/** Trim times read as tenths on a short clip and as normal media time after a minute. */
-export const formatTrimTime = (seconds) => {
-  const total = Math.round(Math.max(0, Number(seconds) || 0) * 10);
-  const whole = formatMediaTime(Math.floor(total / 10));
-  return total % 10 ? `${whole}.${total % 10}` : whole;
-};
+/** A trim marker's time, to a tenth; the start of the file is a time too. */
+const formatTrimTime = (seconds) => formatDuration(round1(Math.max(0, Number(seconds) || 0))) || '0s';
 
 export function createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate }) {
   const rail = document.createElement('div');
@@ -209,7 +205,7 @@ export function createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTri
     seek.setAttribute('aria-valuemin', String(round1(start)));
     seek.setAttribute('aria-valuemax', String(round1(end)));
     seek.setAttribute('aria-valuenow', String(round1(clamp(shown, start, end))));
-    seek.setAttribute('aria-valuetext', `${formatMediaTime(shown)} / ${formatMediaTime(span)}`);
+    seek.setAttribute('aria-valuetext', `${formatRunningTime(shown)} / ${formatLength(span)}`);
     const gap = Math.min(MIN_TRIM, span);
     startH.setAttribute('aria-valuemax', String(round1(Math.max(0, end - gap))));
     startH.setAttribute('aria-valuenow', String(round1(start)));

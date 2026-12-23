@@ -66,6 +66,5 @@ test('the verse on air is found again after an edit', () => {
   assert.deepEqual(at(four, [a, c, d], 1), { index: 0, found: false }, 'removed: NEXT takes the verse after it');
   assert.deepEqual(at(four, [a, 'seven eigth nine', d], 1), { index: 0, found: false }, 'removed, and the next one edited');
   assert.deepEqual(at(four, [a, b], 4), { index: 2, found: true }, 'the end slide stays the end');
-  assert.deepEqual(at(four, [b], -1), { index: -1, found: true }, 'cleared stays cleared');
   assert.deepEqual(at(['v', 'refrain', 'w', 'refrain'], ['v', 'refrain!', 'w', 'refrain!'], 3), { index: 3, found: true }, 'a repeated chorus');
 });

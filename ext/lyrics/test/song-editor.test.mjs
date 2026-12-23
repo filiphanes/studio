@@ -25,7 +25,7 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
       await bus.request('lyrics/@upload', { folder: '', name: 'Chords.md', text: '# refren\n[C]Ako [G]nebo\n\n# sloha\nprvá\n\n# refren\n' });
       await bus.request('lyrics/@upload', { folder: '', name: 'Web.txt', text: '<h2>Chorus</h2>\n<p>sing<br>it</p>' });
       await bus.kv.put('lyrics/song', 'Long.txt');
-      await bus.kv.put('lyrics/index', 29);
+      await bus.kv.put('lyrics/index', 30);
     },
   });
   const songs = path.join(hub.home, 'files', 'lyrics', 'songs');
@@ -64,7 +64,7 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
   const saveBtn = `[...document.querySelectorAll('.pane .tb-btn')].find((b) => b.textContent.trim() === 'Save')`;
 
   // From a verse: the Inspector opens the song with the caret at that verse, in view, and the song on air marked.
-  await menu(`document.querySelectorAll('.lyr-v[data-index="29"]')[0]`, 'Edit lyrics');
+  await menu(`document.querySelectorAll('.lyr-v[data-index="30"]')[0]`, 'Edit lyrics');
   await pageHas(`document.activeElement === ${area}`, 'the editor has the focus');
   assert.equal(await editorTitle(), 'Long');
   assert.equal(await page.eval(`${area}.value.slice(${area}.selectionStart).split('\\n')[0]`), '[V30]');
@@ -117,7 +117,7 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
   await pageHas(help, 'the help once more');
   await press(helpBtn);
   await pageHas(`!${help}`, 'its button closes it');
-  assert.equal((await bus.kv.fetch('lyrics/live')).index, 29, 'still on air');
+  assert.equal((await bus.kv.fetch('lyrics/live')).index, 30, 'still on air');
   await page.eval(`(() => { const a = ${area}; const i = a.value.indexOf('VERSEs'); a.focus(); a.setSelectionRange(i + 5, i + 6); document.execCommand('delete'); })()`);
   await saveKey();
   await until(async () => (await bus.kv.fetch('lyrics/live')).text.startsWith('VERSE number 30'), { what: 'the text as it was' });

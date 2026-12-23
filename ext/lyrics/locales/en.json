@@ -1,8 +1,8 @@
 {
   "schemas.song": "Song",
-  "schemas.song.description": "Loads the song into the Song panel; the output does not change",
+  "schemas.song.description": "Loads the song into the Song panel at its empty slide before the first verse; another song on the output is cleared",
   "schemas.index": "Verse",
-  "schemas.index.description": "Takes this verse of the loaded song live (1st verse = 0, −1 clears the output)",
+  "schemas.index.description": "Takes this verse of the loaded song live (1st verse = 1, 0 is the empty slide before it and clears the output)",
   "schemas.blank": "Blank",
   "schemas.current": "Loaded song",
   "schemas.live": "Program output",

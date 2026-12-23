@@ -15,6 +15,7 @@
 export const icon = 'grid'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
 import { ograf, thumbnail } from '../common.js';
+import { encodeToken } from '../state.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -83,13 +84,13 @@ export function mount(el, ctx) {
     if (res) ctx.toast?.(t('browser.added', { title: payload.title, rundown: res.rundown ?? '' }), 'info');
     else if (!ctx.ui.canAddCue()) ctx.toast?.(t('browser.noRundown'), 'warn');
   };
-  /** The cue a preset makes: its graphic, played, with its data (the same cue a drag makes). */
+  /** The cue a preset makes: its graphic with its data, then played, so the default texts never show (the same cue a drag makes). */
   const presetCue = (p) => ({
     title: p.name,
     actions: [
-      { address: 'ograf/{channel}/cue/graphic', value: p.graphic },
-      { address: 'ograf/{channel}/cue/playing', value: true },
-      ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf/{channel}/cue/data/${field}`, value })),
+      { address: 'ograf/{channel}/{source}/graphic', value: p.graphic },
+      ...Object.entries(p.data ?? {}).map(([field, value]) => ({ address: `ograf/{channel}/{source}/data/${encodeToken(field)}`, value })),
+      { address: 'ograf/{channel}/{source}/playing', value: true },
     ],
   });
 

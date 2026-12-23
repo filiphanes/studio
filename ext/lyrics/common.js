@@ -128,7 +128,7 @@ export function lyrics(ctx) {
     load: (path) => put(ctx, 'lyrics/song', path),
     loadAndGo: async (path) => {
       await put(ctx, 'lyrics/song', path);
-      await put(ctx, 'lyrics/index', 0);
+      await put(ctx, 'lyrics/index', 1);
     },
     take: (index) => put(ctx, 'lyrics/index', index),
   };

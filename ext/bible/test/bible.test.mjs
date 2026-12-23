@@ -285,7 +285,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
 test('stages: the live record blanks and shows both outputs', { timeout: 90_000, skip: (!CHROME && 'no Chrome/Brave') || (!fs.existsSync(BIBLE) && 'no translations in files/bible') }, async (t) => {
   const hub = await startHub({
     seed: {
-      'lyrics/live': { index: 0, text: 'Amazing grace', name: 'Verse 1', count: 1, blank: false, visible: true },
+      'lyrics/live': { index: 1, text: 'Amazing grace', name: 'Verse 1', count: 1, blank: false, visible: true },
       'bible/live': {
         t: 'kjv',
         book: 'John',
@@ -345,6 +345,7 @@ test('bible: a passage pages bible.per verses at a time, and NEXT after its last
         name: 'Show',
         items: [
           { id: 'reading', actions: [{ address: 'bible/ref', value: 'jn 3,16-20' }] },
+          { id: 'light', actions: [{ op: 'put', key: 'probe/@fire/light', value: 1 }] },
           { id: 'after', actions: [{ address: 'bible/ref', value: 'jn 1,1' }] },
         ],
       })),
@@ -376,7 +377,9 @@ test('bible: a passage pages bible.per verses at a time, and NEXT after its last
   await bus.request('bible/@command/next');
   await bus.request('bible/@command/next');
   await until(() => at('John 3:20', 3, 3), { what: 'the last page (one verse)' });
-  // After the last page NEXT is the Rundown's next cue.
+  // After the last page NEXT is the Rundown's next cue, also when another cue was fired while the reading runs.
+  await bus.kv.put('rundown/cue', 'light');
+  assert.equal((await bus.kv.fetch('rundown/live'))?.cue, 'light');
   await bus.request('bible/@command/next');
   await until(async () => (await bus.kv.fetch('rundown/live'))?.cue === 'after', { what: 'the show to go on' });
   await until(async () => (await live())?.ref === 'John 1:1', { what: 'the next cue on screen' });

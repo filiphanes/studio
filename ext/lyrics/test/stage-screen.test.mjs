@@ -1,4 +1,4 @@
-/** The stage screen: the song from the verse on air, the next song only once this one is off, BLANK keeps the words. */
+/** The stage screen: the song from the verse on air, the next song once it is loaded, BLANK keeps the words. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
@@ -59,14 +59,13 @@ test('stage screen', { timeout: 60_000, skip: !CHROME ? 'no Chromium-based brows
   const chorus = verses.findIndex((v) => v.includes('second'));
   assert.ok(chorus > 0, `sections: ${JSON.stringify(verses)}`);
   await shows('a loaded song before its first verse', { verses: [...verses, '□'], live: '', top: verses[0], hidden: false });
-  await bus.kv.put('lyrics/index', chorus);
+  await bus.kv.put('lyrics/index', chorus + 1);
   await shows('the verse on air, white and on top', { live: verses[chorus], top: verses[chorus] });
   await bus.kv.put('lyrics/blank', true);
   await shows('blanked for the audience, still here', { live: verses[chorus], hidden: true });
   await bus.kv.put('lyrics/song', 'Two.txt');
-  await wait(400);
-  await shows('the next song waits', { verses: [...verses, '□'], live: verses[chorus] });
-  await bus.kv.put('lyrics/index', 0);
+  await shows('the next song before its first verse', { verses: ['other', 'song', '□'], live: '', top: 'other', hidden: false });
+  await bus.kv.put('lyrics/index', 1);
   await shows('the next song on air', { verses: ['other', 'song', '□'], live: 'other', top: 'other', hidden: false });
   assert.match((await screen()).clock, /^\d\d:\d\d$/);
   assert.deepEqual(page.errors(), []);

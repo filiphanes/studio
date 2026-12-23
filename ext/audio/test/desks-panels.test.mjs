@@ -8,6 +8,7 @@ import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from './fake-osc.mjs';
 import { startSq } from './fake-sq.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
@@ -19,8 +20,8 @@ async function open(t, type, desk, tree, size) {
     prefix: `studio-desks-${type}-`,
     layout: 'desk',
     ...size,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type, address: desk.address }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
-    ready: (bus) => until(async () => (await bus.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed({ desk: { type, address: desk.address } }), 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
+    ready: (bus) => until(async () => (await bus.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const { page } = station;
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -59,12 +60,12 @@ test('X32: its strips, own layers, and a musician’s mix', { timeout: 60_000, s
   await shows(`!['', 'scaleX(0)'].includes(${q('[data-section=dyn] .wf-takes > i')}.style.transform)`, 'the gain reduction');
   const note = '[data-section=sends] .sc-hint';
   assert.equal(await page.eval(`${q(note)}.checkVisibility()`), false);
-  await bus.kv.put('audio/vca/2/strips', ['ch/1', 'ch/2']);
-  await bus.kv.put('audio/vca/2/linkSends', true);
+  await bus.kv.put('audio/desk/vca/2/strips', ['ch/1', 'ch/2']);
+  await bus.kv.put('audio/desk/vca/2/linkSends', true);
   await shows(`!${q(note)}.hidden && /VCA 2/.test(${q(note)}.textContent)`, 'that its sends are linked');
-  await bus.kv.put('audio/vca/2/linkSends', false);
+  await bus.kv.put('audio/desk/vca/2/linkSends', false);
   await shows(`${q(note)}.hidden`, 'that they are not');
-  await bus.kv.put('audio/vca/2/strips', []);
+  await bus.kv.put('audio/desk/vca/2/strips', []);
   await wait(200);
   await page.shot('x32-desktop');
 
@@ -73,7 +74,7 @@ test('X32: its strips, own layers, and a musician’s mix', { timeout: 60_000, s
   await shows(`!!${q('.sc-prompt input')}`, 'the question for a name');
   await page.eval(`(() => { const i = ${q('.sc-prompt input')}; i.value = 'Drummer'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await shows(`!${q('.wm-edit')}.hidden && !!${q('[data-pick="ch/2"]')}`, 'the choice of strips');
-  const stored = async () => [...(await bus.kv.fetchAll('config/audio/layers/*')).values()][0];
+  const stored = async () => [...(await bus.kv.fetchAll('audio/desk/layer/*')).values()][0];
   // Quick presses build on each other, not on what has been stored so far.
   await page.eval(`for (const id of ['ch/2', 'ch/9', 'ch/1', 'ch/9']) document.querySelector('[data-pick="' + id + '"]').click()`);
   await until(async () => (await stored()).strips.join() === 'ch/2,ch/1', { what: 'the strips stored' });
@@ -96,7 +97,7 @@ test('X32: its strips, own layers, and a musician’s mix', { timeout: 60_000, s
   await shows(`${q('.wm-target')}.hidden && document.querySelectorAll('.wm-bank .wm-strip').length === 16`, 'the main mix');
 
   // The layout is shared by every station, so what another one shows there must not turn these faders into its mix.
-  const [layerKey] = [...(await bus.kv.fetchAll('config/audio/layers/*')).keys()];
+  const [layerKey] = [...(await bus.kv.fetchAll('audio/desk/layer/*')).keys()];
   const [layoutKey, layout] = [...(await bus.kv.fetchAll('layout/*'))].find(([, value]) => JSON.stringify(value.tree).includes('mixer'));
   assert.ok(!JSON.stringify(layout.tree).includes(layerKey.split('/').at(-1)), 'the choice is not in the shared layout');
   const other = (node) => (node.tabs ? { ...node, tabs: node.tabs.map((tab) => ({ ...tab, state: { bank: layerKey.split('/').at(-1) } })) } : { ...node, a: other(node.a), b: other(node.b) });
@@ -112,9 +113,9 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
   const desk = await startDesk('x32');
   desk.quiet('/bus/03/config/name', 'IEM Drums');
   const { page, bus, hub, q, shows, text, menu } = await open(t, 'x32', desk, pane('p1', 'audio/mixer'), { width: 900, height: 700 });
-  const key = 'config/audio/layers/1234e567'; // reads as a number, and must not become one in the address
+  const key = 'audio/desk/layer/1234e567'; // reads as a number, and must not become one in the address
   const layer = { name: 'Drummer', order: 1, strips: ['ch/2', 'ch/1', 'dca/1'], to: 'bus/3' };
-  await bus.kv.put('config/audio/layers/other', { name: 'Singer', order: 2, strips: ['ch/8'], to: 'bus/4' });
+  await bus.kv.put('audio/desk/layer/other', { name: 'Singer', order: 2, strips: ['ch/8'], to: 'bus/4' });
   await bus.kv.put(key, layer);
   await shows(`[...document.querySelectorAll('.tb-btn')].some((b) => b.textContent.trim() === 'Drummer')`, 'the layer');
   await page.eval(`[...document.querySelectorAll('.tb-btn')].find((b) => b.textContent.trim() === 'Drummer').click()`);
@@ -122,9 +123,9 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
   await shows(`!!${q('.wq .wq-code svg path, .wq .wq-none')}`, 'the code');
   await page.shot('share');
   const link = await text('.wq-link');
-  if (link) assert.match(link, /^http:\/\/[\d.]+:\d+\/panel\.html\?panel=audio%2Fmix&layer=%221234e567%22&kiosk=true$/);
+  if (link) assert.match(link, /^http:\/\/[\d.]+:\d+\/panel\.html\?panel=audio%2Fmix&channel=desk&layer=%221234e567%22&kiosk=true$/);
 
-  const at = `http://127.0.0.1:${hub.port}/panel.html?panel=audio/mix&layer=%221234e567%22&kiosk=true`;
+  const at = `http://127.0.0.1:${hub.port}/panel.html?panel=audio/mix&channel=desk&layer=%221234e567%22&kiosk=true`;
   await page.navigate(at);
   const strips = `[...document.querySelectorAll('.wm-strip')].map((e) => e.dataset.strip).join()`;
   await shows(`${strips} === 'ch/2,ch/1,bus/3' && ${q('.wm-pinned .wg-db')}.textContent === '0.0'`, 'the mix alone'); // a DCA has no send
@@ -146,10 +147,10 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
 
   // What the engineer links is for the engineer: here one channel moves, and one bus.
   for (const [n, raw] of [[1, 0.5], [2, 0.6], [5, 0.6]]) for (const to of ['03', '04']) desk.change(`/ch/0${n}/mix/${to}/level`, raw);
-  await bus.kv.put('audio/vca/1/strips', ['ch/1', 'ch/2', 'ch/5']);
-  await bus.kv.put('audio/vca/1/linkSends', true);
-  await bus.kv.put('audio/vca/2/strips', ['bus/3', 'bus/4']);
-  await bus.kv.put('audio/vca/2/link', true);
+  await bus.kv.put('audio/desk/vca/1/strips', ['ch/1', 'ch/2', 'ch/5']);
+  await bus.kv.put('audio/desk/vca/1/linkSends', true);
+  await bus.kv.put('audio/desk/vca/2/strips', ['bus/3', 'bus/4']);
+  await bus.kv.put('audio/desk/vca/2/link', true);
   await shows(`${q('[data-strip="ch/1"] .wg-db')}.textContent === '-10.0' && !${q('.wm-name i')}`, 'the levels, without marks');
   desk.sets.length = 0;
   await page.eval(`(() => { const k = ${q('[data-strip="ch/1"] .wf-keys')}; k.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true })); })()`);
@@ -160,9 +161,9 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
   // The engineer's next move takes the balance as the musician left it.
   const raw = (n) => desk.get(`/ch/0${n}/mix/03/level`);
   const apart = raw(2) - raw(1);
-  await bus.kv.put('audio/ch/2/send/bus/3/level', -7);
+  await bus.kv.put('audio/desk/ch/2/send/bus/3/level', -7);
   assert.ok(Math.abs(raw(2) - 0.575) < 0.002 && Math.abs(raw(2) - raw(1) - apart) < 0.005, `${raw(1)} and ${raw(2)}`);
-  for (const n of [1, 2]) await bus.kv.put(`audio/vca/${n}/strips`, []);
+  for (const n of [1, 2]) await bus.kv.put(`audio/desk/vca/${n}/strips`, []);
 
   // On a phone the musician's own level is always there, however many strips there are to scroll through.
   await bus.kv.put(key, { ...layer, strips: Array.from({ length: 8 }, (_, i) => `ch/${i + 1}`) });
@@ -175,7 +176,7 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
 
   // An edit of another mix leaves the faders alone; one of this mix changes them; and it never becomes the main mix.
   await page.eval(`${q('[data-strip="ch/1"]')}.mark = true`);
-  await bus.kv.put('config/audio/layers/other', { name: 'Singer 1', order: 2, strips: ['ch/9'], to: 'bus/4' });
+  await bus.kv.put('audio/desk/layer/other', { name: 'Singer 1', order: 2, strips: ['ch/9'], to: 'bus/4' });
   await wait(300);
   assert.equal(await page.eval(`${q('[data-strip="ch/1"]')}.mark`), true);
   await bus.kv.put(key, { ...layer, strips: ['ch/7'] });
@@ -183,13 +184,13 @@ test('a musician’s device: one mix, and no way out of it', { timeout: 60_000, 
   for (const to of [{ to: 'main/2' }, {}]) {
     const { to: _, ...rest } = layer;
     await bus.kv.put(key, { ...rest, ...to });
-    await shows(`${q('.wm')}.hidden && ${strips} === ''`, `no faders with ${JSON.stringify(to)}`);
+    await shows(`!${q('.wm')} && ${strips} === ''`, `no faders with ${JSON.stringify(to)}`);
     assert.equal(await page.eval(`${visible}.length`), 0, 'and no choice of another');
   }
   await bus.kv.put(key, layer);
   await shows(`${strips} === 'ch/2,ch/1,bus/3'`, 'the mix again');
   await bus.kv.delete(key);
-  await shows(`${q('.wm')}.hidden && /sound engineer|zvukára/.test(document.body.textContent)`, 'word that it is gone');
+  await shows(`!${q('.wm')} && /sound engineer|zvukára/.test(document.body.textContent)`, 'word that it is gone');
   await page.shot('musician-gone');
   assert.match(await page.eval('location.search'), /layer=%221234e567%22&kiosk=true/);
 
@@ -279,9 +280,9 @@ test('SQ: no names, meters or processing, so none are shown', { timeout: 60_000,
   // Another desk takes its place: its strips, not the old ones.
   const other = await startDesk('xair');
   t.after(() => other.stop());
-  await bus.kv.put('config/audio/desk', { type: 'xair', address: other.address });
+  await bus.kv.put('channel/audio/desk', { type: 'xair', address: other.address }, { merge: true });
   await shows(`[...document.querySelectorAll('.pane-toolbar .tb-btn .tb-label')].some((e) => e.textContent === 'FXS') && document.querySelectorAll('.wc-sec').length > 6`, 'the other desk');
-  assert.equal((await bus.kv.fetchAll('audio/ch/17/*')).size, 0);
+  assert.equal((await bus.kv.fetchAll('audio/desk/ch/17/*')).size, 0);
   await wait(300);
   await page.shot('xair-desktop');
   assert.deepEqual(page.errors(), []);

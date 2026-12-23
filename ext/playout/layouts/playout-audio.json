@@ -34,6 +34,10 @@
           {
             "id": "au-mix-t0",
             "panel": "playout/audio"
+          },
+          {
+            "id": "au-mix-t1",
+            "panel": "playout/tracks"
           }
         ],
         "activePanel": "au-mix-t0"

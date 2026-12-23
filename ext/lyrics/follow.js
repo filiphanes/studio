@@ -1,12 +1,20 @@
 /**
+ * The verse numbers of a song (`lyrics/index`, `lyrics/live` index): 0 is the empty slide before the first verse, the
+ * verses follow from 1, and one after the last is the empty end slide. A song whose own first section is empty has it as
+ * its slide 0. This is the number of its first section: `sections[index - firstIndex(sections)]`.
+ */
+export const isEmpty = (section) => !String(section?.text ?? '').trim();
+export const firstIndex = (sections) => (sections?.length && isEmpty(sections[0]) ? 0 : 1);
+
+/**
  * Where the verse on air is after its song was edited: followVerse(before, after, index) → { index, found }, over the
- * verses ([{ name, text }]) the song had and has.
+ * verses ([{ name, text }]) the song had and has. The indices here are places in those lists, not verse numbers.
  *
  * What did not change is known: the verses before the first edited one and after the last. A verse on air between them
  * is the edited verse that shares the most words with it (a typo fixed, a verse split in two, one inserted above it);
  * when nothing resembles it but the number of edited verses is the same, the one in its place. Otherwise it was
  * removed: `found` is false, its words stay on the screen, and `index` is the place NEXT goes on from.
- * Index -1 is the cleared screen and `before.length` the empty end slide: both stay what they are.
+ * `before.length` is the empty end slide, which stays the end.
  */
 export function followVerse(before, after, index) {
   const [n, m] = [before.length, after.length];

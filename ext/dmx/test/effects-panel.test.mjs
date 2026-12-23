@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { gridValues, watchGrid } from './grid.mjs';
 import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
@@ -46,7 +47,8 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   const tool = (title) => `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === '${title}' && b.offsetWidth)`;
   const item = (name) => `[...document.querySelectorAll('.picker:popover-open .picker-item')].find((e) => e.textContent.includes('${name}'))`;
   const holds = (key, ok, what) => until(async () => ok(await bus.kv.fetch(key)), { timeout: 5000, interval: 30, what }).catch(async (err) => assert.fail(`${err.message}: ${JSON.stringify(await bus.kv.fetch(key))}`));
-  const shown = () => page.eval(`[...document.querySelectorAll('.dmx-out-grid > i')].filter((c) => c.dataset.ch <= 10).map((c) => Number(c.textContent) || 0)`);
+  await watchGrid(page);
+  const shown = () => gridValues(page, 10);
   /** The first 10 channels over a time: which of them moved. */
   const moving = async (ms) => {
     const seen = Array.from({ length: 10 }, () => new Set());
@@ -102,11 +104,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
       await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
     }
   };
-  await page.eval(`(() => {
-    window.dark = 0; // repaints of the output that show nothing, while the effect runs
-    const grid = document.querySelector('.dmx-out-grid');
-    new MutationObserver(() => ([...grid.children].slice(0, 10).some((c) => Number(c.textContent)) ? 0 : window.dark++)).observe(grid, { subtree: true, childList: true, characterData: true });
-  })()`);
+  await page.eval('window.gridDark = 0');
   await typed('Size', '50');
   await holds('dmx/effect/2', (e) => e.rows.every((r) => r.size === 0.5), 'the size of all');
   await click(seg('Green'));
@@ -118,7 +116,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await sees(`!!${field('Size')}.querySelector('.dmx-fx-ne')`, 'the ≠ where they differ');
 
   for (const wings of [2, 1, 2, 1, 2, 1]) await bus.kv.put('dmx/effect/2', { rows: (await bus.kv.fetch('dmx/effect/2')).rows.map((r) => ({ ...r, wings })) }, { merge: true }), await wait(90);
-  assert.equal(await page.eval('window.dark'), 0, 'an edit does not blank the output');
+  assert.equal(await page.eval('window.gridDark'), 0, 'an edit does not blank the output');
 
   // A channel off, a channel on.
   await click(seg('Blue'));

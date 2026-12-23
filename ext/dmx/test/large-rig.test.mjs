@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { gridValues, watchGrid } from './grid.mjs';
 import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until } from '../../../test/helpers/browser-harness.mjs';
 
@@ -46,11 +47,12 @@ test('16 LED bars: every cell takes the preset, the cue and the effect', { timeo
   const click = async (js) => (await sees(`!!${js}`, js), page.click(...(await middle(js))));
   const programmer = () => bus.kv.fetchAll('dmx/programmer/**');
   /** The values of a channel type (its place in the cell) of the 72 cells shown: universe 1. */
-  const shown = (at) => page.eval(`[...document.querySelectorAll('.dmx-out-grid > i')].filter((c) => c.dataset.ch <= 432 && (c.dataset.ch - 1) % 6 === ${at}).map((c) => Number(c.textContent) || 0)`);
+  const shown = async (at) => (await gridValues(page, 432)).filter((_, i) => i % 6 === at);
   const toasts = () => page.eval(`[...document.querySelectorAll('.toast')].map((e) => e.textContent)`);
   const grid = `document.querySelector('.tb-btn[title="Grid of values"]')`;
 
   // One click programs 16 × 18 cells × 3 colours.
+  await watchGrid(page);
   await click(grid);
   await click(tile('Bars'));
   await click(tile('Warm'));

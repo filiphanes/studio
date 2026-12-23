@@ -19,6 +19,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `rundown/list/*/cues/*` | object |  |  | **Cue** Fields: `actions`: array of object {`key`: string (required); `op`: string (`set`, `put`, `delete`, `get`); `value`: any}; `continue`: string (`manual`, `follow`, `end`; default `"manual"`); `duration`: number (≥ 0); `enabled`: boolean (default `true`); `order`: number; `plannedTime`: string (pattern `^([01]\d\|2[0-3]):[0-5]\d(:[0-5]\d)?$`); `postWait`: integer (≥ 0); `title`: string; `transition`: string (`""`, `cut`, `fade`, `dip`, `slide`, `zoom`; default `""`); `transitionDuration`: integer (≥ 0) |
 | `rundown/live` | object |  | read-only output | **Playhead** Fields: `cue`: string or null; `followAt`: number; `followDuration`: number; `index`: integer; `list`: string or null |
 | `rundown/planned` | object or null |  | read-only output | **Next planned cue.** The active rundown's next planned cue and when it goes. Fields: `at`: number; `cue`: string; `list`: string |
+| `rundown/running` | array of object |  | read-only output | **Running cues.** The cues whose content is still on air, since when, and what of it. Each item: `clock`: object; `cue`: string (required); `list`: string (required); `of`: integer (required); `on`: object (required); `since`: number (required) |
 
 ## Commands
 
@@ -30,6 +31,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 | `rundown.go` (`command/rundown/go`) | none | `space`, `g` | **GO — next cue.** Go to the next cue of the active rundown and move the playhead. |
 | `rundown.hold` (`command/rundown/hold`) | boolean or null | — | **Hold / release planned cues.** On hold, no cue goes by itself at its planned time. |
 | `rundown.reset` (`command/rundown/reset`) | none | — | **Playhead to the top.** Move the playhead before the first cue and cancel the running chain. (idempotent) |
+| `rundown.stop` (`command/rundown/stop`) | string or null | — | **Stop running cues.** Takes off air what the running cues put there (one cue by its id) and cancels a waiting automatic continue. (idempotent) |
 
 ## Events
 

@@ -1,46 +1,44 @@
 /**
- * The VCAs of lib/vca.js on the desk that is connected: `audio/vca/<n>/{name,strips,link,linkSends}` is who is in one, `fader` and
- * `mute` what it does now, and `audio/balance` the members' own levels, kept so that a VCA pulled down before a restart still
- * knows its mix. Linked sends have no level to show, so theirs is not kept: it starts from what the desk has.
+ * The VCAs of lib/vca.js on one desk: its `vca/<n>/{name,strips,link,linkSends}` is who is in one, `fader` and `mute` what it
+ * does now, and `balance` the members' own levels, kept so that a VCA pulled down before a restart still knows its mix. Linked sends have no level to show, so theirs is not kept: it starts from what the desk has.
  *
  * The desk stays the truth. Only an operator's or a cue's set of a VCA, or of a linked member, moves faders. A fader moved on the
  * desk takes nobody along; it only has another level of its own from then on. After a scene, or after the desk was away, a VCA
  * whose members are elsewhere starts again at 0, because its old level would mean a jump by the next touch.
  */
 import { fail } from '../../public/codes.js';
-import { LEVEL, OFF_DB, PREFIX, VCA, VCAS, check, parseStrip, stripLabel, stripOf } from './lib/model.js';
+import { LEVEL, OFF_DB, VCA, VCAS, check, parseStrip, stripLabel, stripOf } from './lib/model.js';
 import { LINKS, canJoin, createBalance, vcasOf } from './lib/vca.js';
 
-const BALANCE = 'audio/balance';
 const SEND = /^(\w+\/\d+)\/(send\/\w+\/\d+)\/level$/;
 /** A scene's reports may come this much before the desk says that it is another scene. */
 const EARLY_MS = 1000;
 export const VCA_SCHEMAS = { name: { type: 'string', maxLength: 32 }, fader: LEVEL, mute: { type: 'boolean' } };
 
 /**
- * `about()` the connected desk's description; `writable()` throws while none would take a set; `write(param, value)` → what the desk holds then, or throws; `inChunks(list, fn)`.
- * `put(key, value)` writes one of our keys when it differs.
+ * `about()` the connected desk's description; `writable()` throws while it would take no set; `write(param, value)` → what the desk holds then, or throws; `inChunks(list, fn)`.
+ * `get(param)`, `put(param, value)` (when it differs) and `drop(param)` are the desk's keys in KV.
  */
-export function createVcas({ params, put, writable, write, inChunks, about, warn }) {
-  const list = () => vcasOf(params.get, VCAS.count);
-  const key = (n, leaf) => `${PREFIX}${VCA}/${n}/${leaf}`;
+export function createVcas({ get, put, drop, writable, write, inChunks, about, warn }) {
+  const list = () => vcasOf(get, VCAS.count);
+  const at = (n, leaf) => `${VCA}/${n}/${leaf}`;
   let known = list(); // the members the balance is of: while a set of them is handled, KV has the new ones already
   const remember = () => (known = list());
   let balance = createBalance(() => known);
   let owner = ''; // the desk the balance is of
   const sends = new Map(); // `3 send/bus/7` → { n, balance } of the sends VCA 3 links, from the first that is moved here on
 
-  const fader = (strip) => params.get(`${PREFIX}${strip}/fader`);
+  const fader = (strip) => get(`${strip}/fader`);
   const there = (strip) => canJoin(about(), parseStrip(strip)?.[0]) && fader(strip) !== undefined;
-  const store = () => put(BALANCE, { desk: owner, ...balance.save() });
+  const store = () => put('balance', { desk: owner, ...balance.save() });
 
   /** What a VCA shows, or nothing while it has no strips. */
   async function publish() {
     await store();
     for (const { n, strips } of known)
       for (const [leaf, value] of [['fader', balance.level(n)], ['mute', balance.muted(n)]]) {
-        if (strips.length) await put(key(n, leaf), value);
-        else if (params.get(key(n, leaf)) !== undefined) await params.delete(key(n, leaf));
+        if (strips.length) await put(at(n, leaf), value);
+        else if (get(at(n, leaf)) !== undefined) await drop(at(n, leaf));
       }
   }
 
@@ -48,9 +46,9 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
   function sendsOf({ n, strips }, way, moving, before) {
     const vca = { n, strips: strips.map((strip) => `${strip}/${way}`), link: true };
     const made = createBalance(() => [vca]);
-    for (const at of vca.strips) {
-      const db = at === moving ? before : params.get(`${PREFIX}${at}/level`);
-      if (typeof db === 'number') made.heard(at, db);
+    for (const one of vca.strips) {
+      const db = one === moving ? before : get(`${one}/level`);
+      if (typeof db === 'number') made.heard(one, db);
     }
     sends.set(`${n} ${way}`, { n, balance: made });
     return made;
@@ -62,15 +60,15 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
     const vca = known.find((v) => v.linkSends && v.strips.includes(strip));
     if (!vca) return null;
     writable();
-    const at = `${strip}/${way}`;
-    let linked = sends.get(`${vca.n} ${way}`)?.balance ?? sendsOf(vca, way, at, before);
+    const own = `${strip}/${way}`;
+    let linked = sends.get(`${vca.n} ${way}`)?.balance ?? sendsOf(vca, way, own, before);
     // All were taken to −∞ and others came up since: no VCA fader shows that, so it starts again from where they stand.
-    if (linked.risen(vca.n).some((other) => other !== at)) linked = sendsOf(vca, way, at, before);
-    const to = linked.follow(at, db);
+    if (linked.risen(vca.n).some((other) => other !== own)) linked = sendsOf(vca, way, own, before);
+    const to = linked.follow(own, db);
     if (!to) return null;
     await send(linked.targets(to.n, to.db).filter(([one, next]) => next !== linked.at(one)).map(([one, next]) => [one, 'level', next, (got) => linked.put(one, got)]));
     linked.setLevel(to.n, to.db);
-    return linked.at(at);
+    return linked.at(own);
   }
 
   /** `changes` [[strip, leaf, value, then]] onto the desk; the ones it refuses are named in the error, after the rest is done. */
@@ -102,7 +100,7 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
   }
   async function setMute(n, on) {
     ready(n);
-    const strips = balance.toMute(n, on, (strip) => params.get(`${PREFIX}${strip}/mute`) === true).filter(there);
+    const strips = balance.toMute(n, on, (strip) => get(`${strip}/mute`) === true).filter(there);
     await send(strips.map((strip) => [strip, 'mute', on, () => balance.hold(strip, on)]));
     balance.setMuted(n, on);
     await store();
@@ -124,20 +122,20 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
   return {
     /** What was kept, once KV has been read; it holds until a desk is there and says otherwise. */
     start() {
-      const held = params.get(BALANCE) ?? {};
+      const held = get('balance') ?? {};
       owner = held.desk ?? '';
       remember();
       balance = createBalance(() => known, held);
     },
-    owns: (address) => stripOf(address)?.startsWith(`${VCA}/`) === true,
+    owns: (param) => stripOf(param)?.startsWith(`${VCA}/`) === true,
     schema: (param) => VCA_SCHEMAS[param.split('/')[2]] ?? null,
 
     /** A set of one of a VCA's own keys. */
-    async set(address, value, deleted) {
-      const [, , number, leaf] = address.split('/');
+    async set(param, value, deleted) {
+      const [, number, leaf] = param.split('/');
       const n = Number(number);
-      if (deleted || n > VCAS.count || !['name', 'strips', ...LINKS, 'fader', 'mute'].includes(leaf)) throw fail('unsupported', `${address} is not a parameter of a VCA`);
-      if (VCA_SCHEMAS[leaf]) check(address, VCA_SCHEMAS[leaf], value);
+      if (deleted || n > VCAS.count || !['name', 'strips', ...LINKS, 'fader', 'mute'].includes(leaf)) throw fail('unsupported', `${param} is not a parameter of a VCA`);
+      if (VCA_SCHEMAS[leaf]) check(param, VCA_SCHEMAS[leaf], value);
       if (leaf === 'fader') return setLevel(n, value <= -90 ? OFF_DB : value);
       if (leaf === 'mute') return setMute(n, value);
       if (leaf === 'name') return;
@@ -159,7 +157,7 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
       const to = strip && there(strip) && typeof value === 'number' && balance.follow(strip, value);
       if (!to) return null;
       await setLevel(to.n, to.db);
-      await put(key(to.n, 'fader'), to.db);
+      await put(at(to.n, 'fader'), to.db);
       return balance.at(strip);
     },
 
@@ -177,7 +175,7 @@ export function createVcas({ params, put, writable, write, inChunks, about, warn
       sends.clear();
       const since = Date.now();
       learn();
-      for (const strip of new Set(known.flatMap((v) => v.strips))) if (params.get(`${PREFIX}${strip}/mute`) === false) balance.heardMute(strip, false);
+      for (const strip of new Set(known.flatMap((v) => v.strips))) if (get(`${strip}/mute`) === false) balance.heardMute(strip, false);
       for (const n of balance.movedSince(since)) balance.reset(n);
       await publish();
     },

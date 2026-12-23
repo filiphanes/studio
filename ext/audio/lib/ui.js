@@ -1,17 +1,15 @@
 /**
- * What the audio panels share: the desk's state with its banner and address, writing a parameter, the scene menu, and the
- * strips' names and colours. Every function takes the panel's ctx; nothing here keeps state of its own.
+ * What the audio panels share: the choice of desk and its state with the banner, writing a parameter, the scene menu, and the
+ * strips' names and colours. Nothing here keeps state of its own.
+ *
+ * A panel shows one desk at a time. All it has of that desk is a view (`ctx.openView`) made for it, and another desk is another
+ * view: no fader on the screen can move a strip of a desk that is not the one shown.
  */
-import { MAKES, MAX_DB, METERING, OFF_DB, PREFIX, RACK, formatDb, meterReader, stripLabel } from './model.js';
+import { idFrom } from '@studio/keyexpr';
+import { MAKES, MAX_DB, METERING, OFF_DB, RACK, deskKey, formatDb, meterReader, stripLabel } from './model.js';
 
 export const CSS = `
 .wg { --wg-off:var(--text-faint); }
-.wg-setup { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; flex:1; padding:16px; text-align:center; color:var(--text-dim); }
-.wg-setup b { color:var(--text); }
-.wg-setup form { display:flex; gap:1px; }
-.wg-setup input { width:200px; height:32px; }
-.wg-setup .sc-btn { height:32px; }
-.wg-found { display:flex; flex-direction:column; gap:1px; }
 .wg-mute, .wg-solo { height:32px; border:1px solid var(--border); background:var(--header-2); color:var(--text-dim); font:700 11px/1 var(--sans); padding:0 4px; cursor:pointer; touch-action:manipulation; }
 .wg-mute:focus-visible, .wg-solo:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .wg-mute:disabled, .wg-solo:disabled { opacity:.4; cursor:default; }
@@ -22,22 +20,235 @@ export const CSS = `
 .wg-banners:empty, .wg [hidden] { display:none !important; }
 `;
 
+const PANEL_CSS = `
+.wg-desk { height:100%; min-height:0; }
+.wg-setup { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; height:100%; overflow:auto; padding:16px; text-align:center; color:var(--text-dim); }
+.wg-setup b { color:var(--text); }
+.wg-setup form { display:flex; flex-wrap:wrap; align-items:end; justify-content:center; gap:8px; }
+.wg-setup label { display:grid; gap:3px; font-size:11px; text-align:left; }
+.wg-setup input { width:180px; height:32px; }
+.wg-setup input[aria-invalid] { outline:1px solid var(--err); }
+.wg-setup select, .wg-setup .sc-btn { height:32px; }
+.wg-setup [role=alert]:empty { display:none; }
+.wg-setup [role=alert] { color:var(--err-text); }
+.wg-found { display:flex; flex-direction:column; gap:1px; }
+.wg-desk[hidden], .wg-setup[hidden], .wg-setup [hidden] { display:none; }
+`;
+
 /** A drag the desk refuses says so once, not at every step. */
 const COMPLAIN_MS = 3000;
 
 /**
- * Follows `audio/status` and `audio/desk`. `{ el, usable, status, about }`: `el` holds the banner over the panel's body, `about`
- * what the desk has (null before the first one was connected), and `usable` is whether a set would reach it now. While it
- * would not, controls are disabled, so nothing is asked of an absent desk. `onAbout` runs when it is another desk.
+ * A panel of the desks there are: the header's choice of one with its menu (add, rename, address, remove), and `open(el, ctx, desk)`, the
+ * panel for the one with that id. `followsSelection`: a strip picked in another panel brings its desk with it, for as long as the panel
+ * is open; only the operator's own choice is kept in the layout.
  */
-export function followDesk(ctx, onChange, onAbout = () => {}) {
+export function deskPanel(container, ctx, open, { followsSelection = false } = {}) {
+  const { t } = ctx;
+  ctx.ui.injectCss('audio-desks', PANEL_CSS);
+  /** The desk of the strip that is picked. */
+  const picked = () => (followsSelection && ctx.selection.get('audio').channel) || null;
+  let id = picked() ?? ctx.state.get()?.channel ?? null;
+  let view = null;
+  let desks = null; // not read yet
+  const body = ctx.ui.h('div', { class: 'wg-desk' });
+
+  /** Another desk, and with it another view. */
+  function show(next) {
+    view?.dispose();
+    id = next;
+    view = id === null ? null : ctx.openView(body, (el, own) => open(el, own, id));
+    picker.setValue(id);
+  }
+  const choose = (next) => {
+    ctx.state.set({ channel: next });
+    if (next !== id) show(next);
+    setup.close();
+  };
+  const picker = ctx.ui.channelPicker(ctx, {
+    ext: 'audio',
+    value: id,
+    onChange: choose,
+    title: t('desk.choose'),
+    menu: true,
+    labels: { menu: t('desk.menu'), rename: t('desk.rename'), renamePrompt: t('desk.name'), remove: t('desk.remove') },
+    addItems: () => [{ icon: 'plus', label: t('desk.add'), onClick: () => setup.add() }],
+    menuAfter: ({ channel }) => (channel ? [{ icon: 'edit', label: t('desk.edit'), onClick: () => setup.edit(channel) }] : []),
+  });
+  const setup = deskSetup(ctx, { desks: () => desks?.list() ?? [], onDesk: choose, onChange: () => render() });
+  container.append(body, setup.el);
+  const render = () => {
+    const shown = setup.open || (!!desks && ctx.backend.online && !desks.list().length);
+    setup.show(shown);
+    body.hidden = shown;
+  };
+
+  if (id !== null) show(id);
+  const following = ctx.ui.followChannels(ctx, picker, {
+    ext: 'audio',
+    current: () => id,
+    onSelect: (next) => {
+      desks = following;
+      show([picked(), ctx.state.get()?.channel].find((other) => other !== id && following.get(other)) ?? next);
+      render();
+    },
+    onSettle: () => {
+      const first = !desks;
+      desks = following;
+      if (first) follow(); // a strip picked while this panel was behind another one, and knew no desks
+      render();
+    },
+  });
+  ctx.backend.onChange(render);
+  ctx.commands.context(() => ({ channel: id }));
+  function follow() {
+    const channel = picked();
+    if (channel !== id && following.get(channel)) show(channel);
+  }
+  if (followsSelection) ctx.selection.on(follow);
+  render();
+}
+
+/** What a desk is called until somebody calls it otherwise. */
+const SHORT = { wing: 'WING', x32: 'X32', xair: 'X-Air', sq: 'SQ', playout: 'Playout' };
+
+/**
+ * The form in the place of a panel: another desk, or another address of one there is. A mix of this hub is pressed, a desk's make and
+ * address typed, or found when they ask the network. `{ el, open, show(on), add(), edit(record), close() }`; `onDesk(id)` runs when it is
+ * there, `onChange` when somebody opens or closes it; it also shows while there is no desk at all.
+ */
+function deskSetup(ctx, { desks, onDesk, onChange }) {
+  const { h, Btn, Select } = ctx.ui;
+  const { t } = ctx;
+  let state = ''; // '', 'add' or 'edit'
+  let edited = null; // the record
+  /** An address is no prose: nothing corrects it, or begins it with a capital. */
+  const field = (attrs) => {
+    const input = h('input', { class: 'sc-input', type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, ...attrs });
+    input.setAttribute('autocorrect', 'off'); // as a property it is a boolean, where there is one
+    return input;
+  };
+  const error = h('div', { role: 'alert', id: `desk-error-${ctx.instanceId}` });
+  const refuse = (text) => {
+    error.textContent = text;
+    if (!text) return address.removeAttribute('aria-invalid');
+    address.setAttribute('aria-invalid', 'true');
+    address.focus();
+  };
+
+  const type = Select({ options: Object.entries(MAKES).map(([value, label]) => ({ value, label })), title: t('desk.type'), onChange: () => example() });
+  type.name = 'type';
+  const name = field({ name: 'name', maxlength: 40 });
+  const address = field({ name: 'address', required: true, enterkeyhint: 'go', 'aria-describedby': error.id });
+  address.addEventListener('input', () => refuse(''));
+  const example = () => {
+    address.placeholder = type.value === 'playout' ? 'main' : '192.168.1.62';
+    name.placeholder = SHORT[type.value];
+  };
+  const naming = h('label', {}, t('desk.name'), name);
+  const cancel = Btn({ label: t('desk.cancel'), onClick: () => close() });
+  const form = h('form', {}, h('label', {}, t('desk.type'), type), h('label', {}, t('desk.address'), address), naming, h('button', { class: 'sc-btn sc-btn-primary', type: 'submit' }, t('desk.connect')), cancel);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    connect({ type: type.value, address: address.value.trim(), name: name.value.trim() || SHORT[type.value] });
+  });
+  example();
+
+  /** The hub looks at the address before it takes the record, and says what is wrong with it. */
+  async function connect({ type, address, name }) {
+    const id = state === 'edit' ? edited.id : idFrom(name, desks().map((d) => d.id), { fallback: 'desk' });
+    const last = desks().at(-1);
+    try {
+      if (state === 'edit') await ctx.kv.put(`channel/audio/${id}`, { type, address }, { merge: true });
+      else await ctx.kv.put(`channel/audio/${id}`, { name, order: last ? (last.order ?? 0) + 1 : 0, type, address }, { create: true });
+    } catch (err) {
+      return refuse(err.message);
+    }
+    onDesk(id);
+  }
+
+  const press = (d) => Btn({ label: `${d.name || d.model} · ${d.model} · ${d.address}`, onClick: () => connect({ ...d, name: d.type === 'playout' ? `${SHORT.playout} ${d.name}` : d.name || SHORT[d.type] }) });
+  const others = (found) => found.filter((d) => !desks().some((one) => one.type === d.type && one.address === d.address));
+  /** The mixes of this hub: they are listed without a press, because nothing goes out on the network for them. */
+  const here = h('div', { class: 'wg-found', hidden: true });
+  const listHere = async () => {
+    const { desks: mixes } = await ctx.bus.request('audio/@discover', { here: true }).catch(() => ({ desks: [] }));
+    const rest = others(mixes);
+    here.hidden = !rest.length;
+    here.replaceChildren(t('desk.here'), ...rest.map(press));
+  };
+  const found = h('div', { class: 'wg-found', role: 'status' });
+  const find = Btn({
+    label: t('desk.find'),
+    icon: 'search',
+    title: t('desk.find.title'),
+    onClick: async () => {
+      find.disabled = true;
+      found.replaceChildren(t('desk.finding'));
+      try {
+        const rest = others((await ctx.bus.request('audio/@discover', { network: true })).desks);
+        found.replaceChildren(...(rest.length ? rest.map(press) : [t('desk.none')]));
+      } catch (err) {
+        found.replaceChildren(err.message);
+      }
+      find.disabled = false;
+    },
+  });
+  const title = h('b', {}, t('desk.unset'));
+  cancel.hidden = true;
+  const el = h('div', { class: 'wg-setup', hidden: true }, title, here, t('desk.hint'), form, error, find, found);
+
+  function draw(next, record = null) {
+    state = next;
+    edited = record;
+    title.textContent = state === 'edit' ? t('desk.edit.title', { desk: record.name || record.id }) : state ? t('desk.add.title') : t('desk.unset');
+    cancel.hidden = !state;
+    naming.hidden = state === 'edit'; // the menu renames
+    if (record?.type) type.value = record.type;
+    address.value = record?.address ?? '';
+    name.value = '';
+    found.replaceChildren();
+    refuse('');
+    example();
+    onChange();
+    if (state) address.focus();
+  }
+  const close = () => state && draw('');
+  return {
+    el,
+    get open() {
+      return state !== '';
+    },
+    show(on) {
+      if (el.hidden !== on) return;
+      el.hidden = !on;
+      if (on) listHere();
+    },
+    add: () => draw('add'),
+    edit: (record) => draw('edit', record),
+    close,
+  };
+}
+
+/**
+ * The desk `id`, followed: `{ id, el, key(param), get(param), watch(pattern, fn(param, value)), about, status, online, usable }`. Params are what
+ * stands under the desk's keys (`ch/1/fader`). `el` holds the banner over the view's body, `about` what the desk has (null before it was
+ * connected once), and `usable` is whether a set would reach it now. While it would not, controls are disabled, so nothing is asked
+ * of an absent desk. `onAbout(before)` runs when it has other strips, or is another make by now; `before` is what it had.
+ */
+export function followDesk(ctx, id, onChange, onAbout = () => {}) {
   const { Banner, h } = ctx.ui;
   const { t } = ctx;
   const el = h('div', { class: 'wg-banners' });
   let status = {};
   let about = null;
+  const base = deskKey(id, '');
   const desk = {
+    id,
     el,
+    key: (param) => base + param,
+    get: (param) => ctx.kv.get(base + param),
+    watch: (pattern, fn) => ctx.kv.watch(base + pattern, (key, value) => fn(key.slice(base.length), value)),
     get about() {
       return about;
     },
@@ -52,10 +263,11 @@ export function followDesk(ctx, onChange, onAbout = () => {}) {
     },
   };
   let shown = '';
-  let another = false;
+  let drawn = null; // the one `onAbout` knows
   const changed = ctx.ui.rafThrottle(() => { // never inside the caller's own setup
-    if (another) onAbout();
-    another = false;
+    const before = drawn;
+    drawn = about;
+    if (before !== about) onAbout(before);
     onChange();
   });
   const update = () => {
@@ -75,13 +287,12 @@ export function followDesk(ctx, onChange, onAbout = () => {}) {
     if (next !== shown) el.replaceChildren(...((shown = next) ? [Banner({ level: 'warn' }, next)] : []));
     changed();
   };
-  ctx.kv.watch('audio/desk', (_key, value) => {
+  desk.watch('about', (_param, value) => {
     if (!value || JSON.stringify(value) === JSON.stringify(about)) return;
     about = value;
-    another = true;
     changed();
   });
-  ctx.kv.watch('audio/status', (_key, value) => {
+  desk.watch('status', (_param, value) => {
     status = value ?? {};
     update();
   });
@@ -89,88 +300,20 @@ export function followDesk(ctx, onChange, onAbout = () => {}) {
   return desk;
 }
 
-/** The header's settings menu: another desk. */
-export function deskMenu(ctx, onEdit) {
-  const { t } = ctx;
-  ctx.header.addMenu({ icon: 'settings', title: t('desk.menu'), items: () => [{ label: t('desk.edit'), icon: 'edit', onClick: onEdit }] });
-}
-
 /**
- * The body of a panel while no desk is set, or while the operator chooses another: its make and address typed, or found when
- * they ask the network. `{ el, shown, edit() }`; `onChange` runs when it opens or closes.
- */
-export function deskSetup(ctx, desk, onChange) {
-  const { h, Btn, Select } = ctx.ui;
-  const { t } = ctx;
-  let editing = false;
-  const show = (on) => {
-    editing = on;
-    onChange();
-  };
-  const connect = (type, address) => {
-    ctx.kv.write('config/audio/desk', { type, address });
-    show(false);
-  };
-  const type = Select({ options: Object.entries(MAKES).map(([value, label]) => ({ value, label })), title: t('desk.type') });
-  const input = h('input', { class: 'sc-input', type: 'text', placeholder: '192.168.1.62', 'aria-label': t('desk.address'), autocomplete: 'off', spellcheck: false });
-  const cancel = Btn({ label: t('desk.cancel'), onClick: () => show(false) });
-  const form = h('form', {}, type, input, h('button', { class: 'sc-btn sc-btn-primary', type: 'submit' }, t('desk.connect')), cancel);
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (input.value.trim() || editing) connect(type.value, input.value.trim());
-  });
-  const found = h('div', { class: 'wg-found', role: 'status' });
-  const find = Btn({
-    label: t('desk.find'),
-    icon: 'search',
-    title: t('desk.find.title'),
-    onClick: async () => {
-      find.disabled = true;
-      found.replaceChildren(t('desk.finding'));
-      try {
-        const { desks } = await ctx.bus.request('audio/@discover', { network: true });
-        found.replaceChildren(...(desks.length ? desks.map((d) => Btn({ label: `${d.name || d.model} · ${d.model} · ${d.address}`, onClick: () => connect(d.type, d.address) })) : [t('desk.none')]));
-      } catch (err) {
-        found.replaceChildren(err.message);
-      }
-      find.disabled = false;
-    },
-  });
-  const title = h('b');
-  const el = h('div', { class: 'wg-setup' }, title, t('desk.hint'), form, find, found);
-  return {
-    el,
-    get shown() {
-      const shown = editing || (ctx.backend.online && desk().status.state === 'unset');
-      title.textContent = editing ? t('desk.edit') : t('desk.unset');
-      cancel.hidden = !editing;
-      el.hidden = !shown;
-      return shown;
-    },
-    edit() {
-      const held = ctx.kv.get('config/audio/desk') ?? {};
-      if (held.type) type.value = held.type;
-      input.value = held.address ?? '';
-      show(true);
-      input.focus();
-    },
-  };
-}
-
-/**
- * Writes parameters, latest wins: `send(key, value)` has one request per key on its way and keeps only the newest value
+ * Writes a desk's parameters, latest wins: `send(param, value)` has one request per parameter on its way and keeps only the newest value
  * behind it. Unlike kv.set it never waits for a lost connection to come back, because by then the level is an old one: a
- * set that cannot go now is dropped and said so. `busy(key)`: a value is on its way, so KV does not hold it yet.
- * `onSettled(key)` runs when nothing is any more: the control shows what KV holds then, also after a refusal.
+ * set that cannot go now is dropped and said so. `busy(param)`: a value is on its way, so KV does not hold it yet.
+ * `onSettled(param)` runs when nothing is any more: the control shows what KV holds then, also after a refusal.
  */
-export function createWriter(ctx, onSettled, { alone = false } = {}) {
-  const slots = new Map(); // key → { waiting: [value] or [] }
+export function createWriter(ctx, desk, onSettled, { alone = false } = {}) {
+  const slots = new Map(); // parameter → { waiting: [value] or [] }
   let complained = 0;
-  async function run(key, slot) {
+  async function run(param, slot) {
     while (slot.waiting.length) {
       const [value] = slot.waiting.splice(0);
       try {
-        await (alone ? ctx.bus.request('audio/@alone', { key, value }, { timeout: 4000 }) : ctx.bus.request(`set/${key}`, value, { timeout: 4000 }));
+        await (alone ? ctx.bus.request(desk.key('@alone'), { param, value }, { timeout: 4000 }) : ctx.bus.request(`set/${desk.key(param)}`, value, { timeout: 4000 }));
       } catch (err) {
         slot.waiting = [];
         if (performance.now() - complained > COMPLAIN_MS) {
@@ -179,18 +322,18 @@ export function createWriter(ctx, onSettled, { alone = false } = {}) {
         }
       }
     }
-    slots.delete(key);
-    onSettled(key);
+    slots.delete(param);
+    onSettled(param);
   }
   return {
-    busy: (key) => slots.has(key),
-    send(key, value) {
-      const slot = slots.get(key);
+    busy: (param) => slots.has(param),
+    send(param, value) {
+      const slot = slots.get(param);
       if (slot) slot.waiting = [value];
       else {
         const fresh = { waiting: [value] };
-        slots.set(key, fresh);
-        run(key, fresh);
+        slots.set(param, fresh);
+        run(param, fresh);
       }
     },
   };
@@ -198,10 +341,10 @@ export function createWriter(ctx, onSettled, { alone = false } = {}) {
 
 /**
  * What this panel shows, kept in this browser over a reload. `ctx.state` belongs to the layout, which every station shares: one
- * musician's choice there would turn another's faders into a different mix.
+ * musician's choice there would turn another's faders into a different mix. `desk`: one of its own for each desk.
  */
-export function remembered(ctx, name) {
-  const key = `audio.${name}.${ctx.instanceId}`;
+export function remembered(ctx, name, desk = null) {
+  const key = ['audio', name, ctx.instanceId, ...(desk ? [desk.id] : [])].join('.');
   let value = null;
   try {
     value = localStorage.getItem(key);
@@ -221,31 +364,13 @@ export function remembered(ctx, name) {
   };
 }
 
-/** This view of this station: a layout shown twice holds two tokens. */
-export const viewId = (ctx) => `${ctx.instanceId}-${Math.random().toString(36).slice(2, 8)}`.replace(/[^\w-]/g, '-');
-
-/** Holds the liveliness token `key()` names while the panel is visible: what the backend loads for its viewers. */
-export function holdToken(ctx, key) {
-  let held = null; // [key, release]
-  const update = () => {
-    const want = ctx.suspended ? null : key();
-    if (held?.[0] === want) return;
-    held?.[1]();
-    held = want ? [want, ctx.bus.token(want)] : null;
-  };
-  ctx.onSuspend(update);
-  ctx.addDisposer(() => held?.[1]());
-  update();
-  return update;
-}
-
 /** Follows the desk's meters, the strips' or the effect units', while the panel is visible: `onFrame(levelsOf)` at most once a frame, `levelsOf(kind, n)` in dB or null. */
 export function watchMeters(ctx, desk, onFrame, metering = METERING.strips) {
-  const token = `${metering.watch}/${viewId(ctx)}`;
-  let read = null; // for the desk `of`
+  const token = desk.key(`${metering.watch}/${ctx.ui.viewId(ctx)}`);
+  let read = null; // for what the desk had, `of`
   let of = null;
-  holdToken(ctx, () => token);
-  ctx.bus.subscribe(metering.stream, ctx.ui.rafThrottle((data) => {
+  ctx.ui.holdToken(ctx, () => token);
+  ctx.bus.subscribe(desk.key(metering.stream), ctx.ui.rafThrottle((data) => {
     if (!data?.byteLength || !desk.about) return;
     if (of !== desk.about) read = meterReader((of = desk.about), metering);
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -253,11 +378,11 @@ export function watchMeters(ctx, desk, onFrame, metering = METERING.strips) {
   }));
 }
 
-/** The scene menu in the header: recalls hold, because a scene moves everything at once. */
+/** The scene menu in the header, for a desk that has scenes: recalls hold, because a scene moves everything at once. */
 export function sceneMenu(ctx, desk) {
   const { t } = ctx;
   let scenes = {};
-  const run = (id, arg) => ctx.commands.run(`audio.${id}`, arg);
+  const run = (id, arg) => ctx.commands.run(`audio.${id}`, { channel: desk.id, ...arg });
   const items = () => {
     const list = scenes.list ?? [];
     const { min, max, names } = desk.about?.scenes ?? {};
@@ -278,7 +403,8 @@ export function sceneMenu(ctx, desk) {
     if (text?.trim() && Number.isInteger(index) && index >= min && index <= max) run('sceneRecall', { index });
   };
   const menu = ctx.header.addMenu({ icon: 'list', label: t('scenes'), title: t('scenes.title'), items });
-  ctx.kv.watch('audio/scenes', (_key, value) => {
+  desk.watch('about', (_param, value) => (menu.el.hidden = !!value && !value.scenes));
+  desk.watch('scenes', (_param, value) => {
     scenes = value ?? {};
     menu.setLabel(scenes.active || (scenes.index !== undefined && !scenes.list?.length ? t('scenes.active', { index: scenes.index }) : t('scenes')));
   });
@@ -286,23 +412,23 @@ export function sceneMenu(ctx, desk) {
 }
 
 /** `Kick`, or `CH 1` for a strip without a name; an effect unit is called by what it holds. */
-export function stripTitle(ctx, kind, n) {
-  const held = ctx.kv.get(`${PREFIX}${kind}/${n}/${kind === RACK ? 'model' : 'name'}`);
-  return (kind === RACK && ctx.kv.get('audio/desk')?.effects?.names[held]) || held || stripLabel(kind, n);
+export function stripTitle(desk, kind, n) {
+  const held = desk.get(`${kind}/${n}/${kind === RACK ? 'model' : 'name'}`);
+  return (kind === RACK && desk.get('about')?.effects?.names[held]) || held || stripLabel(kind, n);
 }
 /** Its code and its name, `CH 1 · Kick`; the code once for a strip without a name. */
-export function stripName(ctx, kind, n) {
-  const [code, title] = [stripLabel(kind, n), stripTitle(ctx, kind, n)];
+export function stripName(desk, kind, n) {
+  const [code, title] = [stripLabel(kind, n), stripTitle(desk, kind, n)];
   return title === code ? code : `${code} · ${title}`;
 }
-export const stripColour = (ctx, kind, n) => ctx.kv.get('audio/desk')?.colors[ctx.kv.get(`${PREFIX}${kind}/${n}/color`)] || 'var(--border-strong)';
+export const stripColour = (desk, kind, n) => desk.get('about')?.colors[desk.get(`${kind}/${n}/color`)] || 'var(--border-strong)';
 
 /** A strip to be chosen among others: its name and colour, pressed when it is chosen; `mark` is what it says then (its place). */
-export function pickButton(ctx, [kind, n], { on, mark = null, onPress }) {
+export function pickButton(ctx, desk, [kind, n], { on, mark = null, onPress }) {
   const { h } = ctx.ui;
-  const [code, title] = [stripLabel(kind, n), stripTitle(ctx, kind, n)];
+  const [code, title] = [stripLabel(kind, n), stripTitle(desk, kind, n)];
   const el = h('button', { type: 'button', class: `wm-pick${on ? ' on' : ''}`, 'data-pick': `${kind}/${n}`, 'aria-pressed': String(on) }, h('b', {}, title), title === code ? null : h('small', {}, code), on && mark !== null ? h('i', {}, mark) : null);
-  el.style.setProperty('--wm-c', stripColour(ctx, kind, n));
+  el.style.setProperty('--wm-c', stripColour(desk, kind, n));
   el.addEventListener('click', onPress);
   return el;
 }

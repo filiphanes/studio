@@ -15,7 +15,7 @@ import { ENGINE, METERS, createUnstuffer, defineRequest, encodeValue, meterPaylo
 import { DESK, METER_SPEC, fromDesk, nodeOf, paramOf, readEffectMeters, readMeters, schemaOf, toDesk } from '../drivers/wing/tree.js';
 import { partOf } from '../lib/parts.js';
 import { createHistory } from '../lib/spectrogram.js';
-import { LEVEL, check, dbToPosition, effectOf, formatDb, bandHz, meterFrame, meterReader, mirrorOf, positionToDb, sendOf, spectrumFrame, stripOf, stripsOf, took } from '../lib/model.js';
+import { LEVEL, check, dbToPosition, effectOf, formatDb, bandHz, deskKey, meterFrame, meterReader, mirrorOf, ofDesk, positionToDb, sendOf, spectrumFrame, stripOf, stripsOf, took } from '../lib/model.js';
 import { createTap, inTempo } from '../lib/tap.js';
 import { MODELS } from '../drivers/osc/effects.js';
 import { LAYOUTS } from '../drivers/osc/layout.js';
@@ -225,8 +225,10 @@ test('the names of a WING in ours, and the node each is found under', () => {
 });
 
 test('strips, what is mirrored, and who can feed whom', () => {
-  assert.equal(stripOf('audio/bus/12/fader'), 'bus/12');
-  for (const other of ['audio/status', 'audio/def/ch/1', 'audio/desk', 'audio/ch/0/fader']) assert.equal(stripOf(other), null, other);
+  assert.equal(stripOf('bus/12/fader'), 'bus/12');
+  for (const other of ['status', 'def/ch/1', 'about', 'ch/0/fader', 'layer/ch']) assert.equal(stripOf(other), null, other);
+  assert.deepEqual(ofDesk(deskKey('foh', 'ch/1/fader')), ['foh', 'ch/1/fader']);
+  assert.equal(ofDesk('audio/@discover'), null);
   assert.equal(stripsOf(DESK).length, 100);
   const all = mirrorOf(DESK);
   assert.equal(new Set(all).size, all.length);

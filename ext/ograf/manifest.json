@@ -17,17 +17,32 @@
         "icon": "grid",
         "actions": [
           {
-            "address": "ograf/{channel}/cue/graphic",
+            "address": "ograf/{channel}/{source}/graphic",
             "value": "",
             "match": "ograf/*/*/graphic",
             "show": "value",
             "required": true
           },
           {
-            "address": "ograf/{channel}/cue/playing",
+            "address": "ograf/{channel}/{source}/playing",
             "value": true
           }
         ],
+        "running": {
+          "on": "ograf/{channel}/{source}/playing",
+          "content": "ograf/{channel}/{source}/state#instanceId",
+          "stop": { "address": "ograf/{channel}/{source}/playing", "value": false }
+        },
+        "targets": {
+          "source": {
+            "titleKey": "schemas.source",
+            "pattern": "^(?=.*[a-z])[a-z0-9]+(-[a-z0-9]+)*$",
+            "default": "cue",
+            "unique": true,
+            "suggest": "ograf/{channel}/{source}/graphic",
+            "names": "ograf/{channel}/{source}/label"
+          }
+        },
         "match": "ograf/**",
         "order": 30
       },
@@ -51,6 +66,11 @@
             "value": true
           }
         ],
+        "running": {
+          "on": "ograf/{channel}/playlist/playing",
+          "content": "ograf/{channel}/playlist/state#instanceId",
+          "stop": { "address": "ograf/{channel}/playlist/playing", "value": false }
+        },
         "match": "ograf/*/playlist/**",
         "order": 31
       }

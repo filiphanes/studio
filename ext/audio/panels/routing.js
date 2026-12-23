@@ -1,14 +1,14 @@
 /**
  * Desk routing: what every output of the desk gets, and the blocks behind its inputs. A wrong patch is heard by the whole
  * room, so nothing here is sent as it is chosen: choices are kept beside what the desk has, and one hold sends them all
- * (`audio/@apply`), which another takes back.
+ * (the desk's `@apply`), which another takes back.
  */
 export const icon = 'arrowLeftRight'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { patchesOf, stripLabel } from '../lib/model.js';
 import { SOURCES, choicesOf, following, isSet, socketsOf, sourceOf } from '../lib/patch.js';
 import { injectStripCss } from '../lib/strip.js';
-import { deskMenu, deskSetup, followDesk, remembered, stripTitle } from '../lib/ui.js';
+import { deskPanel, followDesk, remembered, stripTitle } from '../lib/ui.js';
 import { openUnit, unitForm } from '../lib/unit.js';
 
 const CSS = `
@@ -48,6 +48,10 @@ const CSS = `
 const APPLY_TIMEOUT_MS = 20_000;
 
 export function mount(container, ctx) {
+  deskPanel(container, ctx, openDesk);
+}
+
+function openDesk(container, ctx, deskId) {
   const { h, Btn, Empty, holdable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
@@ -82,7 +86,7 @@ export function mount(container, ctx) {
   const main = h('div', { class: 'wr' }, tabs, both, h('div', { class: 'wr-foot' }, apply, discard, back, status));
   const none = Empty(t('routing.none'));
 
-  const desk = followDesk(ctx, () => render(), () => {
+  const desk = followDesk(ctx, deskId, () => render(), () => {
     unit.reset();
     staged.clear();
     undo = null;
@@ -90,11 +94,8 @@ export function mount(container, ctx) {
     status.textContent = '';
     follow();
   });
-  const setup = deskSetup(ctx, () => desk, () => render());
-  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none, setup.el));
-  const unit = openUnit(ctx, desk, { onDef: () => build(), onChange: () => draw(), also: /^audio\/\w+\/\d+\/name$/ });
-  ctx.header.addSpacer();
-  deskMenu(ctx, () => setup.edit());
+  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none));
+  const unit = openUnit(ctx, desk, { onDef: () => build(), onChange: () => draw(), also: /^\w+\/\d+\/name$/ });
 
   const nameOf = (patch) => t(`patch.${desk.about.patches[patch.split('/')[1] - 1]}`);
   const id = () => unit.at.join('/');
@@ -137,7 +138,7 @@ export function mount(container, ctx) {
     status.textContent = '';
     render();
     try {
-      const { refused, before } = await ctx.bus.request('audio/@apply', { strip: patch, values }, { timeout: APPLY_TIMEOUT_MS });
+      const { refused, before } = await ctx.bus.request(desk.key('@apply'), { strip: patch, values }, { timeout: APPLY_TIMEOUT_MS });
       if (undoing) undo = null;
       else {
         undo = { id: patch, values: before };
@@ -153,7 +154,7 @@ export function mount(container, ctx) {
   }
 
   const labelOf = (to) => unit.def?.[`to/${to}/source`]?.title ?? to;
-  const sourceName = ({ text, strip, side }) => (strip ? `${stripTitle(ctx, ...strip)}${side && ` ${side}`}` : text);
+  const sourceName = ({ text, strip, side }) => (strip ? `${stripTitle(desk, ...strip)}${side && ` ${side}`}` : text);
   const sockets = () => (unit.def ? socketsOf(unit.def).filter(([to]) => sourceOf(desk.about, unit.get, to)) : []);
 
   function build() {
@@ -234,7 +235,7 @@ export function mount(container, ctx) {
     );
   }
 
-  const last = remembered(ctx, 'patch');
+  const last = remembered(ctx, 'patch', desk);
   function use(next) {
     if (!unit.use(next)) return;
     last.set(next.join('/'));
@@ -243,8 +244,8 @@ export function mount(container, ctx) {
 
   function render() {
     const patches = patchesOf(desk.about);
-    none.hidden = setup.shown || !desk.about || patches.length > 0;
-    main.hidden = setup.shown || !patches.length;
+    none.hidden = !desk.about || patches.length > 0;
+    main.hidden = !patches.length;
     if (!unit.at || !patches.length) return;
     if (unit.def) settle();
     buttons(

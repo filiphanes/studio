@@ -1,7 +1,7 @@
 /**
  * One channel strip: name, solo, pan, mute, fader with meters, level. The Mixer shows a bank of them, the Channel panel one.
  * What the desk does not have (a solo, a pan) is left out, its place kept so the faders stand in line.
- * It renders from KV and writes through the panel's writer; `update()` draws what KV holds now, `keys` are the ones it
+ * It renders from KV and writes through the panel's writer; `update()` draws what KV holds now, `keys` are the desk's parameters it
  * shows, and the panel calls the first when one of the second changes.
  */
 import { paramSlider } from '@studio/schema-form';
@@ -53,11 +53,11 @@ export const injectStripCss = (ctx) => ctx.ui.injectCss('audio-kit', CSS + FADER
 export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, send = null, { own = false } = {}) {
   const { h, iconEl } = ctx.ui;
   const { t } = ctx;
-  const get = (key) => ctx.kv.get(key);
+  const { get } = desk;
   const isVca = kind === VCA;
   /** The VCAs the strip is in, or of a send those that link it; not a musician's, whose moves follow no link. */
   const count = isVca || own ? 0 : (desk.about?.strips[VCA]?.count ?? 0);
-  const base = `audio/${kind}/${n}`;
+  const base = `${kind}/${n}`;
   const at = send ? `${base}/send/${send.join('/')}` : base;
   const level = send ? `${at}/level` : `${at}/fader`;
   const mute = send ? `${at}/on` : `${at}/mute`;
@@ -70,34 +70,34 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
   const marks = h('span');
   let marked = '';
   const head = h(own ? 'div' : 'button', { ...(!own && { type: 'button', title: t(isVca ? 'vca.edit' : 'mixer.select') }), class: 'wm-name' }, name, h('small', {}, small, marks));
-  if (!own) head.addEventListener('click', () => (isVca ? onVca(n) : ctx.selection.set({ kind: 'audio.strip', id: `${kind}/${n}` })));
+  if (!own) head.addEventListener('click', () => (isVca ? onVca(n) : ctx.selection.set({ kind: 'audio.strip', channel: desk.id, id: base })));
   const solo = h('button', { type: 'button', class: 'wg-solo', title: t('strip.solo'), 'aria-label': `${code} ${t('strip.solo')}` }, t('strip.solo'));
   solo.addEventListener('click', () => writer.send(`${base}/solo`, get(`${base}/solo`) !== true));
-  const labels = send ? { on: t('send.on'), off: t('send.off') } : { on: t('strip.muted'), off: t('strip.on'), by: t('strip.mutedBy') };
+  const labels = send ? { on: t('send.on'), off: t('send.off') } : { on: t('strip.muted'), off: t('strip.on'), by: t(desk.about?.strips[kind]?.silencedBy === 'layer' ? 'strip.layerOff' : 'strip.mutedBy') };
   const button = stateButton(ctx, { labels, title: send ? t('send.title') : t('strip.mute.title'), tone: send ? 'send' : '', onPress: (on) => writer.send(mute, on) });
   const fader = createFader({ label: send ? t('send.fader', { strip: code }) : t('strip.fader', { strip: code }), meterTitles: [t('meter.in'), t('meter.out')], onInput: (db) => (writer.send(level, db), readout.set(db)), onHeld: () => update() });
   const readout = levelButton(ctx, { title: t('strip.level', { strip: code }), onLevel: (db) => writer.send(level, db) });
-  const el = h('div', { class: 'wm-strip', 'data-strip': `${kind}/${n}` }, head, own ? null : solo, button.el, fader.el, readout.el);
-  const pan = has(desk.about, kind, 'pan') && !send && !own ? panBar({ ctx, writer }, base, code) : null;
+  const el = h('div', { class: 'wm-strip', 'data-strip': base }, head, own ? null : solo, button.el, fader.el, readout.el);
+  const pan = has(desk.about, kind, 'pan') && !send && !own ? panBar({ ctx, desk, writer }, base, code) : null;
   if (pan) solo.after(pan.el);
   if (!has(desk.about, kind, 'solo')) solo.style.visibility = 'hidden';
   if (send && !way?.includes('on')) button.el.style.visibility = 'hidden';
 
   function update() {
     const usable = desk.usable && reachable;
-    const title = isVca && !get(`${base}/strips`)?.length ? t('vca.choose') : stripTitle(ctx, kind, n);
-    const groups = vcasOf(get, count).filter((v) => v.strips.includes(`${kind}/${n}`) && (!send || v.linkSends)).map((v) => ({ n: v.n, linked: send ? v.linkSends : v.link }));
+    const title = isVca && !get(`${base}/strips`)?.length ? t('vca.choose') : stripTitle(desk, kind, n);
+    const groups = vcasOf(get, count).filter((v) => v.strips.includes(base) && (!send || v.linkSends)).map((v) => ({ n: v.n, linked: send ? v.linkSends : v.link }));
     if (JSON.stringify(groups) !== marked) {
       marked = JSON.stringify(groups);
-      marks.replaceChildren(...groups.map((v) => h('i', { class: v.linked ? 'linked' : '', title: t(v.linked ? 'vca.linkedIn' : 'vca.in', { vca: stripTitle(ctx, VCA, v.n) }) }, v.linked ? iconEl('link', { size: 9 }) : null, `V${v.n}`)));
+      marks.replaceChildren(...groups.map((v) => h('i', { class: v.linked ? 'linked' : '', title: t(v.linked ? 'vca.linkedIn' : 'vca.in', { vca: stripTitle(desk, VCA, v.n) }) }, v.linked ? iconEl('link', { size: 9 }) : null, `V${v.n}`)));
     }
     if (name.textContent !== title) {
       name.textContent = title;
       small.textContent = title === code ? '' : code;
     }
-    el.style.setProperty('--wm-c', stripColour(ctx, kind, n));
+    el.style.setProperty('--wm-c', stripColour(desk, kind, n));
     el.classList.toggle('none', !reachable);
-    el.classList.toggle('is-sel', ctx.selection.get('audio').id === `${kind}/${n}`);
+    el.classList.toggle('is-sel', ctx.selection.is(ctx.selection.get('audio'), 'audio.strip', desk.id, base));
     const on = get(`${base}/solo`) === true;
     solo.classList.toggle('on', on);
     solo.setAttribute('aria-pressed', String(on));
@@ -112,22 +112,22 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
     }
     pan?.update(usable);
   }
-  return { el, kind, n, fader, update, keys: [level, mute, ...['solo', 'silenced', 'pan', 'name', 'color', ...(isVca ? ['strips'] : [])].map((leaf) => `${base}/${leaf}`), ...vcasOf(get, count).flatMap((v) => ['strips', ...LINKS].map((leaf) => `audio/${VCA}/${v.n}/${leaf}`))] };
+  return { el, kind, n, fader, update, keys: [level, mute, ...['solo', 'silenced', 'pan', 'name', 'color', ...(isVca ? ['strips'] : [])].map((leaf) => `${base}/${leaf}`), ...vcasOf(get, count).flatMap((v) => ['strips', ...LINKS].map((leaf) => `${VCA}/${v.n}/${leaf}`))] };
 }
 
 /** A strip's pan, dragged from where it stands (a double-click centres it). */
-function panBar({ ctx, writer }, base, code) {
+function panBar({ ctx, desk, writer }, base, code) {
   const { t } = ctx;
-  const key = `${base}/pan`;
-  const slider = paramSlider({ min: -100, max: 100, step: 1, defaultValue: 0, label: `${code} ${t('strip.pan')}`, formatValue: (v) => (Math.round(v) === 0 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.abs(Math.round(v))}`), onChange: (v) => writer.send(key, v) });
+  const param = `${base}/pan`;
+  const slider = paramSlider({ min: -100, max: 100, step: 1, defaultValue: 0, label: `${code} ${t('strip.pan')}`, formatValue: (v) => (Math.round(v) === 0 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.abs(Math.round(v))}`), onChange: (v) => writer.send(param, v) });
   const el = ctx.ui.h('div', { class: 'wm-pan', title: t('strip.pan') }, slider.el);
   let shown = null;
   return {
     el,
     update(usable) {
       slider.input.disabled = !usable;
-      if (writer.busy(key) || ctx.kv.get(key) === shown) return;
-      shown = ctx.kv.get(key);
+      if (writer.busy(param) || desk.get(param) === shown) return;
+      shown = desk.get(param);
       slider.set(shown ?? null);
     },
   };

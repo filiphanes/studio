@@ -10,14 +10,15 @@ export function vcaEditor(ctx, { desk, onToggle }) {
   let n = null;
   let strips = []; // as pressed: ahead of KV while a set is on its way, so quick presses build on each other
   let drawn = '';
-  const key = (leaf) => `audio/${VCA}/${n}/${leaf}`;
-  const writer = createWriter(ctx, () => update());
+  const param = (leaf) => `${VCA}/${n}/${leaf}`;
+  const get = (leaf) => desk.get(param(leaf));
+  const writer = createWriter(ctx, desk, () => update());
 
   const title = h('b');
   const name = h('input', { class: 'sc-input', type: 'text', maxlength: 32, 'aria-label': t('vca.name'), placeholder: t('vca.name'), autocomplete: 'off', spellcheck: false });
-  name.addEventListener('change', () => writer.send(key('name'), name.value.trim()));
+  name.addEventListener('change', () => writer.send(param('name'), name.value.trim()));
   const links = LINKS.map((leaf) => {
-    const button = Btn({ label: t(`vca.${leaf}`), icon: 'link', title: t(`vca.${leaf}.title`), onClick: () => writer.send(key(leaf), ctx.kv.get(key(leaf)) !== true) });
+    const button = Btn({ label: t(`vca.${leaf}`), icon: 'link', title: t(`vca.${leaf}.title`), onClick: () => writer.send(param(leaf), get(leaf) !== true) });
     button.dataset.link = leaf;
     return [leaf, button];
   });
@@ -26,26 +27,26 @@ export function vcaEditor(ctx, { desk, onToggle }) {
 
   function press(id) {
     strips = strips.includes(id) ? strips.filter((s) => s !== id) : [...strips, id];
-    writer.send(key('strips'), strips);
+    writer.send(param('strips'), strips);
     update();
   }
   function update() {
-    if (n === null || !desk().about) return;
-    if (!writer.busy(key('strips'))) strips = ctx.kv.get(key('strips')) ?? [];
+    if (n === null || !desk.about) return;
+    if (!writer.busy(param('strips'))) strips = get('strips') ?? [];
     title.textContent = stripLabel(VCA, n);
-    if (document.activeElement !== name && !writer.busy(key('name'))) name.value = ctx.kv.get(key('name')) ?? '';
+    if (document.activeElement !== name && !writer.busy(param('name'))) name.value = get('name') ?? '';
     for (const [leaf, button] of links) {
-      const linked = ctx.kv.get(key(leaf)) === true;
+      const linked = get(leaf) === true;
       button.classList.toggle('on', linked);
       button.setAttribute('aria-pressed', String(linked));
-      button.disabled = writer.busy(key(leaf));
+      button.disabled = writer.busy(param(leaf));
     }
-    const list = stripsOf(desk().about).filter(([kind]) => canJoin(desk().about, kind));
-    const now = JSON.stringify([n, strips, list.map(([kind, i]) => [kind, i, ctx.kv.get(`audio/${kind}/${i}/name`), ctx.kv.get(`audio/${kind}/${i}/color`)])]);
+    const list = stripsOf(desk.about).filter(([kind]) => canJoin(desk.about, kind));
+    const now = JSON.stringify([n, strips, list.map(([kind, i]) => [kind, i, desk.get(`${kind}/${i}/name`), desk.get(`${kind}/${i}/color`)])]);
     if (now === drawn) return;
     drawn = now;
     const focused = document.activeElement?.dataset?.pick;
-    picks.replaceChildren(...list.map((s) => pickButton(ctx, s, { on: strips.includes(s.join('/')), onPress: () => press(s.join('/')) })));
+    picks.replaceChildren(...list.map((s) => pickButton(ctx, desk, s, { on: strips.includes(s.join('/')), onPress: () => press(s.join('/')) })));
     if (focused) picks.querySelector(`[data-pick="${focused}"]`)?.focus();
   }
   const show = (next) => {

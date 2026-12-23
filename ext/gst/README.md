@@ -1,13 +1,14 @@
 # gst — the GStreamer engine
 
-The GStreamer engine of the playout server. It runs three domain primitives, each one or more
-isolated `gst::Pipeline`s on one shared `SystemClock`, base time and GL display/context:
+The GStreamer engine of the playout server. It runs four domain primitives, each one or more
+isolated `gst::Pipeline`s, the first three on one shared `SystemClock`, base time and GL display/context:
 
 | key | primitive | runs | status |
 | --- | --- | --- | --- |
 | `gst/producer/<id>` | a **Producer** (`producer.rs`) | one source pipeline from a `gst-launch` string, normalized to `prod=<id>=v` / `=a` | `gst/producer/<id>/status` |
 | `gst/channel/<id>` | a **Channel** (`channel.rs`) | one fixed `glvideomixer`/`audiomixer` backbone with hot-plugged layer branches, normalized to `ch=<id>=v` / `=a` | `gst/channel/<id>/status` |
 | `gst/consumer/<id>` | a **Consumer** (`consumer.rs`) | one output chain reading a channel (`ch=<id>=v|a`), or a screen window (`screen.rs`) | `gst/consumer/<id>/status` |
+| `gst/capture/<id>` | a **Capture** (`capture.rs`) | an audio device on its own clock: its waveform, and a file per track while it records | `gst/capture/<id>/status` |
 
 **Nodes.** Each running engine is one node of the show, with a name: `main` unless `STUDIO_GST_NODE` or the
 manifest's `config.node` names another (one key chunk). Its keys are `gst/<node>/…` on the bus. This document, like
@@ -27,7 +28,7 @@ same value again too). It takes `startAt` (show ms: the request is held until th
 `exists` when the key holds a value), `check` (validated, nothing is written or built), `lead` and `settle`, and refuses any other parameter (`unsupported`). It refuses
 with `invalid` an invalid key or JSON, or a spec that does not parse or validate (the checks the engine runs before it
 builds anything: its fields, its id against its key, its `studio-file:` references), with `read-only` a status record
-or a key outside `producer`, `channel` and `consumer`, and with `not-leader` a request from a controller that does
+or a key outside `producer`, `channel`, `consumer` and `capture`, and with `not-leader` a request from a controller that does
 not lead (fencing, `fence.rs`: while the spec's
 `owner` has leader tokens `lead/<owner>/<rank>/<zid>`, the request must carry `lead=<zid>` of the elected one, which
 the Node SDK adds for its leader). The engine's spec watch then applies the write like any other; a valid spec whose pipeline cannot
@@ -101,6 +102,9 @@ of running.
   the sources of the pipeline (`captures_live`, `producer.rs`): one source that is not a live capture source
   is enough to wait.
 - **A Channel's mixer paces its picture**, so the output passes each one on at once. Sound always waits for the clock.
+- **Every mixer and sink waits as long as its latest source takes.** A source that joins a running pipeline (a clip put on a layer
+  while the channel is on air) announces its latency, and the engine's bus watch has the pipeline calculate it again. Without that the audio
+  mixers wait as long as they did for an empty channel, get every buffer too late and drop it: the picture shows, the sound is silent.
 - **Outputs keep lip-sync by timestamps.** A sink that follows the clock holds each picture until the sound beside
   it, or a card's own buffer, is due. A Consumer's video queue holds a second for that; a sink that does not wait
   leaves it empty.
@@ -137,7 +141,50 @@ the Rust plugins (`gst-plugin-inter`, `-livesync`, `-fallbackswitch`, `gst-plugi
 and a GL context for the mixer (without one it runs on per-pipeline contexts and pays the copy);
 `make -C ext/gst/engine` builds and installs `gst-host`. The macOS (Apple Silicon) release already carries it, built against Homebrew's GStreamer: a show Mac needs only `brew install gstreamer`, no Rust.
 
-The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all three namespaces is in the engine.
+The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all four namespaces is in the engine.
+
+## Captures
+
+A Capture opens one audio device and records it by track ([ext/playout](../playout/README.md), "Recording by track"):
+
+```jsonc
+"gst/capture/tracks": {
+  "id": "tracks", "owner": "playout",
+  "source": "osxaudiosrc unique-id=\"…\"",     // a gst-launch description with one free pad of raw audio
+  "channels": 48,                              // what the device is opened with; absent: what it offers first
+  "waveform": "playout/@waveform",             // the bus key the waveform goes out on
+  "recording": {                               // null: only listened to
+    "folder": "ograf/media/recordings/2026-12-24 10-00-00",   // under the files folder
+    "tracks": [{ "channels": [1], "file": "01 Kick.flac", "name": "Kick",
+                 "encode": "audioconvert dithering=none ! audio/x-raw,format=S24LE ! flacenc" }]
+  }
+}
+```
+
+- **Its own clock.** The other units share one clock, and a sound card would be held to it by leaving samples out or
+  repeating them. A Capture runs on the clock of its device, so its files have every sample as it came.
+- **`recording` changes while the device runs on.** The files are a pipeline of their own, with a chain per track. Any
+  other change of the spec opens the device again.
+- **Nothing is written over.** When the folder exists the recording goes to `<folder> (2)`: so it does when the device
+  failed or the engine was restarted while it recorded. `recording.json` in the folder has the rate, the tracks and
+  `startedAt` in show time (ms), and at the end `endedAt`, `frames` and `lost`.
+- **A WAV that ends below 4 GB is a plain one.** `wavenc ! audio/x-rf64` writes RF64, which has no such limit; when the files are
+  closed the engine gives the shorter ones the header every program reads (`plain_wav`).
+- **What is lost is silence of the same length** (`lost`, in samples), so the tracks stay in step: when the device's own
+  buffer of a second ran over, or the disk was more than 20 s behind.
+- **It ends by itself** when an encoder or the disk fails, or less than `STUDIO_FILES_RESERVE_MB` is free: `state`
+  `failed` with the `error`, while the waveform goes on. It is not tried again until the spec changes.
+- **Status:** `capture` = `{ epoch, channels, rate, lost, recording: { state, folder, startedAt, from, to, error? } }`;
+  `state` is `recording`, `done` or `failed`, `from` and `to` are its columns in the waveform.
+- **The waveform** is the loudest sample of every 100 ms and channel, as a byte: how far below full scale in half dB,
+  255 for silence. A frame has `epoch` (another one each time the device is opened), `first` (the number of its first column) and `step`
+  as u32, channels and columns as u16, all little-endian, and then the bytes, channel by channel for each column.
+  Two columns go out at once, five times a second.
+- **What was before:** a request on `gst/<node>/@waveform` with `{ id, bars, span? }` is answered with one frame of at most
+  `bars` bars, each the loudest of `step` columns: the last `span` columns, or everything since the recording began. The
+  engine keeps a day, 1.7 MB an hour for 48 channels.
+
+`src/capture/tests.rs` records test tones and reads the files back; what it costs is in ext/playout's README.
 
 ## Running as a service
 
@@ -417,11 +464,12 @@ Removing the key unmounts the path and closes the clients watching it; a changed
 again; two Consumers cannot share a path (the second reports an error). Its status is `null` while
 no client watches and follows the media's state (`paused`, `playing`) while one does.
 
-**Why a factory subclass.** The factory is an `RTSPMediaFactory` subclass whose `create_element` returns a
-`gst::Pipeline` built from the output's Consumer chain: the chain plus an `intersrc ! queue` into its
-`in_v`/`in_a` entry elements. The pipeline gets the engine's shared clock, base time and GL context like
-every other Consumer, so an RTSP client's media runs on the same timeline as the Producers and Channels it
-reads. The spec is built once into a throwaway pipeline when it is mounted, so a broken chain is an error
+**Why a factory subclass.** The factory is an `RTSPMediaFactory` subclass. Its `create_element` returns the output's
+Consumer chain as a bin, with an `intersrc ! queue` into its `in_v`/`in_a` entry elements, and its `create_pipeline`
+the pipeline the server runs that bin in, on the engine's shared clock, base time and GL context like every other
+Consumer. Both matter: `intersrc` hands on the engine's timestamps, so in the server's own pipeline, whose time starts
+with the first client, they would lie in the future and clients would get little or nothing. The media is built again
+for the first client after the last one left. The spec is built once and thrown away when it is mounted, so a broken chain is an error
 at once rather than a failure for the first client.
 
 Check: `gst-launch-1.0 rtspsrc location=rtsp://127.0.0.1:8554/<mount> ! fakesink num-buffers=100`

@@ -95,7 +95,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         if let Err(e) = domains.ensure(d).await {
             error!("domain {d}: {e}");
         }
-        pers.register(d, Vec::new());
+        pers.register(d, crate::manifest::Ephemeral::default());
         pers.restore(d).await;
     }
     // The show clock first: backends and stations sample it as soon as they connect.

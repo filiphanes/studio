@@ -1,18 +1,18 @@
 //! gst-host: the GStreamer engine of the `gst` extension.
 //!
-//! The engine watches three KV namespaces — `gst/producer/**`, `gst/channel/**` and `gst/consumer/**` — and keeps
+//! The engine watches four KV namespaces — `gst/producer/**`, `gst/channel/**`, `gst/consumer/**` and `gst/capture/**` — and keeps
 //! one pipeline (or, for a mounted consumer, one RTSP media) per primitive in step with its spec, on one shared
 //! `SystemClock`, base time and GL display/context (`engine_context.rs`). Producers (`producer.rs`) wrap a
 //! `gst-launch` source and publish normalized `prod=<id>=v|a`; Channels (`channel.rs`) own a fixed
 //! `glvideomixer`/`audiomixer` backbone and hot-plug layer branches; Consumers (`consumer.rs`) read a channel's
-//! mix into an output chain. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
+//! mix into an output chain; Captures (`capture.rs`) record an audio device by track, on its own clock. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
 //! (`transport.rs`), meters/loudness (`streams.rs`), RTSP mounts (`rtsp.rs`), WebRTC (`webrtc.rs`), devices
 //! (`devices.rs`) and `gst/status` (`probe.rs`) complete the engine.
 //!
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
 //! the owners' status records (`ext/<id>/<agent>`, idling their units), serves the `gst` service's WebRTC queryables and
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
-//! three spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` naming it or SIGTERM with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! four spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` naming it or SIGTERM with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! It outlives its agent (docs/MESH.md "Local launch"): started by one, it holds `run/<agent>/gst/<pid>` so the agent's
 //! next run adopts it. The programme stays on air through an agent crash, the session reconnects, and the engine
@@ -27,6 +27,7 @@
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
 //! process when the engine is done. Elsewhere the engine runs on the main thread.
 
+mod capture;
 mod channel;
 mod clock;
 mod consumer;
@@ -439,7 +440,7 @@ async fn engine_main() -> anyhow::Result<()> {
     let (clock_tx, clock_rx) = watch::channel(None);
     tokio::spawn(clock::run(bus.clone(), clock_tx));
 
-    // The desired state of the three primitives, replayed in order to the engine, which also takes the
+    // The desired state of the four primitives, replayed in order to the engine, which also takes the
     // owners' status records, the bus messages of its pipelines, its retry timers, the transport ticks and the
     // shutdown. Owners come first: no unit of an idle owner starts before the engine knows it is idle.
     let (input_tx, input_rx) = mpsc::unbounded_channel();
@@ -451,7 +452,7 @@ async fn engine_main() -> anyhow::Result<()> {
         .await
         .context("the watch of the owners' status records ended before its replay")?;
     let mut replays = Vec::new();
-    for pattern in ["gst/producer/**", "gst/channel/**", "gst/consumer/**"] {
+    for pattern in ["gst/producer/**", "gst/channel/**", "gst/consumer/**", "gst/capture/**"] {
         replays.push(spawn_domain_watch(
             bus.clone(),
             pattern,
@@ -476,7 +477,7 @@ async fn engine_main() -> anyhow::Result<()> {
             }
         }
     });
-    // The three spec replays and the owner replay are now queued. Announce the barrier after all of them so
+    // The four spec replays and the owner replay are now queued. Announce the barrier after all of them so
     // the ready token never races a half-replayed namespace.
     if input_tx.send(domain::Input::InitialReplayComplete).is_err() {
         anyhow::bail!("the engine input queue closed before the initial replay completed");
@@ -528,6 +529,7 @@ async fn engine_main() -> anyhow::Result<()> {
     engine.set_mirror(mirror.clone());
     tokio::spawn(mirror::follow(bus.clone(), mirror.clone()));
     tokio::spawn(prefetch::run(bus.clone(), mirror, clock_rx.clone()));
+    let _waveforms = capture::serve(&bus, engine.captures()).await?;
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
@@ -564,7 +566,7 @@ async fn engine_main() -> anyhow::Result<()> {
         // The keys this engine serves, at svc/gst/<zid>/@endpoints: a router lists no queryable on a verbatim
         // chunk (gst/@webrtc/offer), so the service names them itself.
         let list_key = format!("{key}/@endpoints");
-        let list = serde_json::json!([ready_bus.wire(webrtc::OFFER_SUBJECT), ready_bus.wire(webrtc::CLOSE_SUBJECT), format!("set/{}", ready_bus.wire("gst/**"))]).to_string();
+        let list = serde_json::json!([ready_bus.wire(webrtc::OFFER_SUBJECT), ready_bus.wire(webrtc::CLOSE_SUBJECT), ready_bus.wire(capture::WAVEFORM_KEY), format!("set/{}", ready_bus.wire("gst/**"))]).to_string();
         let reply_key = list_key.clone();
         let endpoints = ready_bus
             .session

@@ -4,9 +4,10 @@
 //! same consumer builder as every other output. Its payloaders are the elements named `pay0`, `pay1`, … that
 //! the server looks for.
 //!
-//! The factory is a `RTSPMediaFactory` subclass whose `create_element` returns that pipeline. The pipeline
-//! gets the engine's shared clock, base time and GL context like every other Consumer, so an RTSP client's
-//! media runs on the same timeline as the Producers and Channels it reads.
+//! The factory is a `RTSPMediaFactory` subclass: its `create_element` returns that chain as a bin, and its
+//! `create_pipeline` the pipeline the server runs it in, with the engine's shared clock, base time and GL context
+//! like every other Consumer. Buffers come through `intersrc` with the engine's timestamps, so on the server's own
+//! pipeline, which starts its time at the first client, they would all be far in the future.
 
 use std::sync::{Arc, Mutex};
 
@@ -46,28 +47,17 @@ struct Mount {
     on_state: OnState,
 }
 
-/// Builds the pipeline one RTSP client's media runs: the chain plus an `intersrc ! queue` into each named
-/// input. It is a `gst::Pipeline` (not a bin inside one) so the engine can configure its clock and GL context
-/// before the server starts it, and so its payloaders stay direct children the server looks through.
-fn build(spec: &MountSpec) -> anyhow::Result<gst::Pipeline> {
-    let parsed = gst::parse::launch(&spec.pipeline)
+/// Builds what one shared RTSP media runs: the chain plus an `intersrc ! queue` into each named input, in a bin
+/// whose direct children are the payloaders the server looks for. A bin and not a pipeline: the server puts it in
+/// the pipeline `create_pipeline` made, and a pipeline inside a pipeline loses the engine's base time.
+fn build(spec: &MountSpec) -> anyhow::Result<gst::Bin> {
+    let bin = gst::parse::bin_from_description(&spec.pipeline, false)
         .map_err(|err| anyhow!("the RTSP chain cannot be parsed: {err}"))?;
-    // A one-element description parses as that element rather than a pipeline; wrap it so every mount is one
-    // pipeline, like the templates that end in payloaders.
-    let pipeline = match parsed.downcast::<gst::Pipeline>() {
-        Ok(pipeline) => pipeline,
-        Err(element) => {
-            let pipeline = gst::Pipeline::new();
-            pipeline.add(&element)?;
-            pipeline
-        }
-    };
-    crate::engine_context::configure_pipeline(&pipeline);
     for (kind, wanted, entry) in [("v", spec.video, "in_v"), ("a", spec.audio, "in_a")] {
         if !wanted {
             continue;
         }
-        let sink_element = pipeline
+        let sink_element = bin
             .by_name(entry)
             .ok_or_else(|| anyhow!("the RTSP chain has no \"{entry}\" entry element"))?;
         let sink = sink_element
@@ -94,11 +84,11 @@ fn build(spec: &MountSpec) -> anyhow::Result<gst::Pipeline> {
         let queue = gst::ElementFactory::make("queue")
             .name(format!("{kind}_queue"))
             .build()?;
-        pipeline.add_many([&src, &queue])?;
+        bin.add_many([&src, &queue])?;
         gst::Element::link(&src, &queue)?;
         queue.static_pad("src").expect("queue src").link(&sink)?;
     }
-    Ok(pipeline)
+    Ok(bin)
 }
 
 mod imp {
@@ -122,12 +112,19 @@ mod imp {
         fn create_element(&self, _url: &gst_rtsp::RTSPUrl) -> Option<gst::Element> {
             let mount = self.mount.lock().unwrap().clone()?;
             match build(&mount.spec) {
-                Ok(pipeline) => Some(pipeline.upcast()),
+                Ok(bin) => Some(bin.upcast()),
                 Err(err) => {
                     tracing::warn!(err = %format!("{err:#}"), "an RTSP mount failed to build");
                     None
                 }
             }
+        }
+
+        fn create_pipeline(&self, media: &gst_rtsp_server::RTSPMedia) -> Option<gst::Pipeline> {
+            let pipeline = gst::Pipeline::new();
+            crate::engine_context::configure_pipeline(&pipeline);
+            media.take_pipeline(&pipeline);
+            Some(pipeline)
         }
 
         fn media_configure(&self, media: &gst_rtsp_server::RTSPMedia) {
@@ -182,7 +179,7 @@ pub fn start(port: u16) -> anyhow::Result<Server> {
 }
 
 impl Server {
-    /// Serves `spec` at `path` as a shared media. The spec is built once into a throwaway pipeline first, so
+    /// Serves `spec` at `path` as a shared media. The spec is built once and thrown away first, so
     /// a broken chain is an error now rather than for the first client.
     pub fn mount(&self, path: &str, spec: &MountSpec, on_state: OnState) -> anyhow::Result<()> {
         ensure!(

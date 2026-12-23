@@ -21,6 +21,8 @@ test('songs are edited in their format, and the verse on air follows', { timeout
       await fsp.writeFile(path.join(dir, 'Other.txt'), 'other song\n');
       await fsp.writeFile(path.join(dir, 'Web.txt'), '<p>web line</p>\n\n<h2>Chorus</h2>\n<p>sing<br>it</p>\n');
       await fsp.writeFile(path.join(dir, 'Vino (N. N.).xml'), XML);
+      const slides = [{ notes: 'intro' }, { text: 'sung' }];
+      await fsp.writeFile(path.join(dir, 'Framed.json'), JSON.stringify({ presentation: { id: { name: 'Framed' }, groups: [{ name: '', slides }] } }));
     },
   });
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -33,7 +35,7 @@ test('songs are edited in their format, and the verse on air follows', { timeout
   const running = (id) => until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: id });
   await until(() => bus.status === 'online', { what: 'bus' });
   await running('lyrics');
-  await until(async () => (await bus.request('lyrics/@folder', 'Set')).length === 4, { what: 'the library' });
+  await until(async () => (await bus.request('lyrics/@folder', 'Set')).length === 5, { what: 'the library' });
 
   const open = (name, more = {}) => bus.request('lyrics/@open', { path: `Set/${name}`, ...more });
   const save = (name, text, base, more = {}) => bus.request('lyrics/@save', { path: `Set/${name}`, text, base, ...more });
@@ -47,13 +49,13 @@ test('songs are edited in their format, and the verse on air follows', { timeout
 
   // A typo in the verse on air is on the screen at once; the song keeps its place, blanked or not.
   await bus.kv.put('lyrics/song', 'Set/Grace.txt');
-  await bus.kv.put('lyrics/index', 1);
+  await bus.kv.put('lyrics/index', 2);
   await live({ text: 'How swet the sound', count: 3, visible: true }, 'the verse on air');
   const first = await open('Grace.txt');
   assert.equal(first.text, '[V1]\nAmazing grace\n\n[V2]\nHow swet the sound\n\n[V1]\n');
   const saved = await save('Grace.txt', first.text.replace('swet', 'sweet'), first.base);
   assert.equal(saved.verses, 3, 'the empty [V1] repeats the verse');
-  await live({ text: 'How sweet the sound', index: 1, visible: true }, 'the fix on air');
+  await live({ text: 'How sweet the sound', index: 2, visible: true }, 'the fix on air');
   assert.deepEqual((await bus.kv.fetch('lyrics/current')).sections, [{ name: 'V1', text: 'Amazing grace' }, { name: 'V2', text: 'How sweet the sound' }, { name: 'V1', text: 'Amazing grace' }]);
 
   // A save from an older file, or of a song that is there already, is refused and changes nothing; `force` saves.
@@ -65,37 +67,53 @@ test('songs are edited in their format, and the verse on air follows', { timeout
   for (const bad of ['../Grace.txt', '.hidden.txt', 'a\\b.txt', 'none.exe', '']) await assert.rejects(save(bad, 'x', null), bad);
   assert.equal((await fsp.readdir(path.join(hub.home, 'files', 'lyrics'))).sort().join(), 'lists,songs');
 
-  // Also while another song is loaded, and while blanked: a verse inserted above moves the place, not the words.
+  // Also while blanked: a verse inserted above moves the place, not the words.
   await bus.kv.put('lyrics/blank', true);
-  await bus.kv.put('lyrics/song', 'Set/Other.txt');
-  await until(async () => (await bus.kv.fetch('lyrics/current')).path === 'Set/Other.txt', { what: 'the other song loaded' });
   const moved = await save('Grace.txt', 'new first\n\n[V1]\nAmazing grace\n\n[V2]\nHow sweet the sound!\n', saved.base);
-  await live({ path: 'Set/Grace.txt', index: 2, count: 3, text: 'How sweet the sound!', blank: true }, 'the verse followed');
-  assert.equal((await bus.kv.fetch('lyrics/current')).path, 'Set/Other.txt');
+  await live({ path: 'Set/Grace.txt', index: 3, count: 3, text: 'How sweet the sound!', blank: true }, 'the verse followed');
+
+  // Loading the song on air again keeps its verse; another song starts at its empty slide, and NEXT takes verse 1.
+  await bus.kv.put('lyrics/song', 'Set/Grace.txt');
+  await live({ path: 'Set/Grace.txt', index: 3, blank: true }, 'the same song keeps its verse');
+  await bus.kv.put('lyrics/song', 'Set/Other.txt');
+  await live({ path: 'Set/Other.txt', index: 0, text: '', visible: false, blank: false }, 'the empty slide of the other song');
+  assert.equal(await bus.kv.fetch('lyrics/index'), 0);
+  await bus.request('lyrics/@command/next');
+  await live({ path: 'Set/Other.txt', index: 1, visible: true }, 'NEXT takes its first verse');
+
+  // Slide 0 of a song that starts with an empty section of its own is that section: verse 1 is the one after it.
+  await bus.kv.put('lyrics/song', 'Set/Framed.json');
+  await live({ path: 'Set/Framed.json', index: 0, count: 1, text: '', visible: false }, 'its own empty slide');
+  await bus.request('lyrics/@command/next');
+  await live({ index: 1, text: 'sung', visible: true }, 'NEXT takes its first words');
+  await bus.request('lyrics/@command/next');
+  await live({ index: 2, text: '', visible: false }, 'the end slide');
+  await bus.request('lyrics/@command/next');
+  await live({ index: 2 }, 'nothing after the end');
 
   // A verse removed while it is on air stays on the screen; NEXT goes on from its place.
   await bus.kv.put('lyrics/song', 'Set/Grace.txt');
-  await bus.kv.put('lyrics/index', 1);
+  await bus.kv.put('lyrics/index', 2);
   await live({ text: 'Amazing grace', blank: false }, 'the second verse on air');
   await save('Grace.txt', 'new first\n\n[V2]\nHow sweet the sound!\n', moved.base);
-  await live({ text: 'Amazing grace', index: 0, count: 2, visible: true }, 'the removed verse still on the screen');
+  await live({ text: 'Amazing grace', index: 1, count: 2, visible: true }, 'the removed verse still on the screen');
   await bus.request('lyrics/@command/next');
-  await live({ text: 'How sweet the sound!', index: 1 }, 'NEXT');
+  await live({ text: 'How sweet the sound!', index: 2 }, 'NEXT');
 
   // Another program changes the file: the loaded song and the verse on air follow.
   await fsp.writeFile(path.join(dir, 'Grace.txt'), 'new first\n\n[V2]\nHow sweet the sounds\n');
-  await live({ text: 'How sweet the sounds', index: 1 }, 'the change on disk');
+  await live({ text: 'How sweet the sounds', index: 2 }, 'the change on disk');
 
   // A song in another format is edited as text and keeps its file and format; the verse on air follows here too.
   await bus.kv.put('lyrics/song', 'Set/Vino (N. N.).xml');
-  await bus.kv.put('lyrics/index', 1);
+  await bus.kv.put('lyrics/index', 2);
   await live({ title: 'Víno', text: 'refrén' }, 'the XML song on air');
   const xml = await open('Vino (N. N.).xml');
   assert.deepEqual([xml.title, xml.format, xml.text], ['Víno', 'text', '[V1]\nprvý\nriadok\n\n[C1]\nrefrén\n\n[V1]\n']);
   const vino = await save('Vino (N. N.).xml', `${xml.text.replace('refrén', 'refrén opravený')}\n[Most]\nmost\n`, xml.base);
   assert.deepEqual([vino.path, vino.title, vino.verses], ['Set/Vino (N. N.).xml', 'Víno', 4]);
   assert.match(vino.text, /\[B1\]\nmost/, 'the name as the format has it');
-  await live({ path: 'Set/Vino (N. N.).xml', title: 'Víno', text: 'refrén opravený', index: 1, count: 4 }, 'the fix on air');
+  await live({ path: 'Set/Vino (N. N.).xml', title: 'Víno', text: 'refrén opravený', index: 2, count: 4 }, 'the fix on air');
   const written = await file('Vino (N. N.).xml');
   assert.match(written, /<author>N\. N\.<\/author>/);
   assert.match(written, /<verseOrder>v1 c1 v1 b1<\/verseOrder>/);
@@ -107,7 +125,7 @@ test('songs are edited in their format, and the verse on air follows', { timeout
   assert.deepEqual([wine.path, wine.from, wine.title, wine.was, wine.text], ['Set/Nové víno (N. N.).xml', 'Set/Vino (N. N.).xml', 'Nové víno', vino.base, vino.text]);
   assert.equal(await file('Nové víno (N. N.).xml'), written.replace('<title>Víno<', '<title>Nové víno<'));
   await assert.rejects(file('Vino (N. N.).xml'));
-  await live({ path: 'Set/Nové víno (N. N.).xml', title: 'Nové víno', text: 'refrén opravený', index: 1 }, 'the new title on air');
+  await live({ path: 'Set/Nové víno (N. N.).xml', title: 'Nové víno', text: 'refrén opravený', index: 2 }, 'the new title on air');
   assert.equal(await bus.kv.fetch('lyrics/song'), 'Set/Nové víno (N. N.).xml');
   // Save and rename at once: one after the other, and the title may change where the file name does not.
   const [both, slash] = await Promise.all([save('Nové víno (N. N.).xml', wine.text.replace('most', 'Most'), wine.base), retitle('Nové víno (N. N.).xml', 'Ví/no')]);
@@ -138,7 +156,7 @@ test('songs are edited in their format, and the verse on air follows', { timeout
   assert.equal((await open('New.txt', { create: true })).base, null);
   await save('New.txt', 'fresh words', null);
   await wait(2200); // the watcher's own reindex
-  assert.deepEqual((await bus.request('lyrics/@folder', 'Set')).map((s) => s.title).sort(), ['Grace', 'New', 'Other', 'Víno (N. N.)', 'Web']);
+  assert.deepEqual((await bus.request('lyrics/@folder', 'Set')).map((s) => s.title).sort(), ['Framed', 'Grace', 'New', 'Other', 'Víno (N. N.)', 'Web']);
   assert.equal((await bus.request('lyrics/@search', { q: 'fresh' })).results[0]?.path, 'Set/New.txt');
   assert.doesNotMatch(hub.logs?.() ?? '', /lyrics.*(TypeError|ReferenceError)/);
 });

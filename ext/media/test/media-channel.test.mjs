@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   channelAccepts,
-  formatMediaTime,
   isMediaTransport,
   mediaElapsed,
   mediaEnded,
@@ -52,10 +51,7 @@ test('elapsed comes from the playback origin, not from reports', () => {
   assert.equal(mediaElapsed({ ...looped, loop: false }, 9000), 6); // held at the out point
 });
 
-test('time and title helpers stay compact', () => {
-  assert.equal(formatMediaTime(7), '0:07');
-  assert.equal(formatMediaTime(62), '1:02');
-  assert.equal(formatMediaTime(3661), '1:01:01');
+test('a file is shown by its name', () => {
   assert.equal(mediaTitle('/files/ograf/media/My Loop.mp4'), 'My Loop.mp4');
 });
 

@@ -19,7 +19,9 @@
  * menu of cue items the extensions register (Song, Verse, Graphic, Light…, plus Address); an item may insert
  * several actions (a song is lyrics.song + lyrics.index). Each action is edited in place with the form its
  * schema declares; an extension whose schema depends on the action's value (`x-ui.remote`, such as an OGraf
- * graphic and its data fields) answers `<ext>/schema`, so the panel never names that extension's fields. The
+ * graphic and its data fields) answers `<ext>/@schema`, so the panel never names that extension's fields. An item
+ * shows only what the cue sets; Add field, below its last action, lists what else its extension lets a cue set there (a
+ * graphic's data fields, its layer and place; a clip's loop and volume), and the rest stays as it is. The
  * Address editor covers everything else and autocompletes the registered items, the declared parameters, the
  * commands and the keys this rundown already writes.
  * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
@@ -37,18 +39,18 @@
  */
 import { commandIdOf, commandKey, matchKey } from '@studio/keyexpr';
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, fieldKind, recordChoices, recordForm, suggestFrom } from '@studio/schema-form';
-import { applyAtPath, deref, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
+import { createFilePicker, fieldKind, formatDuration as formatTyped, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
+import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { extensionCommands } from '@studio/extensions';
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { isUnchosen, normalizeAction } from '../address.js';
-import { addressOfAction, cueItemFor, cueSelection, formatDuration, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, opOf, ownDuration, parseDuration, rundown, targetsOfAction, titleOfAddress } from '../common.js';
+import { addressOfAction, cueItemFor, cueSelection, formatDuration, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, targetsOfAction, titleOfAddress } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
-  const { div, input, label, b } = van.tags;
+  const { div, input, label, b, button } = van.tags;
   const R = rundown(ctx);
   const selection = cueSelection(ctx);
 
@@ -144,7 +146,7 @@ export function mount(el, ctx) {
 
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
-    ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => item.actions })),
+    ...R.cues.list().map((item) => ({ kind: 'declared', icon: item.icon, label: item.title, make: () => newActions(item, now()?.actions, R.cues.list()) })),
     { kind: 'address', icon: KIND_ICON.bus, label: t('cue.address'), make: () => [{ op: 'put', key: '', value: null }] },
   ];
   /** The list's Add: the cue items menu (an item may insert several actions — a song is lyrics.song + lyrics.index). */
@@ -156,7 +158,7 @@ export function mount(el, ctx) {
       icon: k.icon,
       label: k.label,
       onClick: () => {
-        insert(structuredClone(k.make()));
+        insert(k.make());
         status.textContent = t('cue.actionAdded', { what: k.label });
       },
     });
@@ -263,7 +265,7 @@ export function mount(el, ctx) {
   // A field that names a search endpoint (`x-ui.suggest`, e.g. a song) autocompletes from its owner.
   const suggest = suggestFrom(R.request, { kv: ctx.kv, labels: { none: t('common.noMatches'), down: t('common.backendDown') } });
 
-  /** A dynamic schema may return the actions its new value owns (a graphic's data fields). */
+  /** A dynamic schema may say which fields its new value has (a graphic's): the cue keeps what it sets of those, and drops the rest. */
   const applyRemoteActions = async (action, i, hit, value) => {
     if (!hit.actionsPrefix) return;
     const c = now();
@@ -273,14 +275,12 @@ export function mount(el, ctx) {
     const actions = (c.actions ?? []).map((x, j) => (j === i ? { ...x, value } : x));
     try {
       const next = await R.request(`${hit.extId}/@schema`, { address: addressOfAction(action), actions: ownActions(actions) });
-      if (!next?.actionsPrefix || !Array.isArray(next.actions)) return;
-      const nextActions = next.actions.map(normalizeAction);
+      if (!next?.actionsPrefix || !Array.isArray(next.fields)) return;
+      const has = new Map(next.fields.map((field) => [field.address, field.value]));
+      const fits = (y) => has.has(addressOfAction(y)) && (has.get(addressOfAction(y)) == null || typeof has.get(addressOfAction(y)) === typeof y.value);
       mutateCue((x) => {
-        const at = x.actions.findIndex((y) => addressOfAction(y) === addressOfAction(action));
-        if (at < 0) return false;
-        const kept = x.actions.filter((y) => !addressOfAction(y).startsWith(next.actionsPrefix));
-        const start = kept.findIndex((y) => addressOfAction(y) === addressOfAction(action)) + 1;
-        kept.splice(start, 0, ...nextActions);
+        const kept = x.actions.filter((y) => !addressOfAction(y).startsWith(next.actionsPrefix) || fits(y));
+        if (kept.length === x.actions.length) return false;
         x.actions = kept;
       });
     } catch {
@@ -298,7 +298,7 @@ export function mount(el, ctx) {
       },
       idPrefix: `rd-${ctx.instanceId}-${i}-sch`,
       t: schemaT(hit.extId),
-      suggest: (endpoint, q) => suggest(endpoint, q, { address: addressOfAction(action) }), // a video channel's field offers videos
+      suggest: (endpoint, q) => suggest(endpoint, q, { address: addressOfAction(action), value: now()?.actions?.[i]?.value }), // a video channel's field offers videos, a scene's those of the chosen desk
       filePicker: fileMenu(hit.extId),
       browseTitle: t('cue.pickFile'),
       placeholder: hit.extId && fieldKind(deref(hit.schema, hit.root)) === 'file' ? `/files/${hit.extId}/media/…` : '',
@@ -317,7 +317,7 @@ export function mount(el, ctx) {
   const channelField = (found, target, id) => {
     const { channels } = found.item;
     const options = channels.some((c) => c.id === target.value) ? channels : [{ id: target.value, name: `⚠ ${target.value}` }, ...channels];
-    const schema = { type: 'string', title: t('cue.channel'), enum: options.map((c) => c.id), gddOptions: { labels: Object.fromEntries(options.map((c) => [c.id, c.name])) } };
+    const schema = { type: 'string', title: found.item.targetTitle('channel'), enum: options.map((c) => c.id), gddOptions: { labels: Object.fromEntries(options.map((c) => [c.id, c.name])) } };
     return recordForm(schema, target.value, { t, idPrefix: id, onChange: (_segments, value) => chooseTarget(found, target, value) });
   };
   /** Any other target its item declares: picked among the keys that exist, or typed (a desk may be off while preparing). */
@@ -353,11 +353,94 @@ export function mount(el, ctx) {
       return div({ class: `rd-target${target.value == null ? ' missing' : ''}` }, field);
     });
   };
-  /** An action's row: its value, then its channel; an item with more to choose (a strip, a layer) asks that first. */
+  // ── Add field: what else a cue may set of the thing its item is about ──
+  /** What the item's actions share up to their last chunk (`ograf/main/cue`, `media/program`, `lyrics`), or null. */
+  const placeOf = (action) => {
+    const items = R.cues.list();
+    const address = addressOfAction(action);
+    const item = cueItemFor(address, items);
+    if (!item || isUnchosen(address) || kindOfAction(action) !== 'param') return null;
+    const depth = item.template[0].key.split('/').length - 1;
+    const base = targetsOfAction(action, items)?.base ?? address.split('/').slice(0, depth).join('/');
+    return depth > 0 ? { item, base } : null;
+  };
+  const samePlace = (a, b) => !!a && !!b && a.base === b.base && a.item.id === b.item.id;
+  /** The parameters its extension declares for this place, less what the cue sets already and what other items are for. */
+  const declaredFields = ({ item, base }) => {
+    const depth = base.split('/').length;
+    const out = [];
+    for (const e of schemaList()) {
+      const chunks = e.pattern.split('/');
+      if (e.kind !== 'kv' || e.extId !== item.extension || chunks.length !== depth + 1 || chunks.at(-1).includes('*') || isReadOnly(e.schema)) continue;
+      const address = `${base}/${chunks.at(-1)}`;
+      if (matchKey(e.pattern, address) && cueItemFor(address, R.cues.list())?.id === item.id) out.push({ address });
+    }
+    return out;
+  };
+  /** The value a field starts with: the owner's, the declared default, what it is now, or an empty one. */
+  const startValue = async ({ address, value }) => {
+    if (value !== undefined) return structuredClone(value);
+    const hit = schemaFor(address);
+    const schema = hit && deref(hit.schema, hit.root);
+    if (schema && Object.hasOwn(schema, 'default')) return structuredClone(schema.default);
+    return (await ctx.kv.fetch(address).catch(() => undefined)) ?? (hit ? emptyValue(hit.schema, hit.root) : '');
+  };
+  const addField = async (place, field) => {
+    const value = await startValue(field);
+    flushNow();
+    flush.cancel();
+    const mine = (x) => samePlace(placeOf(x), place);
+    const last = place.item.template.length > 1 ? keysOfTarget(place.item, place.item.template.at(-1).key) : null;
+    mutateCue((x) => {
+      const actions = x.actions ?? [];
+      let at = actions.findLastIndex(mine);
+      if (at < 0 || actions.some((y) => addressOfAction(y) === field.address)) return false;
+      if (!last || !matchKey(last, addressOfAction(actions[at]))) at += 1; // the item's last step (play) stays last
+      actions.splice(at, 0, { op: 'set', key: field.address, value });
+      x.actions = actions;
+      pendingFocus = at;
+    });
+    status.textContent = t('cue.actionAdded', { what: field.label });
+  };
+  /** The menu: the fields the owner names for the item's value (a graphic's own), then the declared parameters. */
+  const fieldMenu = async (anchor, place, kb) => {
+    const actions = now()?.actions ?? [];
+    const first = actions.find((x) => samePlace(placeOf(x), place) && schemaOfAction(x)?.schema?.['x-ui']?.remote === true);
+    const ext = place.item.extension;
+    const reply = first ? await R.request(`${ext}/@schema`, { address: addressOfAction(first), actions: ownActions(actions) }).catch(() => null) : null;
+    if (disposed || !anchor.isConnected) return;
+    const named = Array.isArray(reply?.fields) ? reply.fields : [];
+    const taken = new Set(actions.map(addressOfAction));
+    const entry = (field) => {
+      const hit = field.schema ? { schema: field.schema, root: field.schema } : schemaFor(field.address);
+      const label = shortFieldLabel(hit ? deref(hit.schema, hit.root) : {}, field.address.split('/').pop(), schemaT(ext));
+      return { label, title: field.address, onClick: () => addField(place, { ...field, label }) };
+    };
+    const own = named.filter((f) => f.schema && !taken.has(f.address)).map(entry);
+    const seen = new Set(named.filter((f) => f.schema).map((f) => f.address));
+    const rest = new Map([...declaredFields(place), ...named.filter((f) => !f.schema)].filter((f) => !taken.has(f.address) && !seen.has(f.address)).map((f) => [f.address, f]));
+    const others = [...rest.values()].map(entry);
+    if (!own.length && !others.length) return openMenu(anchor, [{ label: t('cue.noFields'), disabled: true }], { fromKeyboard: kb });
+    openMenu(anchor, [...own, ...(own.length && others.length ? ['-'] : []), ...others], { fromKeyboard: kb, search: own.length + others.length > 10 });
+  };
+  /** Add field, below the last action of an item that has more to set. */
+  const fieldAdder = (action, i) => {
+    const place = placeOf(action);
+    const actions = now()?.actions ?? [];
+    if (!place || actions.findLastIndex((x) => samePlace(placeOf(x), place)) !== i) return [];
+    const more = declaredFields(place).some(({ address }) => !actions.some((x) => addressOfAction(x) === address));
+    if (!more) return [];
+    return [button({ type: 'button', class: 'rd-field-add sc-btn sc-btn-xs', title: t('cue.addFieldTitle'), onclick: (e) => fieldMenu(e.currentTarget, place, e.detail === 0) }, ctx.ui.iconEl('plus', { size: 10 }), ` ${t('cue.addField')}`)];
+  };
+  /** Content (a graphic, a file) comes before where it goes, which has a default; a level or a switch after its strip or layer. */
+  const CONTENT = new Set(['value', 'file', 'leaf']);
+  /** An action's row: its value and where it goes, then Add field at the end of its item. */
   const actionRow = (action, i) => {
     const rows = targetRows(action, i);
-    const first = rows.length && Object.keys(cueItemFor(addressOfAction(action), R.cues.list())?.targets ?? {}).length > 0;
-    return first ? [...rows, actionBody(action, i)] : [actionBody(action, i), ...rows];
+    const items = R.cues.list();
+    const targets = Object.values(cueItemFor(addressOfAction(action), items)?.targets ?? {});
+    const first = targets.length > 0 && !(targets.every((x) => x?.default != null) && CONTENT.has(hintFor(addressOfAction(action), items)?.show));
+    return [...(first ? [...rows, actionBody(action, i)] : [actionBody(action, i), ...rows]), ...fieldAdder(action, i)];
   };
 
   /** The Address editor: one Address field, then the value (the parameter's form when it declares a schema). */
@@ -454,11 +537,11 @@ export function mount(el, ctx) {
         class: 'sc-input rd-dur-in',
         spellcheck: false,
         autocomplete: 'off',
-        value: formatDuration(ownDuration(c)),
+        value: formatTyped(ownDuration(c)),
         onkeydown: (e) => {
           if (e.key === 'Enter') e.target.blur();
           else if (e.key === 'Escape') {
-            e.target.value = formatDuration(ownDuration(now()));
+            e.target.value = formatTyped(ownDuration(now()));
             e.target.blur();
           }
         },
@@ -467,11 +550,11 @@ export function mount(el, ctx) {
           const secs = parseDuration(text);
           if (Number.isNaN(secs) || secs < 0) {
             ctx.toast?.(t('cue.durationBad', { text: text.trim() }), 'warn');
-            e.target.value = formatDuration(ownDuration(now()));
+            e.target.value = formatTyped(ownDuration(now()));
             return;
           }
           const rounded = Math.round(secs * 1000) / 1000;
-          e.target.value = formatDuration(rounded);
+          e.target.value = formatTyped(rounded);
           mutateCue((x) => {
             if (rounded > 0) {
               if (Number(x.duration) === rounded) return false;
@@ -483,7 +566,7 @@ export function mount(el, ctx) {
       });
       const sync = () => {
         const cc = now();
-        if (document.activeElement !== durIn) durIn.value = formatDuration(ownDuration(cc));
+        if (document.activeElement !== durIn) durIn.value = formatTyped(ownDuration(cc));
         const url = mediaOfCue(cc, R.cues.list());
         const known = url ? knownDuration(url) : undefined;
         if (url && known === undefined) probeDuration(url).then(() => durIn.isConnected && sync());
@@ -532,7 +615,10 @@ export function mount(el, ctx) {
     // editing a field with a stable id, put focus back into the new node instead of dropping it to the body.
     const focusedId = body.contains(document.activeElement) ? document.activeElement.id : '';
     body.replaceChildren(div({ class: 'sc-sec rd-cue-form' }, form.el));
-    if (pendingFocus >= 0) {
+    const picked = c.actions?.[pendingFocus];
+    if (picked && schemaOfAction(picked)?.schema?.['x-ui']?.remote === true && !isUnchosen(addressOfAction(picked)) && !remoteSchemaFor(picked, c.actions)) {
+      // Its own form is on its way and renders this again: the focus waits for it.
+    } else if (pendingFocus >= 0) {
       body.querySelectorAll('.rd-action-b')[pendingFocus]?.querySelector('input:not([type=radio]), button')?.focus();
       pendingFocus = -1;
     } else if (focusedId) {

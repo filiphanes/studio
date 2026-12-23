@@ -14,7 +14,9 @@
  *    Inspector and opens its name for typing.
  *    The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
  *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
- *    auto-continue wait. Red bar = playhead, green = next, blue = selection.
+ *    auto-continue wait. Red = running (its content is still on air; any number of cues), green = what GO fires
+ *    next, blue = selection. A running row fills as its clip or its own duration goes, shows the time gone and left
+ *    in place of the duration, and has ■; the header's ■ (press and hold) stops them all.
  *    A planned cue shows the time it fires by itself; the header counts down to the next one and holds them.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
@@ -30,8 +32,9 @@ import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { extensionTitle } from '@studio/extensions';
 import { ownText, t as translate } from '@studio/i18n';
 import { idFrom } from '@studio/keyexpr';
+import { mediaElapsed, mediaLimit } from '@studio/media-channel';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
-import { formatTimeOfDay } from '@studio/schema-form';
+import { formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { cueIncomplete, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf } from '../common.js';
 
 export function mount(el, ctx) {
@@ -44,6 +47,7 @@ export function mount(el, ctx) {
   const lists = van.state([]); // [{ id, name, items }] assembled from KV rundown/list/** (each list and its cues)
   const activeId = van.state(null); // KV rundown/active
   const live = van.state(null); // KV rundown/live — the playhead
+  const running = van.state([]); // KV rundown/running — the cues whose content is still on air
   const planned = van.state(null); // KV rundown/planned — the next planned cue and when it fires
   const hold = van.state(false); // KV rundown/hold — planned cues wait
   const engineDown = van.state(!ctx.backend.online);
@@ -93,6 +97,18 @@ export function mount(el, ctx) {
     syncTransport(); // the next cue changed: GO's target and enabled state follow
     requestAnimationFrame(scrollToPlayhead); // keep the next cue in view without hunting for the red bar
   });
+
+  ctx.kv.watch('rundown/running', (_k, v) => {
+    running.val = Array.isArray(v) ? v : [];
+    for (const show of runShown.values()) show();
+    syncTransport();
+  });
+  const runShown = new Map(); // cue id → its row shows whether and how far it runs
+  const runOf = (id) => running.val.find((r) => r.cue === id && r.list === activeId.val) ?? null;
+  const runTick = setInterval(() => {
+    for (const r of running.val) if (r.list === activeId.val) runShown.get(r.cue)?.();
+  }, 250);
+  ctx.addDisposer(() => clearInterval(runTick));
 
   ctx.kv.watch('rundown/planned', (_k, v) => {
     planned.val = v ?? null;
@@ -152,23 +168,23 @@ export function mount(el, ctx) {
   const nextIdx = () => playhead().nextIndex;
 
   /**
-   * The auto-continue countdown behind the on-air row. The schedule is in `rundown/live` on the hub clock, so
+   * The auto-continue countdown behind the next row: how long until it fires. The schedule is in `rundown/live` on the hub clock, so
    * a station that joins mid-wait offsets its sweep with a negative animation delay and lands in step; the
    * bar is gone as soon as the next cue lands or a manual command cancels the chain. No text, no space.
    * The span is always in the row (VanJS drops a binding whose first value is null); `hidden` shows it only
-   * while this cue's follow is pending.
+   * while a follow is pending.
    */
-  const progressBar = (c) => {
+  const countdownBar = (c) => {
     const waiting = () => {
       const l = live.val;
-      if (!l || l.list !== activeId.val || l.cue !== c.id) return null;
+      if (!l || l.list !== activeId.val || playhead().nextId !== c.id) return null;
       const duration = Math.max(0, Number(l.followDuration) || 0);
       const followAt = Number(l.followAt) || 0;
       const now = ctx.bus.now();
       return duration > 0 && followAt > now ? { duration, followAt, now } : null;
     };
     return span({
-      class: 'rd-progress',
+      class: 'rd-countdown',
       'aria-hidden': 'true',
       hidden: () => !waiting(),
       style: () => {
@@ -334,6 +350,28 @@ export function mount(el, ctx) {
     status.textContent = t('cue.fired', { title: cueName(c) });
   };
 
+  /** Take a running cue off air: what it put there goes, by the engine. */
+  const stop = (c) => {
+    if (engineDown.val) return ctx.toast?.(t('common.backendDown'), 'error');
+    ctx.commands.run('rundown.stop', c.id);
+    status.textContent = t('cue.stopped', { title: cueName(c) });
+  };
+  /**
+   * How far a running cue is: `{ at, total, moving, loop, rate }` in seconds. The cue's own duration counts from when it
+   * began; else its clip's transport (paused, trimmed and looped like the picture); else only the time on air (`total` 0).
+   */
+  const progressOf = (c, run) => {
+    const now = ctx.bus.now();
+    const since = Math.max(0, now - run.since) / 1000;
+    const own = ownDuration(c);
+    if (own) return { at: Math.min(own, since), total: own, moving: true, loop: false, rate: 1 };
+    const known = run.clock?.file ? knownDuration(run.clock.file) : null;
+    const limit = run.clock ? mediaLimit(run.clock, known ?? 0) : 0;
+    if (!limit) return { at: run.clock ? mediaElapsed(run.clock, now) : since, total: 0 };
+    const start = Math.max(0, Number(run.clock.start) || 0);
+    return { at: Math.max(0, mediaElapsed(run.clock, now, known ?? 0) - start), total: limit - start, moving: !run.clock.paused, loop: run.clock.loop === true, rate: Number(run.clock.speed) || 1 };
+  };
+
   /** The follow marker: an arrow plus the wait, never a badge that competes with the playhead colors. */
   const followOf = (c) => {
     if (c.continue === 'end') {
@@ -369,8 +407,13 @@ export function mount(el, ctx) {
     const tech = summaryOf(c);
     const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : '');
     const followTitle = () => (continues(c) ? followOf(c).title : '');
+    /** "Playing", or how much of it: "2 of 3 playing" once something else took a place of the cue. */
+    const runText = () => {
+      const run = runOf(c.id);
+      return !run ? '' : run.of > 1 ? t('cue.playingOf', { n: Object.keys(run.on).length, of: run.of }) : t('cue.playing');
+    };
     const tooltip = () =>
-      [cueName(c), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+      [cueName(c), runText(), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
@@ -378,7 +421,8 @@ export function mount(el, ctx) {
         !(c.actions ?? []).length && 'note',
         c.enabled === false && 'off',
         selId.val === c.id && 'sel',
-        p.liveId === c.id && 'onair',
+        runOf(c.id) && 'onair',
+        p.liveId === c.id && 'last',
         p.nextId === c.id && 'up',
         planned.val?.cue === c.id && 'timed',
       );
@@ -400,6 +444,7 @@ export function mount(el, ctx) {
       selection.set({ cueId: c.id }); // the menu acts on this cue: the Inspector follows it
       return [
         { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
+        ...(runOf(c.id) ? [{ icon: 'stop', label: t('cue.stop'), onClick: () => stop(c) }] : []),
         { icon: 'edit', label: t('cue.rename'), onClick: rename },
         { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
         { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(at()) },
@@ -421,6 +466,45 @@ export function mount(el, ctx) {
     const followFlag = span({ class: 'rd-follow', role: 'img' });
     const planFlag = span({ class: () => cx('rd-plan', hold.val && 'held') });
     const durFlag = span({ class: 'rd-dur' });
+    const runFlag = span({ class: 'rd-time', hidden: true });
+    const fill = span({ class: 'rd-fill', 'aria-hidden': 'true', hidden: true });
+    const stopBtn = ctx.ui.IconBtn({ class: 'rd-act stop', icon: 'stop', title: t('cue.stop'), onClick: (e) => (e.stopPropagation(), stop(c)) });
+    stopBtn.hidden = true;
+    let shown = null; // what the fill was drawn from
+    /**
+     * A running cue: its times in place of the duration, and the row filled as far as it is. The fill is one CSS
+     * animation set off at the cue's position, drawn again only when that changes (a pause, a seek); the times tick.
+     */
+    function showRun() {
+      const run = runOf(c.id);
+      if (!row || (!run && !shown)) return;
+      durFlag.hidden = !!run;
+      runFlag.hidden = stopBtn.hidden = !run;
+      if (!run) {
+        shown = null;
+        fill.hidden = true;
+        row.title = tooltip();
+        rowLabel(row, idx() + 1);
+        return;
+      }
+      const { at: secs, total, moving, loop, rate } = progressOf(c, run);
+      const left = total && !loop ? ` / −${formatRunningTime(Math.ceil(total - secs))}` : '';
+      runFlag.textContent = `${formatRunningTime(secs)}${left}`;
+      const drawn = JSON.stringify([run, total]);
+      if (shown === drawn) return;
+      shown = drawn;
+      const file = run.clock?.file;
+      if (file && knownDuration(file) === undefined) probeDuration(file).then(() => row?.isConnected && showRun());
+      fill.hidden = !total;
+      if (total) {
+        const ms = (s) => Math.round((s * 1000) / rate);
+        fill.style.animation = 'none'; // the same animation again starts over only after it was off
+        void fill.offsetWidth;
+        fill.style.animation = `rd-fill ${ms(total)}ms linear ${-ms(secs)}ms ${loop ? 'infinite' : 1} both ${moving ? 'running' : 'paused'}`;
+      }
+      row.title = tooltip();
+      rowLabel(row, idx() + 1);
+    }
     /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
     function showDuration() {
       const own = ownDuration(c);
@@ -451,6 +535,8 @@ export function mount(el, ctx) {
       else delete row.dataset.flags;
       row.title = tooltip();
       rowLabel(row, idx() + 1);
+      shown = null; // its own duration may have changed
+      showRun();
     }
     row = div(
       {
@@ -506,11 +592,12 @@ export function mount(el, ctx) {
           move(dragFrom, to);
         },
       },
-      progressBar(c),
+      fill,
+      countdownBar(c),
       span({ class: 'rd-n' }, String(i0 + 1)),
       span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
       // One line: its name, where it goes, its length. What the content is, the icon says; the tooltip says it all.
-      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), target ? span({ class: 'rd-to' }, target) : null, durFlag),
+      div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), target ? span({ class: 'rd-to' }, target) : null, durFlag, runFlag),
       div(
         { class: 'rd-flags' },
         problem ? span({ class: 'rd-warn', role: 'img', 'aria-label': problem, title: problem }, ctx.ui.iconEl('warning', { size: 11 })) : null,
@@ -519,14 +606,20 @@ export function mount(el, ctx) {
       ),
       div(
         { class: 'rd-acts', ondblclick: (e) => e.stopPropagation() },
+        stopBtn,
         ctx.ui.IconBtn({ class: 'rd-act fire', icon: 'play', title: t('cue.fire'), onClick: (e) => (e.stopPropagation(), fire(c)) }),
       ),
     );
     contextMenu(row, menuItems);
+    runShown.set(c.id, showRun);
     refresh();
     if (renameOnMount === c.id) {
-      renameOnMount = null;
-      requestAnimationFrame(() => row.isConnected && (row.scrollIntoView({ block: 'nearest' }), rename()));
+      requestAnimationFrame(() => {
+        if (renameOnMount !== c.id || !row.isConnected) return; // drawn again meanwhile: that row opens it
+        renameOnMount = null;
+        row.scrollIntoView({ block: 'nearest' });
+        rename();
+      });
     }
     return row;
   };
@@ -559,6 +652,7 @@ export function mount(el, ctx) {
         },
         () => {
           R.cues.version.val; // a backend registered a cue item: row icons and detail lines follow
+          runShown.clear();
           if (!lists.val.length) return ctx.ui.Empty(t('rundown.none'));
           if (!active()) return ctx.ui.Empty(t('rundown.pick'));
           return div(
@@ -625,6 +719,7 @@ export function mount(el, ctx) {
   const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), pin: true, disabled: true, onClick: () => ctx.commands.run('rundown.back') });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), variant: 'go', disabled: true, onClick: () => ctx.commands.run('rundown.go') });
   goBtn.el.classList.add('rd-go-hdr');
+  const stopAllBtn = ctx.header.addButton({ icon: 'stop', title: t('rundown.stopAll'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.stop') });
   const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.reset') });
   function syncTransport() {
     const down = engineDown.val;
@@ -636,6 +731,8 @@ export function mount(el, ctx) {
     goBtn.setTitle(ctx.commands.titleFor(i >= 0 ? t('rundown.next', { title: cueName(items()[i]) }) : t('rundown.atEnd'), 'rundown.go'));
     backBtn.setDisabled(down);
     backBtn.setTitle(ctx.commands.titleFor(t('rundown.backTitle'), 'rundown.back'));
+    stopAllBtn.setDisabled(down || !running.val.length);
+    stopAllBtn.setTitle(ctx.commands.titleFor(t('rundown.stopAll'), 'rundown.stop'));
     resetBtn.setDisabled(down);
     resetBtn.setTitle(ctx.commands.titleFor(t('rundown.resetTitle'), 'rundown.reset'));
   }

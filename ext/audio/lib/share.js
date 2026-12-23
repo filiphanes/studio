@@ -29,7 +29,7 @@ export async function shareMix(ctx, anchor, layer) {
   const code = h('div', { class: 'wq-code', role: 'img', 'aria-label': t('share.code') });
   const link = h('div', { class: 'wq-link' });
   const show = (host) => {
-    link.textContent = `http://${host}/panel.html?${panelQuery({ panel: 'audio/mix', state: { layer: layer.id }, kiosk: true })}`;
+    link.textContent = `http://${host}/panel.html?${panelQuery({ panel: 'audio/mix', state: { channel: layer.desk, layer: layer.id }, kiosk: true })}`;
     code.innerHTML = qrSvg(link.textContent);
   };
   const choice = hosts.length > 1 ? Select({ options: hosts.map((host) => ({ value: host, label: host })), title: t('share.network') }) : null;

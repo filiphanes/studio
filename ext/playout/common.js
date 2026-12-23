@@ -28,6 +28,9 @@ export function stateLabel(t, state) {
   return text === key ? String(state ?? 'idle') : text;
 }
 
+/** What an input's or output's kind is called, or nothing while there is no record. */
+export const kindLabel = (t, record) => (record?.kind ? t(`kind.${record.kind}`) : '');
+
 /** An input's state: "Ready", not "Live", because it says the source delivers; on air is the tally's word. */
 export const inputStateLabel = (t, state) => (state === 'live' ? t('inputs.ready') : stateLabel(t, state));
 

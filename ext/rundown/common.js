@@ -11,66 +11,38 @@ import { commandText, contributions, extensionTitle, onExtensionsChange } from '
 import { ownText } from '@studio/i18n';
 import { isObj } from '@studio/util';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
-import { formatDuration as formatTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
+import { formatDuration as formatTime, formatLength, formatRunningTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
 import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
-import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, mediaOfCue, newCueId } from './cues.js';
+import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, targetsOfAction } from './cues.js';
 import { assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, orderAt, patchOf, renumber, same, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
-export { addressKind, addressOfAction, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, mediaOfCue, newCueId, opOf };
+export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, targetsOfAction };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
-/** The registered cue item whose match covers an address (the most specific match), or null. */
-export function cueItemFor(address, items) {
-  const a = String(address ?? '').trim();
-  if (!a) return null;
-  const hits = (items ?? []).filter((item) => matchKey(item.match, chosenIn(item, a)));
-  // An exact address beats a pattern; then the pattern with more literal chunks (`ograf/*/playlist/**` before
-  // `ograf/**`); then the first in menu order.
-  const literal = (item) => item.match.split('/').filter((x) => x !== '*' && x !== '**').length;
-  return hits.find((item) => item.actions.some((e) => e.key === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
-}
+const commandChannel = (action) => (kindOfAction(action) === 'command' && isObj(action.value) && typeof action.value.channel === 'string' ? action.value.channel : '');
 
 /**
- * What an action is for, read back from its address by the `{name}` parts its cue item declares (cues.js):
- * `{ item, base, targets: [{ name, at, chunks, value }] }`, `value` null while nothing is chosen; null for an action
- * whose item declares none. `base` is the address up to its last chunk: the item's actions under it (a graphic, its
- * data and its playing) go together.
+ * What an action is for, in words: "Program", "Kick", "Program · Layer 10"; '' for an item that declares no target.
+ * A default nobody named says nothing (the source `cue` of a graphic) and is left out; a number does ("Layer 10"). A command goes to
+ * the channel its value names.
  */
-export function targetsOfAction(action, items) {
-  const address = addressOfAction(action);
-  const item = cueItemFor(address, items);
-  const chunks = address.split('/');
-  const targets = [];
-  let at = 0;
-  for (const part of String(item?.template[0]?.key ?? '').split('/').slice(0, -1)) {
-    const name = /^\{(.+)\}$/.exec(part)?.[1];
-    const unchosen = !!name && chunks[at] === part;
-    const n = name && !unchosen ? (item.targets[name]?.chunks ?? 1) : 1;
-    if (name) targets.push({ name, at, chunks: n, value: unchosen ? null : chunks.slice(at, at + n).join('/') });
-    at += n;
-  }
-  return targets.length && chunks.length > at ? { item, base: chunks.slice(0, at).join('/'), targets } : null;
-}
-
-/** `actions` with the item's actions of one base (targetsOfAction) going to `value` in place of what `target` holds. */
-export const moveTarget = (actions, { item, base }, target, value, items) =>
-  actions.map((action) => {
-    const address = addressOfAction(action);
-    if (!address.startsWith(`${base}/`) || cueItemFor(address, items)?.id !== item.id) return action;
-    const chunks = address.split('/');
-    chunks.splice(target.at, target.chunks, ...value.split('/'));
-    return { ...action, key: chunks.join('/') };
-  });
-
-/** What an action is for, in words: "Program", "Kick", "Program · Layer 10"; '' for an item that declares no target. */
 export function whereOf(action, items) {
   const found = targetsOfAction(action, items);
-  if (!found) return '';
-  return found.targets.map(({ name, value }) => (value == null ? '?' : found.item.targetLabel(name, value, found.targets))).join(' · ');
+  if (!found) {
+    const channel = commandChannel(action);
+    const item = channel ? cueItemFor(addressOfAction(action), items) : null;
+    return item ? item.targetName('channel', channel) || channel : '';
+  }
+  const { item, targets } = found;
+  const silent = ({ name, value }) => value != null && value === item.targets[name]?.default && !/^\d+$/.test(value) && !item.targetName(name, value, targets);
+  return targets
+    .filter((target) => !silent(target))
+    .map(({ name, value }) => (value == null ? '?' : item.targetLabel(name, value, targets)))
+    .join(' · ');
 }
 
 /**
@@ -93,24 +65,18 @@ export function titleOfAddress(address, items) {
   return `${extensionTitle(hit.extId)}: ${shortFieldLabel(deref(hit.schema, hit.root), key, schemaT(hit.extId))}${where.length ? ` → ${where.join(' · ')}` : ''}`;
 }
 
-/** A key template of an item's target as a pattern: `{name}` is what `chosen` ([{ name, value }]) holds, else a wildcard. */
-export const keysOfTarget = (item, template, chosen = []) =>
-  template.replace(/\{([\w-]+)\}/g, (_, name) => chosen.find((x) => x.name === name)?.value ?? Array(item.targets[name]?.chunks ?? 1).fill('*').join('/'));
-
 // ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
 
 /** The duration the cue sets itself (seconds), or 0. */
 export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
 
 /** A cue's time in the shared notation (`@studio/schema-form`), whole seconds: 4332 → "1h12m12s", 3600 → "1h"; 0 → "". */
-export const formatDuration = (seconds) => formatTime(Math.round(Number(seconds) || 0));
+export const formatDuration = formatLength;
 
-/** The time left to a planned cue (ms) → "4:05", "1:02:09"; a day and more in days and hours. */
+/** The time left to a planned cue (ms) → "4m5s", "1h2m9s"; a day and more in days and hours. */
 export function formatCountdown(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  const two = (n) => String(n).padStart(2, '0');
-  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
-  return `${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}` : Math.floor(s / 60)}:${two(s % 60)}`;
+  return s >= 86400 ? formatTime(s - (s % 3600)) : formatRunningTime(s);
 }
 
 /** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5s", 250 → "250ms"; 0 → "". */
@@ -164,8 +130,8 @@ function actionText(action, title, hint, t, items) {
     return text ? `${title ?? a}: ${text}` : (title ?? a);
   }
   if (title) {
-    // An item with no hint: its name and the plain values it sets.
-    const text = kindOfAction(action) === 'param' && isObj(v) ? '' : plainOf(v, t);
+    // An item with no hint: its name and the plain values it sets. A command's channel is where it goes (whereOf).
+    const text = kindOfAction(action) === 'param' && isObj(v) ? '' : plainOf(commandChannel(action) ? { ...v, channel: null } : v, t);
     return text ? `${title}: ${text}` : title;
   }
   // An address typed or picked in the Address editor: its declared name, else the address itself.
@@ -353,7 +319,7 @@ export function rundown(ctx) {
       const chosen = new Map([...all.map((x) => [x.name, x.value]), [name, value]]);
       return names.get(String(item.targets[name]?.names ?? '').replace(/\{([\w-]+)\}/g, (whole, x) => chosen.get(x) ?? whole)) ?? '';
     };
-    const targetTitle = (name) => (name === 'channel' ? ctx.t('cue.channel') : (ownText(item.targets[name]?.titleKey ?? '', item.extension) ?? name));
+    const targetTitle = (name) => ownText(item.targets[name]?.titleKey ?? '', item.extension) ?? (name === 'channel' ? ctx.t('cue.channel') : name);
     /** Its name; without one the value, a bare number with what it counts ("Layer 10"). */
     const targetLabel = (name, value, all) => targetName(name, value, all) || (/^\d+$/.test(value) ? `${targetTitle(name)} ${value}` : value);
     return { ...item, channels: own, targetName, targetTitle, targetLabel };
@@ -470,16 +436,24 @@ export const CSS = `
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rd-cue.sel { background:var(--select); }
+/* red: running (any number of rows); green: what GO fires next; a grey mark: the last one fired, when it is over */
 .rd-cue.onair { background:color-mix(in srgb, var(--tally) 12%, var(--panel)); }
-.rd-cue.onair::before, .rd-cue.up::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:2; pointer-events:none; }
+.rd-cue.onair.sel { background:color-mix(in srgb, var(--tally) 14%, var(--select)); }
+.rd-cue.last::before, .rd-cue.onair::before, .rd-cue.up::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; z-index:2; pointer-events:none; }
+.rd-cue.last::before { background:var(--text-faint); }
 .rd-cue.onair::before { background:var(--tally); }
 .rd-cue.up::before { background:color-mix(in srgb, var(--ok) 65%, transparent); }
-/* Auto-continue countdown behind the on-air row: the sweep's width is time left before the next cue fires. */
-.rd-cue > :not(.rd-progress) { position:relative; z-index:1; }
-.rd-progress { position:absolute; inset:0; z-index:0; pointer-events:none; transform-origin:left;
-  background:color-mix(in srgb, var(--tally) 16%, transparent); animation:rd-follow-progress linear forwards; }
-@keyframes rd-follow-progress { from { transform:scaleX(1); } to { transform:scaleX(0); } }
-@media (prefers-reduced-motion: reduce) { .rd-progress { animation:none; } }
+/* The row's background is its progress. A running row fills up as its clip or its duration goes; the next row empties
+   while an automatic continue waits, until it fires. */
+.rd-cue > :not(.rd-fill, .rd-countdown) { position:relative; z-index:1; }
+.rd-fill, .rd-countdown { position:absolute; inset:0; z-index:0; pointer-events:none; transform-origin:left; }
+.rd-fill { background:color-mix(in srgb, var(--tally) 26%, transparent); }
+.rd-countdown { background:color-mix(in srgb, var(--ok) 16%, transparent); animation:rd-countdown linear forwards; }
+@keyframes rd-fill { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+@keyframes rd-countdown { from { transform:scaleX(1); } to { transform:scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .rd-countdown { animation:none; } }
+.rd-time { flex:none; margin-left:auto; white-space:nowrap; font:10.5px var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.rd-time[hidden], .rd-dur[hidden], .rd-fill[hidden], .rd-act[hidden] { display:none; }
 .rd-cue.onair .rd-n { color:var(--err-text); }
 .rd-cue.up .rd-n { color:var(--ok); }
 .rd-cue.off .rd-main, .rd-cue.off .rd-flags { opacity:.45; }
@@ -524,6 +498,7 @@ export const CSS = `
 /* play: a square as tall as the row (min-height 28px), the row's main target after the row itself */
 .rd-act.fire { width:auto; min-width:28px; aspect-ratio:1; color:var(--text); }
 .rd-act.fire .sc-ico { width:14px; height:14px; }
+.rd-act.stop { color:var(--text); }
 .rd-act .sc-ico { width:12px; height:12px; }
 .rd-act:hover { background:var(--header-2); color:var(--text); }
 .rd-act.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -541,4 +516,6 @@ export const CSS = `
 .rd-action-b { --field-label: max(50px, calc(clamp(58px, 30%, 130px) - 23px)); }
 .rd-action-b.no-value > :not(.rd-target) .sc-field:not(.sc-field ~ .sc-field) > .sc-field-label b::before,
 .rd-target.missing .sc-field-label b::before { content:'⚠ '; color:var(--warn); }
+.rd-field-add { margin-top:2px; font:11.5px var(--sans); color:var(--text-dim); }
+.rd-field-add:hover, .rd-field-add:focus-visible { color:var(--text); background:var(--border); }
 `;

@@ -170,16 +170,34 @@ test('data table: resize, reorder, sort and remember the setup in the layout', {
     'the sort is restored',
   );
 
-  // Double-clicking a resize handle shrinks the column to its minimum width.
+  // Double-clicking a resize handle fits the column to its cells, whatever its header needs.
   await page.eval(`(() => {
     const th = [...document.querySelectorAll('.sc-tbl-th')].find((el) => el.querySelector('.sc-tbl-label')?.textContent === ${JSON.stringify(resizedLabel)});
     th.querySelector('.sc-tbl-resizer').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
   })()`);
-  const minimized = await until(async () => {
+  const fitted = await until(async () => {
     const width = (await widthByLabel())[resizedLabel];
-    return width < restored[resizedLabel] ? width : null;
-  }, { what: 'the minimum column width' });
-  assert.ok(minimized >= 24, `the minimum width is applied: ${minimized}`);
+    return Math.abs(width - restored[resizedLabel]) > 1 ? width : null;
+  }, { timeout: 3000, what: 'the column fitted to its content' });
+  assert.ok(fitted >= 24, `never narrower than a column can be: ${fitted}`);
+  const cropped = await page.eval(`(() => {
+    const ths = [...document.querySelectorAll('.sc-tbl-th')];
+    const i = ths.findIndex((el) => el.querySelector('.sc-tbl-label')?.textContent === ${JSON.stringify(resizedLabel)});
+    return [...document.querySelectorAll('.sc-tbl-body > .sc-tbl-row')].filter((r) => { const m = r.children[i].querySelector('.sc-cell-main'); return m.scrollWidth > m.clientWidth + 1; }).length;
+  })()`);
+  assert.equal(cropped, 0, 'every cell of the column shows all of its text');
+
+  // Dragging goes on below the header's own width.
+  const edge = await page.eval(`(() => {
+    const th = [...document.querySelectorAll('.sc-tbl-th')].find((el) => el.querySelector('.sc-tbl-label')?.textContent === ${JSON.stringify(resizedLabel)});
+    const r = th.querySelector('.sc-tbl-resizer').getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  })()`);
+  await page.mouse('mouseMoved', ...edge, { buttons: 0 });
+  await page.mouse('mousePressed', ...edge);
+  await page.mouse('mouseMoved', 2, edge[1]);
+  await page.mouse('mouseReleased', 2, edge[1], { buttons: 0 });
+  await until(async () => (await widthByLabel())[resizedLabel] === 24, { timeout: 3000, what: 'the narrowest column' });
 
   assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join('\n')}`);
 });

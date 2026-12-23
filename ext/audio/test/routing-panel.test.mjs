@@ -9,6 +9,7 @@ import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk as startOsc } from './fake-osc.mjs';
 import { startSq } from './fake-sq.mjs';
 import { startDesk as startWing } from './fake-wing.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 
@@ -19,8 +20,8 @@ async function open(t, type, desk, size) {
     prefix: `studio-routing-${type}-`,
     layout: 'desk',
     ...size,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type, address: desk.address }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
-    ready: (bus) => until(async () => (await bus.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed({ desk: { type, address: desk.address } }), 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
+    ready: (bus) => until(async () => (await bus.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const { page } = station;
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -129,7 +130,7 @@ test('Wing: a source of two parts, on a phone; an SQ has no routing to show', { 
 
   const sq = await startSq();
   t.after(() => sq.stop());
-  await bus.kv.put('config/audio/desk', { type: 'sq', address: sq.address });
+  await bus.kv.put('channel/audio/desk', { type: 'sq', address: sq.address }, { merge: true });
   await shows(`!document.querySelector('.wr')?.checkVisibility() && /routing|smerovanie/.test(document.body.textContent)`, 'the reason');
   assert.deepEqual(page.errors(), []);
 });

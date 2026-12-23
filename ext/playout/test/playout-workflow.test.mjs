@@ -204,8 +204,8 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
     const srtPort = await freePort();
     await bus.kv.put('playout/main/output/srt1', {
       name: 'SRT',
-      kind: 'srt',
-      url: `srt://127.0.0.1:${srtPort}?mode=listener`,
+      kind: 'stream',
+      uri: `srt://127.0.0.1:${srtPort}?mode=listener`,
       latency: 200,
       video: { bitrate: 2000, keyint: 50 },
       audio: { bitrate: 128 },
@@ -243,7 +243,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   const clipUri = `file://${path.join(hub.home, 'files', 'ograf', 'media', 'color-waves.mp4')}`;
   await bus.kv.put('channel/playout/pip', { name: 'PiP', order: 1, width: 1280, height: 720, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
   for (const id of ['cam1', 'cam2']) {
-    await bus.kv.put(`playout/input/${id}`, { name: id, order: id === 'cam1' ? 0 : 1, kind: 'uri', uri: clipUri, always: true, audio: { gain: 0, delay: 0 } });
+    await bus.kv.put(`playout/input/${id}`, { name: id, order: id === 'cam1' ? 0 : 1, kind: 'stream', uri: clipUri, always: true, audio: { gain: 0, delay: 0 } });
   }
   await bus.kv.put('playout/pip/layer/1/producer', { type: 'input', input: 'cam1' });
   await bus.kv.put('playout/pip/layer/2/producer', { type: 'input', input: 'cam2' });

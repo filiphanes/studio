@@ -52,27 +52,27 @@ test('messages in pieces, in running status, with a clock between', () => {
 });
 
 test('connecting finds the channel and the law, reads the desk and writes nothing', async () => {
-  const all = await audio.bus.kv.fetchAll('audio/**');
-  assert.deepEqual([all.get('audio/ch/1/fader'), all.get('audio/ch/48/mute'), all.get('audio/dca/8/fader'), all.get('audio/ch/3/pan'), all.get('audio/ch/3/send/bus/12/level')], [0, false, 0, 0, -144]);
-  assert.equal(all.get('audio/ch/1/name'), undefined, 'the protocol has no names');
-  assert.deepEqual(all.get('audio/scenes'), { show: '', active: '', list: [] });
+  const all = await audio.bus.kv.fetchAll('audio/desk/**');
+  assert.deepEqual([all.get('audio/desk/ch/1/fader'), all.get('audio/desk/ch/48/mute'), all.get('audio/desk/dca/8/fader'), all.get('audio/desk/ch/3/pan'), all.get('audio/desk/ch/3/send/bus/12/level')], [0, false, 0, 0, -144]);
+  assert.equal(all.get('audio/desk/ch/1/name'), undefined, 'the protocol has no names');
+  assert.deepEqual(all.get('audio/desk/scenes'), { show: '', active: '', list: [] });
   assert.deepEqual(desk.sets, []);
 });
 
 test('changes both ways', async () => {
   desk.change('40 00', [0x64, 0x16]);
   desk.change('00 01', [0, 1]);
-  await audio.reads('audio/ch/1/fader', -20);
-  await audio.reads('audio/ch/2/mute', true);
-  await audio.set('audio/ch/40/send/bus/5/level', -20);
+  await audio.reads('audio/desk/ch/1/fader', -20);
+  await audio.reads('audio/desk/ch/2/mute', true);
+  await audio.set('audio/desk/ch/40/send/bus/5/level', -20);
   near(desk.get('44 1C'), at(0x64, 0x16), 2);
-  await audio.set('audio/ch/1/pan', -100);
+  await audio.set('audio/desk/ch/1/pan', -100);
   assert.equal(desk.get('50 00'), 0);
-  await audio.set('audio/ch/1/pan', 0);
+  await audio.set('audio/desk/ch/1/pan', 0);
   assert.equal(desk.get('50 00'), at(0x3f, 0x7f));
   await audio.run('muteGroup', { n: 4 });
   assert.equal(desk.get('04 03'), 1);
-  await audio.refused(audio.set('audio/ch/1/solo', true), 'not-found');
+  await audio.refused(audio.set('audio/desk/ch/1/solo', true), 'not-found');
 });
 
 test('scenes by number', async () => {
@@ -81,7 +81,7 @@ test('scenes by number', async () => {
   await audio.run('sceneNext');
   await until(() => desk.scenes.at(-1) === 265, { ...WAIT, what: 'the next' });
   desk.scene(7);
-  await until(async () => (await audio.get('audio/scenes')).index === 7, { ...WAIT, what: 'a scene recalled on the desk' });
+  await until(async () => (await audio.get('audio/desk/scenes')).index === 7, { ...WAIT, what: 'a scene recalled on the desk' });
   await audio.refused(audio.run('sceneRecall', { index: 301 }), 'not-found');
 });
 
@@ -89,11 +89,11 @@ test('somebody changes the fader law: no level is taken for another', async () =
   const { port } = desk;
   await desk.stop();
   await audio.state('offline');
-  await audio.refused(audio.set('audio/ch/1/fader', 0), 'offline');
+  await audio.refused(audio.set('audio/desk/ch/1/fader', 0), 'offline');
   desk = await startSq({ port, channel: 9, law: 'audio', running: true });
   await audio.state('online');
-  await audio.reads('audio/ch/1/fader', 0);
-  await audio.set('audio/ch/1/fader', -12);
+  await audio.reads('audio/desk/ch/1/fader', 0);
+  await audio.set('audio/desk/ch/1/fader', -12);
   assert.equal(desk.get('40 00'), at(0x3b, 0x00));
   assert.equal(desk.sets.length, 1);
 });

@@ -18,6 +18,7 @@ import { mediaKindOfFile } from '../../../public/media-channel.js';
 import { filesRelative } from '../../../sdk/node/files.js';
 import { element, props, RUNTIME_FACTORIES, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
+import { isOwnAddress, srtModeOf, streamScheme } from '../stream-address.js';
 import { isObj } from '../../../public/util.js';
 
 export { SRT_DEFAULT_LATENCY, srtQueueTime, parseDeviceMode };
@@ -364,9 +365,8 @@ export function srtSettings(raw, record = {}, where = '') {
  * (last) would wipe a `mode`/`latency`/`passphrase`/`pbkeylen` property set before it. The URI carries the
  * effective values and the element parses them in one go.
  */
-function srtOutput(record, where = '') {
-  const raw = String(record?.url ?? '').trim();
-  const srt = srtSettings(raw, record, where);
+function srtOutput(raw, record, where = '') {
+  const srt = srtSettings(raw, { ...record, mode: srtModeOf(record) }, where);
   const uri = withQuery(withoutQuery(raw, SRT_RECORD_KEYS), {
     mode: srt.mode !== 'caller' ? srt.mode : undefined,
     latency: srt.latency !== SRT_DEFAULT_LATENCY ? srt.latency : undefined,
@@ -429,24 +429,23 @@ function streamMode(record, where) {
   return stream;
 }
 
+/** What follows `ndi://` in an address, percent-encoded or not: a name, or for an input also a network address. */
+function ndiName(uri, where, example) {
+  let text = uri.replace(/^ndi:\/\//i, '').trim();
+  try {
+    text = decodeURIComponent(text);
+  } catch {} // a name with a percent sign of its own
+  if (!text) fail('invalid', `${whereAt(where)}an ndi address needs a name: ${example}`);
+  return text;
+}
+
 /**
- * The settings of an NDI record (`playout/input/<i>` with `mode: 'input'`, `playout/<c>/output/<o>` with
- * `mode: 'output'`): `{ stream, name, url, bandwidth }`. An input needs `ndiName` or `url`; an output needs
- * `ndiName` (the name it publishes). `bandwidth` is an integer -10..100 and is input-only.
+ * The sender an `ndi://` address names: `{ name }` for an NDI name (`HOST (Camera)`, as it is or percent-encoded), or
+ * `{ url }` for a network address (`192.168.1.20:5961`), which finds a sender where multicast is blocked.
  */
-export function ndiSettings(record, { mode = 'input', where = '' } = {}) {
-  const at = whereAt(where);
-  const r = isObj(record) ? record : {};
-  const stream = streamMode(r, where);
-  const name = typeof r.ndiName === 'string' ? r.ndiName.trim() : '';
-  const url = typeof r.url === 'string' ? r.url.trim() : '';
-  if (mode === 'input' && !name && !url) fail('invalid', `${at}an ndi input needs "ndiName" or "url"`);
-  if (mode === 'output' && !name) fail('invalid', `${at}an ndi output needs "ndiName"`);
-  const bandwidth = r.bandwidth ?? NDI_DEFAULT_BANDWIDTH;
-  if (!Number.isInteger(bandwidth) || bandwidth < NDI_BANDWIDTH_MIN || bandwidth > NDI_BANDWIDTH_MAX) {
-    fail('invalid', `${at}ndi bandwidth ${JSON.stringify(bandwidth)} is not a whole number from ${NDI_BANDWIDTH_MIN} to ${NDI_BANDWIDTH_MAX}`);
-  }
-  return { stream, name, url, bandwidth };
+function ndiSource(uri, where) {
+  const text = ndiName(uri, where, 'ndi://HOST (Camera) or ndi://192.168.1.20:5961');
+  return /^[^\s()]+:\d{1,5}$/.test(text) ? { url: text } : { name: text };
 }
 
 // ── DeckLink ──
@@ -775,58 +774,56 @@ const needEncoder = (codec, status, platform) => {
 
 // ── inputs (playout=in=<i>) ──
 
-/** The latency (ms) of an srt or rtsp input whose record has none. */
+/** The latency (ms) of an SRT or RTSP input that names none. */
 const DEFAULT_LATENCY = 200;
-
-/**
- * The latency of a networked input in ms: the record's when it has one, else 200 for srt and rtsp. A uri
- * input has none (null): its URI carries a latency only when its record does, as before.
- */
-const inputLatency = (input) => {
-  if (Number.isInteger(input.latency)) return input.latency;
-  return input.kind === 'srt' || input.kind === 'rtsp' ? DEFAULT_LATENCY : null;
-};
 
 /** The fallbacksrc timeouts (ns): no data for 2 s plus the latency switches to the dummy stream, restart 2 s later, never give up. */
 export const INPUT_TIMEOUTS = Object.freeze({ timeout: 2000 * MS, restartTimeout: 2000 * MS, retryTimeout: FOREVER_NS });
 
+const RTSP_SCHEMES = ['rtsp', 'rtspt', 'rtsps', 'rtspst'];
+
+/** A stream record's address, `{ raw, scheme }`; `schemes` are the ones a refusal suggests. */
+function streamAddress(record, where, schemes) {
+  const raw = String(record?.uri ?? '').trim();
+  if (!raw) fail('invalid', `${whereAt(where)}it needs an address in "uri"`);
+  const scheme = streamScheme(raw);
+  if (!scheme) fail('invalid', `${whereAt(where)}the address ${JSON.stringify(raw)} does not say how to connect; begin it with ${schemes}`);
+  return { raw, scheme };
+}
+
 /**
- * The URI a networked input opens (its `location` for rtsp). SRT takes its connection settings as URI query
- * parameters (srtsrc reads `mode`, `latency`, `passphrase`, `pbkeylen`, `streamid` from the URI:
- * GST_DEBUG=srtobject:7 shows "Opening SRT socket with parameters: … latency=(int)321, mode=listener,
- * passphrase=…, streamid=…" for `srt://127.0.0.1:45991?latency=321&mode=listener&…`), so its `latency` is
- * `inputLatency` and every option is validated first. An rtsp URI is given as it is: rtspsrc
- * takes the transport from its `protocols` property and the latency from its own property.
+ * A stream input, checked: `{ protocol, uri, latency, stream }`, where the address's scheme chooses the `protocol`
+ * (`rtsp`, `ndi`, `srt`, or `other` for what fallbacksrc opens by itself) and with it the fields that count. `ndi` adds
+ * its `source` and `bandwidth`.
+ *
+ * SRT takes its connection settings as URI query parameters (srtsrc reads `mode`, `latency`, `passphrase`, `pbkeylen`,
+ * `streamid` from the URI: GST_DEBUG=srtobject:7 shows "Opening SRT socket with parameters: … latency=(int)321,
+ * mode=listener, passphrase=…, streamid=…" for `srt://127.0.0.1:45991?latency=321&mode=listener&…`), so they are
+ * validated and written into it; the record's fields win over the address's own. Any other address is opened as it is.
  */
-export function inputUri(input) {
-  const raw = String(input?.uri ?? '').trim();
-  if (!raw) fail('invalid', `a ${input?.kind} input needs "uri"`);
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(raw)?.[1]?.toLowerCase();
-  if (!scheme) fail('invalid', `"uri" ${JSON.stringify(raw)} has no scheme`);
-  if (input.kind === 'srt' && scheme !== 'srt') fail('invalid', `an srt input needs an srt:// uri, not ${JSON.stringify(raw)}`);
-  if (input.kind === 'rtsp' && !['rtsp', 'rtspt', 'rtsps', 'rtspst'].includes(scheme)) fail('invalid', `an rtsp input needs an rtsp:// uri, not ${JSON.stringify(raw)}`);
-  if (scheme === 'srt') {
-    const srt = srtSettings(
-      raw,
-      {
-        mode: input.kind === 'srt' ? input.mode : undefined,
-        latency: inputLatency(input) ?? undefined,
-        passphrase: input.kind === 'srt' ? input.passphrase : undefined,
-        pbkeylen: input.kind === 'srt' ? input.pbkeylen : undefined,
-      },
-      `${input.kind} input`,
-    );
-    return withQuery(raw, {
-      // A uri input keeps the mode its URI names; an srt input states it (listener by default from the record).
-      mode: input.kind === 'srt' ? srt.mode : undefined,
-      // An srt input always states its fixed latency; a uri input only when its record names one.
-      latency: input.kind === 'srt' || input.latency !== undefined ? srt.latency : undefined,
-      passphrase: input.kind === 'srt' ? srt.passphrase : undefined,
-      pbkeylen: input.kind === 'srt' && srt.pbkeylen ? srt.pbkeylen : undefined,
-      streamid: input.kind === 'srt' ? input.streamid : undefined,
-    });
+export function streamSettings(input, where = 'stream input') {
+  const at = whereAt(where);
+  const { raw, scheme } = streamAddress(input, where, 'srt://, rtsp://, ndi://, udp://, rtmp:// or http://');
+  const stream = streamMode(input, where);
+  if (scheme === 'ndi') {
+    const bandwidth = input.bandwidth ?? NDI_DEFAULT_BANDWIDTH;
+    if (!Number.isInteger(bandwidth) || bandwidth < NDI_BANDWIDTH_MIN || bandwidth > NDI_BANDWIDTH_MAX) {
+      fail('invalid', `${at}ndi bandwidth ${JSON.stringify(bandwidth)} is not a whole number from ${NDI_BANDWIDTH_MIN} to ${NDI_BANDWIDTH_MAX}`);
+    }
+    return { protocol: 'ndi', uri: raw, latency: null, stream, source: ndiSource(raw, where), bandwidth };
   }
-  return raw;
+  if (RTSP_SCHEMES.includes(scheme)) {
+    return { protocol: 'rtsp', uri: raw, latency: Number.isInteger(input.latency) ? input.latency : DEFAULT_LATENCY, stream };
+  }
+  if (scheme !== 'srt') return { protocol: 'other', uri: raw, latency: Number.isInteger(input.latency) ? input.latency : null, stream };
+  const named = parseSrtUri(raw, where).query.has('latency');
+  const srt = srtSettings(
+    raw,
+    { mode: srtModeOf(input), latency: input.latency ?? (named ? undefined : DEFAULT_LATENCY), passphrase: input.passphrase, pbkeylen: input.pbkeylen },
+    where,
+  );
+  const uri = withQuery(raw, { mode: srt.mode, latency: srt.latency, passphrase: srt.passphrase, pbkeylen: srt.pbkeylen || undefined, streamid: input.streamid });
+  return { protocol: 'srt', uri, latency: srt.latency, stream };
 }
 
 /** A short stable tag of a file path, used in a media input's source element name (a new file is a new decoder). */
@@ -842,12 +839,11 @@ function fileTag(file) {
 
 /**
  * The graph of input `id` (`playout/input/<i>`): its video at intersink `in=<i>=v`, its audio at `in=<i>=a`.
- * - `rtsp`: rtspsrc itself: the record's latency (200 ms by default), a decodebin on each stream, and the
- *   transport as `protocols`.
- * - `srt`, `uri`: fallbacksrc (reconnects, a dummy stream while the source is away).
+ * - `stream`: a network stream; the scheme of its address (`uri`) chooses the source, and `stream` drops one branch:
+ *   `rtsp://` is rtspsrc itself: the record's latency (200 ms by default), a decodebin on each stream, and the
+ *   transport as `protocols`. `ndi://` is ndisrc → ndisrcdemux, its `video`/`audio` sometimes pads into `in=<i>=v|a`;
+ *   `bandwidth` is its receive mode. Every other one is fallbacksrc (reconnects, a dummy stream while the source is away).
  * - `device`: the device's element with its props, from `devices` (`gst/devices`), by the record's `device` id.
- * - `ndi`: ndisrc → ndisrcdemux, its `video`/`audio` sometimes pads into `in=<i>=v|a`; `ndiName` or `url`
- *   selects the sender, `bandwidth` its receive mode, `stream` drops one branch.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
  *   same device; `stream` drops one branch. See `decklinkSettings`.
  * - `page`: a browser page (`pageUrl`, `width`, `height`, `frameRate`) through the engine's `pagesrc`, e.g. an
@@ -861,7 +857,6 @@ function fileTag(file) {
  * - `text`: plain text (`text`, line breaks kept) in a Pango font (`font`), aligned (`align`) and coloured
  *   (`color`), through `dataurisrc` → `textrender`; `imagefreeze` repeats the rendered frame as a live ARGB
  *   stream with a transparent background, so a layer shows the text over what is beneath it. No sound.
- * `whip` comes later (GraphError `unsupported`).
  */
 /**
  * The capture modes a device's caps offer, as `1920x1080@30` / `1920x1080` strings: 16:9 modes first, then
@@ -897,8 +892,7 @@ export function inputRecordProblem(record) {
   try {
     if (record.kind === 'custom') {
       if (typeof record.pipeline !== 'string' || !record.pipeline.trim()) fail('invalid', 'a custom input needs a "pipeline"');
-    } else if (['srt', 'rtsp', 'uri'].includes(record.kind)) inputUri(record);
-    else if (record.kind === 'ndi') ndiSettings(record, { mode: 'input', where: 'ndi input' });
+    } else if (record.kind === 'stream') streamSettings(record);
     else if (record.kind === 'decklink') decklinkSettings(record, { where: 'decklink input' });
     else if (record.kind === 'page') pageUrl(record.pageUrl, 'http://localhost');
     else if (record.kind === 'media') {
@@ -925,30 +919,45 @@ export function inputRecordProblem(record) {
   return null;
 }
 
-/** An RTMP output's `location`: `url` with the record's stream key appended. The scheme and host are checked. */
-function rtmpLocation(record, where = '') {
+/** An RTMP output's `location`: its address with the record's stream key appended. */
+function rtmpLocation(text, record, where = '') {
   const at = whereAt(where);
-  const text = String(record?.url ?? '').trim();
-  if (!/^rtmps?:\/\//i.test(text)) fail('invalid', `${at}an rtmp output needs an rtmp:// or rtmps:// "url"`);
-  if (/\s/.test(text)) fail('invalid', `${at}an rtmp URL has no whitespace`);
-  const authority = text.slice(text.indexOf('://') + 3).split(/[/?#]/, 1)[0];
-  const hostPort = authority.slice(authority.lastIndexOf('@') + 1);
-  const host = hostPort.startsWith('[') ? hostPort.slice(1, hostPort.indexOf(']')) : hostPort.split(':')[0];
-  if (!host) fail('invalid', `${at}the rtmp URL ${JSON.stringify(text)} has no host`);
+  if (/\s/.test(text)) fail('invalid', `${at}an rtmp address has no whitespace`);
+  if (isOwnAddress(text)) fail('invalid', `${at}the rtmp address ${JSON.stringify(text)} names no server`);
   const key = String(record?.key ?? '').trim();
   if (/\s/.test(key)) fail('invalid', `${at}an rtmp stream key has no whitespace`);
   return key ? `${text.replace(/\/+$/, '')}/${key}` : text;
 }
 
-/** An RTSP output's mode and, for a push, its location. Serve is the default. */
-function rtspOutput(record, where = '') {
+/** The path an RTSP address of this machine is served at, or null for the output's own (`/<c>/<o>`). */
+function rtspMount(text, where = '') {
+  const [, port, path] = /^[a-z]+:\/\/(?:\[::\]|0\.0\.0\.0)?(:\d*)?(.*)$/i.exec(text) ?? [];
+  if (port) fail('invalid', `${whereAt(where)}leave the port out of ${JSON.stringify(text)}: the engine serves every RTSP output on its own port (8554 unless its settings say otherwise)`);
+  if (!path || path === '/') return null;
+  if (!/^(\/[a-z0-9._~-]+)+$/i.test(path)) fail('invalid', `${whereAt(where)}the path ${JSON.stringify(path)} is not made of letters, digits, ".", "_", "~", "-" and "/"`);
+  return path;
+}
+
+/**
+ * A stream output, checked: `{ protocol, stream, … }`, where the scheme of its address (`uri`) chooses the protocol, and
+ * with it the fields that count: `srt` `{ sink, queue }`, `rtmp` `{ location }`, `ndi` `{ name }`, `udp` `{ host, port }`,
+ * `rtsp` `{ location }` to publish to a server or `{ mount }` to be served by the engine.
+ */
+function streamOutput(record, where = 'stream output') {
   const at = whereAt(where);
-  const mode = record?.mode ?? 'serve';
-  if (mode === 'serve') return { mode };
-  if (mode !== 'push') fail('invalid', `${at}rtsp mode ${JSON.stringify(mode)} is not serve or push`);
-  const text = String(record?.url ?? '').trim();
-  if (!/^rtsps?:\/\//i.test(text)) fail('invalid', `${at}an rtsp push output needs an rtsp:// "url"`);
-  return { mode, location: text };
+  const schemes = 'srt://, rtsp://, ndi://, udp:// or rtmp://';
+  const { raw, scheme } = streamAddress(record, where, schemes);
+  const stream = streamMode(record, where);
+  if (scheme === 'srt') return { protocol: 'srt', stream, ...srtOutput(raw, record, where) };
+  if (scheme === 'rtmp' || scheme === 'rtmps') return { protocol: 'rtmp', stream, location: rtmpLocation(raw, record, where) };
+  if (scheme === 'ndi') return { protocol: 'ndi', stream, name: ndiName(raw, where, 'ndi://Program') };
+  if (RTSP_SCHEMES.includes(scheme)) return isOwnAddress(raw) ? { protocol: 'rtsp', stream, mount: rtspMount(raw, where) } : { protocol: 'rtsp', stream, location: raw };
+  if (scheme === 'udp') {
+    const [, host, port] = /^udp:\/\/(\[[^\]]+\]|[^:/?#\s]+):(\d{1,5})\/?$/i.exec(raw) ?? [];
+    if (!host || isOwnAddress(raw) || !(Number(port) > 0 && Number(port) < 65536)) fail('invalid', `${at}a udp address names where to send: udp://239.0.0.1:5000`);
+    return { protocol: 'udp', stream, host: host.replace(/^\[|\]$/g, ''), port: Number(port) };
+  }
+  return fail('invalid', `${at}a stream cannot be sent to ${scheme}://; use ${schemes}`);
 }
 
 /**
@@ -964,10 +973,7 @@ export function outputRecordProblem(record) {
     if (record.kind === 'custom') {
       if (typeof record.pipeline !== 'string' || !record.pipeline.trim()) fail('invalid', 'a custom output needs a "pipeline"');
     } else if (record.kind === 'record') recordingPath(record, 'recording output');
-    else if (record.kind === 'srt') srtOutput(record);
-    else if (record.kind === 'rtmp') rtmpLocation(record);
-    else if (record.kind === 'rtsp') rtspOutput(record);
-    else if (record.kind === 'ndi') ndiSettings(record, { mode: 'output', where: 'ndi output' });
+    else if (record.kind === 'stream') streamOutput(record);
     else if (record.kind === 'decklink') decklinkSettings(record, { output: true, where: 'decklink output' });
     else if (record.kind === 'screen') screenSettings(record, 'screen output');
   } catch (err) {
@@ -979,14 +985,16 @@ export function outputRecordProblem(record) {
 
 /**
  * The graph of output `o` of channel `c` (`playout/<c>/output/<o>`):
- * - `srt`: H.264 + AAC → mpegtsmux → [leaky queue when calling] → srtsink (`uri`, `mode`
- *   caller|listener|rendezvous, `latency`, `passphrase`, `pbkeylen`, `auto-reconnect`, `wait-for-connection`);
- * - `rtmp`: H.264 + AAC → flvmux streamable → rtmp2sink `location` = `<url>/<key>` (`async=false`, so an
- *   unreachable server is an error the engine retries instead of a pipeline stuck in PAUSED);
- * - `rtsp` `serve` (the default mode): a mount `/<c>/<o>` on the engine's RTSP server, ending in `pay0` (H.264)
- *   and `pay1` (AAC);
- * - `rtsp` `push`: H.264 + AAC → rtspclientsink `location`;
- * - `ndi`: raw video/audio → `ndisinkcombiner` → `ndisink` (`ndiName`, `stream`); no encoder;
+ * - `stream`: a network stream; the scheme of its address (`uri`) chooses the chain (`streamOutput`), and `stream` leaves
+ *   out its picture or its sound:
+ *   - `srt://`: H.264 + AAC → mpegtsmux → [leaky queue when calling] → srtsink (`uri`, `mode`
+ *     caller|listener|rendezvous, `latency`, `passphrase`, `pbkeylen`, `auto-reconnect`, `wait-for-connection`);
+ *   - `rtmp://`: H.264 + AAC → flvmux streamable → rtmp2sink `location` = `<uri>/<key>` (`async=false`, so an
+ *     unreachable server is an error the engine retries instead of a pipeline stuck in PAUSED);
+ *   - `rtsp://0.0.0.0/<path>`: a mount at that path (`/<c>/<o>` without one) on the engine's RTSP server, ending in
+ *     `pay0` and `pay1`; any other host: H.264 + AAC → rtspclientsink `location`;
+ *   - `udp://`: H.264 + AAC → mpegtsmux → udpsink;
+ *   - `ndi://`: raw video/audio → `ndisinkcombiner` → `ndisink` under the address's name; no encoder;
  * - `screen`: a `{ type: 'screen' }` consumer: the engine shows the channel with `glimagesink` in a window it
  *   places on monitor `display` (full screen or `width`×`height`), with `sound` the mix on the default audio
  *   device; no encoder. Without a window server it is `unavailable`, code `window-server`;
@@ -1002,7 +1010,7 @@ export function outputRecordProblem(record) {
 
 /** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a colour). */
 export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page']);
-export const OUTPUT_KINDS = Object.freeze(['srt', 'rtmp', 'rtsp', 'record', 'ndi', 'decklink', 'screen', 'custom']);
+export const OUTPUT_KINDS = Object.freeze(['stream', 'record', 'decklink', 'screen', 'custom']);
 /** The producer types whose layer side carries audio into the channel. */
 export const AUDIO_TYPES = Object.freeze(['media', 'input', 'page']);
 
@@ -1018,6 +1026,40 @@ function pagePipeline(status, url, { width, height, fps }) {
   return element('pagesrc', { url, width, height, framerate: fps });
 }
 
+/** The pipeline of a network stream, by the protocol of its address. */
+function streamPipeline(input, status, where) {
+  const s = streamSettings(input, where);
+  const has = { has_video: s.stream !== 'audio', has_audio: s.stream !== 'video' };
+  if (s.protocol === 'rtsp') {
+    const src = element('rtspsrc', { location: s.uri, latency: s.latency, protocols: input.transport === 'tcp' ? 'tcp' : 'udp+tcp', name: 'src' });
+    if (has.has_video && has.has_audio) return { pipeline: `${src} src. ! decodebin name=dv src. ! decodebin name=da`, ...has };
+    // One stream only: the camera still sends the other one, and rtspsrc stops with `not-linked` unless something takes
+    // it. That sink is `async=false`, or a camera that has no other stream would never start.
+    const [wanted, name, other] = has.has_video ? ['video', 'dv', 'audio'] : ['audio', 'da', 'video'];
+    return { pipeline: `${src} src. ! application/x-rtp,media=${wanted} ! decodebin name=${name} src. ! application/x-rtp,media=${other} ! fakesink sync=false async=false`, ...has };
+  }
+  if (s.protocol === 'ndi') {
+    requireFactories(status, RUNTIME_FACTORIES.input.ndi, 'ndi-runtime', where, 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
+    const src = element('ndisrc', {
+      ...(s.source.name ? { 'ndi-name': s.source.name } : { 'url-address': s.source.url }),
+      bandwidth: s.bandwidth,
+      timeout: NDI_TIMEOUT_MS,
+      'connect-timeout': NDI_CONNECT_TIMEOUT_MS,
+    });
+    return { pipeline: `${src} ! ndisrcdemux name=d`, ...has };
+  }
+  const src = element('fallbacksrc', {
+    uri: s.uri,
+    timeout: INPUT_TIMEOUTS.timeout + (s.latency ?? 0) * MS,
+    'restart-timeout': INPUT_TIMEOUTS.restartTimeout,
+    'retry-timeout': INPUT_TIMEOUTS.retryTimeout,
+    'restart-on-eos': true,
+    ...(has.has_video ? {} : { 'enable-video': false }),
+    ...(has.has_audio ? {} : { 'enable-audio': false }),
+  });
+  return { pipeline: src, ...has };
+}
+
 /** The pipeline of an input record, with the streams it carries. */
 export function inputPipeline(input, status, devices = [], opts = {}) {
   const hasAudio = opts.hasAudio !== false;
@@ -1030,31 +1072,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
       has_audio: input.hasAudio === true,
     };
   }
-  if (input.kind === 'rtsp') {
-    const latency = inputLatency(input);
-    const srtsrc = element('rtspsrc', {
-      location: inputUri(input),
-      latency,
-      protocols: input.transport === 'tcp' ? 'tcp' : 'udp+tcp',
-      name: 'src',
-    });
-    return {
-      pipeline: `${srtsrc} src. ! decodebin name=dv src. ! decodebin name=da`,
-      has_video: true,
-      has_audio: true,
-    };
-  }
-  if (input.kind === 'srt' || input.kind === 'uri') {
-    const latency = inputLatency(input) ?? 0;
-    const src = element('fallbacksrc', {
-      uri: inputUri(input),
-      timeout: INPUT_TIMEOUTS.timeout + latency * MS,
-      'restart-timeout': INPUT_TIMEOUTS.restartTimeout,
-      'retry-timeout': INPUT_TIMEOUTS.retryTimeout,
-      'restart-on-eos': true,
-    });
-    return { pipeline: src, has_video: true, has_audio: true };
-  }
+  if (input.kind === 'stream') return streamPipeline(input, status, `input "${opts.id ?? ''}"`);
   if (input.kind === 'device') {
     const list = Array.isArray(devices) ? devices : [];
     const device = list.find((d) => isObj(d) && d.id === input.device);
@@ -1070,18 +1088,6 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
       has_video: cls.startsWith('Video/'),
       has_audio: cls.startsWith('Audio/'),
     };
-  }
-  if (input.kind === 'ndi') {
-    const where = `input "${opts.id ?? ''}"`;
-    const s = ndiSettings(input, { mode: 'input', where });
-    requireFactories(status, RUNTIME_FACTORIES.input.ndi, 'ndi-runtime', where, 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
-    const src = element('ndisrc', {
-      ...(s.name ? { 'ndi-name': s.name } : { 'url-address': s.url }),
-      bandwidth: s.bandwidth,
-      timeout: NDI_TIMEOUT_MS,
-      'connect-timeout': NDI_CONNECT_TIMEOUT_MS,
-    });
-    return { pipeline: `${src} ! ndisrcdemux name=d`, has_video: s.stream !== 'audio', has_audio: s.stream !== 'video' };
   }
   if (input.kind === 'decklink') {
     const where = `input "${opts.id ?? ''}"`;
@@ -1265,21 +1271,47 @@ export function channelSpec(c, channel, layers, opts = {}) {
 
 // ── consumers ──
 
-const encoderChain = (status, platform, record, videoEntry = 'in_v', audioEntry = 'in_a') => {
-  const videoEncoder = needEncoder('h264', status, platform);
-  const audio = needEncoder('aac', status, platform);
+/**
+ * The encoded branches of an output, `[{ out, chain }]`: H.264 and AAC, or one of them when the record's `stream` says
+ * so. `out` is where each ends (`vparse.`, `aparse.`).
+ */
+function encoded(status, platform, record, stream) {
   const v = isObj(record.video) ? record.video : {};
   const a = isObj(record.audio) ? record.audio : {};
-  const venc = encoderElement(videoEncoder, { bitrate: v.bitrate ?? 6000, keyint: v.keyint ?? 50 });
-  const aenc = encoderElement(audio, { bitrate: a.bitrate ?? 128 });
-  return {
-    video: `videoconvert n-threads=2 name=${videoEntry} ! ${venc.factory}${props(venc.props) ? ` ${props(venc.props)}` : ''} ! h264parse config-interval=-1 name=vparse`,
-    audio: `audioconvert name=${audioEntry} ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${aenc.factory}${props(aenc.props) ? ` ${props(aenc.props)}` : ''} ! aacparse name=aparse`,
+  const encoder = (codec, options) => {
+    const e = encoderElement(needEncoder(codec, status, platform), options);
+    return props(e.props) ? `${e.factory} ${props(e.props)}` : e.factory;
   };
-};
+  const branches = [];
+  if (stream !== 'audio') branches.push({ out: 'vparse.', chain: `videoconvert n-threads=2 name=in_v ! ${encoder('h264', { bitrate: v.bitrate ?? 6000, keyint: v.keyint ?? 50 })} ! h264parse config-interval=-1 name=vparse` });
+  if (stream !== 'video') branches.push({ out: 'aparse.', chain: `audioconvert name=in_a ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${encoder('aac', { bitrate: a.bitrate ?? 128 })} ! aacparse name=aparse` });
+  return branches;
+}
 
-function ndiPipeline(record, status) {
-  const s = ndiSettings(record, { mode: 'output', where: 'ndi output' });
+/** Encoded branches into one element: the first makes it (`target`, which is named `name`), the others join it. */
+const joined = (branches, target, name) => [...branches.map((b) => b.chain), ...branches.map((b, i) => `${b.out} ! ${i ? `${name}.` : target}`)].join(' ');
+
+const MPEGTS = 'mpegtsmux alignment=7 name=mux';
+/** Encoded branches through a muxer (named `mux`) into `tail`. */
+const muxed = (branches, muxer, tail) => `${joined(branches, muxer, 'mux')} mux. ! ${tail}`;
+
+/** The consumer of a stream output, by the protocol of its address: `{ type: 'pipeline', pipeline, mount? }`. */
+function streamConsumer(c, o, record, status, platform) {
+  const s = streamOutput(record);
+  const pipeline = (text, extra = {}) => ({ type: 'pipeline', ...extra, pipeline: text });
+  if (s.protocol === 'ndi') return pipeline(ndiPipeline(s, status));
+  const branches = encoded(status, platform, record, s.stream);
+  if (s.protocol === 'srt') return pipeline(muxed(branches, MPEGTS, [s.queue && element('queue', s.queue), element('srtsink', s.sink)].filter(Boolean).join(' ! ')));
+  if (s.protocol === 'udp') return pipeline(muxed(branches, MPEGTS, element('udpsink', { host: s.host, port: s.port })));
+  if (s.protocol === 'rtmp') return pipeline(muxed(branches, 'flvmux streamable=true name=mux', element('rtmp2sink', { location: s.location, async: false })));
+  if (s.location) return pipeline(joined(branches, element('rtspclientsink', { location: s.location, ...(Number.isInteger(record.latency) ? { latency: record.latency } : {}), name: 'sink' }), 'sink'));
+  // The server looks for payloaders named pay0, pay1, … without a gap.
+  const pay = { 'vparse.': 'rtph264pay config-interval=-1 pt=96', 'aparse.': 'rtpmp4gpay pt=97' };
+  return pipeline([...branches.map((b) => b.chain), ...branches.map((b, i) => `${b.out} ! ${pay[b.out]} name=pay${i}`)].join(' '), { mount: s.mount ?? `/${c}/${o}` });
+}
+
+/** The chain of an NDI output (`s`: `streamOutput`'s settings). */
+function ndiPipeline(s, status) {
   requireFactories(status, [...RUNTIME_FACTORIES.output.ndi, ...(s.stream === 'audio_video' ? ['ndisinkcombiner'] : [])], 'ndi-runtime', 'ndi output', 'the NDI runtime (NDI Tools or the NDI SDK) and the GStreamer NDI plugin (gst-plugin-ndi)');
   const sink = element('ndisink', { 'ndi-name': s.name, async: false });
   const video = 'videoconvert n-threads=2 name=in_v';
@@ -1347,21 +1379,8 @@ export function consumerSpec(c, o, record, status, opts = {}) {
   }
   if (record.kind === 'record') {
     const file = recordingPath(record, `output "${o}"`);
-    const platform = opts.platform ?? platformOf(status);
-    const chains = encoderChain(status, platform, record);
-    return {
-      key: `gst/consumer/${id}`,
-      value: {
-        ...base,
-        kind: {
-          type: 'pipeline',
-          pipeline: `${chains.video} ${chains.audio} vparse. ! mpegtsmux alignment=7 name=mux aparse. ! mux. mux. ! ${element('filesink', { location: studioFile(file) })}`,
-        },
-      },
-    };
-  }
-  if (record.kind === 'ndi') {
-    return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: ndiPipeline(record, status) } } };
+    const branches = encoded(status, opts.platform ?? platformOf(status), record, base.stream);
+    return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: muxed(branches, MPEGTS, element('filesink', { location: studioFile(file) })) } } };
   }
   if (record.kind === 'decklink') {
     return { key: `gst/consumer/${id}`, value: { ...base, kind: { type: 'pipeline', pipeline: decklinkPipeline(record, status, opts.devices) } } };
@@ -1377,59 +1396,6 @@ export function consumerSpec(c, o, record, status, opts = {}) {
     if (s.mode === 'window') Object.assign(kind, { width: s.width, height: s.height });
     return { key: `gst/consumer/${id}`, value: { ...base, stream: s.sound ? 'audio_video' : 'video', kind } };
   }
-  const platform = opts.platform ?? platformOf(status);
-  const chains = encoderChain(status, platform, record);
-  const srt = record.kind === 'srt' ? at(() => srtOutput(record)) : null;
-  const rtmp = record.kind === 'rtmp' ? at(() => rtmpLocation(record)) : null;
-  const rtsp = record.kind === 'rtsp' ? at(() => rtspOutput(record)) : null;
-  if (srt) {
-    const sink = element('srtsink', srt.sink);
-    const queue = srt.queue ? ` ! ${element('queue', srt.queue)}` : '';
-    return {
-      key: `gst/consumer/${id}`,
-      value: {
-        ...base,
-        kind: {
-          type: 'pipeline',
-          pipeline: `${chains.video} ${chains.audio} vparse. ! mpegtsmux alignment=7 name=mux aparse. ! mux. mux.${queue} ! ${sink}`,
-        },
-      },
-    };
-  }
-  if (rtmp) {
-    return {
-      key: `gst/consumer/${id}`,
-      value: {
-        ...base,
-        kind: {
-          type: 'pipeline',
-          pipeline: `${chains.video} ${chains.audio} vparse. ! flvmux streamable=true name=mux aparse. ! mux. mux. ! ${element('rtmp2sink', { location: rtmp, async: false })}`,
-        },
-      },
-    };
-  }
-  if (rtsp.mode === 'serve') {
-    return {
-      key: `gst/consumer/${id}`,
-      value: {
-        ...base,
-        kind: {
-          type: 'pipeline',
-          mount: `/${c}/${o}`,
-          pipeline: `${chains.video} ${chains.audio} vparse. ! rtph264pay config-interval=-1 pt=96 name=pay0 aparse. ! rtpmp4gpay pt=97 name=pay1`,
-        },
-      },
-    };
-  }
-  return {
-    key: `gst/consumer/${id}`,
-    value: {
-      ...base,
-      kind: {
-        type: 'pipeline',
-        pipeline: `${chains.video} ${chains.audio} vparse. ! ${element('rtspclientsink', { location: rtsp.location, ...(Number.isInteger(record.latency) ? { latency: record.latency } : {}), name: 'sink' })} aparse. ! sink.`,
-      },
-    },
-  };
+  return { key: `gst/consumer/${id}`, value: { ...base, kind: at(() => streamConsumer(c, o, record, status, opts.platform ?? platformOf(status))) } };
 }
 

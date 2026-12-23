@@ -56,8 +56,8 @@ test(
         'config/ext/playout': { enabled: true },
         'layout/playout-panels': { id: 'playout-panels', name: 'Playout panels', order: 0, tree },
         'channel/playout/main': channel,
-        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'stream', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
+        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'stream', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
         'playout/main/layer/10/label': 'Opening',
         'playout/main/layer/10/producer': red,
         'playout/main/layer/10/next': green,
@@ -398,6 +398,41 @@ test(
     }, { timeout: 10_000, what: 'the layout tab state with channel side' });
     assert.equal(saved.tree.a.tabs[0].state.channel, 'side');
     assert.ok(await bus.kv.fetch('channel/playout/side'), 'the Side channel record survives');
+    assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
+  },
+);
+
+// A panel behind another one is given nothing until it is seen. It once took that for "no such mix", saved none for every station, and
+// came up on whichever was read first.
+test(
+  'playout panels behind another one keep the mix they were saved with',
+  { timeout: 60_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
+  async (t) => {
+    const behind = ['layers', 'switcher', 'outputs', 'audio'];
+    const tabs = [{ id: 'front', panel: 'playout/inputs' }, ...behind.map((id) => ({ id, panel: `playout/${id}`, state: { channel: 'side' } }))];
+    const { bus, page } = await startStation(t, {
+      prefix: 'studio-playout-behind-',
+      layout: 'behind',
+      seed: {
+        'config/ext/playout': { enabled: true },
+        'layout/behind': { id: 'behind', name: 'Behind', order: 0, tree: { type: 'pane', id: 'p1', tabs, activePanel: 'front' } },
+        'channel/playout/main': channel,
+        'channel/playout/side': { ...channel, name: 'Side', order: 1, tally: false },
+      },
+    });
+    const saved = async () => (await bus.kv.fetch('layout/behind')).tree.tabs.slice(1).map((tab) => tab.state.channel);
+    await until(() => page.eval(`document.querySelectorAll('.panel-host').length === 5 && !!document.querySelector('.tab-cycle')`), { timeout: 20_000, what: 'the panels' });
+    await wait(1500); // longer than a panel's state takes to be saved
+    assert.deepEqual(await saved(), behind.map(() => 'side'));
+    for (const [i, id] of behind.entries()) {
+      await page.eval(`document.querySelector('.tab-cycle').click()`);
+      await until(() => page.eval(`document.querySelectorAll('.picker-item').length === 5`), { what: 'the list of panels' });
+      await page.eval(`document.querySelectorAll('.picker-item')[${i + 1}].click()`);
+      const shown = await until(() => page.eval(`document.querySelector('.tab-cycle').textContent === '${i + 2}/5' && [...document.querySelectorAll('.pane-header select')].find((s) => [...s.options].some((o) => o.textContent === 'Side'))?.value`), { what: `the mix of ${id}` });
+      assert.equal(shown, 'side', id);
+    }
+    await wait(1500);
+    assert.deepEqual(await saved(), behind.map(() => 'side'));
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
 );

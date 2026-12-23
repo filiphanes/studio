@@ -18,15 +18,15 @@ The show is **one record per object**. Live controls are their own small keys ne
 | `dmx/channel-type/<id>` | `{ name, family, blend, reactGm, defaultValue }` | record |
 | `dmx/fixture-type/<id>` | `{ name, image, gobos: [{ name, image }], channels: [{ channelType, subId, dmxChannel, res, invert, defaultValue }] }` | record |
 | `dmx/fixture/<id>` | `{ name, fixtureType, universe, address, position?, rotation? }` (1-based universe `1..16` and address; `position` `{ x, y, z }` in metres and `rotation` `{ x, y, z }` in degrees, see [Stage](#stage)) | record |
-| `dmx/group/<id>` | `{ name, lines: [{ plus, target, from, thru, to }] }` | record |
+| `dmx/group/<id>` | `{ name, image?, lines: [{ plus, target, from, thru, to }] }` | record |
 | `dmx/group/<id>/master` | `0..1` group master | fast parameter |
-| `dmx/preset/<id>` | `{ name, values: [{ channelType, value }] }` | record |
+| `dmx/preset/<id>` | `{ name, image?, values: [{ channelType, value }] }` | record |
 | `dmx/cuelist/<id>` | `{ name, mode, tracking, fadeSec, offFadeSec, tcEnabled, tcOffset }` | record |
 | `dmx/cuelist/<id>/level` | `0..1` cuelist master | fast parameter |
 | `dmx/cuelist/<id>/current` | the active cue id (`0` = off). A write is a take: it crossfades to that cue | parameter |
 | `dmx/cuelist/<id>/live` | `{ current, next, previous, fading, startedAt }`: `next`/`previous` are the cues GO/BACK take (wrapping; `null` without cues), `startedAt` the last take in hub time (ms) | read-only |
 | `dmx/cue/<cuelist>/<cue>` | `{ name, fadeSec, delaySec, autoFollowSec, timeSec, values: [value], effects?: [{ effect, level }] }`; the cue id is a decimal (`1`, `1.5`) | record |
-| `dmx/effect/<id>` | `{ name, master, speedHz, rows: [{ group, channelType, curve, width, seed, mode, size, curveOrigin, rate, phase, offset, direction, buddying, wings, swing }] }`, see [Effects](#effects) | record |
+| `dmx/effect/<id>` | `{ name, image?, master, speedHz, rows: [{ group, channelType, curve, width, seed, mode, size, curveOrigin, rate, phase, offset, direction, buddying, wings, swing }] }`, see [Effects](#effects) | record |
 | `dmx/effect/<id>/level` | `0..1`: `0` = stopped, above it the effect runs and is mixed in that far. A cue that starts or stops the effect writes it too | fast parameter |
 | `dmx/effect/<id>/live` | `{ running, cycles, at, speedHz }`: the cycles since the start at `at` (hub ms); a browser's engine joins there | read-only |
 | `dmx/speed-master/<id>` | `{ name }` | record |
@@ -131,6 +131,18 @@ The `stage` panel draws the rig in 3D from the same local mirror as the `output`
 - **Quality** is Auto by default: it starts at High and steps down while the page's frames come late, so the view does not hold up the panels beside it. A browser with software rendering gets guide lines instead of light. The camera, haze and exposure have their own buttons in the header; the choices are the panel's own state.
 - **Licence.** `viz/` is adapted from GPL-3.0 code and stays under it: [THIRD_PARTY.md](THIRD_PARTY.md). Read that before distributing a build.
 
+## Pictures
+
+A fixture type, a group, a preset, an effect and each slot of a gobo wheel have an `image`. Its value is one of:
+
+- `icon:<name>`: a line symbol of the collection (`lib/icons.js`: 131, in sets for fixtures, groups, presets and effects)
+- `gobo:<name>`: one of the 67 gobo patterns in `gobos/`; in a gobo wheel the Stage projects it
+- the URL of an uploaded file (`/files/dmx/media/…`, also what a GDTF import writes) or any other URL
+
+One picker chooses it (`lib/pictures.js`): the image button in the Inspector, or a double-click or F2 on the image cell of a table. It has a search, upload and "no image", and lists the set that suits the record first. A gobo wheel offers gobos and files only. A tile shows the picture in place of its thumbnail. A fixture type without one shows a symbol that follows from its channels.
+
+A gobo of your own is an image whose light parts are white: black and transparent parts block the light. An image with a bright border is taken as drawn dark on light, and inverted on the Stage. To add to the collection, put the drawing in `lib/icons.js` or `gobos/`, the name in `SETS` and a label in both catalogs. Sources and licences: [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## Code map
 
 - `engine/src/` is the C core (from dmx-engine `c/`, unchanged where possible):
@@ -148,5 +160,5 @@ The `stage` panel draws the rig in 3D from the same local mirror as the `output`
   - `commands.c`: `dmx/@program`, `dmx/@command/*`
   - `describe.c`, `description.h`: the self-description the build put in the binary (info and manifest), and `ext_file` (a file of the extension folder, when there is one)
 - Build: `make -C ext/dmx/engine` does all of it: it downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/` the first time, builds (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `TARGET=darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the core test under AddressSanitizer; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
-- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails, the patch math, `pose.js` (where a fixture hangs on the stage), `levels.js` (a level as percent, DMX value or 0–1: shown, typed, stepped) and `bars.js` (the Inspector's value bars for live parameters, in the Programmer and the Inspector's live controls).
+- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection) with its pure view math in `views.js`, `pictures.js` (image fields and their picker) with the collection in `icons.js`, `ui.js` (selection, playback, the command line, schema field helpers, the extension's CSS), the command-line parser, the thumbnails, the patch math, `pose.js` (where a fixture hangs on the stage), `levels.js` (a level as percent, DMX value or 0–1: shown, typed, stepped) and `bars.js` (the Inspector's value bars for live parameters, in the Programmer and the Inspector's live controls).
 - `viz/` is the 3D view of the Stage panel (GPL-3.0, from ASLS Studio): `visualizer.js` is its only entry, `decode.js` turns DMX bytes into light, `fixtures.js` builds the bodies and beams, `orbit.js` is the camera control. It imports three.js through `viz/three.js`, from `vendor/`.

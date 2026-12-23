@@ -121,29 +121,29 @@ after(async () => {
 
 test('on a desk: assigning changes nothing, the fader moves the members, a mute leaves alone what was muted', async () => {
   const { get, set, reads, refused } = audio;
-  assert.deepEqual((await get('audio/desk')).strips.vca, { count: 8, has: ['name', 'fader', 'mute'] });
-  assert.equal(await get('audio/vca/1/fader'), undefined);
-  await refused(set('audio/vca/1/fader', -3), 'not-found');
-  await refused(set('audio/vca/1/strips', ['vca/2']), 'invalid');
-  await refused(set('audio/vca/1/strips', ['mgrp/2']), 'invalid');
-  await set('audio/vca/1/name', 'Band');
-  await set('audio/vca/1/strips', ['ch/1', 'ch/2', 'ch/3']);
-  await reads('audio/vca/1/fader', 0);
-  await reads('audio/vca/1/mute', false);
+  assert.deepEqual((await get('audio/desk/about')).strips.vca, { count: 8, has: ['name', 'fader', 'mute'] });
+  assert.equal(await get('audio/desk/vca/1/fader'), undefined);
+  await refused(set('audio/desk/vca/1/fader', -3), 'not-found');
+  await refused(set('audio/desk/vca/1/strips', ['vca/2']), 'invalid');
+  await refused(set('audio/desk/vca/1/strips', ['mgrp/2']), 'invalid');
+  await set('audio/desk/vca/1/name', 'Band');
+  await set('audio/desk/vca/1/strips', ['ch/1', 'ch/2', 'ch/3']);
+  await reads('audio/desk/vca/1/fader', 0);
+  await reads('audio/desk/vca/1/mute', false);
   assert.deepEqual(desk.sets, []);
 
-  await set('audio/vca/1/fader', -10);
+  await set('audio/desk/vca/1/fader', -10);
   level(1, -15), level(2, -20), level(3, -30), level(4, 0);
-  near(await get('audio/ch/2/fader'), -20, 0.05);
-  await set('audio/vca/1/fader', -144);
+  near(await get('audio/desk/ch/2/fader'), -20, 0.05);
+  await set('audio/desk/vca/1/fader', -144);
   assert.deepEqual([1, 2, 3].map((n) => desk.get(fader(n))), [0, 0, 0]);
-  await refused(set('audio/vca/1/fader', 11), 'invalid');
+  await refused(set('audio/desk/vca/1/fader', 11), 'invalid');
 
   desk.change(on(2), 0);
-  await reads('audio/ch/2/mute', true);
-  await set('audio/vca/1/mute', true);
+  await reads('audio/desk/ch/2/mute', true);
+  await set('audio/desk/vca/1/mute', true);
   assert.deepEqual([1, 2, 3, 4].map((n) => desk.get(on(n))), [0, 0, 0, 1]);
-  await set('audio/vca/1/mute', false);
+  await set('audio/desk/vca/1/mute', false);
   assert.deepEqual([1, 2, 3, 4].map((n) => desk.get(on(n))), [1, 0, 1, 1]);
 });
 
@@ -151,46 +151,46 @@ test('a backend that starts again still knows the mix under a VCA that is down',
   const { bus, set, get, state } = audio;
   desk.sets.length = 0;
   await bus.kv.put('config/ext/audio', { enabled: false });
-  await until(async () => (await get('audio/status'))?.state !== 'online', { ...WAIT, what: 'the backend gone' });
+  await until(async () => (await get('audio/desk/status'))?.state !== 'online', { ...WAIT, what: 'the backend gone' });
   await bus.kv.put('config/ext/audio', { enabled: true });
   await state('online');
-  await audio.reads('audio/vca/1/fader', -144);
+  await audio.reads('audio/desk/vca/1/fader', -144);
   assert.deepEqual(desk.sets, [], 'nothing is sent by coming back');
-  await set('audio/vca/1/fader', 0);
+  await set('audio/desk/vca/1/fader', 0);
   level(1, -5), level(2, -10), level(3, -20);
 });
 
 test('a drag is heard step by step, and one moved on the desk keeps its new place', async () => {
   const { set, get } = audio;
-  for (let db = 0; db >= -12; db -= 0.5) await set('audio/vca/1/fader', db);
-  for (let db = -12; db <= -6; db += 0.5) await set('audio/vca/1/fader', db);
+  for (let db = 0; db >= -12; db -= 0.5) await set('audio/desk/vca/1/fader', db);
+  for (let db = -12; db <= -6; db += 0.5) await set('audio/desk/vca/1/fader', db);
   level(1, -11), level(2, -16), level(3, -26);
   desk.change(fader(3), RAW(-10));
-  await until(async () => Math.abs((await get('audio/ch/3/fader')) + 10) < 0.1, { ...WAIT, what: 'the change' });
-  await set('audio/vca/1/fader', 0);
+  await until(async () => Math.abs((await get('audio/desk/ch/3/fader')) + 10) < 0.1, { ...WAIT, what: 'the change' });
+  await set('audio/desk/vca/1/fader', 0);
   level(1, -5), level(3, -4);
   desk.change(fader(3), RAW(-20));
-  await until(async () => Math.abs((await get('audio/ch/3/fader')) + 20) < 0.1, { ...WAIT, what: 'the change' });
+  await until(async () => Math.abs((await get('audio/desk/ch/3/fader')) + 20) < 0.1, { ...WAIT, what: 'the change' });
 });
 
 test('linked: a fader moved here takes the others along, one moved on the desk does not', async () => {
   const { set, get, reads, refused, bus } = audio;
-  await set('audio/vca/1/link', true);
+  await set('audio/desk/vca/1/link', true);
   desk.sets.length = 0;
-  await set('audio/ch/1/fader', -8);
+  await set('audio/desk/ch/1/fader', -8);
   level(1, -8), level(2, -13), level(3, -23);
-  assert.ok(Math.abs((await get('audio/vca/1/fader')) + 3) < 0.1);
+  assert.ok(Math.abs((await get('audio/desk/vca/1/fader')) + 3) < 0.1);
   desk.change(fader(1), RAW(-20));
-  await until(async () => (await get('audio/ch/1/fader')) < -19, { ...WAIT, what: 'the change' });
+  await until(async () => (await get('audio/desk/ch/1/fader')) < -19, { ...WAIT, what: 'the change' });
   await wait(100);
   level(2, -13);
   // Copied settings, a preset or an undo are of one strip.
-  await bus.request('audio/@apply', { strip: 'ch/1', values: { fader: -8 } });
+  await bus.request('audio/desk/@apply', { strip: 'ch/1', values: { fader: -8 } });
   level(1, -8), level(2, -13);
-  await set('audio/vca/2/strips', ['ch/3', 'ch/4']);
-  await refused(set('audio/vca/2/link', true), 'exists');
-  await set('audio/vca/2/strips', []);
-  await reads('audio/vca/2/fader', undefined);
+  await set('audio/desk/vca/2/strips', ['ch/3', 'ch/4']);
+  await refused(set('audio/desk/vca/2/link', true), 'exists');
+  await set('audio/desk/vca/2/strips', []);
+  await reads('audio/desk/vca/2/fader', undefined);
 });
 
 test('linked sends: the same send of all by as many dB, there and back, and no other mix', async () => {
@@ -199,26 +199,26 @@ test('linked sends: the same send of all by as many dB, there and back, and no o
   const sent = (to, ...want) => want.forEach((db, i) => near(desk.get(send(i + 1, to)), RAW(db), 0.001, `channel ${i + 1} to bus ${to}`));
   const settle = async (n, to, db) => {
     desk.change(send(n, to), RAW(db));
-    await until(async () => Math.abs((await get(`audio/ch/${n}/send/bus/${to}/level`)) - Math.max(db, -144)) < 0.2, { ...WAIT, what: `channel ${n} to bus ${to}` });
+    await until(async () => Math.abs((await get(`audio/desk/ch/${n}/send/bus/${to}/level`)) - Math.max(db, -144)) < 0.2, { ...WAIT, what: `channel ${n} to bus ${to}` });
   };
   for (const [n, db] of [[1, -10], [2, 0], [3, OFF], [4, -20]]) await settle(n, 3, db), await settle(n, 5, db);
-  await set('audio/ch/1/send/bus/3/level', -12);
+  await set('audio/desk/ch/1/send/bus/3/level', -12);
   sent(3, -12, 0, OFF, -20);
-  await set('audio/vca/1/linkSends', true);
-  assert.equal(await get('audio/vca/1/link'), true);
+  await set('audio/desk/vca/1/linkSends', true);
+  assert.equal(await get('audio/desk/vca/1/link'), true);
   desk.sets.length = 0;
   const main = [1, 2, 3].map((n) => desk.get(fader(n)));
   // A drag past the top: who is there waits, and the balance is back on the way down.
-  for (const db of [-8, 0, 6, -6]) await set('audio/ch/1/send/bus/3/level', db);
+  for (const db of [-8, 0, 6, -6]) await set('audio/desk/ch/1/send/bus/3/level', db);
   sent(3, -6, 6, OFF, -20);
-  near(await get('audio/ch/2/send/bus/3/level'), 6, 0.1);
-  await set('audio/ch/1/send/bus/3/level', OFF);
+  near(await get('audio/desk/ch/2/send/bus/3/level'), 6, 0.1);
+  await set('audio/desk/ch/1/send/bus/3/level', OFF);
   sent(3, OFF, OFF, OFF, -20);
-  await set('audio/ch/2/send/bus/3/level', -2);
+  await set('audio/desk/ch/2/send/bus/3/level', -2);
   sent(3, -14, -2, OFF, -20);
-  await set('audio/ch/3/send/bus/3/level', -30);
+  await set('audio/desk/ch/3/send/bus/3/level', -30);
   sent(3, -14, -2, -30, -20);
-  await set('audio/ch/3/send/bus/3/level', -25);
+  await set('audio/desk/ch/3/send/bus/3/level', -25);
   sent(3, -9, 3, -25, -20);
   sent(5, -10, 0, OFF, -20);
   assert.deepEqual([1, 2, 3].map((n) => desk.get(fader(n))), main, 'no main fader');
@@ -226,26 +226,26 @@ test('linked sends: the same send of all by as many dB, there and back, and no o
   // The desk moves one, and it has another level of its own; a copy or an undo is of one strip.
   await settle(2, 3, -20);
   sent(3, -9, -20, -25, -20);
-  await set('audio/ch/1/send/bus/3/level', -10);
+  await set('audio/desk/ch/1/send/bus/3/level', -10);
   sent(3, -10, -21, -26, -20);
-  await bus.request('audio/@apply', { strip: 'ch/1', values: { 'send/bus/3/level': -15 } });
+  await bus.request('audio/desk/@apply', { strip: 'ch/1', values: { 'send/bus/3/level': -15 } });
   sent(3, -15, -21, -26, -20);
   // All taken to nothing here, two raised on the desk: those are followed from where they stand, and the third stays off.
-  await set('audio/ch/1/send/bus/3/level', OFF);
+  await set('audio/desk/ch/1/send/bus/3/level', OFF);
   await settle(1, 3, -5);
   await settle(2, 3, -8);
-  await set('audio/ch/1/send/bus/3/level', -7);
+  await set('audio/desk/ch/1/send/bus/3/level', -7);
   sent(3, -7, -10, OFF, -20);
 
   // One that does not follow is named; a strip follows one VCA.
   desk.deaf.add(send(2, 3));
-  await assert.rejects(set('audio/ch/1/send/bus/3/level', -20), (err) => err.code === 'failed' && /CH 2/.test(err.message) && !/CH 1/.test(err.message));
+  await assert.rejects(set('audio/desk/ch/1/send/bus/3/level', -20), (err) => err.code === 'failed' && /CH 2/.test(err.message) && !/CH 1/.test(err.message));
   desk.deaf.clear();
-  await set('audio/vca/2/strips', ['ch/3', 'ch/4']);
-  await refused(set('audio/vca/2/linkSends', true), 'exists');
-  await set('audio/vca/2/strips', []);
-  await set('audio/vca/1/linkSends', false);
-  await set('audio/ch/2/send/bus/3/level', -3);
+  await set('audio/desk/vca/2/strips', ['ch/3', 'ch/4']);
+  await refused(set('audio/desk/vca/2/linkSends', true), 'exists');
+  await set('audio/desk/vca/2/strips', []);
+  await set('audio/desk/vca/1/linkSends', false);
+  await set('audio/desk/ch/2/send/bus/3/level', -3);
   near(desk.get(send(2, 3)), RAW(-3), 0.001);
   near(desk.get(send(1, 3)), RAW(-20), 0.001);
 });
@@ -254,38 +254,38 @@ test('a scene puts the members where it wants them: the VCA starts again, and th
   const { get, reads, run } = audio;
   desk.quiet('/-show/showfile/scene/003/hasdata', 1);
   desk.quiet('/-show/showfile/scene/003/name', 'Worship');
-  assert.notEqual(await get('audio/vca/1/fader'), 0);
+  assert.notEqual(await get('audio/desk/vca/1/fader'), 0);
   desk.sets.length = 0;
   await run('sceneRecall', { name: 'Worship' });
-  await reads('audio/vca/1/fader', 0);
-  near(await get('audio/ch/1/fader'), -10, 0.1);
+  await reads('audio/desk/vca/1/fader', 0);
+  near(await get('audio/desk/ch/1/fader'), -10, 0.1);
   assert.deepEqual(desk.sets.map((s) => s.address), ['/-action/goscene']);
-  await audio.set('audio/vca/1/fader', -5);
+  await audio.set('audio/desk/vca/1/fader', -5);
   level(1, -15), level(2, -15);
 });
 
 test('a member that does not follow is named, and a desk that is away takes nothing', async () => {
   const { set, get, state } = audio;
   desk.deaf.add(fader(2)).add(on(3));
-  await assert.rejects(set('audio/vca/1/fader', -10), (err) => err.code === 'failed' && /CH 2/.test(err.message) && !/CH 1/.test(err.message));
-  assert.equal(await get('audio/vca/1/fader'), -5);
+  await assert.rejects(set('audio/desk/vca/1/fader', -10), (err) => err.code === 'failed' && /CH 2/.test(err.message) && !/CH 1/.test(err.message));
+  assert.equal(await get('audio/desk/vca/1/fader'), -5);
   level(1, -20), level(2, -15);
-  await assert.rejects(set('audio/vca/1/mute', true), /CH 3/);
-  assert.equal(await get('audio/vca/1/mute'), false, 'not muted while one is heard');
+  await assert.rejects(set('audio/desk/vca/1/mute', true), /CH 3/);
+  assert.equal(await get('audio/desk/vca/1/mute'), false, 'not muted while one is heard');
   desk.deaf.clear();
-  await set('audio/vca/1/mute', true);
-  await set('audio/vca/1/mute', false);
+  await set('audio/desk/vca/1/mute', true);
+  await set('audio/desk/vca/1/mute', false);
   assert.deepEqual([1, 2, 3].map((n) => desk.get(on(n))), [1, 0, 1]);
-  await set('audio/vca/1/fader', -5);
+  await set('audio/desk/vca/1/fader', -5);
   level(1, -15), level(2, -15);
 
   desk.freeze();
   await state('offline');
-  await audio.refused(set('audio/vca/1/fader', 0), 'offline');
+  await audio.refused(set('audio/desk/vca/1/fader', 0), 'offline');
   desk.quiet(fader(2), RAW(-3)); // moved while nobody was listening
   desk.thaw();
   await state('online');
-  await audio.reads('audio/vca/1/fader', 0);
+  await audio.reads('audio/desk/vca/1/fader', 0);
   level(1, -15), level(2, -3);
   assert.deepEqual(desk.unknown, []);
 });

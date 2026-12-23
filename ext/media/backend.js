@@ -5,7 +5,7 @@
  * Keys and playback semantics: ext/media/README.md.
  */
 import { createFiles } from '../../public/files.js';
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
 import { idFrom } from '../../public/keyexpr.js';
 import { clamp, fold, hubNow } from '../../public/util.js';
 
@@ -231,7 +231,8 @@ export async function activate(ctx) {
   bus.serve('media/@suggest', async ({ q = '', limit = 12, address = '' } = {}) => {
     const text = String(q ?? '').trim();
     const words = fold(text).split(/\s+/).filter(Boolean);
-    const matches = text.startsWith('/files/') ? (f) => f.url.startsWith(text) : (f) => words.every((w) => f.words.includes(w));
+    // One recording is dozens of files: they are found by name and folder, and leave the list of the newest to the rest.
+    const matches = text.startsWith('/files/') ? (f) => f.url.startsWith(text) : (f) => (words.length ? words.every((w) => f.words.includes(w)) : f.folder.split('/')[0] !== RECORDINGS);
     const kind = channels.get(/^media\/([^/]+)\/file$/.exec(String(address ?? ''))?.[1])?.kind; // only what the channel plays
     const rank = (f) => (f.key.startsWith(words[0]) ? 0 : 1);
     // A search puts names that start with it first; with nothing searched for, the newest files come first.

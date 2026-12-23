@@ -64,11 +64,13 @@ test(
         'playout/aux/master': -3,
         'playout/aux/masterProcessor': { enabled: false, preset: 'streaming', inputGain: -2 },
         'playout/main/layer/10/label': 'Host',
+        'playout/main/layer/10/producer': { type: 'color', color: '#102030' },
         'playout/main/layer/10/volume': -6,
         'playout/main/layer/10/gate': gate,
         'playout/main/layer/10/comp': comp,
         'playout/main/layer/10/eq': eq,
         'playout/main/layer/20/label': 'Music',
+        'playout/main/layer/20/producer': { type: 'color', color: '#301020' },
         'playout/main/layer/20/volume': 0,
       },
       ready: async (bus) => {
@@ -140,13 +142,29 @@ test(
       return rec?.bands?.length === 4 && rec.bands[0].gain === 3;
     }, { timeout: 5000, what: 'the EQ form write, merged over four bands' });
 
-    // ── meter frame: one four-byte element per layer in ascending order, then the master last ──
+    // ── mute: a key of its own, so the fader stays where it is; the strip and the master have one each ──
+    const mute = (scope) => `document.querySelector('${scope} [data-audio-mute]')`;
+    for (const [scope, key] of [['.ap-row[data-layer="10"]', 'playout/main/layer/10/mute'], ['.ap-master', 'playout/main/masterMute']]) {
+      const level = await page.eval(`document.querySelector('${scope} sc-fader').value`);
+      await page.eval(`${mute(scope)}.click()`);
+      await until(async () => (await bus.kv.fetch(key)) === true, { what: `${key} on` });
+      await until(() => page.eval(`${mute(scope)}.getAttribute('aria-pressed') === 'true' && ${mute(scope)}.textContent === 'Muted'`), { what: 'the button says so' });
+      assert.equal(await page.eval(`document.querySelector('${scope} sc-fader').value`), level);
+    }
+    await page.shot('02-muted');
+    await page.eval(`${mute('.ap-master')}.click()`);
+    await until(async () => (await bus.kv.fetch('playout/main/masterMute')) === false, { what: 'the master heard again' });
+
+    // ── meter frame: one four-byte element per layer with a picture in ascending order, then the master last ──
+    await bus.kv.put('playout/main/layer/15/volume', 0); // a strip without a picture has no place in the frame
+    await until(() => page.eval(`!!document.querySelector('.ap-row[data-layer="15"]')`), { what: 'a layer without a picture' });
     const frame = new Uint8Array([255, 255, 255, 255, 128, 128, 128, 128, 200, 200, 200, 200]);
     bus.publish('playout/main/@meter', frame);
     await wait(100);
     bus.publish('playout/main/@meter', frame);
     await until(() => page.eval(`document.querySelector('.ap-row[data-layer="10"] [data-audio-meter]').value > 0.99`), { what: 'the layer meter at 0 dBFS' });
     assert.ok((await page.eval(`document.querySelector('.ap-row[data-layer="20"] [data-audio-meter]').value`)) > 0.45, 'the second layer slice');
+    assert.equal(await page.eval(`document.querySelector('.ap-row[data-layer="15"] [data-audio-meter]').value`), 0, 'no meter for a layer without a picture');
     assert.ok((await page.eval(`document.querySelector('.ap-master [data-master-meter]').value`)) > 0.7, 'the master (last four bytes)');
 
     // ── loudness readout: compact, and silence reads -200 ──

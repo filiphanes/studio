@@ -126,7 +126,7 @@ export function mount(el, ctx) {
   ctx.commands.onChange(saveTitle);
   saveTitle();
 
-  const onAir = () => live?.path === song.path && live.index >= 0;
+  const onAir = () => live?.path === song.path && live.index > 0;
   const showButtons = () => {
     const n = song ? verses().length : 0;
     title.title = song ? [t('editor.rename'), song.path, t('verses', { n }), onAir() && t('editor.onAir')].filter(Boolean).join('\n') : '';
@@ -350,7 +350,7 @@ export function mount(el, ctx) {
   ctx.kv.watch('lyrics/live', (_k, v) => {
     const was = live;
     live = v ?? null;
-    if (song && (was?.path !== live?.path || was?.index >= 0 !== live?.index >= 0)) (showHead(), showButtons());
+    if (song && (was?.path !== live?.path || was?.index > 0 !== live?.index > 0)) (showHead(), showButtons());
   });
 
   ctx.selection.on((_item, { ext }) => ext === 'lyrics' && open(ctx.selection.get('lyrics')));

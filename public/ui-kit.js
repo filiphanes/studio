@@ -11,6 +11,7 @@
  *            do the same with a click (a "+" on the item)
  * Lists:     followLive(scroller, liveRow) — a list that scrolls with its live row until the operator scrolls it;
  *            wheelAcross(row) — a row the mouse wheel scrolls sideways
+ * Viewers:   holdToken(ctx, key), viewId(ctx) — what a visible panel looks at, for its backend
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
  * Elements:  <sc-fader>  smooth broadcast fader, vertical or orientation="horizontal" (a T-bar)
  *            <sc-meter>  level meter
@@ -598,6 +599,23 @@ export function fmtNum(v, digits = 2) {
   return Number.isInteger(v) ? String(v) : v.toFixed(digits);
 }
 
+// One for the page, in the top layer: a panel's header and a scrolled list cut off whatever stands beside their controls.
+let holdHint = null;
+let holdHintTimer = 0;
+function hideHoldHint() {
+  clearTimeout(holdHintTimer);
+  if (holdHint?.matches(':popover-open')) holdHint.hidePopover();
+}
+function showHoldHint(btn) {
+  hideHoldHint();
+  holdHint ??= h('div', { class: 'hold-hint', popover: 'manual', role: 'status' });
+  if (!holdHint.isConnected) document.body.append(holdHint);
+  holdHint.textContent = t('hold.hint');
+  holdHint.showPopover();
+  placePicker(btn, holdHint, { align: 'end' });
+  holdHintTimer = setTimeout(hideHoldHint, 1600);
+}
+
 /**
  * holdable(btn): press-and-hold-to-fire for destructive controls (blackout-adjacent buttons, kill, clear).
  * A plain click does nothing; the fill sweeps across the button while held and fires on completion.
@@ -608,16 +626,9 @@ export function fmtNum(v, digits = 2) {
  */
 export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   if (!btn || typeof onConfirm !== 'function') return btn;
-  // A plain click does nothing but say so: the control shows "Hold to confirm" for a moment (and as its tooltip).
+  // A plain click does nothing but say so: "Hold to confirm" stands at the control for a moment (and is its tooltip).
   if (!btn.title) btn.title = t('hold.hint');
-  let hintTimer = 0;
-  const hint = () => {
-    btn.dataset.holdHint = t('hold.hint');
-    btn.classList.add('hold-hint');
-    clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => btn.classList.remove('hold-hint'), 1600);
-  };
-  onShort ??= hint;
+  onShort ??= () => showHoldHint(btn);
   let timer = null;
   let raf = 0;
   let origin = null;
@@ -643,7 +654,7 @@ export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   };
   const start = () => {
     if (timer || btn.disabled) return;
-    btn.classList.remove('hold-hint');
+    hideHoldHint();
     btn.classList.add('holding');
     const t0 = performance.now();
     timer = setTimeout(() => stop(true), ms);
@@ -680,6 +691,27 @@ export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
   btn.addEventListener('keyup', (e) => (e.key === 'Enter' || e.key === ' ') && stop(false, { short: true }));
   btn.addEventListener('contextmenu', (e) => timer && e.preventDefault()); // long-press on touch
   return btn;
+}
+
+/** This view of this station: a panel shown twice, or on two stations, has two. */
+export const viewId = (ctx) => `${ctx.instanceId}-${Math.random().toString(36).slice(2, 8)}`.replace(/[^\w-]/g, '-');
+
+/**
+ * Holds the liveliness token `key()` names while the panel is visible, so that its backend knows what is looked at; null: none.
+ * The function it returns asks `key()` again.
+ */
+export function holdToken(ctx, key) {
+  let held = null; // [key, release]
+  const update = () => {
+    const want = ctx.suspended ? null : key();
+    if ((held?.[0] ?? null) === want) return;
+    held?.[1]();
+    held = want ? [want, ctx.bus.token(want)] : null;
+  };
+  ctx.onSuspend(update);
+  ctx.addDisposer(() => held?.[1]());
+  update();
+  return update;
 }
 
 // ───────────────────────── shared VanJS components ─────────────────────────

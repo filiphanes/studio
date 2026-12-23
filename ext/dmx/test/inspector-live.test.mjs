@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
@@ -27,7 +28,7 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   const bar = (id) => `document.querySelector('.dmx-insp input[id$="-live-${id}"]').closest('.sf-slider')`;
   const text = (id) => page.eval(`document.querySelector('.dmx-insp input[id$="-live-${id}"]')?.closest('.sf-slider').querySelector('.sf-slider-val').textContent`);
   const reads = (id, want) => until(async () => (await text(id)) === want, { timeout: 5000, interval: 30, what: want }).catch(async (err) => assert.fail(`${err.message}, shows ${await text(id)}`));
-  const holds = (key, want) => until(async () => (await bus.kv.fetch(`dmx/${key}`)) === want, { timeout: 5000, interval: 30, what: `${key} at ${want}` }).catch(async (err) => assert.fail(`${err.message}, holds ${await bus.kv.fetch(`dmx/${key}`)}`));
+  const holds = (key, want) => until(async () => isDeepStrictEqual(await bus.kv.fetch(`dmx/${key}`), want), { timeout: 5000, interval: 30, what: `${key} at ${JSON.stringify(want)}` }).catch(async (err) => assert.fail(`${err.message}, holds ${JSON.stringify(await bus.kv.fetch(`dmx/${key}`))}`));
   const press = async (key) => {
     const more = key.length === 1 ? { text: key } : { windowsVirtualKeyCode: { Enter: 13, ArrowRight: 39 }[key] };
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, ...more });
@@ -138,6 +139,19 @@ test('the live parameters are the form’s bars: typed, stepped, tapped, and the
   await ends('– 22');
   await bus.kv.put('dmx/fixture/3', { address: 3 }, { merge: true });
   await ends('– 5');
+
+  // A name typed with pauses is saved in between, and the field keeps the focus and the caret.
+  const name = `document.querySelector('.dmx-insp input[id$="root-name"]')`;
+  await page.eval(`(() => { const i = ${name}; i.focus(); i.setSelectionRange(0, 0); })()`);
+  let typed = '';
+  for (const c of 'Rig') {
+    await press(c);
+    typed += c;
+    await holds('fixture/3', { ...demo['fixture/3'], name: typed + demo['fixture/3'].name });
+    await wait(100); // the saved name has reached the page
+    assert.deepEqual(await page.eval(`[document.activeElement === ${name}, ${name}.value, ${name}.selectionStart]`), [true, typed + demo['fixture/3'].name, typed.length]);
+  }
+
   const spot = demo['fixture-type/2'];
   await bus.kv.put('dmx/fixture-type/2', { ...spot, channels: [...spot.channels, { ...spot.channels[0], channelType: 1, dmxChannel: 4 }] });
   await ends('– 6 ⚠ 4');

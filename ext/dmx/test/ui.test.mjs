@@ -17,7 +17,8 @@ import { CODES, executeCommand, KIND_WORDS, parseCommand, suggest } from '../lib
 import { WasmMirror } from '../lib/mirror.js';
 import { tapTempo } from '../lib/tap.js';
 import { EFFECTS, effectOf } from '../lib/effects.js';
-import { effectSpec } from '../lib/thumbs.js';
+import { SETS, goboUrl, symbolOf } from '../lib/icons.js';
+import { effectSpec, typeImage } from '../lib/thumbs.js';
 import { CHANNEL_TYPES, FAMILIES, FIXTURE_TYPES, mergeLibrary } from '../lib/library.js';
 import { coerce, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 
@@ -382,14 +383,22 @@ test('object views: the remembered view, column order and shape, swipe ranges', 
   // fields first, then name, then x-ui.order, then declaration order (the manifest serves sorted keys).
   const props = { a: {}, c: { 'x-ui': { order: -1 } }, name: {}, b: {} };
   assert.deepEqual(orderFields(props, ['b']), ['b', 'name', 'c', 'a']);
-  assert.deepEqual(columnShape('name', { type: 'string' }), { width: 'minmax(110px, 1fr)', align: 'left', mono: false, sortable: true });
-  assert.deepEqual(columnShape('address', { type: 'integer' }), { width: '72px', align: 'right', mono: true, sortable: true });
-  assert.equal(columnShape('fixtureType', { type: 'integer', 'x-ui': { ref: 'fixture-type' } }).width, 'minmax(110px, 1fr)', 'a reference stretches');
+  assert.deepEqual(columnShape('name', { type: 'string' }), { width: 'minmax(80px, 1fr)', align: 'left', mono: false, sortable: true });
+  assert.deepEqual(columnShape('address', { type: 'integer' }), { width: 'minmax(44px, .25fr)', align: 'right', mono: true, sortable: true });
+  assert.equal(columnShape('fixtureType', { type: 'integer', 'x-ui': { ref: 'fixture-type' } }).width, 'minmax(80px, 1fr)', 'a reference stretches');
+  assert.equal(columnShape('fadeSec', { type: 'number', 'x-ui': { unit: 's' } }).width, 'minmax(56px, .25fr)', 'a unit takes room');
+  assert.equal(columnShape('image', { type: 'string', 'x-ui': { widget: 'dmxImage' } }).align, 'center');
   assert.equal(columnShape('values', { type: 'array' }).sortable, false);
-  assert.equal(columnShape('enabled', { type: 'boolean' }).width, '64px');
+  assert.equal(columnShape('enabled', { type: 'boolean' }).width, 'minmax(36px, .2fr)');
   assert.equal(withUnit('1', 'Hz'), '1 Hz');
   assert.equal(withUnit('', 'Hz'), '');
   assert.deepEqual([...refKinds({ a: { 'x-ui': { ref: 'group' } }, b: [{ items: { 'x-ui': { ref: 'fixture' } } }] })].sort(), ['fixture', 'group']);
+  // The shared definitions count where a record uses them: no form lists its own kind, so none is built again for its own name.
+  const { $defs, properties } = readJson('manifest.json');
+  const refsOf = (kind) => [...refKinds({ ...properties[kind === 'cue' ? 'dmx/cue/*/*' : `dmx/${kind}/*`], $defs })].sort().join();
+  assert.equal(refsOf('fixture'), 'fixture-type');
+  assert.equal(refsOf('cue'), 'channel-type,effect,fixture');
+  for (const kind of ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'effect', 'cuelist', 'cue', 'speed-master', 'interface']) assert.ok(!refsOf(kind).split(',').includes(kind), kind);
   // Positions in the record's id order, either direction, clamped; `add` extends the base selection.
   const order = [5, 3, 8, 1];
   assert.deepEqual(swipeIds(order, 1, 3), [3, 8, 1]);
@@ -618,4 +627,47 @@ test('the standard types merge by name, validate against the manifest and add no
   assert.equal(footprintOf(spot), 12);
   assert.ok(spot.channels.every((c) => get(show, 'channel-type', c.channelType)), 'every channel names a written channel type');
   assert.deepEqual(mergeLibrary(show), [], 'a second merge adds nothing');
+});
+
+test('pictures: every symbol and gobo has its drawing and both labels, and nothing in them can run', () => {
+  const { gobo, ...symbols } = SETS;
+  const catalogs = ['en', 'sk'].map((l) => readJson(`locales/${l}.json`));
+  for (const id of new Set(Object.values(symbols).flat())) {
+    assert.match(symbolOf(`icon:${id}`) ?? '', /^<[^]*>$/, id);
+    for (const c of catalogs) assert.ok(c[`icons.${id}`], id);
+  }
+  for (const id of gobo) {
+    const svg = fs.readFileSync(fileURLToPath(goboUrl(`gobo:${id}`)), 'utf8');
+    assert.doesNotMatch(svg.replace(/^<!--[^]*?-->/, ''), /<script|<image|<foreignObject|href=|\son\w+=|url\((?!#)|<!/i, id);
+    for (const c of catalogs) assert.ok(c[`gobos.${id}`], id);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(DIR, 'gobos')).filter((f) => f.endsWith('.svg')).sort(), gobo.map((id) => `${id}.svg`).sort(), 'a file per gobo');
+  assert.equal(symbolOf('/files/dmx/media/par.png'), null);
+  assert.equal(symbolOf('icon:nothing'), null);
+  assert.equal(goboUrl('gobo:../manifest'), null, 'a name, never a path');
+  // Every image field names a set the picker has.
+  const sets = [];
+  (function walk(o) {
+    if (o?.['x-ui']?.widget === 'dmxImage') sets.push(o['x-ui'].set);
+    else if (o && typeof o === 'object') Object.values(o).forEach(walk);
+  })(readJson('manifest.json'));
+  assert.deepEqual(sets.sort(), ['effect', 'fixture', 'gobo', 'group', 'preset']);
+});
+
+test('a fixture type without a picture shows a symbol of what it is', () => {
+  const show = createShow();
+  show.rec['channel-type'] = new Map(['Intensity', 'Red', 'Pan', 'Strobe', 'Haze', 'Fan speed'].map((name, i) => [i + 1, { name }]));
+  const of = (channels, image) => {
+    show.rec['fixture-type'].set(1, { channels: channels.map((channelType) => ({ channelType })), image });
+    return typeImage(show, 1);
+  };
+  assert.equal(of([1]), 'icon:par');
+  assert.equal(of([1, 2, 4]), 'icon:led-par', 'a colour lamp that can strobe is not a strobe');
+  assert.equal(of([1, 2, 2]), 'icon:led-bar', 'a colour per cell');
+  assert.equal(of([1, 2, 3]), 'icon:moving-spot');
+  assert.equal(of([1, 4]), 'icon:strobe');
+  assert.equal(of([5, 6]), 'icon:hazer');
+  assert.equal(of([6]), 'icon:bulb');
+  assert.equal(of([1], 'gobo:star'), 'gobo:star', 'its own picture wins');
+  assert.equal(typeImage(show, 9), '');
 });

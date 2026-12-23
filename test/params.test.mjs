@@ -407,3 +407,24 @@ test('params: a set request with startAt is applied at that instant and stamped 
   await assert.rejects(set('bad', 'startAt=soon'), (err) => err.code === 'invalid');
   assert.equal(params.get('demo/x'), 'past');
 });
+
+test('params: requests of different lanes do not wait for each other, those of one lane do', async () => {
+  const params = createParams({ id: 'audio', kv: fakeKv(), warn: () => {} });
+  params.lanes((key) => key.split('/')[1]);
+  const slow = Promise.withResolvers();
+  const done = [];
+  params.on('audio/**', async (value, { key, initial }) => {
+    if (initial) return;
+    if (value === 'slow') await slow.promise;
+    done.push(key);
+  });
+  await params.start();
+  const first = params.request('audio/wing/a', 'slow');
+  const behind = params.request('audio/wing/b', 1);
+  await params.request('audio/mix/a', 1);
+  await settle();
+  assert.deepEqual(done, ['audio/mix/a'], 'the other lane went on, and nothing overtook in its own');
+  slow.resolve();
+  await Promise.all([first, behind, params.idle()]);
+  assert.deepEqual(done, ['audio/mix/a', 'audio/wing/a', 'audio/wing/b']);
+});

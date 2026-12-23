@@ -15,11 +15,11 @@ import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
-import { byOrder, engineBanner, freeId, freeSrtPort, inputStateLabel, nextOrder, numberedName, recordDefaults, removeAction, statusCell } from '../common.js';
+import { byOrder, engineBanner, freeId, freeSrtPort, kindLabel, inputStateLabel, nextOrder, numberedName, recordDefaults, removeAction, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
-const INPUT_KINDS = ['color', 'text', 'srt', 'rtsp', 'uri', 'device', 'ndi', 'whip', 'decklink', 'custom'];
+const INPUT_KINDS = ['color', 'text', 'stream', 'device', 'decklink', 'custom'];
 
 const CSS = `
 .pi { position:relative; }
@@ -88,9 +88,9 @@ export function mount(container, ctx) {
         title: t('schemas.kind'),
         width: '92px',
         sortable: true,
-        value: (r) => t(`kind.${r.record?.kind}`),
-        cell: (r) => t(`kind.${r.record?.kind}`),
-        version: (r) => r.record?.kind ?? '',
+        value: (r) => kindLabel(t, r.record),
+        cell: (r) => kindLabel(t, r.record),
+        version: (r) => kindLabel(t, r.record),
         edit: (r) => editField(r, 'kind'),
       },
       {
@@ -175,15 +175,11 @@ export function mount(container, ctx) {
     return name;
   }
 
-  /** Sensible, schema-valid defaults per kind. A listener is always on in the backend, so `always` stays out. */
+  /** Sensible, schema-valid defaults per kind. A stream starts as one that waits for an SRT sender on a free port. */
   function kindDefaults(kind, name = '') {
     if (kind === 'color') return { color: '#ff0000' };
     if (kind === 'text') return { text: name, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
-    if (kind === 'srt') return { uri: `srt://0.0.0.0:${freeSrtPort(values().map((rec) => rec?.uri), 9000)}`, mode: 'listener' };
-    if (kind === 'rtsp') return { uri: 'rtsp://127.0.0.1:8554/live' };
-    if (kind === 'uri') return { uri: 'udp://0.0.0.0:5000' };
-    // An NDI record needs a name or an address; the generated name is a starting point the operator edits.
-    if (kind === 'ndi') return { ndiName: name };
+    if (kind === 'stream') return { uri: `srt://0.0.0.0:${freeSrtPort(values().map((rec) => rec?.uri), 9000)}` };
     // A custom input is a gst-launch bin description the operator edits; start from the draft the pipeline
     // templates define (../pipelines.js), so the panel and the server builders share one value.
     if (kind === 'custom') {

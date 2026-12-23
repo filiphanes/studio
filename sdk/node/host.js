@@ -189,7 +189,7 @@ const ctx = Object.freeze({
   onSession,
   kv,
   // The owner's view of its keys (the host keeps start/stop, the request pipeline and the rewrites).
-  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, start: params.start }),
+  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, lanes: params.lanes, start: params.start }),
   channels: channels && Object.freeze({ seed: channels.seed, watch: channels.watch, ready: channels.ready, put: channels.put }),
   /** The agent this instance runs for (manifest "instances": "agent"), else null. */
   instance,

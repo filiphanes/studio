@@ -11,23 +11,13 @@ export const role = 'monitor';
 import { segmented } from '@studio/schema-form';
 import { useShow } from '../lib/store.js';
 import { nameOf } from '../lib/model.js';
-import { drawWire, PALETTE } from '../lib/render.js';
+import { CELL, drawGrid, drawWire, GRID } from '../lib/render.js';
 import { dmxSelection, injectStyles } from '../lib/ui.js';
-
-const COLS = 32;
 
 const CSS = `
 .dmx-out { height:100%; }
 .dmx-out canvas { display:block; width:100%; height:100%; min-height:84px; cursor:crosshair; }
-.dmx-out-grid { display:grid; grid-template-columns:repeat(${COLS}, minmax(0, 1fr)); gap:1px; background:var(--border); border-bottom:1px solid var(--border); }
-.dmx-out-grid > i { position:relative; display:block; height:22px; background:var(--bg-deep); font:600 9px/22px var(--mono); font-style:normal; text-align:center; color:var(--text-faint); contain:strict; cursor:crosshair; }
-.dmx-out-grid > i > b { position:absolute; inset:0; transform:scaleY(0); transform-origin:bottom; opacity:.55; pointer-events:none; }
-.dmx-out-grid > i > span { position:relative; pointer-events:none; }
-.dmx-out-grid > i.on { color:var(--text); }
-.dmx-out-grid > i.sel { background:color-mix(in srgb, var(--accent) 38%, var(--bg-deep)); color:var(--text); }
-.dmx-out-grid > i.sel::after { content:''; position:absolute; inset:0; border-top:2px solid var(--accent); pointer-events:none; }
-.dmx-out-grid > i.first::after { border-left:2px solid var(--accent); }
-.dmx-out-grid > i.hov { outline:1px solid var(--text); outline-offset:-1px; }
+.dmx-out canvas.dmx-out-grid { height:368px; background:var(--border); font-family:var(--mono); }
 `;
 
 export function mount(el, ctx) {
@@ -64,21 +54,24 @@ export function mount(el, ctx) {
   const body = h('div', { class: 'dmx-out' });
   el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), banner, errBanner, h('div', { class: 'sc-scroll' }, body)));
 
-  let view = null; // { u, cv } or { u, cells, last: Int16Array } of the universe shown
+  // The universe shown: { u, cv, seen, flags, look, px }. `seen` is what the canvas shows (drawGrid's cells, or the bars'
+  // frame), `flags` the marks on the cells, `look` the grid's colours and scale, `px` the device pixels per CSS pixel.
+  let view = null;
   let structure = '';
   /** The universe to show, null without patched fixtures. */
   const universe = (all) => (all.includes(chosen) ? chosen : (all[0] ?? null));
 
   const ownerOf = (ch) => show.maps().owner.get(view.u)?.[ch - 1] || 0;
   const pointAt = (ch, e) => {
-    hover = ch || null;
-    mark();
-    if (e?.type === 'click' && ch) {
-      const f = ownerOf(ch);
+    if (e?.type === 'click') {
+      const f = ch && ownerOf(ch);
       if (f) e.shiftKey || e.metaKey || e.ctrlKey ? sel.toggleFixture(f, { add: true }) : sel.selectFixtures([f]);
     }
+    if (ch === (hover ?? 0)) return;
+    hover = ch || null;
+    mark();
     showReadout();
-    if (!grid) paint();
+    paint();
   };
   function showReadout() {
     if (!hover || !view) return readout.set('');
@@ -122,60 +115,40 @@ export function mount(el, ctx) {
       body.replaceChildren(Empty(t('output.none'), t('output.noneHint')));
       return;
     }
-    if (grid) {
-      const g = h('div', { class: 'dmx-out-grid' });
-      const cells = Array.from({ length: 512 }, (_, i) => {
-        const fill = h('b');
-        const txt = h('span', {}, '');
-        return { c: h('i', { title: String(i + 1), 'data-ch': String(i + 1) }, fill, txt), fill, txt };
-      });
-      g.append(...cells.map((x) => x.c));
-      const at = (e) => Number(e.target.closest?.('i')?.dataset.ch) || 0;
-      const point = (ch) => {
-        cells[(hover ?? 0) - 1]?.c.classList.remove('hov');
-        cells[ch - 1]?.c.classList.add('hov');
-      };
-      g.addEventListener('pointermove', (e) => {
-        const ch = at(e);
-        if (ch === (hover ?? 0)) return;
-        point(ch);
-        pointAt(ch, e);
-      });
-      g.addEventListener('pointerleave', () => {
-        point(0);
-        pointAt(0);
-      });
-      g.addEventListener('click', (e) => pointAt(at(e), e));
-      view = { u, cells, last: new Int16Array(512).fill(-1) };
-      body.replaceChildren(g);
-    } else {
-      const cv = h('canvas');
-      const at = (e) => {
-        const r = cv.getBoundingClientRect();
-        return Math.min(512, Math.max(1, Math.floor(((e.clientX - r.left) / r.width) * 512) + 1));
-      };
-      cv.addEventListener('pointermove', (e) => pointAt(at(e), e));
-      cv.addEventListener('pointerleave', () => pointAt(0));
-      cv.addEventListener('click', (e) => pointAt(at(e), e));
-      view = { u, cv };
-      body.replaceChildren(cv);
-    }
+    const cv = h('canvas', { class: grid ? 'dmx-out-grid' : null, role: 'img', 'aria-label': `${t('output.universe')} ${u}` });
+    const at = (e) => {
+      const r = cv.getBoundingClientRect();
+      const cell = (pos, size, n) => Math.min(n - 1, Math.max(0, Math.floor((pos / size) * n)));
+      if (!grid) return cell(e.clientX - r.left, r.width, 512) + 1;
+      return cell(e.clientY - r.top, r.height, GRID.rows) * GRID.cols + cell(e.clientX - r.left, r.width, GRID.cols) + 1;
+    };
+    cv.addEventListener('pointermove', (e) => pointAt(at(e), e));
+    cv.addEventListener('pointerleave', () => pointAt(0));
+    cv.addEventListener('click', (e) => pointAt(at(e), e));
+    view = { u, cv, seen: new Int32Array(512), flags: new Uint8Array(512), look: null, px: 0 };
+    body.replaceChildren(cv);
     sizeCanvas();
     mark();
-    paint(true);
+    paint();
   }
 
-  const sizeCanvas = () => {
-    const cv = view?.cv;
-    if (!cv) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const [w, hh] = [Math.max(256, Math.round(cv.clientWidth * dpr)), Math.max(84, Math.round(cv.clientHeight * dpr))];
-    if (cv.width !== w) cv.width = w;
-    if (cv.height !== hh) cv.height = hh;
-  };
+  const density = () => Math.min(2, window.devicePixelRatio || 1);
+  /** Fit the canvas to the panel; whatever it showed has to be drawn again. */
+  function sizeCanvas() {
+    if (!view) return;
+    const { cv, seen } = view;
+    const px = (view.px = density());
+    cv.width = Math.max(256, Math.round(cv.clientWidth * px));
+    cv.height = Math.max(84, Math.round(cv.clientHeight * px));
+    seen.fill(-1);
+    if (!grid) return;
+    const css = getComputedStyle(cv);
+    const color = (name) => css.getPropertyValue(name).trim();
+    view.look = { px, font: css.fontFamily, ground: color('--bg-deep'), ink: color('--text'), accent: color('--accent') };
+  }
   const ro = new ResizeObserver(() => {
     sizeCanvas();
-    paint(true);
+    paint();
   });
   ro.observe(body);
   ctx.addDisposer?.(() => ro.disconnect());
@@ -195,32 +168,27 @@ export function mount(el, ctx) {
       return r?.universe === view.u ? [{ from: r.from, to: r.to, strong }] : [];
     };
     marks = [...marked().flatMap((id) => span(id, true)), ...(hover ? span(ownerOf(hover), false) : [])];
-    if (!view.cells) return;
-    const own = new Map(); // channel → whether a fixture starts there
-    for (const m of marks) if (m.strong) for (let c = m.from; c <= m.to; c++) own.set(c, c === m.from);
-    view.cells.forEach(({ c }, i) => {
-      c.classList.toggle('sel', own.has(i + 1));
-      c.classList.toggle('first', own.get(i + 1) === true);
-    });
+    const { flags, seen } = view;
+    if (!grid) return seen.fill(-1);
+    flags.fill(0);
+    for (const m of marks) if (m.strong) for (let c = m.from; c <= Math.min(m.to, 512); c++) flags[c - 1] = CELL.sel | (c === m.from ? CELL.first : 0);
+    if (hover) flags[hover - 1] |= CELL.hover;
   }
 
-  function paint(force = false) {
+  /** Draw what changed: a universe that stands still costs nothing. */
+  function paint() {
     if (!view) return;
-    const { u, cv, cells, last } = view;
+    if (view.px !== density()) sizeCanvas(); // the window is on another screen now
+    const { u, cv, seen, flags, look } = view;
     const frame = show.wire(u);
     const colors = show.maps().colors.get(u);
-    if (cv) return drawWire(cv, frame, colors, marks);
+    if (grid) return drawGrid(cv, seen, frame, colors, flags, look);
+    let same = true;
     for (let i = 0; i < 512; i++) {
-      const val = frame ? frame[i] : 0;
-      const cell = cells[i];
-      if (force || last[i] !== val) {
-        last[i] = val;
-        cell.txt.textContent = val ? String(val) : '';
-        cell.fill.style.transform = `scaleY(${val / 255})`;
-        cell.fill.style.background = PALETTE[colors?.[i] ?? 0] ?? PALETTE[0];
-        cell.c.classList.toggle('on', val > 0);
-      }
+      const now = frame ? frame[i] | ((colors?.[i] ?? 0) << 8) : 0;
+      if (seen[i] !== now) [seen[i], same] = [now, false];
     }
+    if (!same) drawWire(cv, frame, colors, marks);
   }
 
   show.onFrame(() => {
@@ -235,7 +203,7 @@ export function mount(el, ctx) {
     const all = show.universes();
     if (change?.all || JSON.stringify([all, universe(all), grid]) !== structure) return build();
     if (change?.structural || ['fixture', 'fixture-type', 'group'].some((k) => change?.kinds.has(k))) mark();
-    paint(true);
+    paint();
   };
   show.on(render);
   sel.on(() => {

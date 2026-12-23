@@ -9,8 +9,8 @@ export const role = 'operate';
 import { get, list, nextId, recordKey } from '../lib/model.js';
 import { mountObjects } from '../lib/objects.js';
 import { duplicateFixture, footprintOf, nextFreeAddress, overlaps } from '../lib/patch-math.js';
-import { glyphThumb } from '../lib/thumbs.js';
-import { imageUrl, putRecord } from '../lib/ui.js';
+import { typeImage } from '../lib/thumbs.js';
+import { putRecord } from '../lib/ui.js';
 
 export function mount(el, ctx) {
   mountObjects(el, ctx, ({ t, h, model, sel }) => {
@@ -25,32 +25,29 @@ export function mount(el, ctx) {
       addTitle: t('fixtures.add'),
       selected: (r) => sel.fixtures().includes(r.id),
       pick: (r) => sel.selectFixtures([r.id]),
-      tile: (r) => {
-        const ft = types().get(r.fixtureType);
-        return {
-          sub: `${r.universe}.${r.address}`,
-          img: imageUrl(ctx, ft?.image),
-          thumb: ft?.image ? null : glyphThumb(model, r.fixtureType),
-          title: t('fixtures.title', { name: r.name ?? r.id, universe: r.universe, address: r.address }),
-        };
-      },
+      tile: (r) => ({
+        sub: `${r.universe}.${r.address}`,
+        image: typeImage(model, r.fixtureType),
+        title: t('fixtures.title', { name: r.name ?? r.id, universe: r.universe, address: r.address }),
+      }),
       onTile: choose,
       swipe: { base: () => sel.fixtures(), select: (ids) => sel.selectFixtures(ids) },
       fields: ['name', 'fixtureType', 'universe', 'address'],
+      hidden: ['position', 'rotation'], // the Stage places the fixtures
       rowClass: (r) => (overlapOf(r).length ? 'is-warn' : ''),
       rowVersion: (r) => `${footprintOf(types().get(r.fixtureType))}|${overlapOf(r).join(',')}`,
       onRow: (r, e) => {
         choose(r, e);
         ctx.state.set({ lastType: r.fixtureType });
       },
-      watch: ['fixture-type'],
+      watch: ['fixture-type', 'channel-type'], // a tile's picture comes from its channel types
       columns: () => [
-        { id: 'footprint', title: t('fixtures.footprint'), width: '64px', align: 'right', mono: true, sortable: true, value: (r) => footprintOf(types().get(r.fixtureType)) },
-        { id: 'end', title: t('fixtures.end'), width: '56px', align: 'right', mono: true, sortable: true, value: (r) => r.address + Math.max(1, footprintOf(types().get(r.fixtureType))) - 1 },
+        { id: 'footprint', title: t('fixtures.footprint'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => footprintOf(types().get(r.fixtureType)) },
+        { id: 'end', title: t('fixtures.end'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => r.address + Math.max(1, footprintOf(types().get(r.fixtureType))) - 1 },
         {
           id: 'overlap',
           title: t('fixtures.overlap'),
-          width: 'minmax(70px, .6fr)',
+          width: 'minmax(44px, .6fr)',
           value: (r) => overlapOf(r).join(' '),
           cell: (r) => {
             const o = overlapOf(r);

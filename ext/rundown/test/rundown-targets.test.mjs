@@ -19,16 +19,19 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
   const desk = await startDesk('x32');
   t.after(() => desk.stop());
   for (const [i, name] of ['Kick', 'Vocal'].entries()) desk.quiet(`/ch/0${i + 1}/config/name`, name);
+  desk.quiet('/-show/showfile/scene/003/hasdata', 1);
+  desk.quiet('/-show/showfile/scene/003/name', 'Worship');
   const { page, bus } = await startStation(t, {
     prefix: 'studio-targets-',
     layout: 'targets',
     width: 1400,
     height: 800,
-    ready: (b) => until(async () => (await b.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    ready: (b) => until(async () => (await b.kv.fetch('audio/foh/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
     seed: {
       'layout/targets': { id: 'targets', name: 'Targets', order: 9, tree: { type: 'split', id: 's', direction: 'horizontal', ratio: 0.55, a: pane('a', 'rundown/rundown'), b: pane('b', 'shell/inspector') } },
       ...Object.fromEntries(['audio', 'dmx', 'playout'].map((id) => [`config/ext/${id}`, { enabled: true }])),
-      'config/audio/desk': { type: 'x32', address: desk.address },
+      'channel/audio/foh': { name: 'FOH', order: 0, type: 'x32', address: desk.address },
+      'channel/audio/stream': { name: 'Stream', order: 1, type: 'playout', address: 'program' },
       'channel/media/program': { name: 'Main screen', order: 1 },
       'channel/playout/program': { name: 'Program', order: 1 },
       'dmx/cuelist/2': { name: 'Worship', cues: [] },
@@ -36,9 +39,9 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
         id: 'show',
         name: 'Show',
         items: [
-          cue('fader', 'Fader', ['audio/{strip}/fader', null]),
-          cue('mute', '', ['audio/ch/1/mute', true]),
-          cue('group', 'Group', ['audio/mgrp/{group}/mute', true]),
+          cue('fader', 'Fader', ['audio/foh/{strip}/fader', null]),
+          cue('mute', '', ['audio/foh/ch/1/mute', true]),
+          cue('group', 'Group', ['audio/foh/mgrp/{group}/mute', true]),
           cue('light', 'Light', ['dmx/cuelist/1/current', 3]),
           cue('layer', 'Layer', ['playout/program/layer/10/on', true]),
           cue('output', 'Output', ['playout/program/output/{output}/on', true]),
@@ -46,13 +49,14 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
           cue('stop', '', ['ograf/@command/stopAll', null, 'get']),
           { ...cue('volume', '', ['media/program/volume', 0.5]), plannedTime: '09:55' },
           cue('own', '', ['probe/own/key', 1]),
+          cue('scene', '', ['audio/@command/sceneRecall', { channel: 'stream' }, 'get']),
         ],
       })),
       'rundown/active': 'show',
     },
   });
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true }); // fields act on focus and blur
-  await until(() => page.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 10`), { what: 'the cues' });
+  await until(() => page.eval(`document.querySelectorAll('.rd-rows .rd-cue').length === 11`), { what: 'the cues' });
 
   const rowText = (i) => page.eval(`document.querySelectorAll('.rd-rows .rd-cue')[${i}].querySelector('.rd-main').textContent`);
   const rowSays = (i, text) => until(async () => (await rowText(i)).includes(text), { what: `"${text}" in row ${i}` }).catch(async (e) => assert.fail(`${e.message}: ${await rowText(i)}`));
@@ -71,9 +75,9 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
   const type = (label, text) => page.eval(`(() => { const i = ${field(label)}; i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
   await t.test('the list says what each cue does and where', async () => {
-    await rowSays(0, '→ ?');
-    await rowSays(1, 'Desk mute→ Kick'); // the name, then where, on one line
-    await rowSays(2, '→ ?');
+    await rowSays(0, '→ FOH · ?');
+    await rowSays(1, 'Desk mute→ FOH · Kick'); // the name, then where, on one line
+    await rowSays(2, '→ FOH · ?');
     await rowSays(3, '→ Cuelist 1');
     await rowSays(4, '→ Program · Layer 10');
     await rowSays(5, '→ Program · ?');
@@ -93,7 +97,7 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
   await t.test('an unchosen strip is marked, refused by the engine, and picked by its name', async () => {
     await open(0);
     assert.equal(await page.eval(`document.querySelector('.rd-action-b').classList.contains('incomplete')`), true);
-    assert.deepEqual(await labels(), ['Strip', 'Fader']);
+    assert.deepEqual(await labels(), ['Desk', 'Strip', 'Fader']);
     assert.match(await page.eval(`document.querySelector('.rd-action-b').textContent`), /—/, 'no level is shown as none, not as 0 dB');
     assert.doesNotMatch(await page.eval(`document.querySelector('.rd-action-b').textContent`), /Invalid/);
     assert.deepEqual(await marked(), ['Strip', 'Fader']);
@@ -115,8 +119,8 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
     await page.shot('22-strip-search');
     await page.key('ArrowDown');
     await page.key('Enter');
-    await until(async () => (await action(0)).key === 'audio/ch/2/fader', { what: 'the chosen strip in the cue' });
-    await rowSays(0, '→ Vocal');
+    await until(async () => (await action(0)).key === 'audio/foh/ch/2/fader', { what: 'the chosen strip in the cue' });
+    await rowSays(0, '→ FOH · Vocal');
     await until(async () => (await page.eval(`${field('Strip')}.value`)) === 'Vocal · ch/2', { what: 'the strip shown by its name' });
     await wait(500); // the desk's own form for this fader
     await page.shot('23-chosen');
@@ -126,13 +130,42 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
 
   await t.test('a strip can be typed; anything else is dropped', async () => {
     await open(1);
-    for (const [text, key] of [['bus/3', 'audio/bus/3/mute'], ['nonsense', 'audio/bus/3/mute']]) {
+    for (const [text, key] of [['bus/3', 'audio/foh/bus/3/mute'], ['nonsense', 'audio/foh/bus/3/mute']]) {
       await type('Strip', text);
       await page.eval(`${field('Strip')}.blur()`);
       await wait(600); // longer than the debounced cue write
       assert.equal((await action(1)).key, key, text);
     }
     assert.equal((await action(1)).value, true, 'the value stays');
+  });
+
+  await t.test('the same strip of another desk', async () => {
+    await open(1);
+    const choose = (id) => page.eval(`(() => { const s = ${field('Desk')}; s.value = '${id}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.deepEqual(await page.eval(`[...${field('Desk')}.options].map((o) => o.text)`), ['FOH', 'Stream']);
+    await choose('stream');
+    await until(async () => (await action(1)).key === 'audio/stream/bus/3/mute', { what: 'the other desk in the cue' });
+    await rowSays(1, '→ Stream · bus/3');
+    await choose('foh');
+    await until(async () => (await action(1)).key === 'audio/foh/bus/3/mute', { what: 'the first again' });
+  });
+
+  await t.test('a scene: those of the desk the cue names', async () => {
+    await rowSays(10, 'Desk scene→ Stream');
+    await open(10);
+    await type('Scene', 'wor');
+    await until(async () => /No match/i.test((await page.eval(menu)).join()), { what: 'the answer that Playout has none' });
+    await type('Scene', '');
+    await page.eval(`${field('Scene')}.blur()`);
+    await type('Desk', 'foh');
+    await page.eval(`${field('Desk')}.blur()`);
+    await until(async () => (await action(10)).value.channel === 'foh', { what: 'the desk in the cue' });
+    await type('Scene', '');
+    await until(async () => (await page.eval(menu)).join() === 'Worship', { what: 'the scenes of the desk' });
+    await page.shot('24-scene-of-a-desk');
+    await page.key('ArrowDown');
+    await page.key('Enter');
+    await rowSays(10, 'Desk scene: Worship→ FOH');
   });
 
   await t.test('a cue list, a layer', async () => {

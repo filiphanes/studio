@@ -118,7 +118,7 @@ test(
               title: 'First song',
               actions: [
                 { address: 'lyrics/song', value: 'songs/test/one.txt' },
-                { address: 'lyrics/index', value: 0 },
+                { address: 'lyrics/index', value: 1 },
               ],
               continue: 'manual',
             },
@@ -143,7 +143,7 @@ test(
               enabled: false,
               actions: [
                 { address: 'lyrics/song', value: 'songs/test/two.txt' },
-                { address: 'lyrics/index', value: 0 },
+                { address: 'lyrics/index', value: 1 },
               ],
             },
           ],
@@ -204,7 +204,7 @@ test(
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.off').length`), 1, 'the disabled cue is dimmed');
     // The row buttons are always visible (a touch station cannot hover), and the header carries no cue count.
     assert.equal(
-      await page1.eval(`(() => { const a = document.querySelector('.rd-rows .rd-cue .rd-acts'); const s = getComputedStyle(a); return s.opacity === '1' && s.pointerEvents !== 'none' && a.querySelectorAll('.rd-act').length === 1; })()`),
+      await page1.eval(`(() => { const a = document.querySelector('.rd-rows .rd-cue .rd-acts'); const s = getComputedStyle(a); return s.opacity === '1' && s.pointerEvents !== 'none' && a.querySelectorAll('.rd-act:not([hidden])').length === 1; })()`),
       true,
       'the play button is visible without hover; the rest is the row context menu',
     );
@@ -335,7 +335,7 @@ test(
     await until(() => page1.eval(`document.querySelector('.rd-action-b')?.dataset.address === 'lyrics/song'`), { what: 'the song cue editor' });
     assert.deepEqual(await page1.eval(`[...document.querySelectorAll('.rd-action-b')].map((e) => e.dataset.address)`), ['lyrics/song', 'lyrics/index']);
     assert.equal(await page1.eval(`document.querySelector('.rd-action-b input.sc-input')?.value`), 'songs/test/one.txt', 'the schema form renders the song path');
-    assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b')[1].querySelector('input[type=number]')?.value`), '0', 'the verse is a number field');
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-action-b')[1].querySelector('input[type=number]')?.value`), '1', 'the verse is a number field');
     assert.deepEqual(
       await page1.eval(`[...document.querySelectorAll('.rd-action-b .sc-field-label b')].map((e) => e.textContent.trim())`),
       ['Song', 'Verse'],
@@ -422,7 +422,7 @@ test(
     assert.ok(align.box - align.boxCell >= 0 && align.box - align.boxCell <= 8, `the checkbox starts its cell (checkbox=${align.box}px, cell=${align.boxCell}px)`);
     // An action is one row, grip, field and remove: no line above repeats its value.
     const rows = await page1.eval(`[...document.querySelectorAll('.rd-cue-form .sf-rep-row')].map((r) => ({ h: r.getBoundingClientRect().height, label: r.querySelector('.sc-field-label b')?.textContent.trim(), text: r.textContent.trim() }))`);
-    assert.ok(rows.every((r, i) => r.h <= (i ? 30 : 60)), `each action is one row, the graphic with its channel below: ${JSON.stringify(rows)}`);
+    assert.ok(rows.every((r, i) => r.h <= (i === 0 ? 85 : i === rows.length - 1 ? 60 : 30)), `each action is one row, the graphic with its channel and source below, Add field at the end: ${JSON.stringify(rows)}`);
     assert.equal(rows.some((r) => r.text.includes('Studio Hub takeover')), false, 'the value is only in its field');
     assert.equal(rows[3].label, 'Loop', 'a field whose title is too long for a label is named by its key, not "Value"');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-cue-form .sf-rep-apart').length`), 0, 'one graphic is one group');
@@ -436,7 +436,7 @@ test(
     });
     await page1.eval(`document.activeElement?.blur()`);
 
-    // Picking another graphic replaces the data fields with that graphic's schema defaults.
+    // Picking another graphic drops the data fields that graphic does not have; it adds none (Add field does).
     // The graphic is a search over the library, not a dropdown: a click opens all of it at the current one, and
     // typing narrows it. Nothing is written until one is picked.
     const graphicField = `document.querySelector('.rd-action-b input.sf-search')`;
@@ -462,8 +462,9 @@ test(
     await page1.eval(`[...document.querySelectorAll('.picker.ac .picker-item')].find((b) => b.title === 'title-card' || b.textContent === 'title-card').click()`);
     await until(async () => {
       const actions = (await readRundown(bus.kv, 'show'))?.items?.[2]?.actions ?? [];
-      return actions.some((a) => a.key === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && actions.some((a) => a.key === 'ograf/main/breaking-news/data/title');
-    }, { what: 'the new graphic data actions' });
+      return actions.some((a) => a.key === 'ograf/main/breaking-news/graphic' && a.value === 'title-card') && !actions.some((a) => a.key === 'ograf/main/breaking-news/data/label');
+    }, { what: 'the new graphic without the fields of the old one' });
+    assert.ok((await graphicAction()).length <= graphicBefore.length, 'no field was added');
 
     // The fourth cue takes a media file: the channel is in the address, the field is the Media schema's file.
     await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].click()`);
@@ -511,7 +512,7 @@ test(
     await bus.kv.put(cueKey, { ...saved, actions: [
       ...saved.actions,
       { op: 'set', key: 'lyrics/song', value: '' },
-      { op: 'set', key: 'lyrics/index', value: 0 },
+      { op: 'set', key: 'lyrics/index', value: 1 },
       { op: 'set', key: 'ograf/main/one/graphic', value: 'title-card' },
       { op: 'set', key: 'ograf/main/one/playing', value: true },
       { op: 'set', key: 'ograf/main/two/graphic', value: 'title-card' },
@@ -636,7 +637,7 @@ test(
     // GO through the UI drives the engine: the playhead lands on the first cue, and the row shows on air.
     await page1.eval(`document.querySelector('.rd-go-hdr').click()`);
     await until(async () => (await bus.kv.fetch('rundown/live'))?.cue === 'cue-a', { what: 'GO to fire the first cue' });
-    await until(() => page1.eval(`document.querySelector('.rd-rows .rd-cue.onair') != null`), { what: 'the on-air bar on the fired row' });
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows .rd-cue')[0].classList.contains('last')`), { what: 'the mark on the row fired last' });
     assert.equal(await page1.eval(`document.querySelector('.rd-go-hdr').title`), 'Next: First song (Space)');
     assert.equal(await page1.eval(`document.querySelectorAll('.rd-rows .rd-cue.up').length`), 1, 'the next cue is marked up');
     await page1.shot('04-go-onair');
@@ -646,7 +647,7 @@ test(
     await until(async () => (await bus.kv.fetch('rundown/live'))?.cue === 'cue-l', { what: 'the row fire to take the cue' });
     assert.equal(await bus.kv.fetch('rundown/cue'), 'cue-l');
 
-    // A follow cue publishes its schedule on the hub clock: the on-air row carries the countdown sweep, offset
+    // A follow cue publishes its schedule on the hub clock: the next row carries the countdown sweep, offset
     // for a station that joins mid-wait (negative delay). Back cancels it everywhere; a tap on Reset does
     // nothing while a held press resets the playhead.
     await bus.kv.put('rundown/list/show/cues/cue-n', { continue: 'follow', postWait: 10000 }, { merge: true });
@@ -661,12 +662,12 @@ test(
     const sweep = await until(
       () =>
         page1.eval(`(() => {
-          const bar = document.querySelector('.rd-rows .rd-cue.onair .rd-progress:not([hidden])');
+          const bar = document.querySelector('.rd-rows .rd-cue.up .rd-countdown:not([hidden])');
           if (!bar) return null;
           const timing = bar.getAnimations()[0]?.effect?.getTiming();
           return { duration: timing?.duration ?? 0, delay: timing?.delay ?? 0, aria: bar.getAttribute('aria-hidden'), text: bar.textContent };
         })()`),
-      { what: 'the countdown sweep on the on-air row' },
+      { what: 'the countdown sweep on the next row' },
     );
     assert.ok(sweep.duration > 0, `the sweep has a positive animation duration (${JSON.stringify(sweep)})`);
     assert.ok(sweep.delay < 0, `a station joining mid-wait offsets the sweep (${sweep.delay} ms)`);
@@ -694,7 +695,7 @@ test(
     const midSweep = await until(
       () =>
         page1.eval(`(() => {
-          const bar = document.querySelector('.rd-cue.onair .rd-progress:not([hidden])');
+          const bar = document.querySelector('.rd-cue.up .rd-countdown:not([hidden])');
           const timing = bar?.getAnimations()[0]?.effect?.getTiming();
           return timing && timing.delay < -800 ? { duration: timing.duration, delay: timing.delay } : null;
         })()`),
@@ -712,7 +713,7 @@ test(
       },
       { what: 'the cancelled follow schedule' },
     );
-    await until(() => page1.eval(`document.querySelector('.rd-rows .rd-progress:not([hidden])') == null`), { what: 'the sweep to clear' });
+    await until(() => page1.eval(`document.querySelector('.rd-rows .rd-countdown:not([hidden])') == null`), { what: 'the sweep to clear' });
 
     const resetBtn = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('Playhead to the top'))`;
     await until(() => page1.eval(`(() => { const b = ${resetBtn}; return !!b && !b.disabled; })()`), { what: 'the enabled Reset button' });
@@ -749,22 +750,22 @@ test(
       drop(document.querySelector('.rd-rows .rd-cue'), { item: 'lyrics.song', value: 'songs/test/three.txt', title: 'Third song' });
       drop(document.querySelector('.rd-add'), { item: 'media.media', channel: 'aux', value: '/files/ograf/media/Intro.mp4' });
       drop(document.querySelector('.rd-add'), { item: 'ograf.graphic', channel: 'main', title: 'Lower third', actions: [
-        { address: 'ograf/{channel}/cue/graphic', value: 'lower-third' },
-        { address: 'ograf/{channel}/cue/playing', value: true },
-        { address: 'ograf/{channel}/cue/data/name', value: 'Ada' },
+        { address: 'ograf/{channel}/{source}/graphic', value: 'lower-third' },
+        { address: 'ograf/{channel}/{source}/data/name', value: 'Ada' },
+        { address: 'ograf/{channel}/{source}/playing', value: true },
       ] });
     })()`);
     await until(async () => (await readRundown(bus.kv, 'show'))?.items?.length === 10, { what: 'the dropped cues' });
     const dropped = (await readRundown(bus.kv, 'show')).items;
     assert.equal(dropped[0].title, 'Third song', 'a cue dropped on a row lands there');
-    assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'lyrics/index', value: 0 }]);
+    assert.deepEqual(dropped[0].actions, [{ op: 'set', key: 'lyrics/song', value: 'songs/test/three.txt' }, { op: 'set', key: 'lyrics/index', value: 1 }]);
     const mediaCue = dropped.find((x) => x.actions?.[0]?.key === 'media/aux/file');
     assert.deepEqual(mediaCue?.actions, [{ op: 'set', key: 'media/aux/file', value: '/files/ograf/media/Intro.mp4' }]);
     const lower = dropped.find((x) => x.title === 'Lower third');
     assert.deepEqual(lower?.actions, [
       { op: 'set', key: 'ograf/main/cue/graphic', value: 'lower-third' },
-      { op: 'set', key: 'ograf/main/cue/playing', value: true },
       { op: 'set', key: 'ograf/main/cue/data/name', value: 'Ada' },
+      { op: 'set', key: 'ograf/main/cue/playing', value: true },
     ]);
     const rowNames = await page1.eval(`[...document.querySelectorAll('.rd-rows .rd-cue .rd-t')].map((e) => e.textContent)`);
     assert.deepEqual([rowNames[0], ...rowNames.slice(-2)], ['Third song', 'Intro.mp4', 'Lower third'], 'dropped cues are named by their content');

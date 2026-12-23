@@ -59,6 +59,42 @@
         }
       }
     },
+    "rundown/running": {
+      "type": "array",
+      "readOnly": true,
+      "titleKey": "schemas.running",
+      "descriptionKey": "schemas.running.description",
+      "items": {
+        "type": "object",
+        "required": [
+          "list",
+          "cue",
+          "since",
+          "of",
+          "on"
+        ],
+        "properties": {
+          "list": {
+            "type": "string"
+          },
+          "cue": {
+            "type": "string"
+          },
+          "since": {
+            "type": "number"
+          },
+          "of": {
+            "type": "integer"
+          },
+          "on": {
+            "type": "object"
+          },
+          "clock": {
+            "type": "object"
+          }
+        }
+      }
+    },
     "rundown/planned": {
       "type": [
         "object",
@@ -288,6 +324,15 @@
       ]
     },
     "back": {},
+    "stop": {
+      "idempotent": true,
+      "input": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
     "reset": {
       "idempotent": true
     },

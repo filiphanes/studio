@@ -20,7 +20,13 @@
         "order": 30,
         "show": "file",
         "duration": "media",
-        "required": true
+        "required": true,
+        "running": {
+          "on": "media/{channel}/live#visible",
+          "content": "media/{channel}/live#file",
+          "clock": "media/{channel}/live",
+          "stop": { "address": "media/@command/stop", "value": { "channel": "{channel}" } }
+        }
       }
     }
   },

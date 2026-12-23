@@ -1,9 +1,11 @@
 /**
- * The desks this extension speaks to, by the `type` of `config/audio/desk`. A driver:
+ * The desks this extension speaks to, by the `type` of `channel/audio/<desk>`. A driver:
  *
- *   type, label, port
+ *   type, label, port                  `port` of its address when none is typed; none for one that is no machine on the network
  *   probes: [{ port, packet }], parseProbe(datagram) → { type, name, model, firmware, serial } | null     optional: can be found
- *   connect({ host, port, onReport(param, value), onEvent(what, strip), onClose(message), warn }) → Promise<session>
+ *   target(address) → { host, port } | null                       optional: an address that is not host[:port]
+ *   nearby({ bus, kv }) → Promise<[{ type, name, model, firmware, serial, address }]>       optional: the ones on this hub, found without a network
+ *   connect({ host, port, bus, kv, onReport(param, value), onEvent(what, strip), onClose(message), warn }) → Promise<session>
  *
  * A session is one connection and does not reconnect; one that is lost has forgotten everything it had queued, and the
  * backend opens a new one. That is what keeps an old level from reaching a desk that comes back.
@@ -19,10 +21,12 @@
  *   pollScenes                         true when the desk does not tell of a scene added
  *
  * Events: `locked`; `scene` (another scene, so anything may have changed); `scenes` (the list); `moved` (every value may
- * have changed); `shape` (the strip has other parameters now; none named: any may).
+ * have changed); `shape` (the strip has other parameters now; none named: any may); `desk` (it has other strips now, and
+ * `desk` is another object).
  */
 import { x32, xair } from './osc/index.js';
+import playout from './playout/index.js';
 import sq from './sq/index.js';
 import wing from './wing/index.js';
 
-export const DRIVERS = [wing, x32, xair, sq];
+export const DRIVERS = [wing, x32, xair, sq, playout];

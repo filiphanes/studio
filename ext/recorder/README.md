@@ -23,15 +23,15 @@ It appends to `files/recorder/journal/<day>.jsonl` (the local day), one JSON obj
 | `bible/live` | the scripture on screen, with its text and translations |
 | `rundown/live` | the cue on air: a verse taken together with it came from a cue, not from a hand |
 
-- `time` is show time in ms, stamped when the owner wrote the value. An audio recording that notes its start in show time
-  lines up with it.
+- `time` is show time in ms, stamped when the owner wrote the value. A recording by track of the Playout extension notes
+  its start in show time (`startedAt` in its `recording.json`), so it lines up with the journal.
 - `initial: true` marks the state found when recording began (or carried into a new day's file), not a take.
   `playback: true` marks what happened while a take was being replayed. Leave both out when learning timing.
 - Every change is synced to the disk at once. If the disk fails, operators see one error, and the changes wait in memory
   and are written when it works again. A power loss can cut off the last line; readers skip a line that does not parse
   (`parseJournal` in `journal.js`).
 - Files are never deleted by the recorder. In a show with several hubs they are on the machine whose recorder leads.
-- No audio is recorded, and nothing says which operator made a change.
+- No audio is recorded here (the Tracks panel of the Playout extension does that), and nothing says which operator made a change.
 
 ## Takes
 

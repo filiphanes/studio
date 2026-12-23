@@ -3,12 +3,12 @@
  * screen from the verse on air, which is white; the verses after it are grey, each under its name, and □ is the end.
  * Under them the show clock and, with ?until=HH:MM, the time left to it.
  *
- * It follows the song that is loaded (`lyrics/current`), so a song can be read before its first verse is taken; one
- * loaded while another is still on air waits until that one is off. BLANK hides the audience's screen only: here the
- * words stay, with a mark that the audience does not see them.
+ * It follows the song that is loaded (`lyrics/current`), so a song can be read before its first verse is taken.
+ * BLANK hides the audience's screen only: here the words stay, with a mark that the audience does not see them.
  */
 import { BusClient } from '/bus-client.js';
 import { h, injectCss } from '/ui-kit.js';
+import { firstIndex } from './follow.js';
 
 const CSS = `
 html, body { margin:0; height:100%; background:#000; color:#aaa; overflow:hidden; }
@@ -33,7 +33,7 @@ const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
  * off.
  */
 export function songToShow(shown, loaded, live) {
-  const onAir = live?.index >= 0 && live.path !== loaded?.path;
+  const onAir = live?.index > 0 && live.path !== loaded?.path;
   return onAir && shown?.path === live.path ? shown : (loaded ?? null);
 }
 
@@ -66,12 +66,12 @@ export function stageScreen(root, { bus = new BusClient(), query = new URLSearch
 
   /** The verse on air is white and at the top; before the first one the song stands at its start. */
   const follow = (smooth) => {
-    const index = shown && live?.path === shown.path ? live.index : -1;
+    const index = shown && live?.path === shown.path && live.index > 0 ? live.index - firstIndex(shown.sections) : -1; // its place in the song
     [...song.children].forEach((el, i) => el.classList.toggle('live', i === index));
     const at = song.children[Math.max(0, index)];
     const calm = !smooth || matchMedia('(prefers-reduced-motion: reduce)').matches;
     song.scrollTo({ top: at ? at.offsetTop - song.children[0].offsetTop : 0, behavior: calm ? 'instant' : 'smooth' });
-    hidden.hidden = !(live?.blank && live.index >= 0);
+    hidden.hidden = !(live?.blank && live.index > 0);
   };
   const update = () => {
     const next = songToShow(shown, loaded, live);

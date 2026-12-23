@@ -5,7 +5,12 @@
  *   layoutCells('1+4')      the same list (a cell is `{ x, y, width, height }` in 0..1)
  *   isLayout('3x3')         whether the name is one of the layouts
  *   layoutNames             the layout names in menu order
+ *   resolveLayout('auto', 5) the layout that is drawn: the named one, or for `auto` the equal grid that holds them all
+ *   isMultiview(record)     whether a channel record is a multiview (its field `multiview` names a layout)
  *   producerLabel(producer) a cell's label: the input's or routed channel's name, else the producer type
+ *
+ * A channel whose record says `multiview` is kept by the backend: input n is on layer n, in the operator's order,
+ * and an input that is added, removed, renamed or moved changes the picture at once.
  *
  * The `grid` command writes cell n to layer n (`playout/<c>/layer/<n>`) and uses these rectangles for the
  * layer's `transform`; the Multiview panel draws its hit regions from the same list, and overlay.html reads the
@@ -93,6 +98,19 @@ export function layoutCells(name) {
 /** How many cells a layout has, or 0 for an unknown name. */
 export const cellCount = (name) => (isLayout(name) ? LAYOUTS[name].length : 0);
 
+
+/** The layout of a multiview that follows the number of its inputs. */
+export const AUTO_LAYOUT = 'auto';
+
+/** The equal grids `auto` picks from, smallest first: adding an input never makes another one the big one. */
+const AUTO_LAYOUTS = ['2x2', '3x3', '4x4'];
+
+/** The layout that is drawn for `count` inputs: a named one as it is, anything else the smallest equal grid that fits. */
+export const resolveLayout = (name, count) =>
+  isLayout(name) ? name : (AUTO_LAYOUTS.find((layout) => cellCount(layout) >= count) ?? AUTO_LAYOUTS.at(-1));
+
+/** Whether a channel record is a multiview: the backend owns its layers 1…17. */
+export const isMultiview = (record) => isObj(record) && (record.multiview === AUTO_LAYOUT || isLayout(record.multiview));
 
 /** Whether a producer is the multiview overlay page (`overlay.html`, with any query): it must not label itself. */
 export const isOverlayPage = (producer) =>

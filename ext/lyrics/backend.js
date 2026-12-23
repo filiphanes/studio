@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fail } from '../../public/codes.js';
 import { fold } from '../../public/util.js';
 import { resolveWithin } from '../../sdk/node/files.js';
-import { followVerse } from './follow.js';
+import { firstIndex, followVerse, isEmpty } from './follow.js';
 import { detectFormat, isPlain, readSong, toSections, toText } from './format.js';
 import { emptySong, retitleSong, rewriteSong } from './write.js';
 
@@ -182,19 +182,27 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   // The live verse as HTML in a file another program reads (`config.mirrorFile`; relative to the hub's home).
   const mirror = (live) => {
     if (!config.mirrorFile) return;
-    const html = live.blank || live.index < 0 ? '' : `<p>${live.text.split('\n').map(esc).join('<br>')}</p>`;
+    const html = live.blank || live.index < 1 ? '' : `<p>${live.text.split('\n').map(esc).join('<br>')}</p>`;
     fsp.writeFile(path.resolve(env.STUDIO_HOME, config.mirrorFile), html).catch((err) => warn(`mirror failed: ${err.message}`));
   };
 
   // `visible` is derived into the record, so a graphic can follow the output with the link `lyrics/live#visible`.
   const p = await createPresenter({
     id: 'lyrics',
-    idle: { index: -1, name: '', text: '' },
-    derive: (live) => ({ visible: !live.blank && live.index >= 0 && !!live.text }),
+    idle: { index: 0, name: '', text: '' },
+    derive: (live) => ({ visible: !live.blank && live.index > 0 && !!live.text }),
     onUpdate: mirror,
     step: (delta) => step(delta),
-    clear: () => params.set('lyrics/index', -1),
+    clear: () => params.set('lyrics/index', 0),
   });
+
+  // A song is framed by two empty slides, so the operator clears the screen before the first verse and after the last one
+  // by stepping, like any verse: index 0 (the cleared state, the song stays loaded) and the one after the last verse. A
+  // song whose own first or last section is already empty needs no frame on that side (numbering: follow.js).
+  /** The number of the last verse, which is also how many follow slide 0 (`count`). */
+  const lastVerse = (sections) => firstIndex(sections) + sections.length - 1;
+  /** The number of the last slide: the empty end slide. */
+  const endSlide = (sections) => lastVerse(sections) + (isEmpty(sections.at(-1)) ? 0 : 1);
 
   // The verses the song on air had when it was last read: where its verse is after an edit is told from them.
   let onAir = p.live.path === current?.path ? (current?.sections ?? null) : null;
@@ -233,21 +241,29 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       await params.set('lyrics/current', current);
     }
     if (p.live.path !== from) return;
-    const count = next.sections.length;
-    const { index, found } = onAir ? followVerse(onAir, next.sections, p.live.index) : { index: Math.min(p.live.index, count), found: false };
-    onAir = next.sections;
-    const { name, text } = next.sections[index] ?? { name: '', text: '' }; // the empty end slide
-    const live = { path: rel, title: next.title, index, count, ...(found && index >= 0 ? { name, text } : {}) };
+    const { sections } = next;
+    const first = firstIndex(sections);
+    const count = lastVerse(sections);
+    let live = { path: rel, title: next.title, index: 0, count }; // cleared stays cleared
+    if (p.live.index > 0) {
+      const { index, found } = onAir ? followVerse(onAir, sections, p.live.index - firstIndex(onAir)) : { index: Math.min(p.live.index - first, sections.length), found: false };
+      const { name, text } = sections[index] ?? { name: '', text: '' }; // the empty end slide
+      live = { ...live, index: index + first, ...(found ? { name, text } : {}) };
+    }
+    onAir = sections;
     if (Object.entries(live).some(([k, v]) => p.live[k] !== v)) p.update(live);
   }
 
-  // lyrics/song: load (prepare) a song. Replayed at start only to restore a song that is not loaded yet.
+  // lyrics/song: load a song and take its empty slide before the first verse, so another song's verse leaves the
+  // screen and NEXT takes verse 1. Loading the song on air again, or renaming it (own), keeps its verse. Replayed at
+  // start only to restore a song that is not loaded yet.
   params.on(
     'lyrics/song',
-    async (rel, { initial }) => {
+    async (rel, { initial, own }) => {
       if (typeof rel !== 'string' || !rel) return;
       if (initial && current?.path === rel) return;
       await load(rel);
+      if (!initial && !own && p.live.path !== rel) await params.set('lyrics/index', 0);
     },
     {
       async check(rel) {
@@ -260,32 +276,23 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     },
   );
 
-  // A song is framed by two empty slides, so the operator clears the screen before the first verse and after the
-  // last one by stepping, like any verse: index -1 (the cleared state, the song stays loaded) and index `count`
-  // (the end). A song whose own first or last section is already empty needs no frame on that side.
-  const isEmpty = (s) => !String(s?.text ?? '').trim();
-  const frame = () => {
-    const n = current?.sections?.length ?? 0;
-    return { lo: n && isEmpty(current.sections[0]) ? 0 : -1, hi: n && isEmpty(current.sections[n - 1]) ? n - 1 : n };
-  };
-
-  // lyrics/index: take a verse of the loaded song (-1 clears, `count` is the empty end slide). An explicit
+  // lyrics/index: take a verse of the loaded song (0 clears, `count` + 1 is the empty end slide). An explicit
   // selection shows the output; NEXT/PREV (own writes of the commands) keep the blank state — the same rule as
   // the Bible extension.
   params.on('lyrics/index', (index, { initial, own }) => {
     if (initial) return; // the live record already shows what was taken
-    const n = current?.sections?.length ?? 0;
-    if (n) onAir = current.sections;
-    if (index < 0) {
+    const sections = current?.sections ?? [];
+    if (sections.length) onAir = sections;
+    if (index < 1) {
       p.clear();
       // the loaded song stays the live one, before its first verse: NEXT takes verse 1
-      if (n) p.update({ path: current.path, title: current.title, count: n });
+      if (sections.length) p.update({ path: current.path, title: current.title, count: lastVerse(sections) });
       return;
     }
-    if (!n) throw new Error('no song is loaded');
-    const i = Math.min(frame().hi, index);
-    const s = current.sections[i] ?? { name: '', text: '' }; // i === n: the empty end slide
-    p.update({ path: current.path, title: current.title, index: i, count: n, name: s.name, text: s.text });
+    if (!sections.length) throw new Error('no song is loaded');
+    const i = Math.min(endSlide(sections), index);
+    const s = sections[i - firstIndex(sections)] ?? { name: '', text: '' }; // the empty end slide
+    p.update({ path: current.path, title: current.title, index: i, count: lastVerse(sections), name: s.name, text: s.text });
     if (!own) p.take();
   });
 
@@ -294,13 +301,12 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
    * else its first/last verse. Null when there is nowhere to go.
    */
   const stepTo = (delta) => {
-    const n = current?.sections?.length ?? 0;
-    if (!n) return null;
-    if (p.live.path !== current.path) return delta > 0 ? 0 : n - 1;
-    const { lo, hi } = frame();
-    const from = p.live.index < 0 ? -1 : p.live.index;
-    const to = Math.max(lo, Math.min(hi, from + delta));
-    return to === from ? null : to;
+    const sections = current?.sections ?? [];
+    if (!sections.length) return null;
+    const end = endSlide(sections);
+    if (p.live.path !== current.path) return delta > 0 ? Math.min(1, end) : lastVerse(sections);
+    const to = Math.max(0, Math.min(end, p.live.index + delta));
+    return to === p.live.index ? null : to;
   };
   const step = async (delta) => {
     const i = stepTo(delta);

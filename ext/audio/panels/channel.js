@@ -2,7 +2,7 @@
  * Desk channel: everything about the selected strip, as sections of forms over what the desk says it has (lib/unit.js). An
  * equaliser of plain bands also has its curve, with a handle per band.
  *
- * Follows the layout's selection (`audio.strip`); the header picks and steps too. Phantom power is the one control that holds.
+ * Follows the layout's selection (`audio.strip`), also to another desk; the header picks and steps too. Phantom power is the one control that holds.
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -14,8 +14,8 @@ import { GEQ_CSS, graphicEq } from '../lib/geq.js';
 import { partOf } from '../lib/parts.js';
 import { SPECTRUM_CSS, spectrumBehind } from '../lib/spectrum.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
-import { LABELS, VCA, dbToPosition, formatDb, positionToDb, stripLabel, stripsOf } from '../lib/model.js';
-import { deskMenu, deskSetup, followDesk, remembered, stateButton, stripColour, stripName, stripTitle, watchMeters } from '../lib/ui.js';
+import { LABELS, VCA, abilityOf, dbToPosition, formatDb, positionToDb, stripLabel, stripsOf } from '../lib/model.js';
+import { deskPanel, followDesk, remembered, stateButton, stripColour, stripName, stripTitle, watchMeters } from '../lib/ui.js';
 import { UNIT_CSS, nameOf, openUnit, unitForm } from '../lib/unit.js';
 import { vcasOf } from '../lib/vca.js';
 
@@ -27,6 +27,7 @@ const SECTIONS = [
   { id: 'gate', prefix: 'gate/', on: 'gate/on', takes: 'gate' },
   { id: 'dyn', prefix: 'dyn/', on: 'dyn/on', takes: 'dyn' },
   { id: 'eq', prefix: 'eq/', on: 'eq/on', curve: true, wide: true },
+  { id: 'loudness', prefix: 'loudness/', on: 'loudness/on' },
   { id: 'geq', prefix: 'geq/', wide: true, fold: true },
   { id: 'sends', wide: true },
   { id: 'groups' },
@@ -82,6 +83,10 @@ const CHANNEL_CSS = `
 `;
 
 export function mount(container, ctx) {
+  deskPanel(container, ctx, openDesk, { followsSelection: true });
+}
+
+function openDesk(container, ctx, deskId) {
   const { h, Btn, Empty, Select, holdable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
@@ -105,17 +110,17 @@ export function mount(container, ctx) {
     },
   });
   const main = h('div', { class: 'wc' }, column, body, copying.el);
-  const desk = followDesk(ctx, () => render(), () => {
-    unit.reset();
-    copying.reset();
+  const desk = followDesk(ctx, deskId, () => render(), (before) => {
+    // Strips that come and go beside the one that is open leave it as it is, also what somebody is dragging in it.
+    if (!unit.at || abilityOf(before, ...unit.at) !== abilityOf(desk.about, ...unit.at)) unit.reset();
+    if (!before || before.type !== desk.about.type || before.mix !== desk.about.mix) copying.reset();
     follow();
   });
-  const setup = deskSetup(ctx, () => desk, () => render());
-  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, setup.el));
+  container.append(h('div', { class: 'wg sc-view' }, desk.el, main));
   /** The strips that have more than a mixer shows. */
   const strips = () => stripsOf(desk.about, (k) => k.detail);
 
-  const unit = openUnit(ctx, desk, { onDef: () => build(), onChange: () => draw(), also: /\/(name|color)$|^audio\/(rta|vca)\// });
+  const unit = openUnit(ctx, desk, { onDef: () => build(), onChange: () => draw(), also: /\/(name|color)$|^(rta|vca)\// });
   const { get, send, busy } = unit;
   const spectrum = spectrumBehind(ctx, desk, () => unit.writer);
   const behind = (edges) => spectrum.layer({ strip: () => unit.at?.join('/'), ...edges });
@@ -131,12 +136,10 @@ export function mount(container, ctx) {
   ctx.header.addButton({ icon: 'chevronLeft', title: t('channel.previous'), onClick: () => step(-1) });
   ctx.header.addButton({ icon: 'chevronRight', title: t('channel.next'), onClick: () => step(1) });
   const copyButton = ctx.header.addButton({ icon: 'copy', title: t('copy.open'), onClick: () => copying.toggle() });
-  ctx.header.addSpacer();
-  deskMenu(ctx, () => setup.edit());
-  const pick = (id) => ctx.selection.set({ kind: 'audio.strip', id });
+  const pick = (id) => ctx.selection.set({ kind: 'audio.strip', channel: desk.id, id });
   let optionsShown = '';
   const drawPicker = () => {
-    const options = strips().map(([kind, n]) => ({ value: `${kind}/${n}`, label: stripName(ctx, kind, n) }));
+    const options = strips().map(([kind, n]) => ({ value: `${kind}/${n}`, label: stripName(desk, kind, n) }));
     const now = JSON.stringify(options);
     if (now !== optionsShown && document.activeElement !== picker.el) {
       optionsShown = now;
@@ -335,15 +338,15 @@ export function mount(container, ctx) {
     const order = ['main', ...Object.keys(LABELS).filter((kind) => kind !== 'main')];
     const paths = [...new Set(Object.keys(unit.def).map((leaf) => /^send\/\w+\/\d+/.exec(leaf)?.[0]).filter(Boolean))].map((path) => [path, ...path.split('/').slice(1)]);
     paths.sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]) || a[2] - b[2]);
-    const rows = paths.map(([path, to, n]) => route(path, () => stripTitle(ctx, to, n), () => stripColour(ctx, to, n)));
+    const rows = paths.map(([path, to, n]) => route(path, () => stripTitle(desk, to, n), () => stripColour(desk, to, n)));
     if (!rows.length) return null;
     const linked = h('div', { class: 'sc-hint' });
     return {
       el: h('div', {}, linked, h('div', { class: 'wc-sends' }, ...rows.map((r) => r.el))),
       update() {
-        const vca = vcasOf((key) => ctx.kv.get(key), desk.about?.strips[VCA]?.count ?? 0).find((v) => v.linkSends && v.strips.includes(unit.at?.join('/')));
+        const vca = vcasOf(desk.get, desk.about?.strips[VCA]?.count ?? 0).find((v) => v.linkSends && v.strips.includes(unit.at?.join('/')));
         linked.hidden = !vca;
-        if (vca) linked.textContent = t('vca.linkedIn', { vca: stripName(ctx, VCA, vca.n) });
+        if (vca) linked.textContent = t('vca.linkedIn', { vca: stripName(desk, VCA, vca.n) });
         for (const r of rows) r.update();
       },
     };
@@ -367,7 +370,7 @@ export function mount(container, ctx) {
       update() {
         for (const { el, leaf, kind, n } of buttons) {
           const on = get(leaf)?.includes(n) === true;
-          el.textContent = stripTitle(ctx, kind, n);
+          el.textContent = stripTitle(desk, kind, n);
           el.classList.toggle('on', on);
           el.setAttribute('aria-pressed', String(on));
           el.disabled = !desk.usable || get(leaf) === undefined || busy(leaf);
@@ -422,7 +425,7 @@ export function mount(container, ctx) {
     loading.hidden = !!unit.def;
   }
 
-  const last = remembered(ctx, 'strip');
+  const last = remembered(ctx, 'strip', desk);
   function use(next) {
     if (!unit.use(next)) return;
     view?.fader.release();
@@ -433,7 +436,6 @@ export function mount(container, ctx) {
   }
 
   function render() {
-    main.hidden = setup.shown;
     if (!unit.at) return;
     drawPicker();
     view?.update();
@@ -454,10 +456,12 @@ export function mount(container, ctx) {
   function follow() {
     const all = strips();
     const find = (id) => all.find((s) => s.join('/') === id);
-    const next = find(ctx.selection.get('audio').id) ?? (unit.at && find(unit.at.join('/'))) ?? find(last.get()) ?? all[0];
+    const { channel, id } = ctx.selection.get('audio');
+    const next = (channel === desk.id ? find(id) : null) ?? (unit.at && find(unit.at.join('/'))) ?? find(last.get()) ?? all[0];
     if (next) use(next);
   }
   ctx.selection.on(() => {
+    if (ctx.selection.get('audio').channel !== desk.id) return; // of another desk: the panel goes there
     follow();
     if (unit.at) spectrum.follow(unit.at.join('/'));
   });

@@ -24,6 +24,7 @@ const sk = read('locales/sk.json');
 /** Every key: pattern → [readOnly, persist]. */
 const KEYS = {
   'config/playout/node': [false, true],
+  'config/playout/recording': [false, true],
   'channel/playout/*': [false, true],
   'playout/*/layer/*/producer': [false, true],
   'playout/*/layer/*/next': [false, true],
@@ -43,10 +44,12 @@ const KEYS = {
   'playout/*/layer/*/comp': [false, true],
   'playout/*/layer/*/eq': [false, true],
   'playout/*/layer/*/volume': [false, true],
+  'playout/*/layer/*/mute': [false, true],
   'playout/*/layer/*/label': [false, true],
   'playout/*/layer/*/live': [true, true],
   'playout/*/stinger': [false, true],
   'playout/*/master': [false, true],
+  'playout/*/masterMute': [false, true],
   'playout/*/masterProcessor': [false, true],
   'playout/*/live': [true, true],
   'playout/*/output/*': [false, true],
@@ -55,6 +58,10 @@ const KEYS = {
   'playout/input/*': [false, true],
   'playout/input/*/status': [true, false],
   'playout/input/*/tally': [true, false],
+  'playout/recording/track/*': [false, true],
+  'playout/recording/devices': [true, false],
+  'playout/recording/state': [true, false],
+  'playout/recording/wanted': [true, true],
 };
 
 /** Every object node of a JSON value, with its path. */
@@ -103,7 +110,7 @@ test('manifest: every key pattern is declared, with readOnly and persist as in t
 });
 
 test('manifest: commands, events and streams', () => {
-  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'multiview', 'pause', 'play', 'stinger', 'stop', 'stopOutputs']);
+  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'multiview', 'pause', 'play', 'record', 'stinger', 'stop', 'stopOutputs', 'stopRecording']);
   assert.deepEqual(manifest.commands.play.keys, ['a']);
   assert.equal(manifest.commands.play.scope, 'panel');
   assert.deepEqual(manifest.commands.cut.keys, ['c']);
@@ -123,7 +130,7 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout/*/stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 32, command: 9, event: 4, bus: 2 });
+  assert.deepEqual(kinds, { kv: 39, command: 9, event: 4, bus: 2 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {
@@ -171,13 +178,13 @@ test('locales: every titleKey, descriptionKey, enum label and declaration title 
 
 test('reserved ids: the SDK guard reserves only the reserved channel ids', () => {
   const reserved = reservedChannelIds(manifest);
-  for (const id of reserved) assert.ok(['input', 'thumb'].includes(id), `unexpected reserved id ${id}`);
-  assert.ok(reserved.has('input'), JSON.stringify([...reserved]));
+  for (const id of reserved) assert.ok(['input', 'recording', 'thumb'].includes(id), `unexpected reserved id ${id}`);
+  assert.ok(reserved.has('input') && reserved.has('recording'), JSON.stringify([...reserved]));
 });
 
 test('input ids: channel-key collisions and malformed ids are refused', () => {
   const schemas = createSchemas(manifest);
-  for (const id of ['master', 'masterProcessor', 'live', 'stinger', 'output', 'layer']) {
+  for (const id of ['master', 'masterMute', 'masterProcessor', 'live', 'stinger', 'output', 'layer']) {
     assert.equal(keyProblem(`playout/input/${id}`)?.code, 'reserved', id);
     assert.equal(keyProblem(`playout/input/${id}/status`)?.code, 'reserved', `${id}/status`);
     assert.equal(writeProblem(schemas, `playout/input/${id}`, {})?.code, 'reserved', id);
@@ -219,37 +226,37 @@ test('producers: the fields per type, null and the schema subset', () => {
 
 test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', () => {
   const schemas = createSchemas(manifest);
-  const out = (over) => ({ name: 'Out', kind: 'srt', url: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...over });
+  const out = (over) => ({ name: 'Out', kind: 'stream', uri: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...over });
   const write = (value) => writeProblem(schemas, 'playout/main/output/pgm', value);
   assert.equal(write(out()), null);
-  assert.equal(write(out({ url: 'srt://127.0.0.1:9000?latency' }))?.code, 'invalid');
-  assert.match(write(out({ url: 'srt://127.0.0.1:9000?latency' })).message, /no value/);
-  assert.equal(write(out({ url: 'srt://:9000', mode: 'caller' }))?.code, 'invalid');
-  assert.equal(write(out({ url: 'srt://:9000', mode: 'rendezvous' }))?.code, 'invalid');
-  assert.equal(write(out({ url: 'srt://0.0.0.0:9000', mode: 'rendezvous', autoReconnect: false, waitForConnection: false, latency: 250, passphrase: '0123456789', pbkeylen: 32 })), null);
+  assert.equal(write(out({ uri: 'srt://127.0.0.1:9000?latency' }))?.code, 'invalid');
+  assert.match(write(out({ uri: 'srt://127.0.0.1:9000?latency' })).message, /no value/);
+  assert.equal(write(out({ uri: 'srt://:9000', mode: 'caller' }))?.code, 'invalid');
+  assert.equal(write(out({ uri: 'srt://:9000', mode: 'rendezvous' }))?.code, 'invalid');
+  assert.equal(write(out({ uri: 'srt://0.0.0.0:9000', mode: 'rendezvous', autoReconnect: false, waitForConnection: false, latency: 250, passphrase: '0123456789', pbkeylen: 32 })), null);
   assert.equal(write(out({ passphrase: 'short' }))?.code, 'invalid', 'the builder’s libsrt 10–79 rule');
   assert.equal(write(out({ pbkeylen: 20 }))?.code, 'invalid', 'the manifest enum');
-  assert.equal(write(out({ kind: 'rtmp', url: 'rtmp://host/app', key: 'k' })), null);
-  assert.equal(write(out({ kind: 'rtmp', url: 'rtmp:///app' }))?.code, 'invalid');
-  const input = (over) => ({ name: 'Cam', order: 0, kind: 'srt', uri: 'srt://127.0.0.1:9000', audio: { gain: 0, delay: 0 }, ...over });
+  assert.equal(write(out({ mode: 'auto', uri: 'rtmp://host/app', key: 'k' })), null);
+  assert.equal(write(out({ uri: 'rtmp:///app' }))?.code, 'invalid');
+  const input = (over) => ({ name: 'Cam', order: 0, kind: 'stream', uri: 'srt://127.0.0.1:9000', audio: { gain: 0, delay: 0 }, ...over });
   const inWrite = (value) => writeProblem(schemas, 'playout/input/cam1', value);
   assert.equal(inWrite(input()), null);
   assert.equal(inWrite(input({ mode: 'rendezvous', pbkeylen: 16, passphrase: '0123456789' })), null);
-  assert.equal(inWrite(input({ uri: 'srt://:9000' }))?.code, 'invalid', 'a caller needs a host');
-  assert.equal(inWrite(input({ mode: 'listener', uri: 'srt://:9000' })), null, 'a listener may bind every interface');
+  assert.equal(inWrite(input({ mode: 'caller', uri: 'srt://:9000' }))?.code, 'invalid', 'a caller needs a host');
+  assert.equal(inWrite(input({ uri: 'srt://:9000' })), null, 'no host: it listens on every interface');
   assert.equal(inWrite(input({ uri: 'srt://host:9000?latency' }))?.code, 'invalid');
   // NDI and DeckLink are validated at the write too, not only at graph build.
-  assert.equal(write(out({ kind: 'ndi', ndiName: 'Studio Program' })), null);
-  assert.match(write(out({ kind: 'ndi' }))?.message, /ndiName/);
-  assert.equal(write(out({ kind: 'ndi', ndiName: 'x', stream: 'audio' })), null);
-  assert.match(write(out({ kind: 'ndi', ndiName: 'x', stream: 'both' }))?.message, /stream/);
+  assert.equal(write(out({ uri: 'ndi://Studio Program' })), null);
+  assert.match(write(out({ uri: 'ndi://' }))?.message, /needs a name/);
+  assert.equal(write(out({ uri: 'ndi://x', stream: 'audio' })), null);
+  assert.match(write(out({ uri: 'ndi://x', stream: 'both' }))?.message, /stream/);
   assert.equal(write(out({ kind: 'decklink', decklinkMode: '1080p25', audioChannels: 8, keyer: 'internal', genlock: true })), null);
   assert.match(write(out({ kind: 'decklink', decklinkMode: '1080p27' }))?.message, /decklinkMode/);
   assert.match(write(out({ kind: 'decklink', deviceNumber: -1 }))?.message, /deviceNumber/);
   assert.match(write(out({ kind: 'decklink', keyer: 'hardware' }))?.message, /keyer/);
-  assert.equal(inWrite(input({ kind: 'ndi', ndiName: 'HOST (Camera)', bandwidth: 10 })), null);
-  assert.match(inWrite(input({ kind: 'ndi' }))?.message, /ndiName.*url/);
-  assert.match(inWrite(input({ kind: 'ndi', ndiName: 'x', bandwidth: 101 }))?.message, /bandwidth/);
+  assert.equal(inWrite(input({ uri: 'ndi://HOST (Camera)', bandwidth: 10 })), null);
+  assert.match(inWrite(input({ uri: 'ndi://' }))?.message, /needs a name/);
+  assert.match(inWrite(input({ uri: 'ndi://x', bandwidth: 101 }))?.message, /bandwidth/);
   assert.match(inWrite(input({ kind: 'decklink', audioChannels: 4 }))?.message, /audioChannels/);
 });
 
@@ -263,7 +270,7 @@ test('channels: main is seeded and validates', () => {
 });
 
 test('playout/@schema: producer fields per type, the pickers and the catalog', () => {
-  const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'srt' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'rtsp' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', caps: ['video/x-raw,width=1920,height=1080,framerate=30/1', 'video/x-raw,width=1280,height=720,framerate=60/1', 'video/x-raw,width=1080,height=1920,framerate=30/1'] }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]), media: [['main', { name: 'Playback', order: 0 }]] };
+  const state = { inputs: [['cam2', { name: 'Cam 2', order: 1, kind: 'stream' }], ['cam1', { name: 'Cam 1', order: 0, kind: 'stream' }]], channels: [['main', { name: 'Program', order: 0 }]], devices: [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', caps: ['video/x-raw,width=1920,height=1080,framerate=30/1', 'video/x-raw,width=1280,height=720,framerate=60/1', 'video/x-raw,width=1080,height=1920,framerate=30/1'] }], layers: new Map([['main', new Map([['10', new Set(['producer'])], ['2', new Set(['on'])]])]]), media: [['main', { name: 'Playback', order: 0 }]] };
   const address = 'playout/main/layer/10/producer';
   const all = schemaReply(manifest, { address, actions: [] }, state);
   assert.equal(all.extId, 'playout');
@@ -398,10 +405,10 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
 
   await assert.rejects(b.request('playout/input/master', -3), (err) => err.code === 'invalid' && /reserved/.test(err.message));
   await assert.rejects(b.request('playout/input/live', { layers: [], onAir: [], next: [] }), (err) => err.code === 'read-only');
-  await b.request('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
+  await b.request('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
   await settle();
   assert.equal(b.kv.store.has('playout/input/master'), false);
-  assert.equal(b.kv.store.get('playout/input/cam1')?.kind, 'srt');
+  assert.equal(b.kv.store.get('playout/input/cam1')?.kind, 'stream');
 
   // The reserved channel ids, through the SDK guard.
   await assert.rejects(b.request('channel/playout/input', { name: 'Nope' }), (err) => err.code === 'invalid');
@@ -418,7 +425,7 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
   const b = await startBackend({
     'ext/gst/test': { enabled: true, status: 'running', restarts: 0, rev: 1, zid: 'za' },
     'gst/main/status': { version: '0.1.0', gstreamer: '1.28.9', gpu: { backend: 'metal', adapter: 'Apple M', software: false }, browser: null, elements: {}, encoders: { video: [], audio: [] } },
-    'playout/input/cam': { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', always: true },
+    'playout/input/cam': { name: 'Camera', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'ndi://HOST (Camera)', always: true },
   });
   await settle();
   const status = b.kv.store.get('playout/input/cam/status');
@@ -431,7 +438,7 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
   assert.equal(b.kv.store.has('gst/main/producer/in=cam'), false, 'the NDI graph is not written');
   // A write with an invalid NDI field is refused at the write, before any graph.
   await assert.rejects(
-    b.request('playout/input/cam', { name: 'Camera', order: 0, kind: 'ndi', audio: { gain: 0, delay: 0 }, ndiName: 'HOST (Camera)', bandwidth: 200, always: true }),
+    b.request('playout/input/cam', { name: 'Camera', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'ndi://HOST (Camera)', bandwidth: 200, always: true }),
     (err) => err.code === 'invalid',
   );
   assert.equal(b.kv.store.get('playout/input/cam')?.bandwidth, undefined, 'the invalid record is never written');

@@ -1,8 +1,8 @@
 {
   "schemas.song": "Pieseň",
-  "schemas.song.description": "Načíta pieseň do panelu Pieseň; výstup sa nezmení",
+  "schemas.song.description": "Načíta pieseň do panelu Pieseň na prázdny snímok pred prvým veršom; iná pieseň zmizne z výstupu",
   "schemas.index": "Verš",
-  "schemas.index.description": "Zobrazí tento verš načítanej piesne naživo (1. verš = 0, −1 vyčistí výstup)",
+  "schemas.index.description": "Zobrazí tento verš načítanej piesne naživo (1. verš = 1, 0 je prázdny snímok pred ním a vyčistí výstup)",
   "schemas.blank": "Skryť",
   "schemas.current": "Načítaná pieseň",
   "schemas.live": "Výstup",

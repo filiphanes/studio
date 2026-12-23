@@ -1,13 +1,15 @@
 /**
  * What a mixing desk is here, whatever its make: pure functions shared by the backend, the drivers and the panels.
  *
- * A strip is `<kind>/<n>` and a parameter `<kind>/<n>/<leaf>`; its KV key is `audio/` + that. Every desk uses the same
- * names and units (dB, Hz, ms, pan −100…100), so a cue or a rule does not know which desk it moves:
+ * A strip is `<kind>/<n>` and a parameter `<kind>/<n>/<leaf>`; its KV key is `audio/<desk>/` + that, by the id of the desk's record
+ * `channel/audio/<desk>`. Every desk uses the same names and units (dB, Hz, ms, pan −100…100), so a cue or a rule does not know
+ * what make it moves:
  *
- *   name, color, fader, mute, silenced, pan, solo         silenced: silent by a group or DCA, whatever its own mute says
+ *   name, color, fader, mute, silenced, pan, solo         silenced: silent by a group, a DCA or the like, whatever its own mute says
  *   send/<kind>/<n>/{on,level,pan,tap}                    to a bus, group, matrix, effect or main strip
  *   input/… source/… filter/… gate/… gatekey/… dyn/… dynkey/… eq/on eq/<band>/{gain,freq,q,type} insert/… delay/…
  *   geq/<Hz>, geq/level                                   a graphic equaliser: 20, 25, 31, 40 … 20000
+ *   loudness/{on,preset,gain}                             a loudness processor, at the end of a main mix
  *   dcas, mutegroups                                      the numbers of the groups the strip belongs to
  *
  * An effect unit of the desk is `rack/<n>`: opened, set and copied like a strip, but no strip, so no mixer lists it:
@@ -27,18 +29,20 @@
  *
  * The DCAs made here are `vca/<n>`: name, fader and mute like any strip, strips (['ch/1', …]) and link (a member moved takes the others along).
  *
- * What a desk has of it, its driver says once connected (KV `audio/desk`), and the panels draw no more than that:
+ * What a desk has of it, its driver says once connected (KV `audio/<desk>/about`), and the panels draw no more than that:
  *
- *   { type, strips: { <kind>: { count, has: ['fader', …], detail, sends: { <kind>: ['on', 'level'] } } },
+ *   { type, strips: { <kind>: { count | numbers, has: ['fader', …], detail, sends: { <kind>: ['on', 'level'] }, silencedBy } } },
+ *     `numbers`: which there are now, of a kind that has gaps and that comes and goes; `silencedBy`: 'layer' when that is what silences one, else its groups,
+ *     mix: which of a machine's mixes this is | absent,
  *     effects: { count, names: { <model>: 'Hall Reverb' }, takes: { <model>: ['L', 'R'] } } | absent; `takes`: the gain reductions its meters have,
  *     patches: ['xlr', …] by <n>, each a name in the catalog (`patch.xlr`) | absent,
  *     groups: { LCL: { count }, BUS: { count, strips: 'bus' } } | absent: what `group` and `input` can name; of `strips`, left and right in turn,
  *     rta: { bands, from, to, has: ['source', …], kinds: ['ch', …] } | absent: `from` to `to` in Hz, even over the octaves; `kinds` it can listen to,
- *     colors: ['#…' by the value of `color`], scenes: { min, max, names } }
+ *     colors: ['#…' by the value of `color`], scenes: { min, max, names } | absent }
  */
 
-/** The makes of desk there is a driver for (drivers/index.js), as `config/audio/desk` names them. */
-export const MAKES = { wing: 'Behringer WING', x32: 'Behringer X32 / Midas M32', xair: 'Behringer X-Air / Midas M-Air', sq: 'Allen & Heath SQ' };
+/** The makes of desk there is a driver for (drivers/index.js), as `channel/audio/<desk>` names them. */
+export const MAKES = { wing: 'Behringer WING', x32: 'Behringer X32 / Midas M32', xair: 'Behringer X-Air / Midas M-Air', sq: 'Allen & Heath SQ', playout: 'Playout' };
 
 /** The kinds of strip a desk may have, in the order they are shown, with their prefix. */
 export const LABELS = { ch: 'CH', aux: 'AUX', fx: 'FX', grp: 'GRP', bus: 'BUS', fxs: 'FXS', main: 'MAIN', mtx: 'MTX', dca: 'DCA', mgrp: 'MG', vca: 'VCA' };
@@ -54,9 +58,12 @@ export const PATCH = 'patch';
 export const RTA = 'rta/1';
 const KIND = [...Object.keys(LABELS), RACK, PATCH, 'rta'].join('|');
 
-export const PREFIX = 'audio/';
-/** `ch/1` of a parameter or its key, or null (`audio/status`). */
-export const stripOf = (address) => new RegExp(`^(?:${PREFIX})?((?:${KIND})/[1-9]\\d*)/`).exec(address)?.[1] ?? null;
+/** The key of what is under a desk: a parameter, `status`, a stream or a request of its own. */
+export const deskKey = (desk, param) => `audio/${desk}/${param}`;
+/** A desk's key as [its id, what is under it], or null for any other (`audio/@discover`). */
+export const ofDesk = (key) => /^audio\/([^/@]+)\/(.+)$/.exec(key)?.slice(1) ?? null;
+/** `ch/1` of a parameter, or null (`status`). */
+export const stripOf = (param) => new RegExp(`^((?:${KIND})/[1-9]\\d*)/`).exec(param)?.[1] ?? null;
 /** 'ch/1' as ['ch', 1]; null for anything else. */
 export const parseStrip = (id) => {
   const [, kind, n] = new RegExp(`^(${KIND})/([1-9]\\d*)$`).exec(id ?? '') ?? [];
@@ -65,9 +72,14 @@ export const parseStrip = (id) => {
 export const stripLabel = (kind, n) => `${kind === RACK ? 'EFFECT' : (LABELS[kind] ?? kind)} ${n}`;
 
 const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
+/** The numbers of a kind's strips, by its description: 1 to its count, or whichever there are. */
+const numbersOf = ({ count, numbers }) => numbers ?? range(count);
 /** Every strip of a desk as [kind, n]; `test(kind description)` leaves kinds out. */
 export const stripsOf = (desk, test = () => true) =>
-  Object.keys(LABELS).flatMap((kind) => (desk?.strips[kind] && test(desk.strips[kind]) ? range(desk.strips[kind].count).map((n) => [kind, n]) : []));
+  Object.keys(LABELS).flatMap((kind) => (desk?.strips[kind] && test(desk.strips[kind]) ? numbersOf(desk.strips[kind]).map((n) => [kind, n]) : []));
+export const hasStrip = (desk, kind, n) => !!desk?.strips[kind] && numbersOf(desk.strips[kind]).includes(n);
+/** What a strip can do, as one text: the same on two descriptions when only others have come or gone, and null when it is on none. */
+export const abilityOf = (desk, kind, n) => (hasStrip(desk, kind, n) ? JSON.stringify([desk.type, desk.mix, kind, n, { ...desk.strips[kind], numbers: null }]) : null);
 /** The effect units of a desk as [kind, n]. */
 export const effectsOf = (desk) => range(desk?.effects?.count ?? 0).map((n) => [RACK, n]);
 /** Every strip and effect unit that has more than a mixer shows. */
@@ -82,7 +94,7 @@ export const sendOf = (desk, kind, n, to, toN) => (kind === to && n === toN ? nu
 
 /** What a mixer shows of a strip, as leaves: always mirrored. The rest is read while somebody has the strip open. */
 export function mirrored(desk, kind, n) {
-  const sends = Object.keys(desk.strips[kind].sends ?? {}).flatMap((to) => range(desk.strips[to].count).flatMap((toN) => (sendOf(desk, kind, n, to, toN) ?? []).map((leaf) => `send/${to}/${toN}/${leaf}`)));
+  const sends = Object.keys(desk.strips[kind].sends ?? {}).flatMap((to) => numbersOf(desk.strips[to]).flatMap((toN) => (sendOf(desk, kind, n, to, toN) ?? []).map((leaf) => `send/${to}/${toN}/${leaf}`)));
   return [...desk.strips[kind].has, ...sends];
 }
 
@@ -159,14 +171,14 @@ export function took(schema, asked, got) {
 
 /**
  * What is metered: one frame for every desk, per unit of `of` its `words`, each a signed 16-bit word, little endian, in 1/256 dB;
- * NONE when the desk does not meter it. `run` is what a driver has for it; a frame goes out on `stream` while somebody holds a
- * token under `watch`. The effect units are apart, because only the Effects panel wants them.
+ * NONE when the desk does not meter it. `run` is what a driver has for it; a frame goes out on the desk's `stream` while somebody
+ * holds a token under its `watch`. The effect units are apart, because only the Effects panel wants them.
  */
 export const METERING = {
   /** The strips, without mute groups and VCAs. What the gate and the dynamics take away is 0 or less. */
-  strips: { run: 'meters', stream: 'audio/@meter', watch: 'audio/@watch', of: (desk) => stripsOf(desk).filter(([kind]) => kind !== 'mgrp' && kind !== VCA), words: ['in', 'out', 'gate', 'dyn'] },
+  strips: { run: 'meters', stream: '@meter', watch: '@watch', of: (desk) => stripsOf(desk).filter(([kind]) => kind !== 'mgrp' && kind !== VCA), words: ['in', 'out', 'gate', 'dyn'] },
   /** The effect units: both sides in and out, and what its dynamics take away, as many as `effects.takes` names. */
-  effects: { run: 'effectMeters', stream: 'audio/@fxmeter', watch: 'audio/@watchfx', of: (desk) => effectsOf(desk), words: ['inL', 'inR', 'outL', 'outR', ...Array.from({ length: 10 }, (_, i) => `take${i + 1}`)] },
+  effects: { run: 'effectMeters', stream: '@fxmeter', watch: '@watchfx', of: (desk) => effectsOf(desk), words: ['inL', 'inR', 'outL', 'outR', ...Array.from({ length: 10 }, (_, i) => `take${i + 1}`)] },
 };
 const TAKES = METERING.effects.words.filter((word) => word.startsWith('take'));
 /** The words of an effect unit's gain reductions; the rest are none, which clears what another model had there. */

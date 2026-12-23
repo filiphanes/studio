@@ -15,6 +15,7 @@ export const icon = 'lyrics'; // the panel menu reads this literal (core/src/man
 export const role = 'operate';
 import * as commands from '@studio/commands';
 import { lyrics, songSearch } from '../common.js';
+import { firstIndex, isEmpty } from '../follow.js';
 
 export function mount(el, ctx) {
   const { van, t, ui } = ctx;
@@ -26,8 +27,8 @@ export function mount(el, ctx) {
   const live = van.state(null);
   const showLabels = van.state(!!ctx.state.get().labels);
 
-  /** The live slide of the loaded song (-1: cleared before its first verse), or null when it is not the live song. */
-  const liveIndexHere = () => (live.val && current.val && live.val.path === current.val.path ? (live.val.index ?? -1) : null);
+  /** The live slide of the loaded song (0: cleared before its first verse), or null when it is not the live song. */
+  const liveIndexHere = () => (live.val && current.val && live.val.path === current.val.path ? (live.val.index ?? 0) : null);
 
   // Ad-hoc song search behind the header field: the Rundown is the show order, but a requested song
   // must still be loadable without building a cue. The search helper is shared with the Cue editor.
@@ -37,36 +38,37 @@ export function mount(el, ctx) {
     const c = current.val;
     if (!c) return ui.Empty(t('pickSong'));
     if (!c.sections.length) return ui.Empty(t('noSections'));
-    // A song is framed by two empty slides, steps like any verse (the backend's -1 and `count`): the operator
+    // A song is framed by two empty slides, steps like any verse (index 0 and the one after the last verse): the operator
     // clears the screen before the first verse and after the last one with NEXT/PREV or a click. A song whose
     // own first or last section is already empty keeps it as that frame.
-    const n = c.sections.length;
-    const startsEmpty = !(c.sections[0]?.text ?? '').trim();
-    const endsEmpty = !(c.sections[n - 1]?.text ?? '').trim();
+    const first = firstIndex(c.sections); // the number of the first section: 0 when it is the empty slide itself
+    const endsEmpty = isEmpty(c.sections.at(-1));
     // The playhead is read inside the binding: Verses() stays bound only to the loaded song, so a step/blank
     // restyles the affected rows instead of rebuilding every verse node.
+    // `i` is the verse number, as in lyrics/index.
     const rowClass = (i, ...extra) => () => {
       const li = liveIndexHere();
       // A verse edited out of the song while on air is still on the screen: then no row is it, only the next one shows.
-      const isLive = li === i && (live.val.text ?? '') === (c.sections[i]?.text ?? '');
+      const isLive = li === i && (i === 0 || (live.val.text ?? '') === (c.sections[i - first]?.text ?? ''));
       const isNext = li !== null && li + 1 === i;
       return cx('lyr-v', ...extra, isLive && 'live', isLive && live.val?.blank && 'blanked', isNext && 'next');
     };
-    const Verse = (s, i) => {
+    const Verse = (s, at) => {
+      const i = at + first;
       const row = div(
         { class: rowClass(i), 'data-index': String(i), tabindex: '-1', title: t('sendLive'), onclick: () => clickVerse(i) },
         () => (showLabels.val && s.name ? div({ class: 'lbl' }, s.name) : span({ hidden: true })),
         div({ class: 'txt' }, s.text),
       );
-      ui.contextMenu(row, () => [{ icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(c.path, { verse: i }) }]);
+      ui.contextMenu(row, () => [{ icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(c.path, { verse: at }) }]);
       return row;
     };
     const EmptySlide = (i, title) => div({ class: rowClass(i, 'empty'), 'data-index': String(i), tabindex: '-1', title, onclick: () => clickVerse(i) });
     return div(
       {},
-      startsEmpty ? null : EmptySlide(-1, t('blankSlide')),
+      first === 0 ? null : EmptySlide(0, t('blankSlide')),
       c.sections.map(Verse),
-      endsEmpty ? null : EmptySlide(n, t('endSlide')),
+      endsEmpty ? null : EmptySlide(first + c.sections.length, t('endSlide')),
     );
   };
 
@@ -76,18 +78,16 @@ export function mount(el, ctx) {
   /** The loaded song in the editor, at the verse on air when it is this song's. */
   const editLoaded = () => {
     const i = liveIndexHere();
-    if (current.val) L.edit(current.val.path, { verse: i >= 0 ? i : null });
+    if (current.val) L.edit(current.val.path, { verse: i > 0 ? i - firstIndex(current.val.sections) : null });
   };
   const editBtn = ui.IconBtn({ class: 'lyr-edit', icon: 'edit', title: t('songs.edit'), onClick: editLoaded });
   editBtn.hidden = true;
   ctx.addDisposer(ui.contextMenu(songHead, () => (current.val ? [{ icon: 'edit', label: t('songs.edit'), onClick: editLoaded }] : [])));
-  // The tally warns that the output is blanked (amber), also while the operator browses another song.
-  // Clicking it loads the blanked song back into the panel. A live song elsewhere shows no tally.
+  // The tally warns that the output is blanked (amber). Clicking it reveals the blanked verse in the list.
   let jumpToLive = false;
   const songOfLive = (l) => l?.title || l?.path || t('tally.onAir');
   const verseOfLive = (l) => {
-    const n = (l?.index ?? 0) + 1;
-    const label = t('tally.verse', { n });
+    const label = t('tally.verse', { n: l?.index ?? 1 });
     return l?.name ? `${l.name} · ${label}` : label;
   };
   const jumpToLiveSong = () => {
@@ -116,7 +116,7 @@ export function mount(el, ctx) {
   });
   const showTally = () => {
     const l = live.val;
-    const active = !!l && l.index >= 0 && !!l.text;
+    const active = !!l && l.index > 0 && !!l.text;
     const blank = active && !!l.blank;
     tally.hidden = !blank;
     if (tally.hidden) return;
@@ -135,7 +135,7 @@ export function mount(el, ctx) {
     // The tally was clicked: reveal the live verse in the reloaded list. It stays blank if it was blanked.
     jumpToLive = false;
     requestAnimationFrame(() => {
-      const row = el.querySelectorAll('.lyr-v .txt')[live.val?.index ?? -1]?.closest('.lyr-v');
+      const row = el.querySelector(`.lyr-v[data-index="${live.val?.index ?? 0}"]`);
       row?.scrollIntoView({ block: 'nearest' });
       panelRoot.focus({ preventScroll: true });
     });
@@ -148,7 +148,7 @@ export function mount(el, ctx) {
   const follow = ctx.ui.followLive(scroller, () => {
     const v = live.val;
     if (!v || v.path !== current.val?.path) return null;
-    return el.querySelector(`.lyr-v[data-index="${v.index ?? -1}"]`);
+    return el.querySelector(`.lyr-v[data-index="${v.index ?? 0}"]`);
   });
 
   // A plain div row never takes focus on click, and the verse click re-renders state: put focus on the

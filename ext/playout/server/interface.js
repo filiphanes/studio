@@ -20,7 +20,7 @@ export const LAYER_RE = /^[1-9][0-9]{0,8}$/;
  * structural words as a group: `playout/input/stinger` is also `playout/*\/stinger`, and `playout/input/output/status`
  * is also `playout/*\/output/*`. Wildcard specificity alone cannot make those addresses unambiguous to every client.
  */
-export const RESERVED_INPUT_IDS = Object.freeze(['layer', 'output', 'master', 'masterProcessor', 'live', 'stinger']);
+export const RESERVED_INPUT_IDS = Object.freeze(['layer', 'output', 'master', 'masterMute', 'masterProcessor', 'live', 'stinger']);
 
 /** The fields each producer type takes besides `type` and `transition`. */
 export const PRODUCER_FIELDS = Object.freeze({
@@ -37,7 +37,7 @@ export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, hei
 
 /**
  * What a `playout/…` key addresses: `{ kind: 'input', input, prop }`,
- * `{ kind: 'channel', channel, prop }` (master, live), `{ kind: 'layer', channel, layer, prop }`,
+ * `{ kind: 'channel', channel, prop }` (master, masterMute, live), `{ kind: 'layer', channel, layer, prop }`,
  * `{ kind: 'output', channel, output, prop }` (prop null for the record), `{ kind: 'other' }`, or null for a key
  * outside `playout/`. Only the shape is read here; `keyProblem` judges the ids.
  */

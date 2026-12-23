@@ -1,7 +1,7 @@
 /**
  * DMX presentation (pure apart from the canvas calls): the channel colour palette, per-universe colour and name
- * maps built from the show, and the 512-channel wire canvas. Every colour here is data (the light a channel
- * makes), not theme.
+ * maps built from the show, and a universe on a canvas, as 512 bars (drawWire) or as a grid of values (drawGrid). Every
+ * colour here is data (the light a channel makes), not theme.
  */
 import { list, channelsOf } from './model.js';
 
@@ -131,5 +131,65 @@ export function drawWire(cv, frame, colors, marks = []) {
     ctx.fillStyle = 'rgba(59, 130, 246, 0.85)'; // data colour: selection edge
     ctx.fillRect(x0, 0, 1, H);
     ctx.fillRect(x1 - 1, 0, 1, H);
+  }
+}
+
+/** The grid of values: its columns, its rows, and what can be marked on a cell (bits, one byte per channel). */
+export const GRID = { cols: 32, rows: 16 };
+export const CELL = { sel: 1, first: 2, hover: 4 };
+
+/**
+ * Draw one universe as a grid: a cell per channel with its value over a bar of its colour, selected cells tinted under a
+ * line and outlined where a fixture begins (`flags`: CELL bits per channel). Only cells that changed are drawn: `seen` (an
+ * Int32Array(512) the caller keeps) holds what each one shows, -1 when it has to be drawn. What lies between the cells is
+ * the canvas's own background. `look` is { px: device pixels per CSS pixel, font: its family, ground, ink, accent }.
+ */
+export function drawGrid(cv, seen, frame, colors, flags, { px, font, ground, ink, accent }) {
+  const changed = [];
+  for (let i = 0; i < 512; i++) {
+    const v = frame ? frame[i] : 0;
+    const now = v | ((v && colors ? colors[i] : 0) << 8) | (flags[i] << 12);
+    if (seen[i] === now) continue;
+    seen[i] = now;
+    changed.push(i);
+  }
+  const ctx = changed.length ? cv?.getContext?.('2d') : null;
+  if (!ctx) return;
+  const line = Math.max(1, Math.round(px));
+  const x = (c) => Math.round((c * cv.width) / GRID.cols);
+  const y = (r) => Math.round((r * cv.height) / GRID.rows);
+  const cells = changed.map((i) => {
+    const c = i % GRID.cols;
+    const r = Math.floor(i / GRID.cols);
+    return { v: seen[i] & 255, color: (seen[i] >> 8) & 15, flag: flags[i], x: x(c), y: y(r), w: x(c + 1) - x(c) - (c < GRID.cols - 1 ? line : 0), h: y(r + 1) - y(r) - line };
+  });
+  // A pass per kind of mark, so the canvas changes its colour a few times and not for every cell.
+  ctx.fillStyle = ground;
+  for (const c of cells) ctx.fillRect(c.x, c.y, c.w, c.h);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.38;
+  for (const c of cells) if (c.flag & CELL.sel) ctx.fillRect(c.x, c.y, c.w, c.h);
+  ctx.globalAlpha = 0.55;
+  let last = -1;
+  for (const c of cells) {
+    if (!c.v) continue;
+    if (c.color !== last) ctx.fillStyle = PALETTE[(last = c.color)] ?? PALETTE[0];
+    const h = (c.v / 255) * c.h;
+    ctx.fillRect(c.x, c.y + c.h - h, c.w, h);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = accent;
+  for (const c of cells) {
+    if (c.flag & CELL.sel) ctx.fillRect(c.x, c.y, c.w, 2 * line);
+    if (c.flag & CELL.first) ctx.fillRect(c.x, c.y, 2 * line, c.h);
+  }
+  ctx.fillStyle = ctx.strokeStyle = ink;
+  ctx.font = `600 ${9 * px}px ${font}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = line;
+  for (const c of cells) {
+    if (c.v) ctx.fillText(String(c.v), c.x + c.w / 2, c.y + c.h / 2);
+    if (c.flag & CELL.hover) ctx.strokeRect(c.x + line / 2, c.y + line / 2, c.w - line, c.h - line);
   }
 }

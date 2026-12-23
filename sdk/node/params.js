@@ -9,6 +9,7 @@
  *       value replayed at start, which was accepted when it was written.
  *   ctx.params.set(key, value, { create }) → revision     delete(key) · get(key) · start()
  *   ctx.params.entries(prefix) → [[key, value]]           the keys held under a prefix, in write order
+ *   ctx.params.lanes((key) => lane)                       keys that need not wait for each other (below)
  *
  * A set request is validated, applied and written before it is answered (codes: public/codes.js):
  *   1. its parameters are `delete`, `merge`, `create`, `check`, `lead` and `startAt` only (`unsupported`); the key must be one of ours
@@ -20,7 +21,9 @@
  *   5. the value is written, stamped by this process, and the reply is { ok, value, revision }.
  * With `check` only 1 to 3 and the handlers' own checks run: nothing is applied or written, and the reply has the value
  * as it would be, with a null revision.
- * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order.
+ * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order. A backend whose
+ * keys belong to several devices names a lane for each (`lanes((key) => key.split('/')[1])`, before start()): then only
+ * the requests of one lane wait for each other, and a device that does not answer holds up no other.
  * With `startAt=<show ms>` all of it happens at that instant instead of on arrival (schedule.js). The handlers get that
  * instant as `updated`, and the write is stamped with it (or just after this process's last write, when newer).
  *
@@ -117,7 +120,14 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
   const state = createValues({ id, kv, events, properties, warn });
   const handlers = new Set(); // { pattern, fn, check }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
-  const queue = createQueue();
+  const queues = new Map(); // lane → its queue; one for all unless the backend says otherwise
+  let laneOf = () => '';
+  const queueOf = (key) => {
+    const lane = laneOf(key);
+    if (!queues.has(lane)) queues.set(lane, createQueue());
+    return queues.get(lane);
+  };
+  const idle = () => Promise.all([...queues.values()].map((queue) => queue.idle())).then(() => {});
   let started = null;
   let serving = null;
 
@@ -196,7 +206,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     const updated = now();
     const revision = await state.write(key, value, updated);
     // Before start() the replay delivers it (initial), as it does every stored key.
-    if (started && handlersFor(key).length) queue.run(() => applyOwn(key, value, previous, revision, updated));
+    if (started && handlersFor(key).length) queueOf(key).run(() => applyOwn(key, value, previous, revision, updated));
     return revision;
   }
 
@@ -212,7 +222,7 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     const seen = new Set(stored.map((e) => e.key));
     for (const [key, value] of state.entries(prefix)) if (!seen.has(key)) stored.push({ key, value, meta: { revision: state.revision(key), updated: now() } });
     for (const { key, value: storedValue, meta } of stored) {
-      await queue.run(async () => {
+      await queueOf(key).run(async () => {
         const mine = state.has(key);
         let value = mine ? state.get(key) : storedValue;
         try {
@@ -250,15 +260,19 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     set: (key, value, opts) => own(key, value, opts),
     delete: (key, opts) => own(key, undefined, opts),
     /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
-    request: (key, value, opts) => (opts?.check ? applySet(key, value, opts) : queue.run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
+    request: (key, value, opts) => (opts?.check ? applySet(key, value, opts) : queueOf(key).run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
+    /** `fn(key)` names the lane of a key: requests of different lanes do not wait for each other. Before start(). */
+    lanes(fn) {
+      laneOf = fn;
+    },
     /** Resolves once every queued request and own write's handlers have run. */
-    idle: () => queue.idle(),
+    idle,
     /** The host's: a storage that restarted gets every key this process holds again (sdk/node/host.js). */
     rewriteAll: () => state.rewriteAll([`${prefix}**`, ...(channels ? [`channel/${id}/*`] : [])]),
     start() {
       return (started ??= (async () => {
         await replay();
-        await queue.idle();
+        await idle();
         if (serve)
           serving = serve(`set/${prefix}**`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts)));
         await serving?.ready;

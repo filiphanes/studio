@@ -7,7 +7,7 @@
  * ordered, is { write(bytes, done?), queued(), close() }, and feeds the session with _onStream(chunk) (a byte stream:
  * batches carry a u16le length, as on TCP) or _onDatagram(bytes) (one batch per message: WebSocket), and _lost(reason).
  */
-import { Encoding, SampleKind, Timestamp, ZenohId } from './types.js';
+import { CongestionControl, Encoding, SampleKind, Timestamp, ZenohId } from './types.js';
 import { alloc, concat, copy, copyOf, defer, EMPTY, setU16le, utf8, utf8Read } from './bytes.js';
 import {
   D,
@@ -1155,7 +1155,10 @@ export class NativeSession {
       encSchema = e.schema;
     }
     const parameters = opts.parameters ?? '';
-    const qos = qosValue(opts.priority ?? 5, opts.congestionControl === 1, !!opts.express);
+    // Replies travel with their query's congestion control. With DROP the router leaves replies out of a big answer when
+    // the link is behind, and may then go on dropping every later one; with BLOCK a link that stays behind is closed.
+    const block = (opts.congestionControl ?? CongestionControl.DEFAULT_REQUEST) === CongestionControl.BLOCK;
+    const qos = qosValue(opts.priority ?? 5, block, !!opts.express);
     const wkey = this._wireKey(k);
     const kid = this._resolveOutKey(wkey, true);
     const mark = this._preWrite();

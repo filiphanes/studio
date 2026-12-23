@@ -14,7 +14,7 @@
 //!
 //! Keys and patterns are key expressions ("lyrics/index", "media/*/live"). Persistence is not opt-in: every KV
 //! key under the extension's own id prefix is saved unless its property schema says `"persist": false`.
-use crate::keyexpr::{is_key_chunk, is_valid_key};
+use crate::keyexpr::{covers, is_key_chunk, is_valid_key, overlap, specificity};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -162,10 +162,9 @@ impl Manifest {
         ids.into_iter().filter_map(|id| by_id.remove(&id)).filter(|p| !p.get("module").and_then(Value::as_str).unwrap_or("").is_empty()).map(Value::Object).collect()
     }
 
-    /// The extension's own properties whose schema says `"persist": false` (a pattern covers the matching keys
-    /// and everything under them). Core-persisted keys (config/<id>/…, channel/<id>/…) cannot opt out.
-    pub fn ephemeral_patterns(&self, id: &str) -> Vec<String> {
-        ephemeral_of(&self.doc, id)
+    /// Which of the extension's own keys are not saved. Core-persisted keys (config/<id>/…, channel/<id>/…) cannot opt out.
+    pub fn ephemeral(&self, id: &str) -> Ephemeral {
+        Ephemeral::of(&self.doc, id)
     }
 
     fn parse_http_prefixes(&self) -> Vec<String> {
@@ -344,20 +343,32 @@ fn discover_panels(dir_path: &Path) -> Vec<Map<String, Value>> {
     out
 }
 
-/// A manifest's own properties whose schema says `"persist": false` (Manifest::ephemeral_patterns).
-pub fn ephemeral_of(doc: &Map<String, Value>, id: &str) -> Vec<String> {
-    let mut out: Vec<String> = get(doc, "properties")
-            .as_object()
-            .map(|props| {
-                props
-                    .iter()
-                    .filter(|(pattern, p)| p.get("persist") == Some(&Value::Bool(false)) && pattern.starts_with(&format!("{id}/")) && is_valid_key(pattern, true))
-                    .map(|(k, _)| k.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.sort();
-        out
+/// Which of an extension's own keys are not saved: those covered by a property whose schema says `"persist": false` (a pattern
+/// covers the matching keys and everything under them), unless a more specific property without it covers them too:
+/// `"audio/**"` says nothing about `"audio/*/vca/*/name"`. The same property gives a key its schema (public/schema-registry.js).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ephemeral {
+    patterns: Vec<String>,
+    /// The other properties that may lie within one of `patterns`.
+    saved: Vec<String>,
+}
+
+impl Ephemeral {
+    pub fn of(doc: &Map<String, Value>, id: &str) -> Self {
+        let prefix = format!("{id}/");
+        let properties = get(doc, "properties");
+        let own = properties.as_object().into_iter().flatten().filter(|(pattern, _)| pattern.starts_with(&prefix) && is_valid_key(pattern, true));
+        let (off, on): (Vec<_>, Vec<_>) = own.partition(|(_, p)| p.get("persist") == Some(&Value::Bool(false)));
+        let names = |list: Vec<(&String, &Value)>| list.into_iter().map(|(pattern, _)| pattern.clone()).collect::<Vec<_>>();
+        let (patterns, mut saved) = (names(off), names(on));
+        saved.retain(|s| patterns.iter().any(|p| specificity(s) > specificity(p) && overlap(s, p)));
+        Self { patterns, saved }
+    }
+
+    pub fn covers(&self, key: &str) -> bool {
+        let of = self.patterns.iter().filter(|p| covers(p, key)).map(|p| specificity(p)).max();
+        of.is_some_and(|of| !self.saved.iter().any(|s| specificity(s) > of && covers(s, key)))
+    }
 }
 
 /// Top-level folders that are no part of what a station loads: left out of the fingerprint.
@@ -441,7 +452,25 @@ mod tests {
         let m = manifest(json!({ "properties": {
             "media/*/live": { "persist": false }, "media/*/file": {}, "config/media/x": { "persist": false }, "other/x": { "persist": false }
         }}));
-        assert_eq!(m.ephemeral_patterns("media"), vec!["media/*/live".to_string()]);
+        let unsaved = m.ephemeral("media");
+        assert_eq!(unsaved, Ephemeral { patterns: vec!["media/*/live".to_string()], saved: vec![] });
+        assert!(unsaved.covers("media/main/live") && unsaved.covers("media/main/live/title"));
+        assert!(!unsaved.covers("media/main/file") && !unsaved.covers("media/x"));
+    }
+
+    #[test]
+    fn a_more_specific_property_is_saved_within_one_that_is_not() {
+        let m = manifest(json!({ "properties": {
+            "audio/**": { "persist": false }, "audio/*/balance": {}, "audio/*/vca/*/name": {}, "audio/*/vca/*/strips": { "type": "array" },
+            "audio/*/*/*/fader": { "persist": false }, "audio/*/about": { "persist": false }
+        }}));
+        let unsaved = m.ephemeral("audio");
+        for key in ["audio/foh/balance", "audio/foh/vca/3/name", "audio/foh/vca/3/strips"] {
+            assert!(!unsaved.covers(key), "{key}");
+        }
+        for key in ["audio/foh/ch/1/name", "audio/foh/ch/1/fader", "audio/foh/vca/3/fader", "audio/foh/vca/3", "audio/foh/about"] {
+            assert!(unsaved.covers(key), "{key}");
+        }
     }
 
     #[test]

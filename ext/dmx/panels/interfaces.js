@@ -20,7 +20,7 @@ export function mount(el, ctx) {
       rowClass: (r) => (r.enabled && ctx.backend.online ? 'is-live' : ''),
       watch: ['fixture'],
       rowVersion: fixturesIn,
-      columns: () => [{ id: 'count', title: t('fixtures.count'), width: '72px', align: 'right', mono: true, sortable: true, value: fixturesIn }],
+      columns: () => [{ id: 'count', title: t('fixtures.count'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: fixturesIn }],
     };
   });
 }

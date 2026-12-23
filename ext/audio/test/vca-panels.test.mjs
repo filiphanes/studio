@@ -7,6 +7,7 @@ import test from 'node:test';
 import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from './fake-osc.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
@@ -21,8 +22,8 @@ test('choose the strips, name it, link them; then by touch: one fader moves the 
     layout: 'desk',
     width: 1400,
     height: 760,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type: 'x32', address: desk.address }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
-    ready: (b) => until(async () => (await b.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed({ desk: { type: 'x32', address: desk.address } }), 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
+    ready: (b) => until(async () => (await b.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
   const shows = (js, what) => until(() => page.eval(js), { timeout: 10_000, interval: 50, what });
@@ -49,7 +50,7 @@ test('choose the strips, name it, link them; then by touch: one fader moves the 
   await click(strip('vca/1', '.wm-name'));
   await shows(`${q('.wm-edit [data-pick="ch/1"]')}?.checkVisibility() && !${q('.wm-edit [data-pick^="vca"]')} && !${q('.wm-bank')}.checkVisibility()`, 'who can be in it');
   for (const n of [1, 2, 3]) await click(`.wm-edit:not([hidden]) [data-pick="ch/${n}"]`); // quicker than the hub answers
-  await until(async () => (await bus.kv.fetch('audio/vca/1/strips').catch(() => null))?.length === 3, { what: 'the three' });
+  await until(async () => (await bus.kv.fetch('audio/desk/vca/1/strips').catch(() => null))?.length === 3, { what: 'the three' });
   await page.eval(`(() => { const i = ${q('.wm-edit:not([hidden]) input')}; i.value = 'Drums'; i.dispatchEvent(new Event('change')); })()`);
   await click('.wm-edit [data-link=link]');
   await click('.wm-edit [data-link=linkSends]');

@@ -245,6 +245,11 @@ impl Mirror {
         std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir))
     }
 
+    /// The bytes the disk of the files folder keeps free.
+    pub fn reserve(&self) -> u64 {
+        self.reserve
+    }
+
     /// The files the units name now: none of them is evicted.
     pub fn pin(&self, files: std::collections::HashSet<String>) {
         *self.pinned.lock().unwrap() = files;

@@ -38,9 +38,9 @@ Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from anot
 
 ## Using the UI
 
-- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Playout Audio, Audio (the mixing desk) and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
-- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station. Closing a pane or tab removes it for every station; **Undo** in the message puts it back.
-- **Touch:** on a phone or tablet every control is at least 44 px. A computer with a mouse keeps the dense sizes, also with a touch screen.
+- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Playout Audio, Audio (the mixing desks) and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
+- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station. Closing a pane or tab removes it for every station; **Undo** in the message puts it back. On a phone-sized screen, side-by-side splits stack top to bottom as full-height sections the workspace scrolls through, so every column keeps the full width.
+- **Touch:** on a phone or tablet every control is at least 44 px. A computer with a mouse keeps the dense sizes, also with a touch screen. On a phone the system bar scrolls sideways as one row, so every layout tab and control stays reachable.
 - **Selection and Inspector:** clicking a source, layer, cue or channel selects it for the whole layout, and the **Inspector** edits it. Selection is per station; it is never shared.
 - **Colours mean one thing everywhere:** red is on air, green is next, blue is selection. Destructive controls fire only after a press-and-hold. BLANK is instant on purpose, because it is the panic control.
 - **Current panel:** the blue frame is around the panel you used last. It gets the keys that several panels share (Space, arrows, `H` to blank). A held key runs its command once.
@@ -70,9 +70,9 @@ Each extension has its own README for operators and developers. Its parameters, 
 | [chat](ext/chat/README.md) | Operator chat |
 | [mcp](ext/mcp/README.md) | A Model Context Protocol endpoint on `/mcp`: agents discover the show's extensions, commands and keys, then read, write and request them |
 | [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |
-| [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview. Off by default; needs GStreamer 1.24+ |
+| [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview, recording by track. Off by default; needs GStreamer 1.24+ |
 | [dmx](ext/dmx/README.md) | Lighting: fixtures, cues, effects, Art-Net/sACN output |
-| [audio](ext/audio/README.md) | Mixing desks (Behringer WING, X32, X-Air, Midas M32, M-Air, Allen & Heath SQ): mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, monitor mixes, presets, scenes and mutes in cues. Off by default |
+| [audio](ext/audio/README.md) | Mixing desks (Behringer WING, X32, X-Air, Midas M32, M-Air, Allen & Heath SQ, or a mix of Playout as if it were one), several at once: mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, monitor mixes, presets, scenes and mutes in cues. Off by default |
 
 Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-reloads saved files; keep it off during a show.
 
@@ -89,9 +89,9 @@ Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-r
 The bus is a Zenoh router, and every key is reachable with standard tools:
 
 ```bash
-curl -d 2 http://studio.local:8000/set/lyrics/index          # take the third verse (asks the owner: a set is a take)
+curl -d 3 http://studio.local:8000/set/lyrics/index          # take the third verse (asks the owner: a set is a take)
 curl http://studio.local:8000/lyrics/live                   # read a key
-z_get -s set/lyrics/index -p 2                             # the same with the Zenoh tools
+z_get -s set/lyrics/index -p 3                             # the same with the Zenoh tools
 z_get -s 'rundown/@command/go'                             # run a command (commands are queries)
 z_sub -k 'event/**'                                        # everything that happens, in one event shape
 ```

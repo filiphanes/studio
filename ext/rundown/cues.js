@@ -77,9 +77,9 @@ function hintOf(action, targets) {
  * key `contributes.rundown.cue.<id>` in its own catalog (titleOf), else the id. `template` keeps the unfilled
  * actions, so a cue dropped from another panel can fill `{channel}` with the channel it was dragged from.
  *
- * An address may have more to choose: `audio/{strip}/fader` with `targets: { strip: { titleKey?, pattern?, chunks?,
+ * An address may have more to choose: `audio/{channel}/{strip}/fader` with `targets: { strip: { titleKey?, pattern?, chunks?,
  * default?, names?, suggest? } }`. `chunks` is how many key chunks it takes (`ch/1` is 2), `pattern` what may be typed,
- * `suggest` the keys that exist (`audio/{strip}/fader`) and `names` the keys that name them (a text, or a record with a
+ * `suggest` the keys that exist (`audio/{channel}/{strip}/fader`) and `names` the keys that name them (a text, or a record with a
  * `name`). Without a `default` a new cue has it unchosen: incomplete, and not fired.
  */
 export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => null } = {}) {
@@ -111,6 +111,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       actions,
       template: raw,
       targets,
+      running: e.running && typeof e.running === 'object' ? e.running : null,
       hints,
       match,
       order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
@@ -155,6 +156,101 @@ export function cueFromDrop(payload, { items, channelOf = () => null } = {}) {
 
 /** An address as `item` would have it chosen: each target still open stands for as many chunks as its value takes. */
 export const chosenIn = (item, address) => address.replace(TARGETS, (_, name) => Array(item.targets?.[name]?.chunks ?? 1).fill('x').join('/'));
+
+/** The registered cue item whose match covers an address (the most specific match), or null. */
+export function cueItemFor(address, items) {
+  const a = String(address ?? '').trim();
+  if (!a) return null;
+  const hits = (items ?? []).filter((item) => matchKey(item.match, chosenIn(item, a)));
+  // An exact address beats a pattern; then the pattern with more literal chunks (`ograf/*/playlist/**` before
+  // `ograf/**`); then the first in menu order.
+  const literal = (item) => item.match.split('/').filter((x) => x !== '*' && x !== '**').length;
+  return hits.find((item) => item.actions.some((e) => e.key === a)) ?? hits.reduce((best, item) => (!best || literal(item) > literal(best) ? item : best), null);
+}
+
+/**
+ * What an action is for, read back from its address by the `{name}` parts its cue item declares (cues.js):
+ * `{ item, base, targets: [{ name, at, chunks, value }] }`, `value` null while nothing is chosen; null for an action
+ * whose item declares none. `base` is the address up to its last chunk: the item's actions under it (a graphic, its
+ * data and its playing) go together.
+ */
+export function targetsOfAction(action, items) {
+  const address = addressOfAction(action);
+  const item = cueItemFor(address, items);
+  const chunks = address.split('/');
+  const targets = [];
+  let at = 0;
+  for (const part of String(item?.template[0]?.key ?? '').split('/').slice(0, -1)) {
+    const name = /^\{(.+)\}$/.exec(part)?.[1];
+    const unchosen = !!name && chunks[at] === part;
+    const n = name && !unchosen ? (item.targets[name]?.chunks ?? 1) : 1;
+    if (name) targets.push({ name, at, chunks: n, value: unchosen ? null : chunks.slice(at, at + n).join('/') });
+    at += n;
+  }
+  return targets.length && chunks.length > at ? { item, base: chunks.slice(0, at).join('/'), targets } : null;
+}
+
+/** `actions` with the item's actions of one base (targetsOfAction) going to `value` in place of what `target` holds. */
+export const moveTarget = (actions, { item, base }, target, value, items) =>
+  actions.map((action) => {
+    const address = addressOfAction(action);
+    if (!address.startsWith(`${base}/`) || cueItemFor(address, items)?.id !== item.id) return action;
+    const chunks = address.split('/');
+    chunks.splice(target.at, target.chunks, ...value.split('/'));
+    return { ...action, key: chunks.join('/') };
+  });
+
+/**
+ * The actions an item adds to a cue that holds `taken` already. A target declared `unique` (the source of a graphic)
+ * gets a free value (`cue-2`) when the cue has that item with its default: a second one would replace the first.
+ */
+export function newActions(item, taken, items) {
+  const found = targetsOfAction(item.actions[0], items);
+  const target = found?.targets.find(({ name, value }) => value != null && item.targets[name]?.unique === true);
+  if (!target) return structuredClone(item.actions);
+  const used = new Set((taken ?? []).map((action) => targetsOfAction(action, items)?.base).filter(Boolean));
+  for (let n = 1; ; n++) {
+    const actions = n === 1 ? structuredClone(item.actions) : moveTarget(item.actions, found, target, `${target.value}-${n}`, items);
+    if (!used.has(targetsOfAction(actions[0], items)?.base)) return actions;
+  }
+}
+
+/** A key template of an item's target as a pattern: `{name}` is what `chosen` ([{ name, value }]) holds, else a wildcard. */
+export const keysOfTarget = (item, template, chosen = []) =>
+  template.replace(/\{([\w-]+)\}/g, (_, name) => chosen.find((x) => x.name === name)?.value ?? Array(item.targets[name]?.chunks ?? 1).fill('*').join('/'));
+
+/** A template (a text, or an object of them) with its `{name}` parts filled; a target that is a number (a layer) stands alone as one. */
+const filled = (template, chosen) => {
+  if (Array.isArray(template)) return template.map((x) => filled(x, chosen));
+  if (template && typeof template === 'object') return Object.fromEntries(Object.entries(template).map(([k, x]) => [k, filled(x, chosen)]));
+  if (typeof template !== 'string') return template;
+  const whole = /^\{([\w-]+)\}$/.exec(template)?.[1];
+  if (whole && whole !== 'channel' && /^\d+$/.test(chosen.get(whole) ?? '')) return Number(chosen.get(whole));
+  return template.replace(TARGETS, (part, name) => chosen.get(name) ?? part);
+};
+
+/**
+ * What a cue puts on air, as its items declare it (`running: { on, content, clock?, stop }`): `[{ address, on, content,
+ * clock, stop }]` for each of them whose first action the cue has (a song, a graphic, a file; a volume alone puts nothing on
+ * air). `on` and `content` are links (`<key>#<path>`): whether it is on, and what is there, which changes when something
+ * else takes its place. `clock` is the record a clip's position is computed from and `stop` the action that takes it off
+ * air. The addresses are filled with the targets of the cue's own action.
+ */
+export function onAirOf(cue, items) {
+  const out = new Map(); // two actions on one place are one
+  for (const action of cue?.actions ?? []) {
+    const address = addressOfAction(action);
+    const item = cueItemFor(address, items);
+    if (!item?.running?.on || !item.running.content || !matchKey(keysOfTarget(item, item.template[0].key), chosenIn(item, address))) continue;
+    const targets = targetsOfAction(action, items)?.targets ?? [];
+    if (targets.some(({ value }) => value == null)) continue; // nothing chosen: nothing is fired either
+    const chosen = new Map(targets.map(({ name, value }) => [name, value]));
+    const { on, content, clock, stop } = item.running;
+    const air = { address, on: filled(on, chosen), content: filled(content, chosen), clock: clock ? filled(clock, chosen) : null, stop: stop ? actionOf(filled(stop, chosen)) : null };
+    out.set(air.on, air);
+  }
+  return [...out.values()];
+}
 
 /** The first hint (cue items' `hints`) whose pattern matches an action's address, or null. */
 export const hintFor = (address, items) => {

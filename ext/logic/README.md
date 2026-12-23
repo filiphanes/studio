@@ -20,11 +20,11 @@ conditions become true. Rules are built in a panel, not written: a rule is plain
   "enabled": true,
   "once": true,
   "in": { "verse": "lyrics/live#index", "count": "lyrics/live#count" },
-  "when": { "all": [{ "formula": "verse = count - 1" }] },
+  "when": { "all": [{ "formula": "verse = count" }] },
   "then": [
     { "to": "dmx/house", "value": 0.2 },
     { "to": "chat/@command/send", "value": { "level": "ok" } },
-    { "to": "chat/@command/send#text", "text": "Verse {verse + 1} of {count}: last one" }
+    { "to": "chat/@command/send#text", "text": "Verse {verse} of {count}: last one" }
   ]
 }
 ```

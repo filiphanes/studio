@@ -1,6 +1,6 @@
 {
   "name": "GStreamer engine",
-  "description": "GStreamer engine playout servera: Producenti, Kanály a Výstupy za kľúčmi gst/producer/*, gst/channel/* a gst/consumer/*. Engine spúšťa každý špec v izolovanej pipeline na jednom spoločnom clk a GL kontexte, pripája vetvy vrstiev, zverejňuje stav, merače a zariadenia a obsluhuje RTSP mounts a WHEP. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí.",
+  "description": "GStreamer engine playout servera: Producenti, Kanály, Výstupy a Záznamy za kľúčmi gst/producer/*, gst/channel/*, gst/consumer/* a gst/capture/*. Engine spúšťa každý špec v izolovanej pipeline na jednom spoločnom clk a GL kontexte, pripája vetvy vrstiev, zverejňuje stav, merače a zariadenia a obsluhuje RTSP mounts a WHEP. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "Transport klipu s tvarom a významom ako v media-channel.js.",
   "schemas.transport.paused": "Pozastavené",
@@ -126,5 +126,24 @@
   "schemas.prefetchStatus.failed.file": "Súbor",
   "schemas.prefetchStatus.failed.error": "Chyba",
   "schemas.prefetchStatus.since": "Od",
-  "schemas.prefetchStatus.since.description": "Čas hubu v ms, keď prechod začal."
+  "schemas.prefetchStatus.since.description": "Čas hubu v ms, keď prechod začal.",
+  "schemas.capture": "Záznam",
+  "schemas.capture.description": "Zvukové zariadenie nahrávané po stopách: priebeh signálu a počas nahrávania súbor pre každú stopu. Beží podľa hodín svojho zariadenia.",
+  "schemas.capture.id": "Id",
+  "schemas.capture.source": "Zdroj",
+  "schemas.capture.source.description": "Popis gst-launch s jedným voľným výstupom surového zvuku",
+  "schemas.capture.channels": "Kanály",
+  "schemas.capture.waveform": "Kľúč priebehu",
+  "schemas.capture.waveform.description": "Kľúč zbernice, na ktorý sa priebeh posiela päťkrát za sekundu",
+  "schemas.capture.recording": "Nahrávka",
+  "schemas.capture.recording.description": "Čo sa zapisuje do súborov; prázdne, kým sa zariadenie len počúva. Začína a končí bez nového otvorenia zariadenia.",
+  "schemas.capture.folder": "Priečinok",
+  "schemas.capture.tracks": "Stopy",
+  "schemas.capture.track.channels": "Kanály zariadenia",
+  "schemas.capture.track.file": "Súbor",
+  "schemas.capture.track.name": "Názov",
+  "schemas.capture.track.encode": "Kodér",
+  "schemas.capture.track.encode.description": "Reťazec gst-launch medzi surovým zvukom a súborom",
+  "schemas.graphStatus.capture": "Záznam",
+  "schemas.graphStatus.capture.description": "Čo záznam počuje a nahráva: kanály, vzorkovanie, stratené vzorky a posledná nahrávka"
 }

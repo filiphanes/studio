@@ -32,7 +32,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
 futures = "0.3"
-mdns-sd = "0.13"
+mdns-sd = "0.23"
 if-addrs = "0.13"
 flate2 = "1"
 tar = "0.4"

@@ -9,12 +9,13 @@ import test from 'node:test';
 import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from './fake-wing.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
 const near = (got, want, by, what) => assert.ok(Math.abs(got - want) <= by, `${what}: ${got}, not ${want}`);
 
-async function open(t, tree, { width = 1280, height = 900, address, desk = {} } = {}) {
+async function open(t, tree, { width = 1280, height = 900, none = false, desk = {} } = {}) {
   const fake = await startDesk(desk);
   t.after(() => fake.stop());
   const station = await startStation(t, {
@@ -22,8 +23,8 @@ async function open(t, tree, { width = 1280, height = 900, address, desk = {} } 
     layout: 'audio-test',
     width,
     height,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type: 'wing', address: address ?? fake.address }, 'layout/audio-test': { id: 'audio-test', name: 'Desk', order: 0, tree } },
-    ready: (bus) => until(async () => (await bus.kv.fetch('audio/status').catch(() => null))?.state === (address === '' ? 'unset' : 'online'), { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed(none ? {} : { desk: { type: 'wing', address: fake.address, name: 'WING' } }), 'layout/audio-test': { id: 'audio-test', name: 'Desk', order: 0, tree } },
+    ready: (bus) => none || until(async () => (await bus.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const { page } = station;
   const at = async (selector) => {
@@ -192,7 +193,7 @@ test('channel: the selected strip in detail, its curve, and phantom power behind
   await click(`${strip('ch/10')} .wm-name`);
   await shows(`document.querySelector('.wc-strip small')?.textContent === 'CH 10' && document.querySelectorAll('.wc-sec').length > 8`, 'the selected strip');
   assert.equal(await text('.wc-strip b'), 'Vox 1');
-  await until(async () => (await bus.kv.fetch('audio/def/ch/1').catch(() => null)) == null, { timeout: 8000, what: 'the first strip to be let go' });
+  await until(async () => (await bus.kv.fetch('audio/desk/def/ch/1').catch(() => null)) == null, { timeout: 8000, what: 'the first strip to be let go' });
   assert.deepEqual(desk.sets, []);
 
   // The curve: a handle dragged sets frequency and gain; the band's form follows.
@@ -277,13 +278,19 @@ test('mutes: groups and DCAs say their state, one press one change', { timeout: 
   noErrors(page);
 });
 
-test('without an address every panel asks for one, and the factory layout holds all three', { timeout: 60_000, skip }, async (t) => {
-  const { page, desk, bus, shows } = await open(t, pane('p1', 'audio/mixer'), { address: '', width: 1440, height: 1000 });
-  await shows(`!!document.querySelector('.wg-setup input') && document.querySelector('.wm').hidden`, 'the question');
+test('without a desk every panel asks for one, and the factory layout holds all three', { timeout: 60_000, skip }, async (t) => {
+  const { page, desk, bus, shows } = await open(t, pane('p1', 'audio/mixer'), { none: true, width: 1440, height: 1000 });
+  await shows(`document.querySelector('.wg-setup input')?.checkVisibility() && !document.querySelector('.wm')`, 'the question');
   await page.shot('setup');
-  await page.eval(`(() => { const i = document.querySelector('.wg-setup input'); i.value = '${desk.address}'; i.form.requestSubmit(); })()`);
+  const enter = (address) => page.eval(`(() => { const i = document.querySelector('.wg-setup input[name=address]'); i.value = '${address}'; i.form.requestSubmit(); })()`);
+  // An address that is none is refused where it was typed, and nothing is connected.
+  await enter('not an address');
+  await shows(`document.querySelector('.wg-setup [role=alert]').textContent.length > 5 && document.activeElement === document.querySelector('.wg-setup [aria-invalid=true]')`, 'what is wrong with it');
+  await page.shot('setup-refused');
+  assert.equal((await bus.kv.fetchAll('channel/audio/*')).size, 0);
+  await enter(desk.address);
   await shows(`document.querySelector('.wg-setup').hidden && document.querySelectorAll('.wm-strip').length > 8`, 'the mixer');
-  assert.deepEqual(await bus.kv.fetch('config/audio/desk'), { type: 'wing', address: desk.address });
+  assert.deepEqual(await bus.kv.fetch('channel/audio/wing'), { name: 'WING', order: 0, type: 'wing', address: desk.address });
   const layout = [...(await bus.kv.fetchAll('layout/*'))].find(([, v]) => v?.name === 'Audio');
   assert.ok(layout, 'the factory layout');
   await page.navigate(`${await page.eval('location.origin')}/${layout[0].slice('layout/'.length)}`);

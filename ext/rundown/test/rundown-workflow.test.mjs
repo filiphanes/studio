@@ -125,14 +125,14 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   // GO → cue-a: the parameter write, the publish and the command all happened, playhead on cue-a.
   // (Lyrics refuses a verse with no song loaded: the owner's handler is the answer, nothing is written.)
   await assert.rejects(bus.kv.put('lyrics/index', 5), (err) => err.code === 'invalid' && /no song/.test(err.message));
-  assert.notEqual(await bus.kv.fetch('lyrics/index'), -1);
+  assert.notEqual(await bus.kv.fetch('lyrics/index'), 0);
   await go();
   const first = await live();
   assert.equal(first?.cue, 'cue-a');
   assert.equal(first.followAt, 0, 'a manual cue publishes no follow schedule');
   assert.equal(first.followDuration, 0);
   assert.equal(await bus.kv.fetch('rundown/probe'), 'written');
-  assert.equal(await bus.kv.fetch('lyrics/index'), -1, 'the lyrics clear command moved its parameter');
+  assert.equal(await bus.kv.fetch('lyrics/index'), 0, 'the lyrics clear command moved its parameter');
   assert.equal(count('probe/a'), 1);
   await until(() => fired.find((f) => f.key === 'probe/a')?.data === 1, { what: 'probe/a payload' });
   assert.equal((await live()).index, 0);
@@ -521,7 +521,7 @@ test('rundown/@check: what each cue would run into is found before GO, and nothi
     id: 'show',
     name: 'Show',
     items: [
-      { id: 'good', actions: [set('lyrics/song', 'Good.txt'), set('lyrics/index', 0), { op: 'get', key: 'lyrics/@command/clear' }, { op: 'put', key: 'probe/@fire/a', value: '/files/media/here%20now.png' }] },
+      { id: 'good', actions: [set('lyrics/song', 'Good.txt'), set('lyrics/index', 1), { op: 'get', key: 'lyrics/@command/clear' }, { op: 'put', key: 'probe/@fire/a', value: '/files/media/here%20now.png' }] },
       { id: 'song-gone', actions: [set('lyrics/song', 'Gone.txt')] },
       { id: 'song-empty', actions: [set('lyrics/song', '')] },
       { id: 'file-gone', actions: [{ op: 'put', key: 'probe/@fire/b', value: { deep: ['/files/media/not%20here.mp4'] } }] },

@@ -30,3 +30,88 @@ export const byOrderThenName = (a, b) =>
 
 /** The hub's wall clock through a bus, or the local clock when it has none (a test double). */
 export const hubNow = (bus) => (typeof bus?.now === 'function' ? bus.now() : Date.now());
+
+// ── times: one notation, 1h2m3s, everywhere an operator reads or types one ──
+
+/**
+ * A typed time of day → "HH:MM" or "HH:MM:SS", as it is stored ("9h55m", "9h55", "30m" after midnight, "9:55", "9.55",
+ * "955", "18"); empty → "", unreadable → null.
+ */
+export function parseTimeOfDay(text) {
+  const s = String(text ?? '').toLowerCase().replace(/\s+/g, '');
+  if (!s) return '';
+  const units = /^(?:(\d{1,2})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?$/.exec(s) ?? /^(\d{1,2})h(\d{1,2})$/.exec(s);
+  const m = units ? [s, ...[1, 2, 3].map((i) => (units[i] ?? '0').padStart(2, '0'))] : (/^(\d{1,2})(?:[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s) ?? /^(\d{1,2})(\d{2})$/.exec(s));
+  if (!m) return null;
+  const [h, min, sec] = [m[1], m[2] ?? '00', m[3]];
+  if (Number(h) > 23 || Number(min) > 59 || Number(sec ?? 0) > 59) return null;
+  return [h.padStart(2, '0'), min, ...(Number(sec) ? [sec] : [])].join(':');
+}
+
+/** A stored time of day in the notation of durations, always with its hour: "09:55" → "9h55m", "00:30" → "0h30m"; none → "". */
+export function formatTimeOfDay(time) {
+  if (!time) return '';
+  const [h, m = 0, s = 0] = String(time).split(':').map(Number);
+  return `${h}h${formatDuration(m * 60 + s)}`;
+}
+
+/**
+ * Seconds as the units that are not zero, unpadded: 90 → "1m30s", 3600 → "1h", 7500 → "2h5m", 93784.25 →
+ * "1d2h3m4.25s", 0.5 → "500ms". Zero is empty: a time that is not set shows nothing.
+ */
+export function formatDuration(sec) {
+  if (sec == null || sec === '' || !Number.isFinite(Number(sec))) return '—';
+  const sign = Number(sec) < 0 ? '-' : '';
+  let ms = Math.round(Math.abs(Number(sec)) * 1000);
+  if (!ms) return '';
+  if (ms < 1000) return `${sign}${ms}ms`;
+  const d = Math.floor(ms / 86400000);
+  ms -= d * 86400000;
+  const h = Math.floor(ms / 3600000);
+  ms -= h * 3600000;
+  const m = Math.floor(ms / 60000);
+  ms -= m * 60000;
+  const s = ms / 1000;
+  const parts = [d && `${d}d`, h && `${h}h`, m && `${m}m`, s && `${Number(s.toFixed(3))}s`].filter(Boolean);
+  return sign + parts.join('');
+}
+
+/** A clip's length, in whole seconds: 63.487 → "1m3s", 0.4 → "1s"; not known → "". */
+export const formatLength = (sec) => (Number(sec) > 0 ? formatDuration(Math.max(1, Math.round(Number(sec)))) : '');
+
+/**
+ * The same notation for a time that runs (a clip's position, what is left of it), in whole seconds that always show:
+ * 0.4 → "0s", 60 → "1m0s", 3723.2 → "1h2m3s".
+ */
+export function formatRunningTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const h = Math.floor(m / 60);
+  return `${h ? `${h}h` : ''}${m ? `${m % 60}m` : ''}${s % 60}s`;
+}
+
+/**
+ * Typed duration → seconds, or null: "1d2h3m4.5s" (any subset, spaces allowed, "250ms" too), "1:30" / "1:02:03" /
+ * "1:02:03:04" (d:h:m:s), or a plain number of seconds.
+ */
+export function parseDuration(text) {
+  let s = String(text ?? '').trim().toLowerCase().replace(/−/g, '-').replace(/,/g, '.').replace(/\s+/g, '');
+  if (!s) return null;
+  let sign = 1;
+  if (s[0] === '-' || s[0] === '+') {
+    if (s[0] === '-') sign = -1;
+    s = s.slice(1);
+  }
+  const num = '(\\d+(?:\\.\\d*)?|\\.\\d+)';
+  if (new RegExp(`^${num}$`).test(s)) return sign * Number(s);
+  if (s.includes(':')) {
+    const parts = s.split(':');
+    if (parts.length > 4 || parts.some((x) => x === '' || !/^\d+(?:\.\d*)?$/.test(x))) return null;
+    const mult = [1, 60, 3600, 86400];
+    return sign * parts.reverse().reduce((a, x, i) => a + Number(x) * mult[i], 0);
+  }
+  const m = new RegExp(`^(?:${num}d)?(?:${num}h)?(?:${num}m(?!s))?(?:${num}s)?(?:${num}ms)?$`).exec(s);
+  if (!m || !m.slice(1).some((x) => x != null)) return null;
+  const [d, h, mi, se, ms] = m.slice(1).map((x) => (x == null ? 0 : Number(x)));
+  return sign * (d * 86400 + h * 3600 + mi * 60 + se + ms / 1000);
+}

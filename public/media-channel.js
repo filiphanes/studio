@@ -35,6 +35,9 @@ export const MEDIA_DEFAULTS = Object.freeze({
   duration: 0,
 });
 
+/** The folder of the media store that recordings go to, each in a folder of its own. */
+export const RECORDINGS = 'recordings';
+
 const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp']);
 const VIDEO_EXT = new Set(['mp4', 'm4v', 'webm', 'ogv', 'mov', 'mkv']);
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus']);
@@ -173,15 +176,6 @@ export function mediaSync(live, now, currentTime, frameRate = 50, duration = 0) 
     if (Math.abs(drift) > frame / 2) nudge = clamp(drift, -0.08, 0.08);
   }
   return { target, drift, held, ended, playing, seek, rate: rate * (1 + nudge) };
-}
-
-/** "0:07" / "1:02:03" — the panel's time labels. */
-export function formatMediaTime(seconds) {
-  const s = Math.max(0, Math.floor(Number(seconds) || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  return h ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`;
 }
 
 /** The file name a media item is shown by: extension included, the way the library lists its files. */

@@ -29,6 +29,7 @@ import {
   srtQueueTime,
   SRT_DEFAULT_LATENCY,
 } from '../server/templates.js';
+import { isListening } from '../stream-address.js';
 
 const OPTS = { filesDir: '/studio/files', httpUrl: 'http://127.0.0.1:8080' };
 const MAC = { gpu: { backend: 'metal', adapter: 'Apple M5', software: false }, browser: 'cef', display: { available: true }, elements: { appsink: true, autoaudiosink: true, textrender: true, vtenc_h264_hw: true, x264enc: true, avenc_aac: true, opusenc: true }, encoders: { video: ['x264enc'], audio: ['avenc_aac', 'opusenc'] } };
@@ -62,7 +63,7 @@ test('pageUrl keeps absolute URLs and resolves a relative one against the hub', 
 // ── inputs → ProducerSpec ──
 
 test('an srt input is one fallbacksrc producer with the validated connection in its URI', () => {
-  const list = inputProducer('cam1', { kind: 'srt', uri: 'srt://:9000', mode: 'listener', latency: 120, passphrase: 'pass word+1', streamid: '#!::r=live' }, MAC, [], OPTS);
+  const list = inputProducer('cam1', { kind: 'stream', uri: 'srt://:9000', latency: 120, passphrase: 'pass word+1', streamid: '#!::r=live' }, MAC, [], OPTS);
   assert.equal(list[0].key, 'gst/producer/in=cam1');
   const spec = list[0].value;
   assert.equal(spec.owner, 'playout');
@@ -75,6 +76,33 @@ test('an srt input is one fallbacksrc producer with the validated connection in 
   assert.match(spec.pipeline, /restart-timeout=2000000000/);
   assert.match(spec.pipeline, new RegExp(`retry-timeout=${Number.MAX_SAFE_INTEGER}`));
   assert.match(spec.pipeline, /restart-on-eos=true/);
+});
+
+test('the address of a stream chooses the protocol, the mode and the fields that count', () => {
+  const ALL = { ...MAC, elements: { ...MAC.elements, ndisrc: true, ndisrcdemux: true } };
+  const graph = (record) => inputProducer('s', { kind: 'stream', ...record }, ALL, [], OPTS)[0].value;
+  const srt = (record) => /uri="([^"]*)"/.exec(graph(record).pipeline)[1];
+  // This machine's port is listened on, another host is called; what the address or the record says wins, in that order.
+  assert.equal(srt({ uri: 'srt://0.0.0.0:9000' }), 'srt://0.0.0.0:9000?mode=listener&latency=200');
+  assert.equal(srt({ uri: 'srt://10.0.0.5:9000' }), 'srt://10.0.0.5:9000?mode=caller&latency=200');
+  assert.match(srt({ uri: 'srt://10.0.0.5:9000?mode=listener&latency=80' }), /mode=listener&latency=80$/);
+  assert.match(srt({ uri: 'srt://10.0.0.5:9000?mode=listener&latency=80', mode: 'rendezvous', latency: 300 }), /mode=rendezvous&latency=300$/);
+  assert.match(graph({ uri: 'srt://10.0.0.5:9000?latency=80' }).pipeline, /timeout=2080000000/, 'the wait follows the latency in use');
+  assert.match(srt({ uri: 'srt://10.0.0.5:9000', mode: 'auto' }), /mode=caller/);
+  assert.equal(isListening({ kind: 'stream', uri: 'srt://:9000' }), true);
+  for (const uri of ['srt://10.0.0.5:9000', 'udp://0.0.0.0:5000', 'rtsp://0.0.0.0/live']) assert.equal(isListening({ kind: 'stream', uri }), false, uri);
+  // Everything else GStreamer opens is opened as it is written, and SRT's fields left in the record stay out of it.
+  for (const uri of ['udp://0.0.0.0:5000', 'rtmp://10.0.0.5/live/key', 'https://example.org/live.m3u8']) assert.equal(srt({ uri, mode: 'caller', passphrase: '0123456789' }), uri);
+  // NDI goes by the sender's name, or by its network address.
+  assert.match(graph({ uri: 'ndi://HOST%20(Camera)' }).pipeline, /^ndisrc ndi-name="HOST \(Camera\)"/);
+  assert.match(graph({ uri: 'ndi://192.168.1.20:5961' }).pipeline, /^ndisrc url-address="192\.168\.1\.20:5961"/);
+  assert.match(inputRecordProblem({ kind: 'stream', uri: '10.0.0.5:9000' }), /does not say how to connect/);
+  assert.match(inputRecordProblem({ kind: 'stream' }), /needs an address/);
+  // One branch only, whichever protocol brings it.
+  const sound = graph({ uri: 'rtsp://cam/live', stream: 'audio' });
+  assert.match(sound.pipeline, /name="?src"? src\. ! application\/x-rtp,media=audio ! decodebin name=da src\. ! application\/x-rtp,media=video ! fakesink sync=false async=false$/);
+  assert.equal(sound.has_video, false);
+  assert.match(graph({ uri: 'udp://0.0.0.0:5000', stream: 'video' }).pipeline, /enable-audio=false/);
 });
 
 test('a media input takes the channel’s live file, freezes a still and keeps an audio file video-less', () => {
@@ -97,7 +125,7 @@ test('a media input takes the channel’s live file, freezes a still and keeps a
 });
 
 test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine browser', () => {
-  const rtsp = inputProducer('cam2', { kind: 'rtsp', uri: 'rtsp://10.0.0.2/live', latency: 200, transport: 'tcp' }, MAC, [], OPTS)[0].value;
+  const rtsp = inputProducer('cam2', { kind: 'stream', uri: 'rtsp://10.0.0.2/live', latency: 200, transport: 'tcp' }, MAC, [], OPTS)[0].value;
   assert.match(rtsp.pipeline, /^rtspsrc location="rtsp:\/\/10\.0\.0\.2\/live" latency=200 protocols="?tcp"? name="?src"?/);
   assert.match(rtsp.pipeline, /src\. ! decodebin name=dv src\. ! decodebin name=da/);
   const page = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, MAC, [], OPTS)[0].value;
@@ -157,12 +185,12 @@ test('a text input record is checked before a graph is built', () => {
 
 test('ndi and decklink producers keep their stream modes and refuse a missing runtime', () => {
   const FULL = { ...MAC, elements: { ...MAC.elements, ndisrc: true, ndisrcdemux: true, ndisink: true, ndisinkcombiner: true, decklinkvideosrc: true, decklinkaudiosrc: true, decklinkvideosink: true, decklinkaudiosink: true } };
-  const ndi = inputProducer('cam', { kind: 'ndi', ndiName: 'HOST (Camera)', bandwidth: 100 }, FULL, [], OPTS)[0].value;
+  const ndi = inputProducer('cam', { kind: 'stream', uri: 'ndi://HOST (Camera)', bandwidth: 100 }, FULL, [], OPTS)[0].value;
   assert.match(ndi.pipeline, /ndisrc ndi-name="HOST \(Camera\)" bandwidth=100/);
   assert.match(ndi.pipeline, new RegExp(`timeout=${NDI_TIMEOUT_MS} connect-timeout=${NDI_CONNECT_TIMEOUT_MS}`));
   assert.equal(ndi.has_video, true);
   assert.equal(ndi.has_audio, true);
-  throwsCode(() => inputProducer('cam', { kind: 'ndi', ndiName: 'x' }, { ...MAC, elements: {} }, [], OPTS), 'unavailable');
+  throwsCode(() => inputProducer('cam', { kind: 'stream', uri: 'ndi://x' }, { ...MAC, elements: {} }, [], OPTS), 'unavailable');
   const deck = inputProducer('sdi', { kind: 'decklink', deviceNumber: 0, stream: 'audio' }, FULL, [], OPTS)[0].value;
   assert.match(deck.pipeline, /^decklinkvideosrc .* ! fakesink sync=false async=false decklinkaudiosrc /);
   assert.equal(deck.has_video, false);
@@ -220,7 +248,7 @@ test('a channel spec names producer, route and colour sides and carries the mete
 const output = (kind, extra = {}) => ({ name: kind, kind, video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 }, ...extra });
 
 test('an srt output is a ConsumerSpec whose chain links in_v and in_a and names pay elements', () => {
-  const built = consumerSpec('main', 'srt1', output('srt', { url: 'srt://10.0.0.9:9000', mode: 'caller' }), MAC);
+  const built = consumerSpec('main', 'srt1', output('stream', { uri: 'srt://10.0.0.9:9000' }), MAC);
   assert.equal(built.key, 'gst/consumer/out=main=srt1');
   assert.equal(built.value.channel, 'main');
   assert.equal(built.value.stream, 'audio_video');
@@ -232,15 +260,15 @@ test('an srt output is a ConsumerSpec whose chain links in_v and in_a and names 
 });
 
 test('rtmp, rtsp serve/push, ndi and decklink outputs keep their old element properties', () => {
-  const rtmp = consumerSpec('main', 'r', output('rtmp', { url: 'rtmp://a/b', key: 'k' }), MAC).value;
+  const rtmp = consumerSpec('main', 'r', output('stream', { uri: 'rtmp://a/b', key: 'k' }), MAC).value;
   assert.match(rtmp.kind.pipeline, /flvmux streamable=true name=mux/);
   assert.match(rtmp.kind.pipeline, /rtmp2sink location="rtmp:\/\/a\/b\/k" async=false/);
-  const serve = consumerSpec('main', 'rtsp1', output('rtsp', { mode: 'serve' }), MAC).value;
+  const serve = consumerSpec('main', 'rtsp1', output('stream', { uri: 'rtsp://0.0.0.0' }), MAC).value;
   assert.equal(serve.kind.mount, '/main/rtsp1');
   assert.match(serve.kind.pipeline, /rtph264pay config-interval=-1 pt=96 name=pay0/);
-  const push = consumerSpec('main', 'rtsp2', output('rtsp', { mode: 'push', url: 'rtsp://dest/x' }), MAC).value;
+  const push = consumerSpec('main', 'rtsp2', output('stream', { uri: 'rtsp://dest/x' }), MAC).value;
   assert.match(push.kind.pipeline, /rtspclientsink location="rtsp:\/\/dest\/x" name="?sink"?/);
-  const ndi = consumerSpec('main', 'ndi1', output('ndi', { ndiName: 'PROGRAM', stream: 'audio_video' }), { ...MAC, elements: { ...MAC.elements, ndisink: true, ndisinkcombiner: true } }).value;
+  const ndi = consumerSpec('main', 'ndi1', output('stream', { uri: 'ndi://PROGRAM', stream: 'audio_video' }), { ...MAC, elements: { ...MAC.elements, ndisink: true, ndisinkcombiner: true } }).value;
   assert.match(ndi.kind.pipeline, /ndisinkcombiner name=comb\.video/);
   assert.match(ndi.kind.pipeline, /ndisink ndi-name="PROGRAM" async=false/);
   const deck = consumerSpec('main', 'sdi', output('decklink', { deviceNumber: 0, stream: 'video' }), { ...MAC, elements: { ...MAC.elements, decklinkvideosink: true, decklinkaudiosink: true } }, { devices: [] }).value;
@@ -300,7 +328,44 @@ test('the panels pre-fill their custom drafts from the shared module', () => {
 });
 
 test('a missing encoder is a no-encoder error before any pipeline is written', () => {
-  throwsCode(() => consumerSpec('main', 'srt1', output('srt', { url: 'srt://x:9000' }), { ...MAC, elements: {}, encoders: {} }), 'no-encoder');
+  throwsCode(() => consumerSpec('main', 'srt1', output('stream', { uri: 'srt://x:9000' }), { ...MAC, elements: {}, encoders: {} }), 'no-encoder');
+});
+
+test('the address of a stream output chooses the protocol, who calls, and the fields that count', () => {
+  const NDI = { ...MAC, elements: { ...MAC.elements, ndisink: true, ndisinkcombiner: true } };
+  const kindOf = (extra) => consumerSpec('main', 'o', output('stream', extra), NDI).value.kind;
+  const chain = (extra) => kindOf(extra).pipeline;
+  // This machine waits on its port, another host is called; `mode` says otherwise when it must.
+  assert.match(chain({ uri: 'srt://0.0.0.0:9100', mode: 'auto' }), /mux\. ! srtsink uri="srt:\/\/0\.0\.0\.0:9100\?mode=listener" wait-for-connection=false$/);
+  assert.match(chain({ uri: 'srt://10.0.0.9:9000', mode: 'auto' }), /mux\. ! queue .*! srtsink uri="srt:\/\/10\.0\.0\.9:9000"$/);
+  assert.match(chain({ uri: 'srt://10.0.0.9:9000', mode: 'listener' }), /mode=listener/);
+  // RTSP: this machine serves at the path of the address, another one is published to.
+  assert.equal(kindOf({ uri: 'rtsp://0.0.0.0/program' }).mount, '/program');
+  assert.equal(kindOf({ uri: 'rtsp:///live/one' }).mount, '/live/one');
+  assert.equal(kindOf({ uri: 'rtsp://0.0.0.0/' }).mount, '/main/o');
+  assert.equal(kindOf({ uri: 'rtsp://user:pw@server:8554/x' }).mount, undefined);
+  assert.match(chain({ uri: 'rtsp://user:pw@server:8554/x' }), /rtspclientsink location="rtsp:\/\/user:pw@server:8554\/x"/);
+  assert.match(chain({ uri: 'udp://239.0.0.1:5000' }), /mux\. ! udpsink host="239\.0\.0\.1" port=5000$/);
+  assert.match(chain({ uri: 'ndi://Studio%20Program' }), /ndisink ndi-name="Studio Program" async=false$/);
+  // One branch only: nothing waits for the other one, and its encoder is not needed.
+  const video = chain({ uri: 'srt://0.0.0.0:9100', stream: 'video' });
+  assert.match(video, /vparse\. ! mpegtsmux alignment=7 name=mux mux\. ! srtsink/);
+  assert.doesNotMatch(video, /in_a|aparse/);
+  const sound = chain({ uri: 'rtsp://0.0.0.0', stream: 'audio' });
+  assert.match(sound, /aparse\. ! rtpmp4gpay pt=97 name=pay0$/, 'the server looks for pay0 first');
+  assert.doesNotMatch(sound, /in_v|vparse/);
+  assert.match(consumerSpec('main', 'r', output('record', { file: 'shared/x.ts', stream: 'audio' }), MAC).value.kind.pipeline, /aparse\. ! mpegtsmux .* mux\. ! filesink/);
+  for (const [uri, why] of [
+    [undefined, /needs an address/],
+    ['10.0.0.9:9000', /does not say how to connect/],
+    ['http://host/live.m3u8', /cannot be sent to http/],
+    ['rtsp://0.0.0.0:8554/x', /leave the port out/],
+    ['rtsp://0.0.0.0/a b', /is not made of letters/],
+    ['udp://0.0.0.0:5000', /names where to send/],
+    ['udp://10.0.0.9', /names where to send/],
+    ['rtmp:///app', /names no server/],
+    ['ndi://', /needs a name/],
+  ]) assert.match(outputRecordProblem({ kind: 'stream', uri }), why, String(uri));
 });
 
 test('the encoder preference follows the platform and the software GPU', () => {
@@ -311,12 +376,11 @@ test('the encoder preference follows the platform and the software GPU', () => {
 });
 
 test('the input and output write checks refuse bad SRT, NDI and DeckLink fields', () => {
-  assert.equal(inputRecordProblem({ kind: 'srt', uri: 'srt://:9000?mode=listener' }), null);
-  assert.match(inputRecordProblem({ kind: 'srt', uri: 'srt://host:9000?bare' }), /has no value/);
-  assert.match(inputRecordProblem({ kind: 'ndi' }), /needs "ndiName" or "url"/);
+  assert.equal(inputRecordProblem({ kind: 'stream', uri: 'srt://:9000?mode=listener' }), null);
+  assert.match(inputRecordProblem({ kind: 'stream', uri: 'srt://host:9000?bare' }), /has no value/);
+  assert.match(inputRecordProblem({ kind: 'stream', uri: 'ndi://' }), /needs a name/);
   assert.match(outputRecordProblem({ kind: 'decklink', decklinkMode: 'nope' }), /mode/);
-  assert.match(outputRecordProblem({ kind: 'rtsp', mode: 'push' }), /rtsp push output needs/);
-  assert.match(outputRecordProblem({ kind: 'srt', url: 'srt://x:9000', layers: [0, 2] }), /"layers" is not supported/);
+  assert.match(outputRecordProblem({ kind: 'stream', uri: 'srt://x:9000', layers: [0, 2] }), /"layers" is not supported/);
 });
 
 test('SRT settings and the queue follow the same rules as before', () => {

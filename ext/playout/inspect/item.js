@@ -16,7 +16,7 @@ import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 import { watchNode } from '../node.js';
-import { inputStateLabel, stateLabel } from '../common.js';
+import { kindLabel, inputStateLabel, stateLabel } from '../common.js';
 import { isObj } from '@studio/util';
 import { copyText } from '@studio/ui-kit';
 
@@ -77,20 +77,7 @@ export function mount(container, ctx) {
     if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
   });
 
-  // The engine machine's monitors as it counts them (`gst/<node>/status` field `display.screens`, left to right): a screen
-  // output's display picker. A changed list rebuilds an open screen output form unless the operator is typing.
-  let screens = [];
-  let screensSig = '[]';
-  const offDisplays = watchNode(ctx.kv, 'status', (value) => {
-    const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
-    const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
-    if (sig === screensSig) return;
-    screens = list;
-    screensSig = sig;
-    const cur = selection.get();
-    const record = cur.kind === 'output' ? ctx.kv.get(`playout/${cur.channel}/output/${cur.id}`) : null;
-    if (!disposed && isObj(record) && record.kind === 'screen' && !body.contains(document.activeElement)) renderSelection();
-  });
+  let screens = []; // the engine machine's monitors (a screen output's display picker), followed below
 
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('inspector.writeError'), ...opts });
 
@@ -143,7 +130,7 @@ export function mount(container, ctx) {
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : null;
       const tallyNow = tallyOf(tally);
-      sub = [isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, state ? inputStateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
+      sub = [kindLabel(t, rec), state ? inputStateLabel(t, state) : null, tallyNow.text].filter(Boolean).join(' · ');
       if (state === 'error' || state === 'lost') headSub.classList.add('error');
       else if (tallyNow.level) headSub.classList.add(tallyNow.level);
     } else if (sel.kind === 'output') {
@@ -155,7 +142,7 @@ export function mount(container, ctx) {
       name = String(rec?.name ?? sel.id ?? '');
       const state = isObj(status) && typeof status.state === 'string' ? status.state : on ? 'starting' : 'idle';
       const kbps = Number(status?.kbps);
-      sub = [channelName(), isObj(rec) && rec.kind ? t(`kind.${rec.kind}`) : null, stateLabel(t, state), on ? t('outputs.on') : null].filter(Boolean).join(' · ');
+      sub = [channelName(), kindLabel(t, rec), stateLabel(t, state), on ? t('outputs.on') : null].filter(Boolean).join(' · ');
       if (Number.isFinite(kbps)) sub += ` · ${t('outputs.kbps', { kbps: Math.round(kbps) })}`;
       if (state === 'error' || state === 'unavailable') headSub.classList.add('error');
       else if (state === 'live') headSub.classList.add('live');
@@ -266,11 +253,15 @@ export function mount(container, ctx) {
     delete formSchema.description;
     let value = ctx.kv.get(key);
     value = isObj(value) ? structuredClone(value) : emptyValue(formSchema, formSchema);
-    const commit = ctx.ui.debounce(() => {
+    // A refused edit goes along with the next one: another kind is only valid once the field it needs is filled in.
+    const refused = new Map(); // path key → edit
+    const commit = ctx.ui.debounce(async () => {
       const entry = pending.get(key);
       if (!entry) return;
       pending.delete(key);
-      write(key, mergedValue(key, entry));
+      const saved = await write(key, mergedValue(key, entry), { message: (err) => `${t('inspector.writeError')}: ${err.message}` });
+      if (saved === null) for (const [path, edit] of entry.edits) refused.set(path, edit);
+      else refused.clear();
     }, 180);
     const form = recordForm(formSchema, value, {
       root: formSchema,
@@ -283,7 +274,7 @@ export function mount(container, ctx) {
       copy,
       onChange: (segments, next) => {
         value = applyAtPath(value, segments, next);
-        const entry = pending.get(key) ?? { value, edits: new Map() };
+        const entry = pending.get(key) ?? { value, edits: new Map(refused) };
         entry.value = value;
         entry.edits.set(pathKey(segments), { segments, next });
         pending.set(key, entry);
@@ -294,6 +285,7 @@ export function mount(container, ctx) {
     body.append(sec);
     editors.set(key, {
       set(next) {
+        refused.clear();
         value = next;
         form.set(next);
       },
@@ -378,43 +370,22 @@ export function mount(container, ctx) {
     });
   }
 
-  /**
-   * The output's record form. A screen output shows only its own fields (name, kind, display, window mode and
-   * size, sound), with the display as a picker over the engine's monitors; every other kind hides them.
-   * Switching the kind to or from `screen` rebuilds the form.
-   */
-  const SCREEN_FIELDS = ['name', 'kind', 'display', 'screenMode', 'width', 'height', 'sound'];
-  const isScreenKind = (record) => isObj(record) && record.kind === 'screen';
+  /** The output's record form, with a screen output's display as a picker over the engine's monitors. */
   function outputSection(key) {
-    const screen = isScreenKind(ctx.kv.get(key));
-    offs.push(
-      ctx.kv.watch(key, (_key, value) => {
-        if (value === undefined || isScreenKind(value) === screen) return;
-        setTimeout(() => {
-          if (!disposed && selection.get().kind === 'output' && isScreenKind(ctx.kv.get(key)) !== screen) renderSelection();
-        }, 0);
-      }),
-    );
     recordSection(key, t('outputs.details'), {
       transform(formSchema) {
-        const properties = {};
-        for (const [name, p] of Object.entries(formSchema.properties ?? {})) {
-          if (screen ? SCREEN_FIELDS.includes(name) : !SCREEN_FIELDS.slice(2).includes(name)) properties[name] = p;
+        const current = ctx.kv.get(key)?.display;
+        const values = screens.map((_s, i) => i);
+        const labels = Object.fromEntries(
+          screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.output.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
+        );
+        if (Number.isInteger(current) && !values.includes(current)) {
+          values.push(current);
+          labels[current] = String(current + 1);
         }
-        if (screen && isObj(properties.display)) {
-          const current = ctx.kv.get(key)?.display;
-          const values = screens.map((_s, i) => i);
-          const labels = Object.fromEntries(
-            screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.output.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
-          );
-          if (Number.isInteger(current) && !values.includes(current)) {
-            values.push(current);
-            labels[current] = String(current + 1);
-          }
-          if (values.length) properties.display = { ...properties.display, enum: values, gddOptions: { labels } };
-        }
-        const required = screen ? ['name', 'kind'] : formSchema.required;
-        return { ...formSchema, properties, ...(required ? { required } : {}) };
+        if (!values.length) return formSchema;
+        const { display } = formSchema.properties;
+        return { ...formSchema, properties: { ...formSchema.properties, display: { ...display, enum: values, gddOptions: { labels } } } };
       },
     });
   }
@@ -486,6 +457,20 @@ export function mount(container, ctx) {
       if (selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
     })
     .catch(() => {});
+
+  // The engine machine's monitors as it counts them (`gst/<node>/status` field `display.screens`, left to right): a screen
+  // output's display picker. A changed list rebuilds an open screen output form unless the operator is typing.
+  // `watchNode` hands over a status it already has at once, so this waits until everything a rebuild uses is there.
+  let screensSig = '[]';
+  const offDisplays = watchNode(ctx.kv, 'status', (value) => {
+    const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
+    const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
+    if (sig === screensSig) return;
+    screens = list;
+    screensSig = sig;
+    const cur = selection.get();
+    if (!disposed && cur.kind === 'output' && !body.contains(document.activeElement)) renderSelection();
+  });
 
   const offSelection = selection.on(() => renderSelection());
   renderSelection();

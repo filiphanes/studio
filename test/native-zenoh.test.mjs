@@ -1,6 +1,6 @@
 /**
  * The Node SDK's native Zenoh client (sdk/node/zenoh) against a real hub, over TCP and WebSocket: pub/sub, a value
- * larger than a batch (fragments), queries both ways, liveliness, the KV storage and the full bus (BusClient on
+ * larger than a batch (fragments), queries both ways, a large answer to a busy reader, liveliness, the KV storage and the full bus (BusClient on
  * the native session). Plus the key expression intersection its local dispatch uses.
  *
  *   HUB_BIN=dist/studio-agent node --test test/native-zenoh.test.mjs
@@ -20,7 +20,7 @@ import { intersects, keyKind, matchKey } from '../public/keyexpr.js';
 import { Kv } from '../public/kv.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
-import { Locality } from '../public/zenoh-native/types.js';
+import { CongestionControl, Locality } from '../public/zenoh-native/types.js';
 import { until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -307,6 +307,40 @@ test('native sessions over TCP and WebSocket', { timeout: 60_000 }, async (t) =>
       }
       assert.ok(A.isClosed && B.isClosed);
     });
+  }
+});
+
+test('a reader that is busy while a large answer arrives gets all of it, and the answers after it', { timeout: 60_000 }, async (t) => {
+  if (!fs.existsSync(BIN)) return t.skip(`${BIN} not found; run cargo dist`);
+  const hub = await startHub();
+  t.after(() => hub.stop());
+  const KEYS = 200;
+  const text = 'x'.repeat(100_000); // more than a batch (64 KiB): every reply is sent in fragments
+  const writer = await NativeSession.open(hub.tcp);
+  t.after(() => writer.close());
+  for (let i = 0; i < KEYS; i++) await writer.put(`native/big/${i}`, text, { congestionControl: CongestionControl.BLOCK });
+  await until(async () => (await collect(writer, 'native/big/*')).length === KEYS, { what: 'all stored' });
+
+  for (const link of ['tcp', 'ws']) {
+    const reader = await NativeSession.open(hub[link]);
+    try {
+      // From the first reply this process reads nothing for a while: the 20 MB are more than the sockets' buffers and
+      // the router's queue hold, so the router has to wait.
+      let replies = 0;
+      await new Promise((resolve) => {
+        const onReply = (reply) => {
+          if (typeof reply.result().keyexpr !== 'function') return;
+          if (replies++ > 0) return;
+          const end = Date.now() + 400;
+          while (Date.now() < end);
+        };
+        reader.get('native/big/*', { timeout: 5000, handler: [onReply, resolve] });
+      });
+      assert.equal(replies, KEYS, `${link}: every value of the large answer`);
+      assert.equal((await collect(reader, 'native/big/1')).length, 1, `${link}: the next answer`);
+    } finally {
+      await reader.close();
+    }
   }
 });
 

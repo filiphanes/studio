@@ -224,7 +224,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   const folders = await request('lyrics/@folders');
   const songs = await request('lyrics/@folder', folders[0].folder);
   await bus.kv.put('lyrics/song', songs[0].path); // load the song, then take its first verse
-  await bus.kv.put('lyrics/index', 0);
+  await bus.kv.put('lyrics/index', 1);
 
   await until(async () => (await source('lyrics'))?.data.text?.includes('FIRST'), { what: 'first lyric on the layer' });
   assert.equal((await source('lyrics')).playing, true);

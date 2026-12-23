@@ -17,6 +17,7 @@ export const role = 'operate';
 import { deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
+import { kindLabel } from '../common.js';
 import { createPreview } from '../preview.js';
 import { canon } from '../server/canon.js';
 import { isObj, clamp } from '@studio/util';
@@ -282,7 +283,7 @@ export function mount(el, ctx) {
         id: `input:${id}`,
         label: String(rec.name || id),
         producer: { type: 'input', input: id },
-        title: rec.kind ? t(`kind.${rec.kind}`) : '',
+        title: kindLabel(t, rec),
         colour: rec.kind === 'color' ? rec.color : null,
       }));
     sourceList = list;

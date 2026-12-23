@@ -33,7 +33,7 @@ export function mount(el, ctx) {
       tile: (r) => ({ sub: `${bpm(r.id)} BPM`, state: followers(r).some((e) => model.live.effectLevel.get(e.id) > 0) ? 'is-live' : '', title: t('speed.tap') }),
       onTile: (r) => tap(r.id),
       columns: () => [
-        { id: 'bpm', title: t('schemas.bpm'), width: '64px', align: 'right', mono: true, sortable: true, value: (r) => bpm(r.id), version: (r) => bpm(r.id), edit: (r) => valueEdit(ctx, `dmx/speed-master/${r.id}/bpm`, bpm(r.id)) },
+        { id: 'bpm', title: t('schemas.bpm'), width: 'minmax(44px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => bpm(r.id), version: (r) => bpm(r.id), edit: (r) => valueEdit(ctx, `dmx/speed-master/${r.id}/bpm`, bpm(r.id)) },
         faderColumn(ctx, {
           id: 'tempo',
           title: t('speed.tempo'),
@@ -42,7 +42,7 @@ export function mount(el, ctx) {
           readout: false,
           cellTitle: (r) => `${bpm(r.id)} BPM`,
         }),
-        { id: 'effects', title: t('schemas.effects'), value: names, version: names },
+        { id: 'effects', title: t('schemas.effects'), width: 'minmax(56px, .7fr)', value: names, version: names },
       ],
     };
   });

@@ -5,7 +5,7 @@
  *
  * The model is deliberately dumb: kinds and pickers live in the panels; the engine only knows actions. An action
  * has one **address** and a value, in the grammar every extension shares (address.js):
- *   <key>                 a parameter write (KV: a set its owner applies), e.g. lyrics/song "…", lyrics/index 0 —
+ *   <key>                 a parameter write (KV: a set its owner applies), e.g. lyrics/song "…", lyrics/index 1 —
  *                         awaited
  *   <ext>/@command/<id>   run an operator command (a query; the value is its argument; awaited)
  *   <key with an @ chunk> publish a message (a stream; any bus key, keyexpr.js keyKind)
@@ -24,6 +24,10 @@
  *   rundown/live     { list, cue, index, followAt, followDuration } — the playhead; restored after a restart,
  *                    chains are not resumed. followAt is the hub time (ms) when a pending auto-continue fires
  *                    (0 when none), followDuration its wait (ms), so every station can show the countdown.
+ *   rundown/running  [{ list, cue, since, of, on: { "<address>": <content> }, clock? }] — the cues whose content is still
+ *                    on air, in the order they were fired (running.js): any number of them, while the playhead only says
+ *                    what GO fires next. `since` is when it began (hub ms), `of` how many things the cue puts on air and
+ *                    `on` those that are, `clock` the transport of its clip (public/media-channel.js).
  *   rundown/planned  { list, cue, at } — the active rundown's next planned cue and when it fires (show ms), null when
  *                    none is ahead. A planned cue (`plannedTime`, planned.js) fires by itself at its time and takes the
  *                    playhead there, past the cues before it. One the playhead has passed does not fire again; one
@@ -43,7 +47,8 @@
  *   loaded; one that differs from KV's list is kept as <id>.rundown.json.bak and written again (syncFiles).
  *   rundown/deleted/<list> remembers a deleted list, so no older file of it brings it back.
  * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset |
- *           hold (planned cues: true, false, or the other way round)
+ *           hold (planned cues: true, false, or the other way round) | stop (a running cue by its id, or every one:
+ *           what it put on air goes off, and an automatic continue that waits is cancelled)
  * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
  *           become the active one. The Media panel makes its playlists this way.
@@ -56,8 +61,8 @@
  *           rundown/@suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
  *           file's URL), for fields that take a rundown (the OGraf Playlist graphic's file, `x-ui.suggest`)
  *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
- *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the cue on air is
- *           the one that wrote it (an action with that address, and that value when given)
+ *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the last cue fired, or
+ *           one still running, wrote it (an action with that address, and that value when given)
  *           rundown/@check { list? } → { list, checked, cues: [{ cue, address, code, … }], show: [{ extension, code, … }] }
  *           — what would go wrong if the active rundown (or `list`) ran now; nothing is applied (check.js). `show` is what
  *           is wrong whatever the cues say: an extension that is not running, and what the extensions' own checks found
@@ -73,9 +78,10 @@ import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, 
 import { checkCues } from './check.js';
 import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf } from './cues.js';
 import { isPlannedTime, nextPlanned } from './planned.js';
+import { createRunning } from './running.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, orderAt, renumber, same, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
-import { fold, isObj } from '../../public/util.js';
+import { fold, formatTimeOfDay, isObj } from '../../public/util.js';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
@@ -167,7 +173,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
    * Fire one cue: the actions of one owner in order (a song is loaded before its verse is taken), the owners at once,
    * at `due` (show ms) or as soon as they can all have it. An owner still busy with an earlier cue takes these after
    * it. A failed action is an event; the next action still fires. Returns { at, done }: when the cue starts, and a
-   * promise of every action done or failed.
+   * promise, once every action is done or failed, of the addresses that failed (a Set).
    */
   const fire = (list, item, due = null) => {
     const lanes = new Map(); // owner → its actions, in the cue's order
@@ -182,14 +188,15 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const now = bus.now();
     // One owner needs no lead: its actions start when they arrive.
     const at = Math.max(due ?? now, now + (lanes.size > 1 ? LEAD : 0));
+    const failed = new Set();
     const done = [...lanes].map(([owner, actions]) => {
-      const tail = Promise.resolve(busy.get(owner)).then(() => runLane(list, item, actions, at));
+      const tail = Promise.resolve(busy.get(owner)).then(() => runLane(list, item, actions, at, failed));
       busy.set(owner, tail);
       return tail.then(() => {
         if (busy.get(owner) === tail) busy.delete(owner);
       });
     });
-    return { at, done: Promise.all(done) };
+    return { at, done: Promise.all(done).then(() => failed) };
   };
   const busy = new Map(); // owner → the end of its actions fired so far
   /** Until `at` on the show clock (a timer may fire early). */
@@ -198,9 +205,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   };
   /**
    * One owner's actions of a cue, one after the other, from `at` on. A request goes out at once and its owner holds
-   * it until then (`startAt`); what nobody answers (a message, a document, a key of our own) is held here. Never rejects.
+   * it until then (`startAt`); what nobody answers (a message, a document, a key of our own) is held here. Never rejects: what fails goes to `failed`.
    */
-  const runLane = async (list, item, actions, at) => {
+  const runLane = async (list, item, actions, at, failed) => {
     for (const { action, key } of actions) {
       const ahead = at - bus.now();
       const startAt = ahead > 0 ? at : undefined;
@@ -232,6 +239,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
           if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
         }
       } catch (err) {
+        failed.add(key);
         report(item, list, key, err);
       }
     }
@@ -274,6 +282,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const take = (list, index, due = null) => {
     const item = list.items[index];
     const fired = fire(list, item, due);
+    cueItems().then((items) => running.fired(list.id, item, items, fired.at, fired.done)).catch((err) => warn(`running cues: ${err.message}`));
     const waitMs = waitOf(item);
     const follow = waitMs != null;
     // One instant for the record and the timer, so every station's sweep offsets from the same one.
@@ -341,7 +350,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       if (due.at > lastDue.at) lastDue = { at: due.at, ids: new Set() };
       lastDue.ids.add(due.cue);
       if (bus.now() - due.at > PLANNED_LATE) {
-        events.warn('error', `${cue.title || cue.id}: its planned time ${cue.plannedTime} went by`, { code: 'planned-missed', data: { list: due.list, cue: due.cue } });
+        events.warn('error', `${cue.title || cue.id}: its planned time ${formatTimeOfDay(cue.plannedTime)} went by`, { code: 'planned-missed', data: { list: due.list, cue: due.cue } });
         return replan();
       }
       take(list, index, due.at); // moves the playhead, and so plans the next one
@@ -381,12 +390,27 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       take(list, i); // an explicit take fires even a disabled cue
     });
 
+  /** Take a running cue off air (every one without an id), and with it the automatic continue it was waiting for. */
+  const stopOnce = (id) => {
+    if (id == null || p.live.cue === id) {
+      cancelChain();
+      clearFollow();
+    }
+    const all = running.stops(id).map(({ list, cue, actions }) => fire({ id: list }, { ...readList(list)?.items.find((x) => x.id === cue), id: cue, actions }).done);
+    return { done: Promise.all(all) };
+  };
+
   function resetOnce() {
     cancelChain();
     p.update({ cue: null, index: -1, followAt: 0, followDuration: 0 });
   }
 
-  // The playhead is the only output; there is nothing to blank.
+  const running = createRunning({
+    watch: (key, fn) => kv.watch(key, fn),
+    now: () => bus.now(),
+    publish: (record) => params.set('rundown/running', record).catch((err) => warn(`rundown/running: ${err.message}`)),
+  });
+  // The playhead is the only output of its own; there is nothing to blank.
   p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1, followAt: 0, followDuration: 0 }, blank: false, onUpdate: () => replan() });
   clearFollow(); // chains are not resumed after a restart: a restored schedule is stale history
 
@@ -427,29 +451,31 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     if (!list || !isObj(params.get(listKey(list)))) throw Object.assign(new Error(`no rundown "${list}"`), { code: 'not-found' });
   });
 
-  const go = async () => {
-    const fired = await serialized(goOnce);
+  const answered = async (fn) => {
+    const fired = await serialized(fn);
     let timer;
     await Promise.race([fired?.done, new Promise((resolve) => (timer = setTimeout(resolve, REPLY_WAIT)))]);
     clearTimeout(timer);
   };
-  const run = { go, back: () => serialized(backOnce), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
+  const run = { go: () => answered(goOnce), stop: (id) => answered(() => stopOnce(typeof id === 'string' && id ? id : null)), back: () => serialized(backOnce), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
-  // goes on only from the cue that wrote it, so a passage the operator took by hand never moves the playhead.
+  // goes on only when the last cue fired, or one still running, wrote it: a passage the operator took by hand never
+  // moves the playhead.
   const sameText = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
   bus.serve('rundown/@continue', async ({ address: asked, value } = {}) => {
     const address = normalizeAddress(asked); // a dotted address from before the slash keys
     const list = readList(p.live.list);
     const listId = activeList(p.live);
     if (!list || !address || p.live.list !== listId) return { advanced: false };
-    const item = list.items[at(list.items, p.live)];
-    const wrote = item?.actions?.some((a) => {
-      const n = normalizeAction(a);
-      return sameText(n?.key, address) && (value === undefined || sameText(n?.value, value));
-    });
-    if (!wrote) return { advanced: false };
+    const wrote = (item) =>
+      item?.actions?.some((a) => {
+        const n = normalizeAction(a);
+        return sameText(n?.key, address) && (value === undefined || sameText(n?.value, value));
+      });
+    const on = running.of(listId);
+    if (!wrote(list.items[at(list.items, p.live)]) && !list.items.some((item) => on.includes(item.id) && wrote(item))) return { advanced: false };
     const before = p.live.cue;
     await serialized(goOnce);
     return { advanced: p.live.cue !== before }; // the last cue of the list has nothing to go on to
@@ -483,6 +509,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     return cueItemsFrom(entries, { channelOf: (ext) => firstChannel(channels, ext) });
   };
   mediaItems = cueItems;
+  cueItems()
+    .then((items) => running.restore(params.get('rundown/running'), (list, id) => readList(list)?.items.find((x) => x.id === id) ?? null, items))
+    .catch((err) => warn(`running cues: ${err.message}`));
   store.refresh(); // the lists written before the declarations were known get their media now
   // A payload's own cue fields (a playlist item's length and "at its end"), checked like the manifest declares them.
   const TRANSITIONS = new Set(['', 'cut', 'fade', 'dip', 'slide', 'zoom']);

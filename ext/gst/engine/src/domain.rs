@@ -1,4 +1,4 @@
-//! The domain engine: Producers, Channels and Consumers, in one engine.
+//! The domain engine: Producers, Channels, Consumers and Captures, in one engine.
 //!
 //! The KV namespaces are one per primitive:
 //!
@@ -7,13 +7,15 @@
 //! | `gst/producer/<id>` | a source pipeline (`producer.rs`) | `gst/producer/<id>/status` |
 //! | `gst/channel/<id>` | a stage and mixer (`channel.rs`) | `gst/channel/<id>/status` |
 //! | `gst/consumer/<id>` | an output or a WHEP relay (`consumer.rs`) | `gst/consumer/<id>/status` |
+//! | `gst/capture/<id>` | an audio device recorded by track (`capture.rs`) | `gst/capture/<id>/status` |
 //!
 //! Below each spec: `.transport` and `.volume` (producers) and `.layer.<n>` / `.master` (a channel's typed
 //! runtime records). Nothing else is read: the engine writes its own `.status` keys, and their own changes are
 //! ignored here.
 //!
 //! Reconciliation is domain-level, never a graph diff: a Producer or Consumer whose spec changed is replaced
-//! (NULL, drop, spawn), and a Channel hot-plugs only the layer branches whose source changed (`Channel::reconcile`).
+//! (NULL, drop, spawn), a Channel hot-plugs only the layer branches whose source changed (`Channel::reconcile`), and a
+//! Capture whose device stays the same goes on while its recording begins or ends (`Capture::change`).
 //! A unit that fails goes to NULL and is retried after 2, 5, then 10 s while the rest keep running. An owner
 //! (`ext.<id>`) that is `disabled` or `stopped` idles its units until it runs again.
 //!
@@ -37,6 +39,7 @@ use gstreamer as gst;
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::capture::{self, Capture, CaptureSpec};
 use crate::channel::Channel;
 use crate::clock::{ClockSample, local_ms};
 use crate::consumer::Consumer;
@@ -88,12 +91,17 @@ pub enum Input {
         generation: u64,
         result: Result<(), String>,
     },
+    /// A Capture's status has news: the device's format, a recording that began, ended or failed (capture.rs).
+    Captured {
+        unit: UnitKey,
+        generation: u64,
+    },
     /// A transport drift check of a producer.
     Tick {
         producer: String,
         epoch: u64,
     },
-    /// Every initial replay (the owners and the three spec patterns) is in the queue. Sent by `main` once
+    /// Every initial replay (the owners and the four spec patterns) is in the queue. Sent by `main` once
     /// all the watch replay markers have been forwarded, so the engine never announces ready with only one
     /// namespace replayed.
     InitialReplayComplete,
@@ -124,6 +132,7 @@ impl Input {
             Self::Retry { unit, .. } => format!("{} retry", unit.spec_key()),
             Self::Retired { unit } => format!("{} retired", unit.spec_key()),
             Self::Mirrored { unit, .. } => format!("{} files", unit.spec_key()),
+            Self::Captured { unit, .. } => format!("{} news", unit.spec_key()),
             Self::Tick { producer, .. } => format!("gst/producer/{producer} tick"),
             Self::InitialReplayComplete => "initial replay".into(),
             Self::Shutdown { .. } => "shutdown".into(),
@@ -238,6 +247,7 @@ pub enum UnitKey {
     Producer(String),
     Channel(String),
     Consumer(String),
+    Capture(String),
 }
 
 impl UnitKey {
@@ -256,6 +266,7 @@ impl UnitKey {
             "producer" => Self::Producer(id.to_string()),
             "channel" => Self::Channel(id.to_string()),
             "consumer" => Self::Consumer(id.to_string()),
+            "capture" => Self::Capture(id.to_string()),
             _ => return None,
         };
         Some((key, below))
@@ -266,12 +277,13 @@ impl UnitKey {
             Self::Producer(_) => "producer",
             Self::Channel(_) => "channel",
             Self::Consumer(_) => "consumer",
+            Self::Capture(_) => "capture",
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Self::Producer(id) | Self::Channel(id) | Self::Consumer(id) => id,
+            Self::Producer(id) | Self::Channel(id) | Self::Consumer(id) | Self::Capture(id) => id,
         }
     }
 
@@ -324,6 +336,14 @@ fn parse_consumer(key_id: &str, spec: &Json) -> anyhow::Result<crate::consumer::
     Ok(parsed)
 }
 
+fn parse_capture(key_id: &str, spec: &Json) -> anyhow::Result<CaptureSpec> {
+    let parsed: CaptureSpec = serde_json::from_value(spec.clone())
+        .map_err(|err| invalid_spec(format!("invalid capture spec: {err}")))?;
+    parsed.validate().map_err(invalid_spec)?;
+    ensure_spec_id("capture", key_id, &parsed.id)?;
+    Ok(parsed)
+}
+
 /// Parses and validates a spec without building anything, so a malformed replacement never tears down a
 /// last good unit.
 fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
@@ -334,6 +354,7 @@ fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
             crate::consumer::ConsumerKind::Pipeline { pipeline, .. } => check_files(&pipeline),
             _ => Ok(()),
         },
+        UnitKey::Capture(id) => parse_capture(id, spec).map(|_| ()),
     }
 }
 
@@ -365,6 +386,7 @@ enum Live {
     Producer(Producer),
     Channel(Channel),
     Consumer(Consumer),
+    Capture(Capture),
 }
 
 impl Live {
@@ -373,13 +395,17 @@ impl Live {
             Self::Producer(producer) => Some(producer.pipeline().clone()),
             Self::Channel(channel) => Some(channel.pipeline().clone()),
             Self::Consumer(consumer) => consumer.pipeline().cloned(),
+            Self::Capture(capture) => Some(capture.pipeline().clone()),
         }
     }
 }
 
-/// Takes a unit's pipeline to NULL and drops it (on a retire thread, or inline at shutdown).
+/// Takes a unit's pipeline to NULL and drops it (on a retire thread, or inline at shutdown). A Capture does it by
+/// itself: its files are closed first.
 fn retire(live: Live) {
-    if let Some(pipeline) = live.pipeline() {
+    if !matches!(live, Live::Capture(_))
+        && let Some(pipeline) = live.pipeline()
+    {
         set_null(&pipeline);
     }
     drop(live);
@@ -515,6 +541,8 @@ pub struct Engine {
     transport_drift: bool,
     /// The files folder `studio-file:` references resolve to, and the agents it mirrors from.
     mirror: Arc<Mirror>,
+    /// The Captures that run, for who asks for a waveform.
+    captures: Arc<capture::Registry>,
     /// The revision of each unit's spec: its status names the spec it describes (`revision`), which is what a set
     /// request that waits for the build looks for (kv.rs `settle`).
     revisions: BTreeMap<UnitKey, u64>,
@@ -551,12 +579,18 @@ impl Engine {
             webrtc,
             transport_drift,
             mirror: Arc::new(Mirror::new(Mirror::root_from_env(), None)),
+            captures: Arc::default(),
         }
     }
 
     /// Mirrors named files from the agents on the bus (main.rs); without it a local copy must exist.
     pub fn set_mirror(&mut self, mirror: Arc<Mirror>) {
         self.mirror = mirror;
+    }
+
+    /// The Captures that run (`capture::serve`).
+    pub fn captures(&self) -> Arc<capture::Registry> {
+        self.captures.clone()
     }
 
     /// A producer's typed volume key: the linear fader of its audio tail, kept for a later build.
@@ -678,6 +712,7 @@ impl Engine {
                 generation,
                 result,
             } => self.mirrored(&unit, generation, result),
+            Input::Captured { unit, generation } => self.captured(&unit, generation),
             Input::Tick { producer, epoch } => self.tick(&producer, epoch),
             Input::Shutdown { done } => {
                 self.shutdown();
@@ -871,8 +906,25 @@ impl Engine {
         }
     }
 
-    /// Channel-only: a changed layer list is hot-plugged; anything else replaces the pipeline.
+    /// A Channel whose layer list changed is hot-plugged, and a Capture that is to record something else goes on with its
+    /// device; anything else replaces the pipeline.
     fn reconcile_in_place(&mut self, key: &UnitKey, spec: &Json) -> bool {
+        if let UnitKey::Capture(id) = key {
+            let Ok(new) = parse_capture(id, spec) else {
+                return false;
+            };
+            let Some(unit) = self.units.get_mut(key).filter(|unit| !unit.errored && !unit.idle) else {
+                return false;
+            };
+            let Some(Live::Capture(capture)) = &mut unit.live else {
+                return false;
+            };
+            let taken = capture.change(&new);
+            if taken {
+                unit.spec = spec.clone();
+            }
+            return taken;
+        }
         let UnitKey::Channel(id) = key else {
             return false;
         };
@@ -1194,6 +1246,38 @@ impl Engine {
                 unit.live = Some(Live::Consumer(consumer));
                 Ok(Some(start))
             }
+            UnitKey::Capture(id) => {
+                let host = capture::Host {
+                    root: self.mirror.root.clone(),
+                    reserve: self.mirror.reserve(),
+                    streams: self.streams.clone(),
+                    clock: self.clock.clone(),
+                };
+                let mut capture = Capture::new(&parse_capture(id, spec)?, &host, self.captures.clone())?;
+                self.watch(key, capture.pipeline(), generation, unit);
+                let (inputs, unit_key) = (self.inputs.clone(), key.clone());
+                capture.start(
+                    host,
+                    Arc::new(move || {
+                        let _ = inputs.send(Input::Captured { unit: unit_key.clone(), generation });
+                    }),
+                )?;
+                unit.live = Some(Live::Capture(capture));
+                Ok(Some(Ok(())))
+            }
+        }
+    }
+
+    /// A Capture has news: its status says it.
+    fn captured(&mut self, key: &UnitKey, generation: u64) {
+        let Some(unit) = self.units.get(key) else {
+            return;
+        };
+        if unit.generation != generation || unit.errored || unit.idle {
+            return;
+        }
+        if let Some(status) = unit.status.clone() {
+            self.report(key, status);
         }
     }
 
@@ -1752,8 +1836,12 @@ impl Engine {
         });
     }
 
-    /// Adds a transport's `position`, `duration` and end of stream to a playing or paused status.
+    /// Adds a transport's `position`, `duration` and end of stream to a playing or paused status, and what a Capture says
+    /// of itself to its own.
     fn decorate(&self, key: &UnitKey, status: &mut Json) {
+        if let Some(Live::Capture(capture)) = self.units.get(key).and_then(|unit| unit.live.as_ref()) {
+            status["capture"] = capture.report();
+        }
         let UnitKey::Producer(id) = key else {
             return;
         };
@@ -1902,7 +1990,7 @@ fn set_position(status: &mut Json, position: Option<f64>, duration: Option<f64>,
 }
 
 fn same_status(a: &Json, b: &Json) -> bool {
-    a["state"] == b["state"] && a["error"] == b["error"] && a["eos"] == b["eos"] && a["revision"] == b["revision"]
+    ["state", "error", "eos", "revision", "capture"].iter().all(|field| a[field] == b[field])
 }
 
 /// The bus watch of one build: state changes, EOS, errors, warnings; the level meters and the loudness
@@ -1932,6 +2020,7 @@ fn watch_bus(
             gst::MessageType::Eos,
             gst::MessageType::StateChanged,
             gst::MessageType::Element,
+            gst::MessageType::Latency,
         ];
         let lock = || {
             meters
@@ -2031,6 +2120,12 @@ fn watch_bus(
                     message: warning.error().message().to_string(),
                     element: element(),
                 },
+                // A source that joins a running pipeline, or learns of its delay only now, is later than the mixers and sinks were
+                // told to wait for: they would drop all it sends. GStreamer leaves telling them to the application.
+                gst::MessageView::Latency(_) => {
+                    let _ = pipeline.recalculate_latency();
+                    continue;
+                }
                 gst::MessageView::Eos(_) => PipelineMessage::Eos,
                 gst::MessageView::StateChanged(change)
                     if from_pipeline && change.pending() == gst::State::VoidPending =>

@@ -266,7 +266,7 @@ test('a layer target follows the front side, and next the back side', () => {
 });
 
 test('channel and input targets use the names playout already publishes', () => {
-  const state = { channel: () => CHANNEL, input: (id) => (id === 'cam1' ? { kind: 'srt' } : undefined), layer: () => undefined };
+  const state = { channel: () => CHANNEL, input: (id) => (id === 'cam1' ? { kind: 'stream' } : undefined), layer: () => undefined };
   assert.deepEqual(resolveTarget(parseTarget('main'), state), { video: 'ch=main=v', audio: 'ch=main=a' });
   assert.deepEqual(resolveTarget(parseTarget('input/cam1'), state), { video: 'in=cam1=v', audio: 'in=cam1=a' });
   assert.equal(resolveTarget(parseTarget('input/nope'), state), null);
@@ -398,7 +398,7 @@ test('unknown targets are 404 and an engine rejection keeps its code', async () 
 });
 
 test('a changed media source invalidates its WHEP viewers and leaves the others alone', async () => {
-  const h = harness({ inputs: { cam1: { name: 'Cam', kind: 'srt' } } });
+  const h = harness({ inputs: { cam1: { name: 'Cam', kind: 'stream' } } });
   await h.whep.open('main', SDP);
   await h.whep.open('input/cam1', SDP);
   assert.equal(h.puts.length, 2);

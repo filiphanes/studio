@@ -20,7 +20,7 @@
 //! extension that no node describes (a panel-only one, a disabled one) from wherever it is installed.
 use crate::config::Config;
 use crate::kv::Kv;
-use crate::manifest::{Manifest, ephemeral_of, is_valid_id};
+use crate::manifest::{Ephemeral, Manifest, is_valid_id};
 use crate::persist::Persist;
 use crate::router::Domains;
 use crate::{info, warn};
@@ -307,7 +307,7 @@ impl Catalog {
         if let Err(e) = self.domains.ensure(id).await {
             warn!("node {id}: {e}");
         }
-        self.pers.register(id, ephemeral_of(&doc, id));
+        self.pers.register(id, Ephemeral::of(&doc, id));
         self.pers.restore(id).await;
     }
 

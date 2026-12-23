@@ -14,11 +14,11 @@ import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
-import { engineBanner, freeId, freeSrtPort, numberedName, recordDefaults, removeAction, stateLabel, statusCell } from '../common.js';
+import { engineBanner, freeId, freeSrtPort, kindLabel, numberedName, recordDefaults, removeAction, stateLabel, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
-const OUTPUT_KINDS = ['srt', 'rtsp', 'rtmp', 'record', 'ndi', 'decklink', 'screen', 'custom'];
+const OUTPUT_KINDS = ['stream', 'record', 'decklink', 'screen', 'custom'];
 
 const CSS = `
 .po { position:relative; }
@@ -135,9 +135,9 @@ export function mount(container, ctx) {
         title: t('schemas.kind'),
         width: '92px',
         sortable: true,
-        value: (r) => t(`kind.${r.record?.kind}`),
-        cell: (r) => t(`kind.${r.record?.kind}`),
-        version: (r) => r.record?.kind ?? '',
+        value: (r) => kindLabel(t, r.record),
+        cell: (r) => kindLabel(t, r.record),
+        version: (r) => kindLabel(t, r.record),
         edit: (r) => editField(r, 'kind'),
       },
       {
@@ -215,12 +215,9 @@ export function mount(container, ctx) {
 
   const records = () => [...outputs.values()].map((entry) => entry.record);
 
-  function kindDefaults(kind, name = '', id = '') {
-    if (kind === 'srt') return { url: `srt://0.0.0.0:${freeSrtPort(records().map((rec) => rec?.url), 9100)}`, mode: 'listener' };
-    if (kind === 'rtsp') return { mode: 'serve' };
-    if (kind === 'rtmp') return { url: 'rtmp://127.0.0.1/live' };
-    // An NDI output publishes under a name; the output's own name is the starting point.
-    if (kind === 'ndi') return { ndiName: name };
+  function kindDefaults(kind, id = '') {
+    // A stream starts as one that receivers call on a free port of this machine.
+    if (kind === 'stream') return { uri: `srt://0.0.0.0:${freeSrtPort(records().map((rec) => rec?.uri), 9100)}` };
     // A recording writes one MPEG-TS file under the files folder, in the shared library (every agent lists and serves
     // `shared/`, and `config/files` can have them pull it); the Inspector edits the path.
     if (kind === 'record') return { file: `shared/recordings/${id || 'output'}.ts` };
@@ -242,7 +239,7 @@ export function mount(container, ctx) {
     const key = keyOf(id);
     const base = recordDefaults(key, { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } });
     const picked = channel;
-    write(key, { ...base, name, kind, ...kindDefaults(kind, name, id) }).then((ok) => ok && selectOutput(picked, id));
+    write(key, { ...base, name, kind, ...kindDefaults(kind, id) }).then((ok) => ok && selectOutput(picked, id));
   }
 
   /**

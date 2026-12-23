@@ -9,6 +9,7 @@ import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk as startOsc } from './fake-osc.mjs';
 import { startSq } from './fake-sq.mjs';
 import { startDesk as startWing } from './fake-wing.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
@@ -20,8 +21,8 @@ async function open(t, type, desk, tree, size) {
     prefix: `studio-effects-${type}-`,
     layout: 'desk',
     ...size,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type, address: desk.address }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
-    ready: (bus) => until(async () => (await bus.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed({ desk: { type, address: desk.address } }), 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
+    ready: (bus) => until(async () => (await bus.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const { page } = station;
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -125,7 +126,7 @@ test('X32: a unit’s effect, another model by a hold, and its graphic equaliser
 
   // A strip it is inserted in opens in Channel: the selection of the layout.
   assert.equal(await page.eval(`document.querySelectorAll('.we-uses .sc-btn').length`), 1);
-  assert.ok((await bus.kv.fetchAll('audio/def/rack/*')).size >= 1);
+  assert.ok((await bus.kv.fetchAll('audio/desk/def/rack/*')).size >= 1);
   assert.deepEqual(desk.unknown, []);
   assert.deepEqual(page.errors(), []);
 });
@@ -137,7 +138,7 @@ test('Wing: an effect kept as a preset and put on another unit; a phone’s widt
   await shows(`document.querySelectorAll('.we-slot').length === 16`, 'the units');
   // The five bands of the combinator.
   for (const [i, word] of [-5 * 256, -6 * 256, -9 * 256, -8 * 256, 1365, 2731, 0, 4096, 683].entries()) desk.effect(1, i, word);
-  await bus.kv.put('audio/rack/1/model', 'C5-CMB');
+  await bus.kv.put('audio/desk/rack/1/model', 'C5-CMB');
   await shows(`${q('.we-takes')}.checkVisibility() && [...document.querySelectorAll('.we-takes i')].map((e) => Math.round(Number(/scaleX\\((.*)\\)/.exec(e.style.transform)?.[1]) * 24)).join() === '4,8,0,12,2'`, 'what each band takes away');
   await page.shot('effects-bands');
   await click('[data-slot="2"]');
@@ -177,8 +178,8 @@ test('X-Air: the graphic equaliser of a bus, in effect only in its mode; an SQ h
   await shows(`!!${q('[data-section=geq]')} && !!${q('[data-section=eq] .wc-eq')}`, 'both equalisers');
   await page.eval(`${q('[data-section=geq]')}.open = true`);
   assert.equal(await page.eval(`${q('[data-section=geq] .wz')}.classList.contains('bypassed')`), true);
-  await bus.kv.put('audio/main/1/eq/on', true);
-  await bus.kv.put('audio/main/1/eq/mode', 'GEQ');
+  await bus.kv.put('audio/desk/main/1/eq/on', true);
+  await bus.kv.put('audio/desk/main/1/eq/mode', 'GEQ');
   await shows(`!${q('[data-section=geq] .wz')}.classList.contains('bypassed') && ${q('[data-section=eq] .wc-eq')}.classList.contains('bypassed')`, 'the one that is heard');
   const [x, y] = await at('[data-section=geq] [data-hz="4000"]');
   await touch('touchStart', [[1, x, y]]);
@@ -189,7 +190,7 @@ test('X-Air: the graphic equaliser of a bus, in effect only in its mode; an SQ h
 
   const sq = await startSq();
   t.after(() => sq.stop());
-  await bus.kv.put('config/audio/desk', { type: 'sq', address: sq.address });
+  await bus.kv.put('channel/audio/desk', { type: 'sq', address: sq.address }, { merge: true });
   await shows(`!document.querySelector('.we')?.checkVisibility() && /effects|efekty/.test([...document.querySelectorAll('.pane')].at(-1)?.textContent ?? document.body.textContent)`, 'the reason');
   assert.deepEqual(page.errors(), []);
 });

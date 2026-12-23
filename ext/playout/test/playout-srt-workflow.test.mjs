@@ -174,10 +174,10 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   await until(async () => bus.kv.fetch('channel/playout/main'), { timeout: LIMIT.playing, what: 'the seeded main channel' }).catch(fail);
 
-  const output = (over = {}) => ({ name: 'SRT', kind: 'srt', mode: 'caller', latency: 200, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
+  const output = (over = {}) => ({ name: 'SRT', kind: 'stream', latency: 200, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
 
   // 1. An invalid URI is refused at the write: the owner's reply is a 400 naming the problem, and no record.
-  const refused = await bus.kv.put('playout/main/output/bad', output({ url: 'srt://127.0.0.1:9000?latency' })).then(() => null, (err) => err);
+  const refused = await bus.kv.put('playout/main/output/bad', output({ uri: 'srt://127.0.0.1:9000?latency' })).then(() => null, (err) => err);
   assert.equal(refused?.code, 'invalid', 'the invalid output URI is refused');
   assert.match(refused.message, /no value/);
   assert.equal(await bus.kv.fetch('playout/main/output/bad'), undefined, 'the invalid record was not stored');
@@ -188,7 +188,7 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   const { port: srtPort, listener: first } = await startBoundListener(fileA);
   let listener = first;
   listeners.push(listener);
-  await bus.kv.put('playout/main/output/srt1', output({ url: `srt://127.0.0.1:${srtPort}` }));
+  await bus.kv.put('playout/main/output/srt1', output({ uri: `srt://127.0.0.1:${srtPort}` }));
   await bus.kv.put('playout/main/output/srt1/on', true);
   const live = await until(async () => {
     const s = await bus.kv.fetch('playout/main/output/srt1/status');
@@ -225,7 +225,7 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   const secret = '0123456789';
   const { port: passPort, listener: right } = await startBoundListener(fileC, `&passphrase=${secret}&pbkeylen=16`);
   listeners.push(right);
-  await bus.kv.put('playout/main/output/secure', output({ name: 'Secure', url: `srt://127.0.0.1:${passPort}`, passphrase: secret, pbkeylen: 16 }));
+  await bus.kv.put('playout/main/output/secure', output({ name: 'Secure', uri: `srt://127.0.0.1:${passPort}`, passphrase: secret, pbkeylen: 16 }));
   await bus.kv.put('playout/main/output/secure/on', true);
   await until(async () => (await sizeOf(fileC)) > 50_000, { timeout: LIMIT.playing, what: `the protected listener to receive data (${await sizeOf(fileC)} bytes)` }).catch(async (err) => {
     t.diagnostic(`listener log: ${right.log().slice(-1500)}`);
@@ -249,7 +249,7 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
 
   // 5. RTMP with no server: rtmp2sink (async=false) errors, and the engine's rebuild reaches the output's retry.
   const rtmpPort = await freePort();
-  await bus.kv.put('playout/main/output/rtmp1', { name: 'RTMP', kind: 'rtmp', url: `rtmp://127.0.0.1:${rtmpPort}/live`, key: 'test', video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 } });
+  await bus.kv.put('playout/main/output/rtmp1', { name: 'RTMP', kind: 'stream', uri: `rtmp://127.0.0.1:${rtmpPort}/live`, key: 'test', video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 } });
   await bus.kv.put('playout/main/output/rtmp1/on', true);
   const retry = await until(async () => {
     const s = await bus.kv.fetch('playout/main/output/rtmp1/status');

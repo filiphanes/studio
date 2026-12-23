@@ -11,13 +11,14 @@
  *   pinned: the column stays last (not reorderable) and sticks to the right edge when the table scrolls sideways
  *   edit(row) → { value, placeholder?, onCommit }                    plain inline text/JSON
  *             | { schema, root?, value, t?, filePicker?, widgets?, onCommit }  schema control
+ *             | { open(cell) }                                 the caller's own editor (a picker under the cell)
  *
  * A schema edit is refused when the schema is read-only. Scalar kinds edit inline (text, number, select,
  * checkbox, color); textarea/file/object/array open a popover, with object/array using `recordForm()`.
  *
  * `width` is a grid track ('1fr', '120px', 'minmax(120px, 1fr)', 'auto'). Dragging a header edge fixes
- * that column's pixel width and lets the flexible tracks reflow; the minimum is the header label plus
- * `minWidth`. `state` (the panel's ctx.state) and `store` (a key in it) remember column order, widths,
+ * that column's pixel width, down to `minWidth` (24px), and lets the flexible tracks reflow; a double-click on it
+ * fits the column to its cells. `state` (the panel's ctx.state) and `store` (a key in it) remember column order, widths,
  * hidden columns and sort in the workspace layout.
  *
  * Every row has a context menu (right-click, a long press on touch, the menu key; ui-kit contextMenu): the row's
@@ -62,13 +63,6 @@ const compareValues = (a, b) => {
 const minTrackPx = (width) => {
   if (typeof width === 'number') return width;
   const px = String(width ?? '').match(/(\d*\.?\d+)\s*px/);
-  return px ? Number(px[1]) : 0;
-};
-
-/** The minimum a `minmax(90px, …)` track declares; a plain `90px` is only the initial width. */
-const minmaxPx = (width) => {
-  if (typeof width === 'number') return 0;
-  const px = String(width ?? '').match(/minmax\(\s*(\d*\.?\d+)\s*px/i);
   return px ? Number(px[1]) : 0;
 };
 
@@ -289,21 +283,25 @@ export function createTable(options = {}) {
     renderRows();
   }
 
-  /** The smallest width a column may be dragged to: its header label, its declared minimum and `minWidth`. */
-  function minWidthFor(th, col, current = Infinity) {
-    const label = th.querySelector('.sc-tbl-label');
-    const header = Math.ceil((label?.scrollWidth ?? 0) + 14 + (col.sortable ? 15 : 0) + (th === headRow.lastElementChild ? 10 : 0));
-    const declared = Math.max(minmaxPx(col.width), minTrackPx(col.minWidth));
-    return Math.max(24, declared, Math.min(current, header));
-  }
+  /** The smallest width a column may be dragged to. Its header does not count: the label crops, its title has it all. */
+  const minWidthFor = (col) => Math.max(24, minTrackPx(col.minWidth));
 
   function setWidth(col, px) {
     widths.set(col.id, Math.max(1, Math.round(px)));
     applyTracks();
   }
 
-  function minimizeWidth(th, col) {
-    setWidth(col, minWidthFor(th, col, Infinity));
+  /** As wide as the widest cell of the column, at most the table. `fitting` lays the cells out at the width they need. */
+  function fitWidth(col) {
+    const cells = [...rowEls.values()].map((view) => view.cells.get(col.id)).filter(Boolean);
+    const mainWidths = () => cells.map((cell) => cell.querySelector('.sc-cell-main')?.offsetWidth ?? 0);
+    const now = mainWidths();
+    const around = cells.map((cell, i) => cell.offsetWidth - now[i]);
+    body.classList.add('fitting');
+    const needed = mainWidths();
+    body.classList.remove('fitting');
+    const widest = needed.reduce((px, w, i) => Math.max(px, w + around[i] + 1), 0);
+    setWidth(col, Math.max(minWidthFor(col), Math.min(widest, root.clientWidth)));
     saveSettings();
   }
 
@@ -313,7 +311,7 @@ export function createTable(options = {}) {
     e.stopPropagation();
     const startX = e.clientX;
     const startWidth = th.getBoundingClientRect().width;
-    const min = minWidthFor(th, col, startWidth);
+    const min = minWidthFor(col);
     let pending = null;
     let frame = 0;
     const draw = () => {
@@ -374,20 +372,19 @@ export function createTable(options = {}) {
     grip.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      minimizeWidth(th, col);
+      fitWidth(col);
     });
     grip.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home') return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Home') {
-        minimizeWidth(th, col);
+        fitWidth(col);
         return;
       }
       const current = th.getBoundingClientRect().width;
-      const min = minWidthFor(th, col, current);
       const step = e.shiftKey ? 24 : 8;
-      setWidth(col, Math.max(min, Math.round(current + (e.key === 'ArrowRight' ? step : -step))));
+      setWidth(col, Math.max(minWidthFor(col), Math.round(current + (e.key === 'ArrowRight' ? step : -step))));
       saveSettings();
     });
     return grip;
@@ -1214,6 +1211,7 @@ export function createTable(options = {}) {
     const cell = rowEls.get(key)?.cells.get(colId);
     const host = cell?.querySelector('.sc-cell-main');
     if (!ed || !host || ed.editable === false) return;
+    if (ed.open) return ed.open(cell);
     const schema = ed.schema && typeof ed.schema === 'object' ? deref(ed.schema, ed.root ?? ed.schema) : null;
     if (schema ? isReadOnly(schema) : ed.readOnly) return;
     if (expanded.get(key)) closeDetail(key); // a double-click also emits the first click (expand)

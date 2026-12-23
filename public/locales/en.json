@@ -113,7 +113,7 @@
   "table.expand": "Click to expand",
   "table.collapse": "Click to collapse",
   "table.editHint": "Double-click to edit",
-  "table.resize": "Drag to resize · Double-click for minimum width",
+  "table.resize": "Drag to resize · Double-click to fit the content",
   "table.resizeColumn": "Resize column",
   "table.copy": "Copy",
   "table.copied": "Copied",

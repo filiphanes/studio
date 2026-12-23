@@ -566,7 +566,7 @@ impl Manager {
         if self.cfg.remote() {
             return;
         }
-        let ephemeral = ext.st.lock().unwrap().manifest.ephemeral_patterns(&ext.id);
+        let ephemeral = ext.st.lock().unwrap().manifest.ephemeral(&ext.id);
         if let Err(e) = self.domains.ensure(&ext.id).await {
             error!("extension {}: {e}", ext.id);
         }

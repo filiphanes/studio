@@ -7,6 +7,7 @@ import path from 'node:path';
 import { handle, ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
 import { resolveWithin } from '../../../sdk/node/files.js';
 import { slugify } from '../keys.js';
+import { dataKey, decodeToken } from '../state.js';
 
 const SERVER_INFO = {
   name: 'Studio Hub OGraf Server',
@@ -26,22 +27,24 @@ const RENDERER_ACTIONS = [
 
 export function createApi(ctx, og) {
   const { bus, files, warn } = ctx;
-  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, nameOf, names, listInfo, load, move, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
+  const { absUrl, activeSourceAt, applyPreset, clear, clientInfo, custom, deletePreset, fullTransform, getGraphic, getRenderer, goToTime, graphics, hidden, layerNo, nameOf, names, listInfo, load, move, nextLayerNo, play, presetsList, rename, rendererPages, renderers, savePreset, scan, stop, update, visibleGraphics } = og;
 
   // ───────────────────────── requests (panels, Rundown): ograf/<op> ─────────────────────────
 
   const ops = {
     /**
      * The editor schema for one source address, for the Rundown Cue panel (`x-ui.remote`). A data field
-     * comes from the cue's graphic action (or the loaded source); a graphic address lists the library.
+     * comes from the cue's graphic action (or the loaded source); a graphic address lists the library and, in
+     * `fields`, what a cue may set of the source: the graphic's data fields with their defaults, its place and its layer.
      * `dependsOn` tells the editor which action value makes the schema stale.
      */
     schema: (d) => {
       const address = typeof d?.address === 'string' ? d.address.trim() : '';
       const actions = Array.isArray(d?.actions) ? d.actions : [];
-      const data = /^(ograf\/[^/]+\/[^/]+)\/data\/([\w-]+)$/.exec(address);
+      const data = /^(ograf\/[^/]+\/[^/]+)\/data\/([\w=-]+)$/.exec(address);
       if (data) {
-        const [, base, field] = data;
+        const [, base, token] = data;
+        const field = decodeToken(token);
         const [, rid, key] = base.split('/');
         const source = renderers.get(rid)?.layers?.find((l) => l.key === key);
         const chosen = actions.find((a) => a?.address === `${base}/graphic`)?.value;
@@ -57,9 +60,14 @@ export function createApi(ctx, og) {
         const base = address.slice(0, -'/graphic'.length);
         const chosen = actions.find((a) => a?.address === address)?.value;
         const g = typeof chosen === 'string' && chosen ? graphics.get(chosen) : null;
-        const defaults = Object.entries(g?.manifest?.schema?.properties ?? {})
-          .filter(([, p]) => p && Object.hasOwn(p, 'default'))
-          .map(([field, p]) => ({ address: `${base}/data/${field}`, value: structuredClone(p.default) }));
+        const [, rid, key] = base.split('/');
+        const r = renderers.get(rid);
+        const source = r?.layers.find((l) => l.key === key);
+        const fields = Object.entries(g?.manifest?.schema?.properties ?? {})
+          .filter(([, p]) => p && typeof p === 'object')
+          .map(([field, p]) => ({ address: dataKey(rid, key, field), schema: p, ...(Object.hasOwn(p, 'default') ? { value: structuredClone(p.default) } : {}) }));
+        // Where the source is now, to start from: set it up in the Compositor, then add it to the cue.
+        if (r) fields.push({ address: `${base}/layer`, value: source?.layer ?? nextLayerNo(r) }, { address: `${base}/transform`, value: source?.transform ?? fullTransform(r) });
         return {
           extId: 'ograf',
           schema: {
@@ -73,7 +81,7 @@ export function createApi(ctx, og) {
           },
           dependsOn: [address],
           actionsPrefix: `${base}/data/`,
-          actions: defaults,
+          fields,
         };
       }
       return null;

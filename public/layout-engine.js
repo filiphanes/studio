@@ -32,6 +32,8 @@ import * as commands from '@studio/commands';
 const { div, button, select, option, span, pre, details, summary, input } = van.tags;
 const uid = (prefix) => `${prefix}${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 7)}`;
 const clampRatio = (r) => (Number.isFinite(r) ? Math.min(0.95, Math.max(0.05, r)) : 0.5);
+/** Below this width styles.css stacks side-by-side splits as scrollable full-height sections; their splitters do not resize. */
+const stackQuery = window.matchMedia('(max-width: 720px)');
 
 /**
  * An empty pane: one tab with no panel, which the engine renders as the panel picker.
@@ -208,6 +210,7 @@ export class LayoutEngine {
     this.focusPane = null;
     this.dragTab = null;
     window.addEventListener('keydown', this.#onKey);
+    stackQuery.addEventListener('change', () => this.render()); // orientation and interactivity follow the viewport
     // Commands on the pane under the pointer (or the last clicked one). Keys are assigned in the Commands panel.
     const target = () => {
       const id = this.hoverPane ?? this.focusPane;
@@ -480,6 +483,16 @@ export class LayoutEngine {
     else this.#replace(f.parent.id, f.parent.a.id === paneId ? f.parent.b : f.parent.a);
   }
 
+  /** On a narrow screen (styles.css) a horizontal split, and a vertical split that contains one, stacks its children
+   *  as full-height sections, so its splitter has no proportional height to drag. */
+  #stackedOnNarrow(node) {
+    if (!stackQuery.matches) return false;
+    if (node.direction === 'horizontal') return true;
+    let hasHorizontal = false;
+    this.#walk(node, (n) => n.type === 'split' && n.direction === 'horizontal' && (hasHorizontal = true));
+    return hasHorizontal;
+  }
+
   #afterTabRemoved(pane, tabId) {
     if (!pane.tabs.length) this.#removePane(pane.id);
     else if (pane.activePanel === tabId) pane.activePanel = pane.tabs[0].id;
@@ -582,7 +595,7 @@ export class LayoutEngine {
     bar.addEventListener('dblclick', () => {
       if (this.locked) return;
       const n = this.#find(node.id)?.node;
-      if (!n) return;
+      if (!n || this.#stackedOnNarrow(n)) return;
       n.ratio = 0.5;
       this.#commit();
     });
@@ -592,9 +605,10 @@ export class LayoutEngine {
   #syncSplit(meta, node) {
     const { el, a, b, bar } = meta;
     el.className = `split split-${node.direction}`;
-    a.style.flex = `${node.ratio} 1 0px`;
-    b.style.flex = `${1 - node.ratio} 1 0px`;
-    bar.setAttribute('aria-orientation', node.direction === 'horizontal' ? 'vertical' : 'horizontal');
+    a.style.setProperty('--split-ratio', node.ratio);
+    b.style.setProperty('--split-ratio', 1 - node.ratio);
+    const shown = node.direction === 'horizontal' && stackQuery.matches ? 'vertical' : node.direction;
+    bar.setAttribute('aria-orientation', shown === 'horizontal' ? 'vertical' : 'horizontal');
     bar.title = t('engine.resize');
     this.#syncNode(a, node.a, 0);
     this.#syncNode(b, node.b, 0);
@@ -671,7 +685,7 @@ export class LayoutEngine {
   #dragSplitter(e, nodeId, el, a, b, bar) {
     if (this.locked) return;
     const node = this.#find(nodeId)?.node;
-    if (!node || e.button !== 0) return;
+    if (!node || e.button !== 0 || this.#stackedOnNarrow(node)) return;
     e.preventDefault();
     const horizontal = node.direction === 'horizontal';
     const rect = el.getBoundingClientRect();
@@ -689,8 +703,8 @@ export class LayoutEngine {
       if (now) now.ratio = ratio;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        a.style.flex = `${ratio} 1 0px`;
-        b.style.flex = `${1 - ratio} 1 0px`;
+        a.style.setProperty('--split-ratio', ratio);
+        b.style.setProperty('--split-ratio', 1 - ratio);
       });
     };
     const end = () => {

@@ -143,3 +143,41 @@ test('a key missing from a hub just met keeps its value until its owner has had 
   reader.kv.attach(s, 'another hub');
   await until(() => seen.length === 3, { timeout: 3000, what: 'the deletion, at once' });
 });
+
+// A panel behind another one: `ready` promises that the listener knows what there is, so it waits for that.
+test('a watch that is inactive from the start is ready once it has been given its values', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await bus.kv.write('resync/a', 1);
+  await bus.kv.write('resync/b', 2);
+
+  /** The first watch of the pattern reads the storage; one that joins it is given what the cache holds. */
+  const paused = () => {
+    const w = { active: false, ready: false, seen: [] };
+    w.off = bus.kv.watch('resync/**', (key, value, { initial }) => w.seen.push([key, value, initial]), { active: () => w.active });
+    w.off.ready.then(() => (w.ready = true));
+    return w;
+  };
+  const first = paused();
+  await bus.kv.watch('resync/**', () => {}).ready; // another listener of the same watch: it has been read
+  const joined = paused();
+  const ended = paused();
+  await wait(100);
+  for (const w of [first, joined, ended]) assert.deepEqual([w.ready, w.seen], [false, []]);
+  for (const w of [first, joined]) {
+    w.active = true;
+    w.off.refresh();
+    assert.deepEqual(w.seen.sort(), [['resync/a', 1, true], ['resync/b', 2, true]]);
+  }
+  ended.off(); // nothing waits for ever
+  await wait(0);
+  assert.deepEqual([first.ready, joined.ready, ended.ready], [true, true, true]);
+  await bus.kv.write('resync/a', 5);
+  await until(() => first.seen.length === 3, { what: 'the change' });
+  assert.deepEqual(first.seen.at(-1), ['resync/a', 5, false], 'from here on a change is a live one');
+});

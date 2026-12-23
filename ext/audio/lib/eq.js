@@ -15,12 +15,18 @@ export function bandsOf(def, prefix) {
     .map((b) => ({ ...b, type: def[b.type] ? b.type : null }));
 }
 
-/** One band's biquad [b0, b1, b2, a0, a1, a2]. `shape`: peak, low or high shelf, or a cut (which has no gain). */
+/** One band's biquad [b0, b1, b2, a0, a1, a2]. `shape`: peak, low or high shelf, or one that has no gain: a cut, a band or notch, or nothing (flat). */
 function biquad({ shape, freq, gain, q }) {
   const w = (2 * Math.PI * Math.min(freq, EQ_RATE * 0.49)) / EQ_RATE;
   const cos = Math.cos(w);
   const alpha = Math.sin(w) / (2 * q);
   const A = 10 ** (gain / 40);
+  if (shape === 'flat') return [1, 0, 0, 1, 0, 0];
+  if (shape === 'notch') return [1, -2 * cos, 1, 1 + alpha, -2 * cos, 1 - alpha];
+  if (shape === 'band' || shape === 'bandSkirt') {
+    const top = shape === 'band' ? alpha : Math.sin(w) / 2; // 0 dB at the top, or skirts that stay and a top that rises with Q
+    return [top, 0, -top, 1 + alpha, -2 * cos, 1 - alpha];
+  }
   if (shape === 'peak') return [1 + alpha * A, -2 * cos, 1 - alpha * A, 1 + alpha / A, -2 * cos, 1 - alpha / A];
   if (shape === 'lowCut') return [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2, 1 + alpha, -2 * cos, 1 - alpha];
   if (shape === 'highCut') return [(1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha];
@@ -36,7 +42,7 @@ function biquad({ shape, freq, gain, q }) {
   ];
 }
 
-const SHAPES = { PEQ: 'peak', VEQ: 'peak', LShv: 'lowShelf', HShv: 'highShelf', LCut: 'lowCut', HCut: 'highCut' };
+const SHAPES = { PEQ: 'peak', VEQ: 'peak', LShv: 'lowShelf', HShv: 'highShelf', LCut: 'lowCut', HCut: 'highCut', OFF: 'flat', APass: 'flat', Notch: 'notch', BPass: 'bandSkirt', BPeak: 'band' };
 /** A band's shape from the desk's word for its type; one that only says shelf or a slope is told by its place, lowest or highest. */
 export function shapeOf(id, type, lowest = id === 'l' || id === '1') {
   if (SHAPES[type]) return SHAPES[type];

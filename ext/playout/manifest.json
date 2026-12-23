@@ -2,11 +2,11 @@
   "id": "playout",
   "name": "Playout",
   "version": "0.1.0",
-  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
+  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs, and every channel of an audio device recorded as a file of its own. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "Playout",
-      "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí."
+      "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku a s nahrávaním každého kanála zvukového zariadenia do vlastného súboru. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí."
     }
   },
   "author": "Studio",
@@ -21,7 +21,13 @@
           "type": "color",
           "color": "#000000"
         },
-        "match": "playout/*/layer/*/producer",
+        "running": {
+          "on": "playout/{channel}/layer/{layer}/live#visible",
+          "content": "playout/{channel}/layer/{layer}/live#producer",
+          "clock": "playout/{channel}/layer/{layer}/live",
+          "stop": { "address": "playout/@command/stop", "value": { "channel": "{channel}", "layer": "{layer}" } }
+        },
+        "match": "playout/*/layer/*/**",
         "order": 40
       },
       "next": {
@@ -116,6 +122,57 @@
       "titleKey": "schemas.node",
       "descriptionKey": "schemas.node.description"
     },
+    "config/playout/recording": {
+      "type": "object",
+      "titleKey": "schemas.recording",
+      "properties": {
+        "node": {
+          "type": "string",
+          "titleKey": "schemas.recording.node"
+        },
+        "device": {
+          "type": "string",
+          "titleKey": "schemas.recording.device"
+        },
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.recording.name"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "wav24",
+            "wav16",
+            "wav32",
+            "flac24",
+            "flac16",
+            "opus64",
+            "opus96",
+            "opus128",
+            "aac128",
+            "aac192",
+            "aac256"
+          ],
+          "default": "flac24",
+          "titleKey": "schemas.recording.format",
+          "gddOptions": {
+            "labels": {
+              "wav24": "WAV 24 bit",
+              "wav16": "WAV 16 bit",
+              "wav32": "WAV 32 bit float",
+              "flac24": "FLAC 24 bit",
+              "flac16": "FLAC 16 bit",
+              "opus64": "Opus 64 kb/s",
+              "opus96": "Opus 96 kb/s",
+              "opus128": "Opus 128 kb/s",
+              "aac128": "AAC 128 kb/s",
+              "aac192": "AAC 192 kb/s",
+              "aac256": "AAC 256 kb/s"
+            }
+          }
+        }
+      }
+    },
     "channel/playout/*": {
       "type": "object",
       "titleKey": "schemas.channel",
@@ -187,6 +244,24 @@
           "titleKey": "schemas.channel.tally",
           "descriptionKey": "schemas.channel.tally.description",
           "default": false
+        },
+        "multiview": {
+          "type": "string",
+          "titleKey": "schemas.channel.multiview",
+          "descriptionKey": "schemas.channel.multiview.description",
+          "enum": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"],
+          "x-ui": {
+            "labels": { "auto": "schemas.channel.multiview.auto" },
+            "visibleWhen": { "multiview": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"] }
+          }
+        },
+        "overlay": {
+          "type": "boolean",
+          "titleKey": "schemas.grid.overlay",
+          "descriptionKey": "schemas.grid.overlay.description",
+          "x-ui": {
+            "visibleWhen": { "multiview": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"] }
+          }
         }
       },
       "required": [
@@ -694,6 +769,12 @@
       "maximum": 12,
       "default": 0
     },
+    "playout/*/layer/*/mute": {
+      "type": "boolean",
+      "titleKey": "schemas.layer.mute",
+      "descriptionKey": "schemas.layer.mute.description",
+      "default": false
+    },
     "playout/*/layer/*/label": {
       "type": "string",
       "titleKey": "schemas.layer.label",
@@ -910,6 +991,12 @@
       "maximum": 12,
       "default": 0
     },
+    "playout/*/masterMute": {
+      "type": "boolean",
+      "titleKey": "schemas.masterMute",
+      "descriptionKey": "schemas.masterMute.description",
+      "default": false
+    },
     "playout/*/masterProcessor": {
       "type": "object",
       "titleKey": "schemas.masterProcessor",
@@ -1001,80 +1088,100 @@
         "kind": {
           "type": "string",
           "titleKey": "schemas.kind",
-          "default": "srt",
+          "default": "stream",
           "enum": [
-            "srt",
-            "rtsp",
-            "rtmp",
+            "stream",
             "record",
-            "ndi",
             "decklink",
             "screen",
             "custom"
           ],
           "x-ui": {
             "labels": {
-              "srt": "kind.srt",
-              "rtsp": "kind.rtsp",
-              "rtmp": "kind.rtmp",
+              "stream": "kind.stream",
               "record": "kind.record",
-              "ndi": "kind.ndi",
               "decklink": "kind.decklink",
               "screen": "kind.screen",
               "custom": "kind.custom"
             }
           }
         },
-        "url": {
+        "uri": {
           "type": "string",
-          "titleKey": "schemas.output.url",
-          "descriptionKey": "schemas.output.url.description"
-        },
-        "file": {
-          "type": "string",
-          "titleKey": "schemas.output.file",
-          "descriptionKey": "schemas.output.file.description"
-        },
-        "pipeline": {
-          "type": "string",
-          "titleKey": "schemas.output.pipeline",
-          "descriptionKey": "schemas.output.pipeline.description"
-        },
-        "mode": {
-          "type": "string",
-          "titleKey": "schemas.mode",
-          "enum": [
-            "caller",
-            "listener",
-            "rendezvous",
-            "serve",
-            "push"
-          ],
+          "titleKey": "schemas.input.uri",
+          "descriptionKey": "schemas.output.uri.description",
+          "format": "uri",
           "x-ui": {
-            "labels": {
-              "caller": "mode.caller",
-              "listener": "mode.listener",
-              "rendezvous": "mode.rendezvous",
-              "serve": "mode.serve",
-              "push": "mode.push"
+            "visibleWhen": {
+              "kind": "stream"
             }
           }
         },
         "key": {
           "type": "string",
           "titleKey": "schemas.output.key",
-          "descriptionKey": "schemas.output.key.description"
+          "descriptionKey": "schemas.output.key.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^rtmps?:"
+              }
+            }
+          }
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.mode",
+          "enum": [
+            "auto",
+            "caller",
+            "listener",
+            "rendezvous"
+          ],
+          "x-ui": {
+            "labels": {
+              "auto": "mode.auto",
+              "caller": "mode.caller",
+              "listener": "mode.listener",
+              "rendezvous": "mode.rendezvous"
+            },
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          },
+          "descriptionKey": "schemas.mode.description",
+          "default": "auto"
         },
         "latency": {
           "type": "integer",
           "titleKey": "schemas.latency",
-          "minimum": 0
+          "minimum": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^(srt:|rtsp[st]*://(?!0\\.0\\.0\\.0|\\[::\\]|[:/]|$))"
+              }
+            }
+          }
         },
         "passphrase": {
           "type": "string",
           "titleKey": "schemas.output.passphrase",
           "descriptionKey": "schemas.output.passphrase.description",
-          "maxLength": 79
+          "maxLength": 79,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
         },
         "pbkeylen": {
           "type": "integer",
@@ -1084,17 +1191,80 @@
             16,
             24,
             32
-          ]
+          ],
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
         },
         "autoReconnect": {
           "type": "boolean",
+          "default": true,
           "titleKey": "schemas.output.autoReconnect",
-          "descriptionKey": "schemas.output.autoReconnect.description"
+          "descriptionKey": "schemas.output.autoReconnect.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
         },
         "waitForConnection": {
           "type": "boolean",
           "titleKey": "schemas.output.waitForConnection",
-          "descriptionKey": "schemas.output.waitForConnection.description"
+          "descriptionKey": "schemas.output.waitForConnection.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
+        },
+        "file": {
+          "type": "string",
+          "titleKey": "schemas.output.file",
+          "descriptionKey": "schemas.output.file.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "record"
+            }
+          }
+        },
+        "pipeline": {
+          "type": "string",
+          "titleKey": "schemas.output.pipeline",
+          "descriptionKey": "schemas.output.pipeline.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "custom"
+            }
+          }
+        },
+        "stream": {
+          "$ref": "#/$defs/streamMode",
+          "x-ui": {
+            "labels": {
+              "audio_video": "stream.audio_video",
+              "video": "stream.video",
+              "audio": "stream.audio"
+            },
+            "visibleWhen": {
+              "kind": [
+                "stream",
+                "record",
+                "decklink",
+                "custom"
+              ]
+            }
+          }
         },
         "video": {
           "type": "object",
@@ -1117,7 +1287,20 @@
           "required": [
             "bitrate",
             "keyint"
-          ]
+          ],
+          "x-ui": {
+            "visibleWhen": [
+              {
+                "kind": "record"
+              },
+              {
+                "kind": "stream",
+                "uri": {
+                  "pattern": "^(?!ndi:)"
+                }
+              }
+            ]
+          }
         },
         "audio": {
           "type": "object",
@@ -1132,31 +1315,55 @@
           },
           "required": [
             "bitrate"
-          ]
-        },
-        "ndiName": {
-          "type": "string",
-          "titleKey": "schemas.ndiName",
-          "descriptionKey": "schemas.output.ndiName.description",
-          "maxLength": 255
-        },
-        "stream": {
-          "$ref": "#/$defs/streamMode"
+          ],
+          "x-ui": {
+            "visibleWhen": [
+              {
+                "kind": "record"
+              },
+              {
+                "kind": "stream",
+                "uri": {
+                  "pattern": "^(?!ndi:)"
+                }
+              }
+            ]
+          }
         },
         "deviceNumber": {
           "type": "integer",
           "titleKey": "schemas.deviceNumber",
           "descriptionKey": "schemas.deviceNumber.description",
-          "minimum": 0
+          "minimum": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "decklinkMode": {
-          "$ref": "#/$defs/decklinkMode"
+          "$ref": "#/$defs/decklinkMode",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "videoFormat": {
-          "$ref": "#/$defs/decklinkVideoFormat"
+          "$ref": "#/$defs/decklinkVideoFormat",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "connection": {
-          "$ref": "#/$defs/decklinkConnection"
+          "$ref": "#/$defs/decklinkConnection",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "audioChannels": {
           "type": "integer",
@@ -1166,7 +1373,12 @@
             2,
             8,
             16
-          ]
+          ],
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "keyer": {
           "type": "string",
@@ -1182,19 +1394,32 @@
               "off": "keyer.off",
               "internal": "keyer.internal",
               "external": "keyer.external"
+            },
+            "visibleWhen": {
+              "kind": "decklink"
             }
           }
         },
         "genlock": {
           "type": "boolean",
           "titleKey": "schemas.genlock",
-          "descriptionKey": "schemas.genlock.description"
+          "descriptionKey": "schemas.genlock.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
         },
         "display": {
           "type": "integer",
           "titleKey": "schemas.output.display",
           "descriptionKey": "schemas.output.display.description",
-          "minimum": 0
+          "minimum": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
         },
         "screenMode": {
           "type": "string",
@@ -1209,6 +1434,9 @@
             "labels": {
               "fullscreen": "screenMode.fullscreen",
               "window": "screenMode.window"
+            },
+            "visibleWhen": {
+              "kind": "screen"
             }
           }
         },
@@ -1218,19 +1446,36 @@
           "descriptionKey": "schemas.output.width.description",
           "minimum": 16,
           "maximum": 7680,
-          "default": 1280
+          "default": 1280,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen",
+              "screenMode": "window"
+            }
+          }
         },
         "height": {
           "type": "integer",
           "titleKey": "schemas.output.height",
           "minimum": 16,
           "maximum": 7680,
-          "default": 720
+          "default": 720,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen",
+              "screenMode": "window"
+            }
+          }
         },
         "sound": {
           "type": "boolean",
           "titleKey": "schemas.output.sound",
-          "descriptionKey": "schemas.output.sound.description"
+          "descriptionKey": "schemas.output.sound.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
         }
       },
       "required": [
@@ -1328,16 +1573,12 @@
         "kind": {
           "type": "string",
           "titleKey": "schemas.kind",
-          "default": "srt",
+          "default": "stream",
           "enum": [
             "color",
             "text",
-            "srt",
-            "rtsp",
-            "uri",
+            "stream",
             "device",
-            "ndi",
-            "whip",
             "decklink",
             "page",
             "media",
@@ -1347,12 +1588,8 @@
             "labels": {
               "color": "kind.color",
               "text": "kind.text",
-              "srt": "kind.srt",
-              "rtsp": "kind.rtsp",
-              "uri": "kind.uri",
+              "stream": "kind.stream",
               "device": "kind.device",
-              "ndi": "kind.ndi",
-              "whip": "kind.whip",
               "decklink": "kind.decklink",
               "page": "kind.page",
               "media": "kind.media",
@@ -1360,22 +1597,168 @@
             }
           }
         },
+        "uri": {
+          "type": "string",
+          "titleKey": "schemas.input.uri",
+          "descriptionKey": "schemas.input.uri.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream"
+            }
+          },
+          "format": "uri"
+        },
+        "mode": {
+          "type": "string",
+          "titleKey": "schemas.mode",
+          "enum": [
+            "auto",
+            "caller",
+            "listener",
+            "rendezvous"
+          ],
+          "x-ui": {
+            "labels": {
+              "auto": "mode.auto",
+              "caller": "mode.caller",
+              "listener": "mode.listener",
+              "rendezvous": "mode.rendezvous"
+            },
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          },
+          "descriptionKey": "schemas.mode.description",
+          "default": "auto"
+        },
+        "latency": {
+          "type": "integer",
+          "titleKey": "schemas.latency",
+          "descriptionKey": "schemas.input.latency.description",
+          "minimum": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^(?!ndi:)"
+              }
+            }
+          }
+        },
+        "passphrase": {
+          "type": "string",
+          "titleKey": "schemas.input.passphrase",
+          "descriptionKey": "schemas.input.passphrase.description",
+          "maxLength": 79,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
+        },
+        "pbkeylen": {
+          "type": "integer",
+          "titleKey": "schemas.pbkeylen",
+          "descriptionKey": "schemas.pbkeylen.description",
+          "enum": [
+            16,
+            24,
+            32
+          ],
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
+        },
+        "streamid": {
+          "type": "string",
+          "titleKey": "schemas.input.streamid",
+          "maxLength": 512,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^srt:"
+              }
+            }
+          }
+        },
+        "transport": {
+          "type": "string",
+          "titleKey": "schemas.input.transport",
+          "enum": [
+            "udp",
+            "tcp"
+          ],
+          "x-ui": {
+            "labels": {
+              "udp": "transport.udp",
+              "tcp": "transport.tcp"
+            },
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^rtsps?:"
+              }
+            }
+          }
+        },
+        "bandwidth": {
+          "type": "integer",
+          "titleKey": "schemas.bandwidth",
+          "descriptionKey": "schemas.bandwidth.description",
+          "minimum": -10,
+          "maximum": 100,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "stream",
+              "uri": {
+                "pattern": "^ndi:"
+              }
+            }
+          }
+        },
         "pipeline": {
           "type": "string",
           "titleKey": "schemas.input.pipeline",
-          "descriptionKey": "schemas.input.pipeline.description"
+          "descriptionKey": "schemas.input.pipeline.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "custom"
+            }
+          }
         },
         "hasVideo": {
           "type": "boolean",
           "titleKey": "schemas.input.hasVideo",
           "descriptionKey": "schemas.input.hasVideo.description",
-          "default": true
+          "default": true,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "custom"
+            }
+          }
         },
         "hasAudio": {
           "type": "boolean",
           "titleKey": "schemas.input.hasAudio",
           "descriptionKey": "schemas.input.hasAudio.description",
-          "default": false
+          "default": false,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "custom"
+            }
+          }
         },
         "color": {
           "type": "string",
@@ -1383,7 +1766,13 @@
           "descriptionKey": "schemas.input.color.description",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
-            "widget": "color"
+            "widget": "color",
+            "visibleWhen": {
+              "kind": [
+                "color",
+                "text"
+              ]
+            }
           }
         },
         "text": {
@@ -1392,7 +1781,10 @@
           "descriptionKey": "schemas.input.text.description",
           "maxLength": 2000,
           "x-ui": {
-            "widget": "textarea"
+            "widget": "textarea",
+            "visibleWhen": {
+              "kind": "text"
+            }
           }
         },
         "font": {
@@ -1400,7 +1792,12 @@
           "titleKey": "schemas.input.font",
           "descriptionKey": "schemas.input.font.description",
           "default": "Sans Bold 72",
-          "maxLength": 200
+          "maxLength": 200,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "text"
+            }
+          }
         },
         "align": {
           "type": "string",
@@ -1417,6 +1814,182 @@
               "left": "align.left",
               "center": "align.center",
               "right": "align.right"
+            },
+            "visibleWhen": {
+              "kind": "text"
+            }
+          }
+        },
+        "channel": {
+          "type": "string",
+          "titleKey": "schemas.input.mediaChannel",
+          "descriptionKey": "schemas.input.mediaChannel.description",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "media"
+            }
+          }
+        },
+        "device": {
+          "type": "string",
+          "titleKey": "schemas.input.device",
+          "descriptionKey": "schemas.input.device.description",
+          "x-ui": {
+            "remote": true,
+            "visibleWhen": {
+              "kind": "device"
+            }
+          }
+        },
+        "deviceMode": {
+          "type": "string",
+          "titleKey": "schemas.input.deviceMode",
+          "descriptionKey": "schemas.input.deviceMode.description",
+          "pattern": "^[0-9]{2,4}x[0-9]{2,4}(@[0-9]{1,3})?$",
+          "maxLength": 32,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "device"
+            }
+          }
+        },
+        "pageUrl": {
+          "type": "string",
+          "titleKey": "schemas.input.pageUrl",
+          "descriptionKey": "schemas.input.pageUrl.description",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "page"
+            }
+          },
+          "format": "uri"
+        },
+        "width": {
+          "type": "integer",
+          "titleKey": "schemas.width",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1920,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": [
+                "page",
+                "text"
+              ]
+            }
+          }
+        },
+        "height": {
+          "type": "integer",
+          "titleKey": "schemas.height",
+          "minimum": 16,
+          "maximum": 7680,
+          "default": 1080,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": [
+                "page",
+                "text"
+              ]
+            }
+          }
+        },
+        "frameRate": {
+          "type": "number",
+          "titleKey": "schemas.frameRate",
+          "minimum": 1,
+          "maximum": 240,
+          "default": 50,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": [
+                "page",
+                "text"
+              ]
+            }
+          }
+        },
+        "deviceNumber": {
+          "type": "integer",
+          "titleKey": "schemas.deviceNumber",
+          "descriptionKey": "schemas.deviceNumber.description",
+          "minimum": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
+        },
+        "decklinkMode": {
+          "$ref": "#/$defs/decklinkMode",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
+        },
+        "videoFormat": {
+          "$ref": "#/$defs/decklinkVideoFormat",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
+        },
+        "connection": {
+          "$ref": "#/$defs/decklinkConnection",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
+        },
+        "audioChannels": {
+          "type": "integer",
+          "titleKey": "schemas.channel.audioChannels",
+          "descriptionKey": "schemas.input.audioChannels.description",
+          "enum": [
+            2,
+            8,
+            16
+          ],
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "decklink"
+            }
+          }
+        },
+        "stream": {
+          "$ref": "#/$defs/streamMode",
+          "x-ui": {
+            "labels": {
+              "audio_video": "stream.audio_video",
+              "video": "stream.video",
+              "audio": "stream.audio"
+            },
+            "visibleWhen": {
+              "kind": [
+                "stream",
+                "decklink"
+              ]
+            }
+          }
+        },
+        "aspect": {
+          "type": "number",
+          "titleKey": "schemas.input.aspect",
+          "descriptionKey": "schemas.input.aspect.description",
+          "minimum": 0.1,
+          "maximum": 10,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": [
+                "stream",
+                "device",
+                "decklink",
+                "custom"
+              ]
             }
           }
         },
@@ -1447,169 +2020,6 @@
           "required": [
             "gain",
             "delay"
-          ]
-        },
-        "channel": {
-          "type": "string",
-          "titleKey": "schemas.input.mediaChannel",
-          "descriptionKey": "schemas.input.mediaChannel.description",
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
-        },
-        "uri": {
-          "type": "string",
-          "titleKey": "schemas.input.uri",
-          "descriptionKey": "schemas.input.uri.description"
-        },
-        "mode": {
-          "type": "string",
-          "titleKey": "schemas.mode",
-          "enum": [
-            "caller",
-            "listener",
-            "rendezvous"
-          ],
-          "x-ui": {
-            "labels": {
-              "caller": "mode.caller",
-              "listener": "mode.listener",
-              "rendezvous": "mode.rendezvous"
-            }
-          }
-        },
-        "latency": {
-          "type": "integer",
-          "titleKey": "schemas.latency",
-          "descriptionKey": "schemas.input.latency.description",
-          "minimum": 0
-        },
-        "passphrase": {
-          "type": "string",
-          "titleKey": "schemas.input.passphrase",
-          "descriptionKey": "schemas.input.passphrase.description",
-          "maxLength": 79
-        },
-        "pbkeylen": {
-          "type": "integer",
-          "titleKey": "schemas.pbkeylen",
-          "descriptionKey": "schemas.pbkeylen.description",
-          "enum": [
-            16,
-            24,
-            32
-          ]
-        },
-        "streamid": {
-          "type": "string",
-          "titleKey": "schemas.input.streamid",
-          "maxLength": 512
-        },
-        "transport": {
-          "type": "string",
-          "titleKey": "schemas.input.transport",
-          "enum": [
-            "udp",
-            "tcp"
-          ],
-          "x-ui": {
-            "labels": {
-              "udp": "transport.udp",
-              "tcp": "transport.tcp"
-            }
-          }
-        },
-        "device": {
-          "type": "string",
-          "titleKey": "schemas.input.device",
-          "descriptionKey": "schemas.input.device.description",
-          "x-ui": {
-            "remote": true
-          }
-        },
-        "deviceMode": {
-          "type": "string",
-          "titleKey": "schemas.input.deviceMode",
-          "descriptionKey": "schemas.input.deviceMode.description",
-          "pattern": "^[0-9]{2,4}x[0-9]{2,4}(@[0-9]{1,3})?$",
-          "maxLength": 32
-        },
-        "ndiName": {
-          "type": "string",
-          "titleKey": "schemas.ndiName",
-          "descriptionKey": "schemas.input.ndiName.description",
-          "maxLength": 255
-        },
-        "url": {
-          "type": "string",
-          "titleKey": "schemas.input.ndiUrl",
-          "descriptionKey": "schemas.input.ndiUrl.description",
-          "maxLength": 255
-        },
-        "pageUrl": {
-          "type": "string",
-          "titleKey": "schemas.input.pageUrl",
-          "descriptionKey": "schemas.input.pageUrl.description"
-        },
-        "width": {
-          "type": "integer",
-          "titleKey": "schemas.width",
-          "minimum": 16,
-          "maximum": 7680,
-          "default": 1920
-        },
-        "height": {
-          "type": "integer",
-          "titleKey": "schemas.height",
-          "minimum": 16,
-          "maximum": 7680,
-          "default": 1080
-        },
-        "aspect": {
-          "type": "number",
-          "titleKey": "schemas.input.aspect",
-          "descriptionKey": "schemas.input.aspect.description",
-          "minimum": 0.1,
-          "maximum": 10
-        },
-        "frameRate": {
-          "type": "number",
-          "titleKey": "schemas.frameRate",
-          "minimum": 1,
-          "maximum": 240,
-          "default": 50
-        },
-        "bandwidth": {
-          "type": "integer",
-          "titleKey": "schemas.bandwidth",
-          "descriptionKey": "schemas.bandwidth.description",
-          "minimum": -10,
-          "maximum": 100
-        },
-        "stream": {
-          "$ref": "#/$defs/streamMode"
-        },
-        "deviceNumber": {
-          "type": "integer",
-          "titleKey": "schemas.deviceNumber",
-          "descriptionKey": "schemas.deviceNumber.description",
-          "minimum": 0
-        },
-        "decklinkMode": {
-          "$ref": "#/$defs/decklinkMode"
-        },
-        "videoFormat": {
-          "$ref": "#/$defs/decklinkVideoFormat"
-        },
-        "connection": {
-          "$ref": "#/$defs/decklinkConnection"
-        },
-        "audioChannels": {
-          "type": "integer",
-          "titleKey": "schemas.channel.audioChannels",
-          "descriptionKey": "schemas.input.audioChannels.description",
-          "enum": [
-            2,
-            8,
-            16
           ]
         }
       },
@@ -1738,6 +2148,73 @@
         "program",
         "preview"
       ]
+    },
+    "playout/recording/track/*": {
+      "type": "object",
+      "titleKey": "schemas.track",
+      "properties": {
+        "name": {
+          "type": "string",
+          "titleKey": "schemas.track.name",
+          "maxLength": 60
+        },
+        "on": {
+          "type": "boolean",
+          "titleKey": "schemas.track.on",
+          "default": true
+        },
+        "stereo": {
+          "type": "boolean",
+          "titleKey": "schemas.track.stereo",
+          "default": false
+        }
+      }
+    },
+    "playout/recording/devices": {
+      "type": "array",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.recording.devices",
+      "items": {
+        "type": "object"
+      }
+    },
+    "playout/recording/state": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.recording.state",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "unset",
+            "engine",
+            "missing",
+            "idle",
+            "opening",
+            "open",
+            "failed"
+          ],
+          "titleKey": "schemas.state"
+        },
+        "error": {
+          "type": "string",
+          "titleKey": "schemas.error"
+        },
+        "recording": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "titleKey": "schemas.recording.now"
+        }
+      }
+    },
+    "playout/recording/wanted": {
+      "type": "object",
+      "readOnly": true,
+      "titleKey": "schemas.recording.wanted"
     }
   },
   "config": {
@@ -1765,6 +2242,7 @@
         "video",
         "audio"
       ],
+      "default": "audio_video",
       "x-ui": {
         "labels": {
           "audio_video": "stream.audio_video",
@@ -2386,22 +2864,24 @@
           "channel": {
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
-            "descriptionKey": "schemas.layerArg.channel.description",
+            "descriptionKey": "schemas.multiview.channel.description",
             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
             "x-ui": { "suggest": "channel/playout/*" }
           },
           "layout": {
             "type": "string",
             "titleKey": "schemas.grid.layout",
-            "descriptionKey": "schemas.grid.layout.description",
+            "descriptionKey": "schemas.channel.multiview.description",
             "enum": [
+              "auto",
               "2x2",
               "3x3",
               "4x4",
               "1+4",
               "1+5",
               "2+8"
-            ]
+            ],
+            "x-ui": { "labels": { "auto": "schemas.channel.multiview.auto" } }
           },
           "overlay": {
             "type": "boolean",
@@ -2448,6 +2928,12 @@
           }
         }
       }
+    },
+    "record": {
+      "idempotent": true
+    },
+    "stopRecording": {
+      "idempotent": true
     },
     "stinger": {
       "input": {

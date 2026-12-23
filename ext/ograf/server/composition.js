@@ -603,6 +603,8 @@ export function createComposition(ctx, og) {
 
   return {
     renderers,
+    nextLayerNo,
+    fullTransform,
     normalizeDefs,
     instanceConfig,
     rendererDef,

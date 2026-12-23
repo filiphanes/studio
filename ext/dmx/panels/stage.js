@@ -14,7 +14,8 @@ import { useShow } from '../lib/store.js';
 import { get, list, nameOf } from '../lib/model.js';
 import { posesOf } from '../lib/pose.js';
 import { WIRE_BG } from '../lib/render.js';
-import { dmxSelection, imageUrl, injectStyles, patchRecord } from '../lib/ui.js';
+import { imageUrl } from '../lib/pictures.js';
+import { dmxSelection, injectStyles, patchRecord } from '../lib/ui.js';
 
 const CSS = `
 .dmx-stage { position:relative; flex:1; min-height:0; overflow:hidden; }

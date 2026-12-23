@@ -168,6 +168,11 @@
           "type": "string",
           "titleKey": "schemas.graphStatus.revision",
           "descriptionKey": "schemas.graphStatus.revision.description"
+        },
+        "capture": {
+          "type": "object",
+          "titleKey": "schemas.graphStatus.capture",
+          "descriptionKey": "schemas.graphStatus.capture.description"
         }
       },
       "required": [
@@ -655,6 +660,103 @@
         }
       }
     },
+    "captureSpec": {
+      "type": "object",
+      "titleKey": "schemas.capture",
+      "descriptionKey": "schemas.capture.description",
+      "properties": {
+        "owner": {
+          "type": "string",
+          "titleKey": "schemas.producer.owner"
+        },
+        "id": {
+          "type": "string",
+          "titleKey": "schemas.capture.id"
+        },
+        "source": {
+          "type": "string",
+          "titleKey": "schemas.capture.source",
+          "descriptionKey": "schemas.capture.source.description"
+        },
+        "channels": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "titleKey": "schemas.capture.channels",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "waveform": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.capture.waveform",
+          "descriptionKey": "schemas.capture.waveform.description"
+        },
+        "recording": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "titleKey": "schemas.capture.recording",
+          "descriptionKey": "schemas.capture.recording.description",
+          "properties": {
+            "folder": {
+              "type": "string",
+              "titleKey": "schemas.capture.folder"
+            },
+            "tracks": {
+              "type": "array",
+              "titleKey": "schemas.capture.tracks",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "channels": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "titleKey": "schemas.capture.track.channels"
+                  },
+                  "file": {
+                    "type": "string",
+                    "titleKey": "schemas.capture.track.file"
+                  },
+                  "name": {
+                    "type": "string",
+                    "titleKey": "schemas.capture.track.name"
+                  },
+                  "encode": {
+                    "type": "string",
+                    "titleKey": "schemas.capture.track.encode",
+                    "descriptionKey": "schemas.capture.track.encode.description"
+                  }
+                },
+                "required": [
+                  "channels",
+                  "file",
+                  "encode"
+                ]
+              }
+            }
+          },
+          "required": [
+            "folder",
+            "tracks"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ]
+    },
     "prefetch": {
       "type": "object",
       "titleKey": "schemas.prefetch",
@@ -768,6 +870,15 @@
       "persist": false
     },
     "gst/*/consumer/*/status": {
+      "$ref": "#/$defs/graphStatus",
+      "persist": false,
+      "readOnly": true
+    },
+    "gst/*/capture/*": {
+      "$ref": "#/$defs/captureSpec",
+      "persist": false
+    },
+    "gst/*/capture/*/status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
       "readOnly": true

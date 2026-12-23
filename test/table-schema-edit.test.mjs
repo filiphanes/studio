@@ -44,9 +44,9 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
     'config/ext/playout': { enabled: true },
     'channel/playout/main': channel,
-    'playout/input/cam': { name: 'Camera 1', order: 0, kind: 'srt', uri: 'srt://0.0.0.0:9000', mode: 'listener', audio: { gain: 0, delay: 0 } },
+    'playout/input/cam': { name: 'Camera 1', order: 0, kind: 'stream', uri: 'srt://0.0.0.0:9000', audio: { gain: 0, delay: 0 } },
     'playout/input/cam/status': { state: 'idle' },
-    'playout/main/output/out': { name: 'Stream', kind: 'srt', url: 'srt://0.0.0.0:9100', mode: 'listener' },
+    'playout/main/output/out': { name: 'Stream', kind: 'stream', uri: 'srt://0.0.0.0:9100' },
     'playout/main/output/out/on': true,
     'playout/main/layer/30/label': 'Lower',
     'rundown/active': 'test-list',
@@ -188,32 +188,32 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   })()`);
   await until(async () => (await valueOf('playout/input/cam'))?.name === 'Camera A', { what: 'the input name write' });
   await until(() => page.eval(`!!document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')`), { what: 'the input kind cell' });
-  // The kind select writes the record (srt → uri keeps the srt:// uri valid; playout refuses an rtsp input on it).
+  // The kind select writes the record (stream → text: a text card needs no other field).
   // A write lost to a reconnect or a stale revision is retried like an
   // operator would; the KV value is the assertion either way.
   let kind;
   let lastError = null;
-  for (let attempt = 0; attempt < 3 && kind !== 'uri'; attempt++) {
+  for (let attempt = 0; attempt < 3 && kind !== 'text'; attempt++) {
     await page.eval(`(() => {
       const cell = document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)');
       if (!cell) return;
       if (!cell.querySelector('.sc-cell-main select')) cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
       const select = cell.querySelector('.sc-cell-main select');
-      if (!select || ![...select.options].some((o) => o.value === 'uri')) return;
-      select.value = 'uri';
+      if (!select || ![...select.options].some((o) => o.value === 'text')) return;
+      select.value = 'text';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     try {
-      await until(async () => ((kind = (await valueOf('playout/input/cam'))?.kind) === 'uri'), { timeout: 8000, what: 'the input kind write' });
+      await until(async () => ((kind = (await valueOf('playout/input/cam'))?.kind) === 'text'), { timeout: 8000, what: 'the input kind write' });
     } catch (err) {
       lastError = err;
     }
   }
-  if (kind !== 'uri') {
+  if (kind !== 'text') {
     const cell = await page.eval(`document.querySelector('.pi-tbl .sc-tbl-row .sc-cell:nth-child(2)')?.outerHTML.slice(0, 600) ?? null`).catch(() => null);
     await diagnose(page, { what: 'the input kind write', record: await valueOf('playout/input/cam').catch((e) => e.message), cell, log });
   }
-  assert.equal(kind, 'uri', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
+  assert.equal(kind, 'text', `the input kind write (last kind: ${kind}${lastError ? `, ${lastError.message}` : ''})`);
 
   // ── Outputs: the name cell edits the output record ──
   await activate('playout/outputs');

@@ -134,7 +134,7 @@ export function graphicEq(ctx, unit, prefix, { active = () => true, behind = () 
     update();
     const held = Object.fromEntries(bands.map(({ leaf }) => [leaf, unit.get(leaf)]).filter(([, db]) => db !== undefined));
     try {
-      const { refused } = await ctx.bus.request('audio/@apply', { strip: unit.at.join('/'), values }, { timeout: APPLY_TIMEOUT_MS });
+      const { refused } = await ctx.bus.request(unit.desk.key('@apply'), { strip: unit.at.join('/'), values }, { timeout: APPLY_TIMEOUT_MS });
       if (refused.length) ctx.toast(t('refused', { error: refused.join(', ') }), 'error');
       before = keep ? held : null;
     } catch (err) {

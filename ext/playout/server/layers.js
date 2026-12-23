@@ -239,11 +239,11 @@ export function layerRuntime(channel, layer, state = {}, times = {}, { sides = [
   return { front, pads: { [MIXER]: pads }, elements };
 }
 
-/** The typed runtime record of a channel's master chain: volume, the master FX group and the processor. */
-export function masterRuntime({ volume = 0, fx, processor } = {}) {
+/** The typed runtime record of a channel's master chain: volume (`{ db, tween? }`, as a layer side's), the master FX group and the processor. */
+export function masterRuntime({ volume = { db: 0 }, fx, processor } = {}) {
   return {
     elements: {
-      master: { audio: audioGroup(volume) },
+      master: { audio: audioGroup(volume.db, volume.tween) },
       ...(fx ? { vfx: { fx } } : {}),
       ...(processor ? { mfx: { audio: { values: processor } } } : {}),
     },

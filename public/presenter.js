@@ -48,7 +48,7 @@ export function createStageCore(el, o) {
       last = live;
       const key = o.keyOf(live);
       if (key === shown) return;
-      const wasEmpty = !shown;
+      const wasEmpty = !inner.hasChildNodes(); // a record right after an empty one still waits for the old text to fade
       shown = key;
       clearTimeout(timer);
       inner.classList.add('fade');

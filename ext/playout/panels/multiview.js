@@ -1,28 +1,30 @@
 /**
- * Playout Multiview panel: one view for switching.
+ * Playout Multiview panel: every input at a glance, and a click to switch.
  *
- * The **Channel** view is the WHEP picture of a multiview channel with hit regions for its cells, and a layout
- * editor that runs `playout/@command/grid`; a cell click stages its producer on the target layer, a double-click
- * cuts it. The **Inputs** view is the switching multiview: one live WHEP preview per `playout/input/<i>` (`input/<i>`
- * is a WHEP target of its own), in operator order, with the input's status and a red/green frame for the target
- * layer's program/next. A card click stages the input on the target layer, a double-click cuts it.
+ * The view select says what is looked at. **Inputs** is this panel's own grid: one WHEP preview per
+ * `playout/input/<i>`, with its status and a red/green frame for the target layer's program/next. A **multiview
+ * channel** (its record has `multiview`) is one picture the engine composes, the same one its screens and outputs
+ * show, with a hit region over each cell. Choosing "Multiview" when there is none makes one
+ * (`playout/@command/multiview`). Nothing is built by hand in either view: both follow the inputs as they are added,
+ * removed, renamed and moved, the channel in the backend. Only multiview channels are offered, so the picture of a
+ * program cannot be replaced by a grid from here.
  *
- * The target is `{ channel, layer }`: `playout/<channel>/layer/<layer>/next` is the staged side and
- * `producer` the program side. The channel view's video is muted and object-fit: contain; its hit regions sit
- * exactly on the letterboxed picture. The engine may be offline: previews stay black and clicks still write KV.
+ * A click stages the input on the target `{ channel, layer }` (`playout/<channel>/layer/<layer>/next`), a double-click
+ * cuts it. The layout of the Inputs view is this panel's; that of a multiview is its channel's, the same for everyone.
+ * The engine may be offline: previews stay black and clicks still write KV.
  *
- * `ctx.state` holds `{ mode, channel, layout, target: { channel, layer }, overlay, cells }`; every watch, WHEP
- * client, ResizeObserver and listener is released on unmount. Channel cells are 1…n, layer n (the `grid`
- * convention); layer 17 is the overlay page, not a cell.
+ * `ctx.state` holds `{ mode, previews, channel, layout, target: { channel, layer } }` (`mode` only once the operator
+ * chose a view: until then the panel opens on a multiview when there is one); every watch, WHEP client,
+ * ResizeObserver and listener is released on unmount. Cell n is layer n; layer 17 is the overlay page, not a cell.
  */
 export const icon = 'grid'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'monitor';
-import { cellCount, FULL_FRAME, isLayout, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel } from '../multiview.js';
+import { AUTO_LAYOUT, cellCount, FULL_FRAME, isLayout, isMultiview, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from '../multiview.js';
 import { createPreview, frameRect } from '../preview.js';
-import { inputStateLabel } from '../common.js';
+import { byOrder, kindLabel, inputStateLabel } from '../common.js';
 import { sourceAspect as aspectOf } from '../source-aspect.js';
 import { watchNode } from '../node.js';
-import { isObj, clone } from '@studio/util';
+import { byOrderThenName, isObj, clone } from '@studio/util';
 
 const CSS = `
 .mv { position:relative; background:var(--bg); }
@@ -32,14 +34,14 @@ const CSS = `
   pointer-events:auto; cursor:pointer; }
 .mv-cell:hover, .mv-cell:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .mv-cell:focus-visible { z-index:1; }
-.mv-cell[data-empty] { pointer-events:none; cursor:default; }
+.mv-cell:disabled { pointer-events:none; }
 .mv-cell-label { display:none; position:absolute; left:0; top:0; max-width:calc(100% - 4px); padding:2px 5px;
   overflow:hidden; color:var(--text); background:color-mix(in srgb, var(--bg-deep) 64%, transparent); font:700 10.5px/1.25 var(--sans);
   letter-spacing:.02em; white-space:nowrap; text-overflow:ellipsis; }
 .mv-hit.labels .mv-cell { box-shadow:inset 0 0 0 1px var(--border-strong); }
 .mv-hit.labels .mv-cell.pgm { box-shadow:inset 0 0 0 2px var(--tally); }
 .mv-hit.labels .mv-cell.pvw { box-shadow:inset 0 0 0 2px var(--ok); }
-.mv-hit.labels .mv-cell-label { display:block; }
+.mv-hit.labels .mv-cell:enabled .mv-cell-label { display:block; }
 .mv-hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; pointer-events:none; }
 .mv-hint[hidden] { display:none; }
 .mv-inputs { flex:1; min-height:0; position:relative; overflow:hidden; }
@@ -82,16 +84,14 @@ export function mount(el, ctx) {
   const { t } = ctx;
   const saved = ctx.state.get() ?? {};
   const model = {
-    mode: saved.mode === 'channel' ? 'channel' : 'inputs',
+    mode: saved.mode === 'channel' || saved.mode === 'inputs' ? saved.mode : null, // null: not chosen yet
     previews: saved.previews === true,
     channel: typeof saved.channel === 'string' && saved.channel ? saved.channel : null,
-    layout: isLayout(saved.layout) ? saved.layout : '2x2',
+    layout: isLayout(saved.layout) ? saved.layout : AUTO_LAYOUT, // of the Inputs view
     target: {
       channel: typeof saved.target?.channel === 'string' && saved.target.channel ? saved.target.channel : null,
       layer: integer(saved.target?.layer, 10),
     },
-    overlay: saved.overlay !== false,
-    cells: Array.isArray(saved.cells) ? saved.cells.map((p) => (isObj(p) ? clone(p) : null)) : [],
   };
   const channels = new Map(); // channel id → record
   const inputs = new Map(); // input id → record
@@ -99,9 +99,11 @@ export function mount(el, ctx) {
   const tallies = new Map(); // input id → playout/input/<i>/tally
   const layers = new Map(); // layer number → Map(prop → value)
   const targetValues = new Map(); // the target layer's prop → value (producer, next, live, …)
+  const regions = []; // cell index → { el, label } over the multiview picture
   const cards = new Map(); // input id → { el, preview, name, kind, state, led }
   let cardsSig = '';
   let channelsReady = false;
+  let opening = null; // the multiview just asked for, shown once its record is here
   let devices = []; // the engine's capture devices, used for source-aspect fitting
   let engineBrowser = false; // the engine can composite overlay.html itself (its browser source is installed)
   let layersOff = null;
@@ -116,19 +118,19 @@ export function mount(el, ctx) {
   stage.classList.add('mv-stage');
   const hit = h('div', { class: 'mv-hit' });
   preview.overlay.append(hit);
-  const hint = Empty(t('multiview.noChannel'), null, { class: 'mv-hint' });
+  const hint = Empty(t('multiview.inputsEmpty'), null, { class: 'mv-hint' });
   stage.append(hint);
   // The inputs view: one WHEP preview per `playout/input/<i>` (the `input/<i>` target), arranged in the
   // selected layout's cells (the same `multiview.js` rectangles as the channel grid).
   const inputNoteText = h('span', {});
   const inputNote = Banner({ class: 'mv-note', level: 'warn', hidden: true }, inputNoteText);
   const inputView = h('div', { class: 'mv-inputs' });
-  const inputGrid = h('div', { class: 'mv-grid', role: 'group', 'aria-label': t('multiview.modeInputs') });
+  const inputGrid = h('div', { class: 'mv-grid', role: 'group', 'aria-label': t('multiview.viewInputs') });
   const inputEmpty = Empty(t('multiview.inputsEmpty'), null, { class: 'mv-in-empty' });
   inputGrid.append(inputEmpty);
   inputView.append(inputGrid);
   inputView.hidden = true;
-  root.append(offline, stage, inputNote, inputView);
+  root.append(offline, inputNote, stage, inputView);
   el.append(root);
 
   const channelName = (id) => String(channels.get(id)?.name || id || '');
@@ -142,44 +144,41 @@ export function mount(el, ctx) {
       channel: model.channel,
       layout: model.layout,
       target: { channel: model.target.channel, layer: model.target.layer },
-      overlay: model.overlay,
-      cells: model.cells,
     });
 
-  // ── header: view, channel, layout, the target bus, the overlay view toggle, then Build ──
-  const modeSel = ctx.header.addSelect({
-    title: t('multiview.mode'),
-    options: [
-      { value: 'channel', label: t('multiview.modeChannel') },
-      { value: 'inputs', label: t('multiview.modeInputs') },
-    ],
-    value: model.mode,
-    onChange: (mode) => {
-      if (mode !== 'channel' && mode !== 'inputs') return;
-      model.mode = mode;
-      persist();
-      applyMode();
-    },
-  });
-  const picker = ctx.ui.channelPicker(ctx, {
-    ext: 'playout',
-    value: model.channel,
-    onChange: (id) => applyChannel(id),
-    title: t('multiview.channel'),
-  });
-  picker.el.dataset.mvChannel = '';
+  // ── what is looked at ──
+  const showsChannel = () => model.mode === 'channel';
+  const multiviews = () => channelList().filter(isMultiview);
+  /** The layout setting of the view (`auto` or a name) and the one that is drawn for the inputs there are. */
+  const layoutSetting = () => (showsChannel() ? channels.get(model.channel)?.multiview : model.layout) ?? AUTO_LAYOUT;
+  const drawnLayout = () => resolveLayout(layoutSetting(), inputList().length);
+
+  /** A change of the multiview itself is the backend's: it makes the channel, and keeps it. */
+  async function askMultiview(arg) {
+    try {
+      return await ctx.commands.request('playout.multiview', arg, { timeout: 10_000 });
+    } catch (err) {
+      ctx.toast(err?.message ?? t('multiview.notRunning'), 'error');
+      return null;
+    }
+  }
+
+  // ── header: the view, its layout, where a click goes, then the view's toggle ──
+  const viewSel = ctx.header.addSelect({ title: t('multiview.view'), onChange: (view) => selectView(view) });
   const layoutSel = ctx.header.addSelect({
     title: t('multiview.layout'),
-    options: layoutNames.map((name) => ({ value: name, label: `${name} (${cellCount(name)})` })),
-    value: model.layout,
-    onChange: (name) => {
-      if (!isLayout(name) || name === model.layout) return;
+    onChange: async (name) => {
+      if (showsChannel()) {
+        if (!(await askMultiview({ channel: model.channel, layout: name }))) syncHeader();
+        return;
+      }
       model.layout = name;
       persist();
-      renderCells();
       renderInputs();
     },
   });
+  const sendsTo = ctx.header.addText(t('multiview.sendsTo'), { title: t('multiview.sendsTo.title') });
+  sendsTo.el.style.paddingInline = '10px 4px';
   const targetSel = ctx.header.addSelect({ title: t('multiview.targetChannel'), onChange: (id) => setTargetChannel(id) });
   const targetLayer = ctx.header.addInput({
     type: 'number',
@@ -199,10 +198,8 @@ export function mount(el, ctx) {
   const overlayToggle = ctx.header.addToggle({
     icon: 'labels',
     title: t('multiview.overlay'),
-    value: model.overlay,
-    onChange: (on) => {
-      model.overlay = !!on;
-      persist();
+    onChange: async (on) => {
+      if (!(await askMultiview({ channel: model.channel, overlay: !!on }))) syncHeader();
     },
   });
   const previewsToggle = ctx.header.addToggle({
@@ -216,12 +213,6 @@ export function mount(el, ctx) {
     },
   });
   ctx.header.addSpacer();
-  const buildButton = ctx.header.addButton({
-    icon: 'grid',
-    label: t('multiview.build'),
-    title: t('multiview.build.title'),
-    onClick: () => (model.mode === 'inputs' ? composeInputs() : buildGrid()),
-  });
   const optionsMenu = ctx.header.addMenu({
     icon: 'more',
     title: t('multiview.options'),
@@ -230,26 +221,72 @@ export function mount(el, ctx) {
       { icon: 'fit', label: t('multiview.fitTarget'), title: t('multiview.fitTarget.title'), onClick: fitTargetToSource },
     ],
   });
-  // Clearing the grid takes its layers off air and is destructive: last in the header, behind a press-and-hold.
-  const clearButton = ctx.header.addButton({
-    icon: 'stop',
-    label: t('multiview.clearGrid'),
-    title: t('multiview.clearGrid.title'),
-    hold: true,
-    onClick: clearGrid,
-  });
   // Stable handles for the browser test and DevTools; the header has no other way to address a control.
-  modeSel.el.dataset.mvMode = '';
+  viewSel.el.dataset.mvView = '';
   layoutSel.el.dataset.mvLayout = '';
   targetSel.el.dataset.mvTargetChannel = '';
   targetLayer.el.dataset.mvTargetLayer = '';
   overlayToggle.el.dataset.mvOverlay = '';
   previewsToggle.el.dataset.mvPreviews = '';
-  buildButton.el.dataset.mvBuild = '';
   optionsMenu.el.dataset.mvOptions = '';
-  clearButton.el.dataset.mvClear = '';
 
-  // ── the selected channel: its layer records drive the cells ──
+  /** The options of a select, replaced only when they changed: an open list must not close under the pointer. */
+  const drawnOptions = new Map(); // select → its options, as text
+  function setOptions(sel, options, value) {
+    const text = JSON.stringify(options);
+    if (drawnOptions.get(sel) !== text) {
+      sel.setOptions(options);
+      drawnOptions.set(sel, text);
+    }
+    if (sel.value !== value) sel.value = value;
+  }
+
+  /** The view, layout and toggles as the records say. */
+  function syncHeader() {
+    const list = multiviews();
+    setOptions(
+      viewSel,
+      [
+        { value: 'inputs', label: t('multiview.viewInputs') },
+        ...(list.length ? list.map((c) => ({ value: `channel/${c.id}`, label: channelName(c.id) })) : [{ value: 'new', label: t('panels.multiview') }]),
+      ],
+      opening && !list.length ? 'new' : showsChannel() ? `channel/${model.channel}` : 'inputs',
+    );
+    setOptions(
+      layoutSel,
+      [
+        { value: AUTO_LAYOUT, label: t('multiview.layoutAuto', { layout: resolveLayout(AUTO_LAYOUT, inputList().length) }) },
+        ...layoutNames.map((name) => ({ value: name, label: `${name} (${cellCount(name)})` })),
+      ],
+      layoutSetting(),
+    );
+    overlayToggle.value = channels.get(model.channel)?.overlay === true;
+  }
+
+  function selectView(view) {
+    opening = null;
+    if (view === 'new') return void makeMultiview();
+    model.mode = view === 'inputs' ? 'inputs' : 'channel';
+    if (view.startsWith('channel/')) showChannel(view.slice('channel/'.length));
+    persist();
+    applyMode();
+  }
+
+  /** The first multiview: the backend makes it, and the panel turns to it once its record has come. */
+  async function makeMultiview() {
+    const wanted = (opening = {});
+    const reply = await askMultiview({});
+    if (opening !== wanted) return; // another view was chosen meanwhile
+    opening = reply?.channel ? { id: reply.channel } : null;
+    if (opening) openMade();
+    else syncHeader();
+  }
+  function openMade() {
+    if (!opening?.id || !isMultiview(channels.get(opening.id))) return;
+    selectView(`channel/${opening.id}`);
+  }
+
+  // ── the multiview channel: its layer records drive the cells ──
   function onLayerKey(key, value) {
     const m = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/.exec(key);
     if (!m || m[1] !== model.channel) return;
@@ -273,23 +310,12 @@ export function mount(el, ctx) {
     if (model.channel) layersOff = ctx.kv.watch(`playout/${model.channel}/layer/**`, onLayerKey);
   }
 
-  function applyChannel(id) {
-    const next = typeof id === 'string' && channels.has(id) ? id : null;
-    const changed = next !== model.channel;
-    model.channel = next;
-    picker.setValue(next);
-    // The target defaults to the first channel by order (the program), not necessarily the multiview itself;
-    // before the channel replay the saved target is kept as it is.
-    if (channels.size && (!model.target.channel || !channels.has(model.target.channel))) {
-      setTargetChannel(channelList()[0]?.id ?? next, { save: false });
-    }
-    // The saved cells belong to the saved channel; a switch starts from the new channel's own layers.
-    if (changed) model.cells = [];
-    persist();
-    if (changed || !layersOff) watchLayers();
-    if (changed) preview.setTarget(next);
+  function showChannel(id) {
+    if (id === model.channel && layersOff) return;
+    model.channel = id;
+    watchLayers();
+    preview.setTarget(id);
     renderCells();
-    layoutHit();
   }
 
   function setTargetChannel(id, { save = true } = {}) {
@@ -303,33 +329,21 @@ export function mount(el, ctx) {
     scheduleInputs();
   }
 
-  const channelList = () =>
-    [...channels.values()].sort(
-      (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || channelName(a.id).localeCompare(channelName(b.id)),
-    );
+  const channelList = () => [...channels.values()].sort(byOrderThenName);
 
-  /** A fresh panel opens on a channel that is named for a multiview, not on the program channel. */
-  const defaultChannel = () => {
-    const list = channelList();
-    const named = list.find((c) => /multi|^mv$/i.test(c.id) || /multiview/i.test(channelName(c.id)));
-    return (named ?? list[0])?.id ?? null;
-  };
-
+  /** Where a click can go: any mix but a multiview, whose layers are its own. */
   function syncTargetOptions() {
-    const list = channelList();
-    targetSel.setOptions(list.map((c) => ({ value: c.id, label: channelName(c.id) })));
-    if (!model.target.channel || !channels.has(model.target.channel)) setTargetChannel(list[0]?.id ?? model.channel);
-    targetSel.value = model.target.channel ?? '';
-    targetSel.el.disabled = list.length === 0;
+    const mixes = channelList().filter((c) => !isMultiview(c));
+    if (!mixes.some((c) => c.id === model.target.channel)) setTargetChannel(mixes[0]?.id ?? null);
+    setOptions(targetSel, mixes.map((c) => ({ value: c.id, label: channelName(c.id) })), model.target.channel ?? '');
+    targetSel.el.disabled = mixes.length === 0;
     if (document.activeElement !== targetLayer.el) targetLayer.value = String(model.target.layer);
   }
 
   // ── cells: the video's letterboxed picture, with one region per layout cell ──
   function cellProducer(i) {
-    const current = layers.get(i + 1)?.get('producer');
-    if (isObj(current)) return current;
-    const savedCell = model.cells[i];
-    return isObj(savedCell) ? savedCell : null;
+    const producer = layers.get(i + 1)?.get('producer');
+    return isObj(producer) ? producer : null;
   }
 
   function cellLabel(i, producer) {
@@ -384,56 +398,49 @@ export function mount(el, ctx) {
     });
   }
 
-  /** Remove the channel's grid cells (the current and last built layout counts) and its own overlay page. */
-  function clearGrid() {
-    if (!model.channel) return void ctx.toast(t('multiview.noChannel'), 'warn');
-    const count = Math.max(layoutCells(model.layout).length, model.cells.length);
-    let sent = false;
-    for (let layer = 1; layer <= count; layer += 1) sent = ctx.commands.run('playout.clear', { channel: model.channel, layer }) || sent;
-    if (isOverlayPage(layers.get(OVERLAY_LAYER)?.get('producer'))) {
-      sent = ctx.commands.run('playout.clear', { channel: model.channel, layer: OVERLAY_LAYER }) || sent;
-    }
-    if (!sent) return void ctx.toast(t('multiview.notRunning'), 'warn');
-    model.cells = [];
-    persist();
-    renderCells();
+  /**
+   * The region over cell i. It is kept while the records change: the first click of a double-click already changes the
+   * tally, and a region replaced under the pointer would lose the second one, and the keyboard's focus.
+   */
+  function cellRegion(i) {
+    const label = h('span', { class: 'mv-cell-label' });
+    const button = h('button', { type: 'button', class: 'mv-cell', 'data-cell': i + 1 }, label);
+    button.addEventListener('click', () => {
+      const producer = cellProducer(i);
+      if (producer) take(producer);
+    });
+    button.addEventListener('dblclick', cut);
+    return { el: button, label };
   }
 
   function renderCells() {
-    const rects = layoutCells(model.layout);
-    const nodes = rects.map((rect, i) => {
+    const rects = layoutCells(drawnLayout());
+    while (regions.length > rects.length) regions.pop().el.remove();
+    while (regions.length < rects.length) {
+      const region = cellRegion(regions.length);
+      regions.push(region);
+      hit.append(region.el);
+    }
+    rects.forEach((rect, i) => {
+      const { el, label } = regions[i];
       const producer = cellProducer(i);
-      const style = `left:${rect.x * 100}%;top:${rect.y * 100}%;width:${rect.width * 100}%;height:${rect.height * 100}%`;
-      if (!isObj(producer)) return h('div', { class: 'mv-cell', style, 'data-cell': i + 1, 'data-empty': '', 'aria-hidden': 'true' });
-      const label = cellLabel(i, producer);
-      const button = h('button', {
-        type: 'button',
-        class: 'mv-cell',
-        style,
-        'data-cell': i + 1,
-        'data-producer': producer.type ?? '',
-        title: label,
-        'aria-label': label,
-      });
-      button.append(h('span', { class: 'mv-cell-label' }, label));
-      const tally = producer.type === 'input' ? tallies.get(producer.input) : null;
-      const program = isObj(tally) && Array.isArray(tally.program) && tally.program.length > 0;
-      const preview = isObj(tally) && Array.isArray(tally.preview) && tally.preview.length > 0;
-      if (program) button.classList.add('pgm');
-      else if (preview) button.classList.add('pvw');
-      button.addEventListener('click', () => take(producer));
-      button.addEventListener('dblclick', () => cut());
-      return button;
+      const name = producer ? cellLabel(i, producer) : '';
+      Object.assign(el.style, { left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` });
+      el.disabled = !producer;
+      label.textContent = name;
+      el.title = producer ? t('multiview.inputTake', { name }) : '';
+      el.setAttribute('aria-label', name);
+      const tally = producer?.type === 'input' ? tallies.get(producer.input) : null;
+      const program = Array.isArray(tally?.program) && tally.program.length > 0;
+      el.classList.toggle('pgm', program);
+      el.classList.toggle('pvw', !program && Array.isArray(tally?.preview) && tally.preview.length > 0);
     });
-    hit.replaceChildren(...nodes);
     // overlay.html needs the engine's browser source and its own page layer. Without both, draw
     // the same labels and tally borders here over the WHEP picture, so the multiview stays usable.
     const overlayPage = layers.get(OVERLAY_LAYER);
     const engineOverlay = engineBrowser && isOverlayPage(overlayPage?.get('producer')) && overlayPage.get('on') !== false;
-    hit.classList.toggle('labels', model.overlay && !engineOverlay && !!model.channel);
-    hint.hidden = !!model.channel;
-    hit.hidden = !model.channel;
-    if (model.mode !== 'inputs') buildButton.setDisabled(!model.channel);
+    hit.classList.toggle('labels', channels.get(model.channel)?.overlay === true && !engineOverlay);
+    hint.hidden = inputs.size > 0;
     layoutHit();
   }
 
@@ -474,17 +481,7 @@ export function mount(el, ctx) {
 
   /** The inputs in their operator order: `[id, record]`. */
   function inputList() {
-    return [...inputs.entries()]
-      .filter(([, rec]) => isObj(rec))
-      .sort(
-        ([a, ra], [b, rb]) =>
-          (Number(ra.order) || 0) - (Number(rb.order) || 0) || String(ra.name ?? a).localeCompare(String(rb.name ?? b)) || a.localeCompare(b),
-      );
-  }
-
-  /** The inputs in their operator order, as producers. */
-  function inputProducers() {
-    return inputList().map(([id]) => ({ type: 'input', input: id }));
+    return [...inputs.entries()].filter(([, rec]) => isObj(rec)).sort(byOrder);
   }
 
   const producerInput = (producer) =>
@@ -543,7 +540,7 @@ export function mount(el, ctx) {
     const status = isObj(statuses.get(id)) ? statuses.get(id) : null;
     const state = typeof status?.state === 'string' ? status.state : 'idle';
     card.name.textContent = name;
-    card.kind.textContent = rec.kind ? t(`kind.${rec.kind}`) : '';
+    card.kind.textContent = kindLabel(t, rec);
     card.state.textContent = inputStateLabel(t, state);
     card.state.classList.toggle('error', state === 'error' || state === 'lost');
     const led = ctx.ui.healthLevel(state);
@@ -565,7 +562,8 @@ export function mount(el, ctx) {
   /** The inputs view: one card per layout cell, created once and updated in place (its WHEP session survives). */
   function renderInputs() {
     const list = inputList();
-    const rects = layoutCells(model.layout);
+    const layout = drawnLayout();
+    const rects = layoutCells(layout);
     const sig = list.map(([id]) => id).join('|');
     if (sig !== cardsSig) {
       for (const [id, card] of cards) {
@@ -590,152 +588,52 @@ export function mount(el, ctx) {
         card.el.style.height = `${rect.height * 100}%`;
       }
       updateInputCard(card, id, rec);
-      const previewOn = model.mode === 'inputs' && model.previews && !!rect;
+      const previewOn = !showsChannel() && model.previews && !!rect;
       card.preview.setEnabled(previewOn);
       card.off.hidden = previewOn || !rect;
     }
     const extra = Math.max(0, list.length - rects.length);
-    inputNoteText.textContent = extra ? t('multiview.overflowHint', { n: extra, layout: model.layout }) : '';
-    inputNote.hidden = !(model.mode === 'inputs' && extra > 0);
+    inputNoteText.textContent = extra ? t(layoutSetting() === AUTO_LAYOUT || layout === '4x4' ? 'multiview.overflowMost' : 'multiview.overflow', { n: extra }) : '';
+    inputNote.hidden = !extra;
     inputEmpty.hidden = list.length > 0;
-    if (model.mode === 'inputs') buildButton.setDisabled(list.length === 0);
+    syncHeader();
   }
 
   const scheduleInputs = rafThrottle(renderInputs);
 
-  /** Show the selected view: channel (one WHEP of the mix with cell hits) or inputs (one WHEP per input). */
+  /** Show the selected view: a multiview channel (one WHEP of the mix with cell hits) or the inputs (one WHEP each). */
   function applyMode() {
-    const inputsMode = model.mode === 'inputs';
-    stage.hidden = inputsMode;
-    inputView.hidden = !inputsMode;
-    // Both views use the layout and overlay settings; the channel picker only applies to the composed view.
-    picker.el.style.display = inputsMode ? 'none' : '';
-    previewsToggle.el.style.display = inputsMode ? '' : 'none';
-    buildButton.setLabel(inputsMode ? t('multiview.compose') : t('multiview.build'));
-    buildButton.setTitle(inputsMode ? t('multiview.compose.title') : t('multiview.build.title'));
-    preview.setEnabled(!inputsMode);
-    if (!inputsMode) layoutHit();
+    const channelMode = showsChannel();
+    stage.hidden = !channelMode;
+    inputView.hidden = channelMode;
+    overlayToggle.el.style.display = channelMode ? '' : 'none';
+    previewsToggle.el.style.display = channelMode ? 'none' : '';
+    preview.setEnabled(channelMode);
+    if (channelMode) renderCells();
     else layoutInputs();
-    renderInputs(); // positions, the overflow note, the compose state and the previews the view allows
-  }
-
-  /**
-   * The layout's cells: the channel's own layers first, then the unused inputs in the empty cells, in their
-   * operator order. A fresh multiview channel therefore builds with every input that fits, not an empty grid.
-   */
-  function buildCells(rects) {
-    const cells = rects.map((_, i) => {
-      const producer = cellProducer(i);
-      return isObj(producer) ? clone(producer) : null;
-    });
-    const used = new Set();
-    for (const cell of cells) if (cell?.type === 'input' && typeof cell.input === 'string') used.add(cell.input);
-    const spare = inputProducers().filter((p) => !used.has(p.input));
-    let next = 0;
-    for (let i = 0; i < cells.length && next < spare.length; i += 1) {
-      if (cells[i] === null) cells[i] = spare[next++];
-    }
-    return { cells, unused: spare.length - next };
-  }
-
-  /**
-   * Layers above the grid that are on and carry a producer: they would cover the multiview. The overlay page
-   * is part of the grid, and the stinger layer (2000+) is above it on purpose, so neither is a warning.
-   */
-  function layersAbove(rects) {
-    return [...layers.entries()]
-      .filter(([n, props]) => n > rects.length && n !== OVERLAY_LAYER && n < 2000 && props.get('on') !== false && isObj(props.get('producer')))
-      .map(([n]) => n)
-      .sort((a, b) => a - b);
-  }
-
-  /**
-   * Compose every input into the dedicated GStreamer multiview channel (`playout/@command/multiview`), then show
-   * that channel: its `view` page and any stream output all carry the same one composed picture.
-   */
-  async function composeInputs() {
-    const list = inputList();
-    if (!list.length) return void ctx.toast(t('multiview.noInputs'), 'warn');
-    // A selected layout that fits is kept; one that does not lets the command choose a fitting layout.
-    const fits = layoutCells(model.layout).length >= list.length;
-    const dedicated = channelList().find((c) => /multi|^mv$/i.test(c.id) || /multiview/i.test(channelName(c.id)));
-    let reply;
-    try {
-      reply = await ctx.commands.request(
-        'playout.multiview',
-        {
-          ...(dedicated ? { channel: dedicated.id } : {}),
-          ...(fits ? { layout: model.layout } : {}),
-          overlay: model.overlay && engineBrowser,
-        },
-        { timeout: 10_000 },
-      );
-    } catch (err) {
-      return void ctx.toast(err?.message ?? t('multiview.notRunning'), 'error');
-    }
-    if (Number.isInteger(reply?.inputs) && reply.inputs < list.length) {
-      ctx.toast(t('multiview.overflow', { n: list.length - reply.inputs, layout: reply.layout ?? model.layout }), 'warn');
-    }
-    const id = typeof reply?.channel === 'string' && reply.channel ? reply.channel : 'multiview';
-    let record = await ctx.kv.fetch(`channel/playout/${id}`).catch(() => null);
-    if (!isObj(record)) {
-      await new Promise((resolve) => setTimeout(resolve, 120)); // the command's channel write may still be in flight
-      record = await ctx.kv.fetch(`channel/playout/${id}`).catch(() => null);
-    }
-    if (isObj(record)) channels.set(id, { ...record, id });
-    if (isLayout(reply?.layout)) {
-      model.layout = reply.layout;
-      layoutSel.value = reply.layout;
-    }
-    model.channel = id;
-    model.mode = 'channel';
-    modeSel.value = 'channel';
-    persist();
-    picker.setChannels(channelList(), { notify: false });
-    applyChannel(id);
-    applyMode();
-    ctx.toast(t('multiview.composed', { channel: channelName(id) }), 'ok');
-  }
-
-  function buildGrid() {
-    if (!model.channel) return void ctx.toast(t('multiview.noChannel'), 'warn');
-    const rects = layoutCells(model.layout);
-    const { cells, unused } = buildCells(rects);
-    // Building into the program channel is a common mistake: its program, key and black layers sit above the
-    // grid (layers 1…n) and hide the multiview. Only a warning: the grid is built and the toast names those
-    // layers (no dialog in the way of a GO).
-    const above = layersAbove(rects);
-    if (above.length) ctx.toast(t('multiview.covered', { layers: above.join(', ') }), 'warn');
-    model.cells = cells;
-    persist();
-    // A failed grid request is reported by the command bridge; a missing handler (the backend is down) is not.
-    const overlay = model.overlay && engineBrowser;
-    if (!ctx.commands.run('playout.grid', { channel: model.channel, layout: model.layout, cells, overlay })) {
-      ctx.toast(t('multiview.notRunning'), 'warn');
-      return;
-    }
-    if (unused > 0) ctx.toast(t('multiview.overflow', { n: unused, layout: model.layout }), 'warn');
+    renderInputs(); // positions, the overflow note, the header and the previews the view allows
   }
 
   // ── watches: channels, inputs, then the selected channel's layers ──
+  /** The view for the channels there are: the multiview that was shown, else the first one, else the inputs. */
   const settleChannels = () => {
-    const valid = model.channel && channels.has(model.channel) ? model.channel : null;
-    if (valid) applyChannel(valid);
-    else applyChannel(defaultChannel());
+    const list = multiviews();
+    const kept = list.some((c) => c.id === model.channel);
+    model.mode ??= list.length ? 'channel' : 'inputs';
+    if (showsChannel() && !kept) {
+      if (list.length) showChannel(list[0].id);
+      else model.mode = 'inputs';
+    } else if (showsChannel()) showChannel(model.channel);
     syncTargetOptions();
+    applyMode();
   };
   const offChannels = ctx.kv.watch('channel/playout/*', (key, value) => {
     const id = key.slice('channel/playout/'.length);
     if (value === undefined) channels.delete(id);
     else channels.set(id, { ...value, id });
-    // The initial replay arrives one channel at a time; the picker must not auto-select the first one before the
-    // saved channel is in the map (the panel's own settle step below picks the channel).
-    picker.setChannels(channelList(), { notify: false, keep: !channelsReady });
-    if (channelsReady) {
-      if (model.channel && !channels.has(model.channel)) applyChannel(defaultChannel());
-      syncTargetOptions();
-    }
-    scheduleRender();
+    if (!channelsReady) return; // the replay arrives one channel at a time
+    openMade();
+    settleChannels();
   });
   offChannels.ready.then(() => {
     channelsReady = true;
@@ -770,7 +668,6 @@ export function mount(el, ctx) {
   // the labels and tally borders itself over the channel WHEP.
   watchNode(ctx.kv, 'status', (value) => {
     const next = isObj(value) && typeof value.browser === 'string' && value.browser.length > 0;
-    overlayToggle.setTitle(next ? t('multiview.overlay') : t('multiview.overlay.panel'));
     if (next === engineBrowser) return;
     engineBrowser = next;
     scheduleRender();
@@ -787,12 +684,6 @@ export function mount(el, ctx) {
     window.removeEventListener('resize', resize);
   });
 
-  persist();
-  renderCells();
-  renderInputs();
   watchTarget();
-  if (model.channel && channels.has(model.channel)) applyChannel(model.channel);
-  preview.setTarget(model.channel);
   applyMode();
-  return () => layersOff?.();
 }

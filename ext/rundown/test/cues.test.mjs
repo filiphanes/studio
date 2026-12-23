@@ -33,18 +33,18 @@ test('every contributed cue item becomes one, and declares each target its addre
 test('a target with a default is filled, one without is left to choose', () => {
   assert.equal(item('playout.layerOn').address, 'playout/program/layer/10/on');
   assert.equal(item('dmx.cue').address, 'dmx/cuelist/1/current');
-  assert.equal(item('audio.fader').address, 'audio/{strip}/fader');
+  assert.equal(item('audio.fader').address, 'audio/program/{strip}/fader');
   for (const id of ['audio.fader', 'audio.mute', 'audio.muteGroup', 'playout.output']) {
     assert.ok(isUnchosen(item(id).address) && !isValidAddress(item(id).address), id);
     assert.equal(isActionIncomplete(item(id).actions[0], items), true, id);
   }
-  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/ch/1/mute', value: true }, items), false);
+  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/foh/ch/1/mute', value: true }, items), false);
 });
 
 test('a fader needs a level too, whichever strip it is for; 0 dB is one', () => {
-  assert.equal(hintFor('audio/{strip}/fader', items)?.required, true);
-  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/ch/1/fader', value: null }, items), true);
-  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/ch/1/fader', value: 0 }, items), false);
+  assert.equal(hintFor('audio/foh/{strip}/fader', items)?.required, true);
+  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/foh/ch/1/fader', value: null }, items), true);
+  assert.equal(isActionIncomplete({ op: 'set', key: 'audio/foh/ch/1/fader', value: 0 }, items), false);
 });
 
 test('a dropped cue fills its channel and defaults the same way', () => {

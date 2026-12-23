@@ -15,7 +15,8 @@
 export const icon = 'sources'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { openColorPicker } from '@studio/color-picker';
-import { formatMediaTime, mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
+import { mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/media-channel';
+import { formatLength, formatRunningTime } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
 import { dbToFader, faderToDb, formatDb } from '../audio.js';
@@ -47,6 +48,7 @@ const CSS = `
 .pl-blend { width:100%; height:24px; }
 .pl-vol { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
 .pl-vol-slider { flex:1; min-width:32px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.pl-db.muted { color:var(--warn); }
 .pl-db { flex:none; width:50px; text-align:right; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 `;
 
@@ -350,6 +352,7 @@ export function mount(container, ctx) {
       on: props.get('on') !== false,
       blend: props.get('blend') ?? 'normal',
       volume: props.has('volume') ? Number(props.get('volume')) : 0,
+      muted: props.get('mute') === true,
       media: hasMedia(props),
       air: isAir(props),
     };
@@ -404,13 +407,19 @@ export function mount(container, ctx) {
       dragging = true;
       const v = Math.max(0, Number(seek.value) || 0);
       const live = layers.get(n)?.get('live');
-      time.textContent = `${formatMediaTime(v)}${Number(live?.duration) > 0 ? ` / ${formatMediaTime(live.duration)}` : ''}`;
+      time.textContent = `${formatRunningTime(v)}${Number(live?.duration) > 0 ? ` / ${formatLength(live.duration)}` : ''}`;
       write(layerKey(n, 'position'), v, { latest: true });
     });
     seek.addEventListener('change', () => write(layerKey(n, 'position'), Math.max(0, Number(seek.value) || 0), { latest: true }));
     transportRefs.set(n, { pause, seek, time, dragging: () => dragging });
     syncTransports();
     return h('div', { class: 'pl-transport' }, h('div', { class: 'pl-tp-line' }, pause, seek), h('div', { class: 'pl-time' }, time));
+  }
+
+  /** The level beside the fader, or that none of it is heard: the mute itself is in the Audio panel. */
+  function showVolume(el, volume, muted) {
+    el.textContent = muted ? t('audio.muted') : formatDb(volume);
+    el.classList.toggle('muted', muted);
   }
 
   /** Compact horizontal volume fader with its dB readout. A range input, not <sc-fader>: the shell's shortcuts take the
@@ -427,7 +436,8 @@ export function mount(container, ctx) {
       value: String(dbToFader(r.volume)),
       title: t('schemas.layer.volume'),
     });
-    const db = h('span', { class: 'pl-db' }, formatDb(r.volume));
+    const db = h('span', { class: 'pl-db' });
+    showVolume(db, r.volume, r.muted);
     const settle = () =>
       setTimeout(() => {
         volumeDragging.delete(n);
@@ -479,7 +489,7 @@ export function mount(container, ctx) {
       refs.seek.disabled = !mediaLive?.file;
       const pos = mediaLive?.file ? mediaElapsed(mediaLive, ctx.bus.now(), Number(mediaLive.duration) || 0) : 0;
       refs.seek.value = String(Math.min(pos, max));
-      refs.time.textContent = mediaLive?.file ? formatMediaTime(pos) : '—';
+      refs.time.textContent = mediaLive?.file ? formatRunningTime(pos) : '—';
     }
   }
 
@@ -494,7 +504,7 @@ export function mount(container, ctx) {
       if (refs.dragging()) continue;
       const volume = props.has('volume') ? Number(props.get('volume')) : 0;
       refs.slider.value = String(dbToFader(volume));
-      refs.db.textContent = formatDb(volume);
+      showVolume(refs.db, volume, props.get('mute') === true);
     }
   }
 

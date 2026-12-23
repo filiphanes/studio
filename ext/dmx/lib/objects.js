@@ -16,7 +16,7 @@
  *   mountObjects(el, ctx, (api) => ({
  *     kind, views: ['tiles', 'table'] | ['table'], view: default view,
  *     rows() → records (default: every record of the kind),
- *     tile(r) → { label?, sub?, thumb?, img?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids) },
+ *     tile(r) → { label?, sub?, image? (default: the record's), thumb?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids) },
  *     selected(r), rowClass(r), onRow(r, e), rowVersion(r) (derived columns), menu(r) → items,
  *     fields: [field order], hide: [fields], hidden: [columns off by default], cells: { field: column overrides },
  *     columns(api) → extra columns,
@@ -39,6 +39,7 @@ import { useShow } from './store.js';
 import { list, nextId, recordKey } from './model.js';
 import { incrementName } from './patch-math.js';
 import { dmxSelection, fieldEdit, fieldText, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, thumbCanvas } from './ui.js';
+import { picture } from './pictures.js';
 import { VIEWS, columnShape, orderFields, pickView, refKinds, swipeIds, withUnit } from './views.js';
 
 // The pure view math lives in ./views.js (Node-testable); re-exported so consumers keep importing it here.
@@ -47,7 +48,7 @@ export { VIEWS, columnShape, orderFields, pickView, refKinds, swipeIds, withUnit
 // ───────────────────────── columns ─────────────────────────
 
 /** The `#` column. */
-export const idColumn = (cell) => ({ id: 'id', title: '#', width: '48px', align: 'right', mono: true, sortable: true, hideable: false, value: (r) => r.id, ...(cell ? { cell } : {}) });
+export const idColumn = (cell) => ({ id: 'id', title: '#', width: '36px', align: 'right', mono: true, sortable: true, hideable: false, value: (r) => r.id, ...(cell ? { cell } : {}) });
 
 /**
  * One column per declared field of a record (its schema from the manifest), each editable in place. `keyOf(r)` is
@@ -68,7 +69,7 @@ export function schemaColumns(ctx, model, { kind, keyOf = (r) => recordKey(kind,
         title: s.titleKey ? t(s.titleKey) : prop,
         ...columnShape(prop, s),
         value: (r) => (s.type === 'array' ? (r[prop]?.length ?? 0) : ref ? label(model, ref, r[prop]) : r[prop]),
-        cell: (r) => withUnit(fieldText(t, model, raw, f.root, r[prop]), s['x-ui']?.unit),
+        cell: s['x-ui']?.widget === 'dmxImage' ? (r) => ctx.ui.h('span', { class: 'dmx-pic-cell' }, picture(ctx, r[prop])) : (r) => withUnit(fieldText(t, model, raw, f.root, r[prop]), s['x-ui']?.unit),
         edit: (r) => fieldEdit(ctx, model, keyOf(r), r, prop),
         ...cells[prop],
       };
@@ -79,7 +80,7 @@ export function schemaColumns(ctx, model, { kind, keyOf = (r) => recordKey(kind,
 export const thumbColumn = (title, spec, version = (r) => JSON.stringify(r.values ?? [])) => ({
   id: 'thumb',
   title,
-  width: '56px',
+  width: 'minmax(44px, .2fr)',
   value: () => '',
   cell: (r) => thumbCanvas(spec(r), { w: 48, h: 18, cls: 'dmx-thumb-cell' }) ?? '',
   version,
@@ -90,7 +91,7 @@ export const thumbColumn = (title, spec, version = (r) => JSON.stringify(r.value
  * never drops a drag; `sync()` feeds the live values in. `get(id)` and `set(id, v)` work in 0..1; `readout: false`
  * hides the fader's own percentage (a value with another unit shows it in its own column).
  */
-export function faderColumn(ctx, { id, title, width = 'minmax(110px, .8fr)', get, set, format = 'pct', readout = true, cellTitle }) {
+export function faderColumn(ctx, { id, title, width = 'minmax(80px, .8fr)', get, set, format = 'pct', readout = true, cellTitle }) {
   const { h } = ctx.ui;
   const faders = new Map(); // row id → its fader
   return {
@@ -124,7 +125,7 @@ export function faderColumn(ctx, { id, title, width = 'minmax(110px, .8fr)', get
 
 /**
  * A grid of `.sc-tile` buttons, updated in place by id: `set(items)` with items
- * `{ id, label, sub?, thumb?, img?, state?, title?, num? }`. `onClick(item, e)`, `menu(item)` → context menu items,
+ * `{ id, label, sub?, image?, thumb?, state?, title?, num? }` (`image`: an image field's value, shown instead of the thumbnail). `onClick(item, e)`, `menu(item)` → context menu items,
  * `swipe(ids, { add })` (optional) selects the range a press-and-swipe covers.
  */
 export function createTiles(ctx, { onClick, menu = null, swipe = null, className = '' } = {}) {
@@ -140,7 +141,7 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
     return b;
   };
   const fill = (b, it) => {
-    const media = it.img ? h('img', { class: 'sc-tile-thumb', src: it.img, alt: '' }) : thumbCanvas(it.thumb, { cls: 'sc-tile-thumb' });
+    const media = picture(ctx, it.image, 'sc-tile-thumb') ?? thumbCanvas(it.thumb, { cls: 'sc-tile-thumb' });
     b.className = `sc-tile${it.state ? ` ${it.state}` : ''}`;
     b.title = it.title ?? '';
     if (it.state?.includes('is-sel')) b.setAttribute('aria-pressed', 'true');
@@ -198,7 +199,7 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
       const els = list.map((it) => {
         let tile = tiles.get(it.id);
         if (!tile) tiles.set(it.id, (tile = { el: build(it), key: null }));
-        const key = JSON.stringify([it.label, it.sub, it.state, it.title, it.img, it.thumb, it.num]);
+        const key = JSON.stringify([it.label, it.sub, it.state, it.title, it.image, it.thumb, it.num]);
         if (tile.key !== key) {
           tile.key = key;
           fill(tile.el, it);
@@ -373,7 +374,7 @@ export function mountObjects(el, ctx, configure) {
       const d = spec.tile?.(r) ?? {};
       const picked = (spec.selected ?? ((x) => sel.isPicked(spec.kind, x.id)))(r);
       const state = [d.state, picked && !d.state?.includes('is-sel') ? 'is-sel' : ''].filter(Boolean).join(' ');
-      return { id: r.id, label: r.name || String(r.id), ...d, state };
+      return { id: r.id, label: r.name || String(r.id), image: r.image, ...d, state };
     });
 
   /** The tiles of a kind. */

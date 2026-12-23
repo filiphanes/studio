@@ -19,7 +19,12 @@
         "match": "bible/**",
         "order": 20,
         "show": "value",
-        "required": true
+        "required": true,
+        "running": {
+          "on": "bible/live#visible",
+          "content": "bible/live#passage",
+          "stop": { "address": "bible/blank", "value": true }
+        }
       }
     }
   },

@@ -27,10 +27,11 @@ export function mount(el, ctx) {
       tile: (r) => ({ sub: String(members(r).length), title: t('groups.title', { n: members(r).length }) }),
       onTile: (r, e) => sel.selectFixtures(e?.shiftKey || e?.metaKey || e?.ctrlKey ? [...sel.fixtures(), ...members(r)] : members(r)),
       menu: (r) => [{ icon: 'record', label: t('groups.storeSelection'), disabled: !sel.fixtures().length, onClick: () => putRecord(ctx, recordKey('group', r.id), { ...model.rec.group.get(r.id), lines: groupLines(sel.fixtures()) }) }],
+      hidden: ['image'],
       watch: ['fixture'],
       rowVersion: (r) => members(r).join(','),
       columns: () => [
-        { id: 'count', title: t('fixtures.count'), width: '64px', align: 'right', mono: true, sortable: true, value: (r) => members(r).length },
+        { id: 'count', title: t('fixtures.count'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => members(r).length },
         faderColumn(ctx, {
           id: 'master',
           title: t('schemas.groupMaster'),

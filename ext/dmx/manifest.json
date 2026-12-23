@@ -188,7 +188,8 @@
           "default": "",
           "titleKey": "schemas.image",
           "x-ui": {
-            "widget": "dmxImage"
+            "widget": "dmxImage",
+            "set": "fixture"
           }
         },
         "gobos": {
@@ -206,7 +207,11 @@
               "image": {
                 "type": "string",
                 "default": "",
-                "titleKey": "schemas.image"
+                "titleKey": "schemas.image",
+                "x-ui": {
+                  "widget": "dmxImage",
+                  "set": "gobo"
+                }
               }
             },
             "required": [
@@ -408,6 +413,15 @@
           "maxLength": 80,
           "titleKey": "schemas.name"
         },
+        "image": {
+          "type": "string",
+          "default": "",
+          "titleKey": "schemas.image",
+          "x-ui": {
+            "widget": "dmxImage",
+            "set": "group"
+          }
+        },
         "lines": {
           "type": "array",
           "titleKey": "schemas.lines",
@@ -477,6 +491,15 @@
           "default": "",
           "maxLength": 80,
           "titleKey": "schemas.name"
+        },
+        "image": {
+          "type": "string",
+          "default": "",
+          "titleKey": "schemas.image",
+          "x-ui": {
+            "widget": "dmxImage",
+            "set": "preset"
+          }
         },
         "values": {
           "type": "array",
@@ -751,6 +774,15 @@
           "default": "",
           "maxLength": 80,
           "titleKey": "schemas.name"
+        },
+        "image": {
+          "type": "string",
+          "default": "",
+          "titleKey": "schemas.image",
+          "x-ui": {
+            "widget": "dmxImage",
+            "set": "effect"
+          }
         },
         "master": {
           "type": "integer",

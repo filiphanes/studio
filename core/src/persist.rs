@@ -38,9 +38,9 @@
 //! A file of another format is moved aside (<owner>.cbor.v<format>, or .bad when it is not a state file): the hub
 //! starts without that state.
 use crate::cbor;
-use crate::keyexpr::{covers, is_valid_kv_key};
+use crate::keyexpr::is_valid_kv_key;
 use crate::kv::Kv;
-use crate::manifest::{is_reserved, is_valid_id};
+use crate::manifest::{Ephemeral, is_reserved, is_valid_id};
 use crate::payload::as_json;
 use crate::{info, warn};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -95,13 +95,13 @@ fn has_core_prefix(key: &str) -> bool {
 
 /// Core prefixes, and an extension's own keys minus the ones its schema says not to persist. The watch's first
 /// per-delivery test: it runs before any value work.
-pub fn persisted(key: &str, exts: &HashMap<String, Vec<String>>) -> bool {
+pub fn persisted(key: &str, exts: &HashMap<String, Ephemeral>) -> bool {
     if has_core_prefix(key) {
         return true;
     }
     let Some((ext_id, _)) = key.split_once('/') else { return false };
     match exts.get(ext_id) {
-        Some(ephemeral) => !ephemeral.iter().any(|p| covers(p, key)),
+        Some(ephemeral) => !ephemeral.covers(key),
         None => false,
     }
 }
@@ -286,7 +286,7 @@ impl Shard {
 
 struct State {
     shards: HashMap<String, Shard>,
-    exts: HashMap<String, Vec<String>>,
+    exts: HashMap<String, Ephemeral>,
     armed: bool,
     sync_armed: bool,
 }
@@ -439,13 +439,13 @@ impl Persist {
         }
     }
 
-    /// Records an extension's `"persist": false` key patterns (every discovered extension, never removed). Saved
-    /// keys they cover (saved before the property was marked) are dropped from its file.
-    pub fn register(&self, ext_id: &str, ephemeral: Vec<String>) {
+    /// Records which keys of an extension are not saved (every discovered extension, never removed). Saved
+    /// keys that are among them (saved before the property was marked) are dropped from its file.
+    pub fn register(&self, ext_id: &str, ephemeral: Ephemeral) {
         let mut st = self.st.lock().unwrap();
         if let Some(shard) = st.shards.get_mut(ext_id) {
             let prefix = format!("{ext_id}/");
-            let stale: Vec<Arc<str>> = shard.live.keys().filter(|k| k.starts_with(&prefix) && ephemeral.iter().any(|p| covers(p, k))).cloned().collect();
+            let stale: Vec<Arc<str>> = shard.live.keys().filter(|k| k.starts_with(&prefix) && ephemeral.covers(k)).cloned().collect();
             for key in &stale {
                 shard.forget(key);
             }
@@ -459,7 +459,7 @@ impl Persist {
 
     /// The registered domains (extensions, admitted nodes, --domain) and whether a key is saved: what a show file
     /// holds (show.rs).
-    pub fn saved_domains(&self) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    pub fn saved_domains(&self) -> (Vec<String>, HashMap<String, Ephemeral>) {
         let st = self.st.lock().unwrap();
         let mut ids: Vec<String> = st.exts.keys().cloned().collect();
         ids.sort();
@@ -482,7 +482,7 @@ impl Persist {
                 .live
                 .range::<str, _>((std::ops::Bound::Included(prefix.as_str()), std::ops::Bound::Unbounded))
                 .take_while(|(k, _)| k.starts_with(&prefix))
-                .filter(|(k, i)| !ephemeral.iter().any(|p| covers(p, k)) && (i.value.is_some() || self.replicas.on))
+                .filter(|(k, i)| !ephemeral.covers(k) && (i.value.is_some() || self.replicas.on))
                 .map(|(k, i)| (k.to_string(), i.clone()))
                 .collect()
         };
@@ -809,8 +809,9 @@ mod tests {
     #[test]
     fn persisted_keys() {
         let mut exts = HashMap::new();
-        exts.insert("media".to_string(), vec!["media/*/live".to_string()]);
-        exts.insert("lyrics".to_string(), vec![]);
+        let of = |id: &str, properties: serde_json::Value| Ephemeral::of(serde_json::json!({ "properties": properties }).as_object().unwrap(), id);
+        exts.insert("media".to_string(), of("media", serde_json::json!({ "media/*/live": { "persist": false } })));
+        exts.insert("lyrics".to_string(), Ephemeral::default());
         assert!(persisted("layout/worship", &exts));
         assert!(persisted("palette/colors", &exts), "the operators' colour palette");
         assert!(!persisted("ext/media/agent-a", &exts), "an agent's status record");

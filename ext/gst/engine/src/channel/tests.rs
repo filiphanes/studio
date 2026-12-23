@@ -641,6 +641,76 @@ fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
     assert_eq!(meter.elements, vec!["lv_1", "master_level"]);
 }
 
+/// The sound of a layer put into a channel that plays already: its mixer and meter have to be started with it, or it is
+/// silent on the layer and in the master while its picture shows. And the mixers have to wait as long as its source takes,
+/// or they drop all but a few buffers.
+#[test]
+fn a_layer_added_to_a_running_channel_is_heard() {
+    gst::init().unwrap();
+    let mut channel = Channel::new(&channel_spec(serde_json::json!([]))).unwrap();
+    if let Err(err) = channel.start() {
+        eprintln!("SKIPPED: the channel cannot start here: {err:#}");
+        return;
+    }
+    let (started, state, _) = channel.pipeline().state(gst::ClockTime::from_seconds(5));
+    if started.is_err() || state != gst::State::Playing {
+        eprintln!("SKIPPED: the channel does not play here ({state:?})");
+        return;
+    }
+    let tone = gst::parse::launch(
+        "audiotestsrc is-live=true volume=0.5 ! audio/x-raw,format=F32LE,rate=48000,channels=2 \
+         ! intersink producer-name=prod=in=tone=a",
+    )
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    engine_context::configure_pipeline_clock(&tone);
+    tone.set_state(gst::State::Playing).unwrap();
+
+    let bus = channel.pipeline().bus().unwrap();
+    // Waits for a second of levels in a row (25) that all carry the tone (a sine of volume 0.5 peaks at -6 dB).
+    let heard = |channel: &Channel, name: &str| {
+        let mut row = 0;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let wait = gst::ClockTime::from_mseconds(left.as_millis() as u64);
+            let types = [gst::MessageType::Element, gst::MessageType::Latency];
+            let Some(message) = bus.timed_pop_filtered(wait, &types) else {
+                break;
+            };
+            if message.type_() == gst::MessageType::Latency {
+                let _ = channel.pipeline().recalculate_latency(); // as the engine's bus watch does (domain.rs)
+            } else if message.src().is_some_and(|src| src.name() == name)
+                && let Some(level) = message.structure().filter(|s| s.name() == "level")
+                && let Ok(peak) = level.get::<gst::glib::ValueArray>("peak")
+            {
+                let loud = peak.first().and_then(|v| v.get::<f64>().ok()).is_some_and(|db| db > -12.0);
+                row = if loud { row + 1 } else { 0 };
+                if row == 25 {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let layer = |n: u32| serde_json::json!({ "layer": n, "front": "a", "a": { "source": "prod=in=tone", "audio": true } });
+    let mut results = Vec::new();
+    channel.reconcile(&channel_spec(serde_json::json!([layer(1)]))).unwrap();
+    results.push(("lv_1", heard(&channel, "lv_1")));
+    results.push(("master_level", heard(&channel, "master_level")));
+    // One more beside it, and the first one taken out and put back.
+    channel.reconcile(&channel_spec(serde_json::json!([layer(1), layer(2)]))).unwrap();
+    results.push(("lv_2", heard(&channel, "lv_2")));
+    results.push(("lv_1 beside it", heard(&channel, "lv_1")));
+    channel.reconcile(&channel_spec(serde_json::json!([layer(2)]))).unwrap();
+    channel.reconcile(&channel_spec(serde_json::json!([layer(1), layer(2)]))).unwrap();
+    results.push(("lv_1 again", heard(&channel, "lv_1")));
+    tone.set_state(gst::State::Null).unwrap();
+    channel.set_state(gst::State::Null).unwrap();
+    let silent: Vec<&str> = results.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(silent.is_empty(), "silent: {silent:?}");
+}
+
 #[test]
 fn sources_are_validated_before_anything_is_built() {
     let mut spec = channel_spec(serde_json::json!([]));

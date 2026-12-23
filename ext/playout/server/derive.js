@@ -166,7 +166,7 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
       mixer,
       front,
       sides,
-      times: { transform: finite(props.get('transform')?.updated), on: finite(props.get('on')?.updated), transition: finite(mixer.at) },
+      times: { transform: finite(props.get('transform')?.updated), on: finite(props.get('on')?.updated), mute: finite(props.get('mute')?.updated), transition: finite(mixer.at) },
       state: { transform: value('transform'), blend: value('blend'), on: value('on'), fade: value('fade'), transition: mixer.transition ?? null },
     };
   };
@@ -316,7 +316,9 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     for (const { layer, props, mixer, front, sides, state, times } of plans) {
       const value = (name) => props.get(name)?.value;
       const withPicture = ['a', 'b'].filter((side) => pads.has(layerPad(layer, side)));
-      const volumeDb = value('on') === false ? DB_FLOOR : num(value('volume'), 0);
+      const muted = value('mute') === true;
+      const levelDb = value('on') === false ? DB_FLOOR : num(value('volume'), 0);
+      const volumeDb = muted ? DB_FLOOR : levelDb;
       const transition = isObj(mixer.transition) ? mixer.transition : null;
       const position = Math.min(1, Math.max(0, num(transition?.position, 0)));
       const at = finite(mixer.at);
@@ -334,8 +336,8 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
             tween: { startedAt: at, duration, easing: transition.easing, fromDb: incoming ? DB_FLOOR : volumeDb },
           };
         } else {
-          const gain = side === front ? dbGain(volumeDb) * (1 - position) : dbGain(volumeDb) * position;
-          volume[side] = { db: linearToDb(gain) };
+          const gain = dbGain(levelDb) * (side === front ? 1 - position : position);
+          volume[side] = muteFade(linearToDb(gain), muted, times.mute);
         }
         if (stripReady) {
           const gate = { ...neutralGate(), ...(isObj(value('gate')) ? value('gate') : {}) };
@@ -357,13 +359,22 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
       const { 'latency-mode': _latency, 'num-bands': _bands, ...runtime } = masterProcessorElementProps(master);
       processor = runtime;
     }
+    const masterMute = snapshot.get(`playout/${c}/masterMute`);
     put(
       masterRuntimeKey(c),
-      masterRuntime({ volume: num(snapshot.get(`playout/${c}/master`)?.value, 0), fx: masterFxGroup(channelFx(plans)), processor }),
+      masterRuntime({ volume: muteFade(num(snapshot.get(`playout/${c}/master`)?.value, 0), masterMute?.value === true, finite(masterMute?.updated)), fx: masterFxGroup(channelFx(plans)), processor }),
       true,
     );
   }
   return { entries, problems };
+}
+
+/** The sound goes and comes back over this many ms at a mute, because a step in the middle of a wave clicks. */
+const MUTE_MS = 40;
+/** A level under its mute, which was written at hub ms `at`: `{ db, tween? }`. */
+function muteFade(db, muted, at) {
+  if (at === undefined) return { db: muted ? DB_FLOOR : db };
+  return { db: muted ? DB_FLOOR : db, tween: { startedAt: at, duration: MUTE_MS, easing: 'linear', fromDb: muted ? db : DB_FLOOR } };
 }
 
 /** The linear gain of a stored dB value (the −200 floor is silence). */

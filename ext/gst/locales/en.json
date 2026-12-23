@@ -1,6 +1,6 @@
 {
   "name": "GStreamer Engine",
-  "description": "The GStreamer engine of the playout server: Producers, Channels and Consumers behind gst/producer/*, gst/channel/* and gst/consumer/*. The engine runs each spec in an isolated pipeline on one shared clock and GL context, hot-plugs layer branches, publishes status, meters and devices, and serves RTSP mounts and WHEP. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "description": "The GStreamer engine of the playout server: Producers, Channels, Consumers and Captures behind gst/producer/*, gst/channel/*, gst/consumer/* and gst/capture/*. The engine runs each spec in an isolated pipeline on one shared clock and GL context, hot-plugs layer branches, publishes status, meters and devices, and serves RTSP mounts and WHEP. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
   "schemas.transport": "Transport",
   "schemas.transport.description": "The clip transport, with the shape and meaning of media-channel.js.",
   "schemas.transport.paused": "Paused",
@@ -126,5 +126,24 @@
   "schemas.prefetchStatus.failed.file": "File",
   "schemas.prefetchStatus.failed.error": "Error",
   "schemas.prefetchStatus.since": "Since",
-  "schemas.prefetchStatus.since.description": "Hub time in ms when the pass started."
+  "schemas.prefetchStatus.since.description": "Hub time in ms when the pass started.",
+  "schemas.capture": "Capture",
+  "schemas.capture.description": "An audio device recorded by track: its waveform, and while it records a file per track. It runs on the clock of its device.",
+  "schemas.capture.id": "Id",
+  "schemas.capture.source": "Source",
+  "schemas.capture.source.description": "A gst-launch description with one free pad of raw audio",
+  "schemas.capture.channels": "Channels",
+  "schemas.capture.waveform": "Waveform key",
+  "schemas.capture.waveform.description": "The bus key the waveform is sent on, five times a second",
+  "schemas.capture.recording": "Recording",
+  "schemas.capture.recording.description": "What is written to files; empty while the device is only listened to. It begins and ends without opening the device again.",
+  "schemas.capture.folder": "Folder",
+  "schemas.capture.tracks": "Tracks",
+  "schemas.capture.track.channels": "Device channels",
+  "schemas.capture.track.file": "File",
+  "schemas.capture.track.name": "Name",
+  "schemas.capture.track.encode": "Encoder",
+  "schemas.capture.track.encode.description": "The gst-launch chain between the raw audio and the file",
+  "schemas.graphStatus.capture": "Capture",
+  "schemas.graphStatus.capture.description": "What a Capture hears and records: channels, rate, lost samples, and its last recording"
 }

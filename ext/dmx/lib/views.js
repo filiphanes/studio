@@ -30,26 +30,40 @@ export function orderFields(properties, fields = []) {
   return names.map((p, i) => ({ p, r: rank(p), i })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
 }
 
-/** Grid track and alignment of a field's column: names and references stretch, numbers are narrow and right. */
+/**
+ * Grid track and alignment of a field's column: names and references stretch, numbers are narrow and right. The low end of
+ * a track is what the values need, and the small share keeps the numbers there until the names have room.
+ */
 export function columnShape(prop, schema) {
   const s = schema ?? {};
   const ref = !!s['x-ui']?.ref;
   const numeric = !ref && (s.type === 'number' || s.type === 'integer' || s.type === 'array');
-  const width =
-    prop === 'name' || ref ? 'minmax(110px, 1fr)' : s.type === 'array' ? '72px' : numeric ? '72px' : s.type === 'boolean' ? '64px' : 'minmax(80px, .7fr)';
+  if (s['x-ui']?.widget === 'dmxImage') return { width: 'minmax(36px, .2fr)', align: 'center', mono: false, sortable: false };
+  const width = prop === 'name' || ref ? 'minmax(80px, 1fr)' : numeric ? `minmax(${s['x-ui']?.unit ? 56 : 44}px, .25fr)` : s.type === 'boolean' ? 'minmax(36px, .2fr)' : 'minmax(56px, .7fr)';
   return { width, align: numeric ? 'right' : 'left', mono: numeric, sortable: s.type !== 'array' };
 }
 
 /** A cell's text with the field's unit (`x-ui.unit`: "1 Hz", "2 s"). */
 export const withUnit = (text, unit) => (text !== '' && unit ? `${text} ${unit}` : text);
 
-/** The record kinds a schema references (`x-ui.ref`). */
-export function refKinds(node, out = new Set()) {
-  if (Array.isArray(node)) for (const x of node) refKinds(x, out);
-  else if (node && typeof node === 'object') {
+/**
+ * The record kinds a schema references (`x-ui.ref`), in the shared definitions (`$defs`) it uses too. The others are left
+ * out: they are the fields of other records.
+ */
+export function refKinds(schema) {
+  const out = new Set();
+  const followed = new Set();
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== 'object') return;
     if (typeof node['x-ui']?.ref === 'string') out.add(node['x-ui'].ref);
-    for (const v of Object.values(node)) refKinds(v, out);
-  }
+    if (typeof node.$ref === 'string' && !followed.has(node.$ref)) {
+      followed.add(node.$ref);
+      walk(schema.$defs?.[node.$ref.replace('#/$defs/', '')]);
+    }
+    for (const [key, v] of Object.entries(node)) if (key !== '$defs') walk(v);
+  };
+  walk(schema);
   return out;
 }
 

@@ -287,9 +287,9 @@ test('backend: the end of a clip (its status turning eos) takes an auto next', a
 test('backend: an unreferenced input has no graph; a referenced or always input does', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
-    await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'srt', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
+    await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
     assert.equal(b.kv.store.has('gst/main/producer/in=cam1'), false, 'nobody references cam1');
-    await b.write('playout/input/always1', { name: 'Always', order: 1, kind: 'srt', always: true, uri: 'srt://127.0.0.1:9001' });
+    await b.write('playout/input/always1', { name: 'Always', order: 1, kind: 'stream', always: true, uri: 'srt://127.0.0.1:9001' });
     assert.ok(b.kv.store.has('gst/main/producer/in=always1'), 'always runs');
     await b.write('playout/main/layer/10/producer', { type: 'input', input: 'cam1' });
     assert.ok(b.kv.store.has('gst/main/producer/in=cam1'), 'the layer references cam1');
@@ -371,7 +371,7 @@ test('backend: with strom-dsp the strip and master processor records become runt
 test('backend: tally records follow the visible input layers', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
-    await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'rtsp', always: true, uri: 'rtsp://127.0.0.1:554/x' });
+    await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', always: true, uri: 'rtsp://127.0.0.1:554/x' });
     await b.write('playout/main/layer/10/producer', { type: 'input', input: 'cam1' });
     assert.deepEqual(b.kv.store.get('playout/main/live'), { layers: [10], onAir: ['cam1'], next: [] });
     assert.deepEqual(b.kv.store.get('playout/input/cam1/tally'), { program: ['main'], preview: [] });
@@ -565,7 +565,7 @@ test('backend: a stinger without beneath takes the program layer next as it stoo
 // ── a command's channel argument ──
 
 const AUX = { ...CHANNEL, name: 'Aux', order: 1, tally: false };
-const srt = (port) => ({ name: `SRT ${port}`, kind: 'srt', mode: 'listener', url: `srt://0.0.0.0:${port}` });
+const srt = (port) => ({ name: `SRT ${port}`, kind: 'stream', uri: `srt://0.0.0.0:${port}` });
 const GST_STATUS = {
   gpu: { backend: 'metal', adapter: 'Apple M', software: false },
   browser: null,

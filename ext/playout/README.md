@@ -31,8 +31,8 @@ it needs `gst` enabled too for anything to reach the screen.
 - **Route**: a producer that shows another part of playout instead of opening a source: a whole channel (its
   background included), or one layer's picture. Routes are video only; a route that closes a cycle is refused
   with `event/playout/error` (`code: cycle`).
-- **Input** `playout/input/<i>`: a live source opened once and shared by every channel — a network stream, a
-  capture device, NDI/DeckLink, a browser page (`kind: "page"`, `pageUrl`; a relative URL loads from the
+- **Input** `playout/input/<i>`: a live source opened once and shared by every channel — a network stream
+  (`kind: "stream"`, `uri`; see "Streams"), a capture device, DeckLink, a browser page (`kind: "page"`, `pageUrl`; a relative URL loads from the
   engine's own agent, `gst/<node>/status#httpUrl`, so the engine machine renders it, else from playout's agent),
   which is how an OGraf renderer output becomes an input, a **media channel** (`kind: "media"`, `channel`), which follows the Media
   extension's `media/<channel>/live` record (file, playhead, pause, loop) so the multiview and the switcher
@@ -44,7 +44,7 @@ it needs `gst` enabled too for anything to reach the screen.
   (`1920x1080@30`); the Inputs Inspector fills the choices from the device caps, and `aspect` is the source
   width÷height hint the grid uses to contain the picture (the capture mode and device caps are used when it is
   absent).
-- **Output** `playout/<c>/output/<o>`: a stream of a channel (SRT, RTSP, RTMP, NDI, DeckLink, an MPEG-TS file
+- **Output** `playout/<c>/output/<o>`: a channel sent out: a network stream (`kind: "stream"`, `uri`; see "Streams"), DeckLink, an MPEG-TS file
   recording, or a custom `gst-launch` chain) or a **screen** (the channel full screen on one of the hub
   machine's monitors, see "Screen outputs"), running while its `on` key is true.
 - **Status** `playout/input/<i>/status`, `playout/<c>/output/<o>/status`: derived like every engine record, from
@@ -70,19 +70,24 @@ it needs `gst` enabled too for anything to reach the screen.
 | `…layer/<n>/transform` | `{ x, y, width, height, anchorX, anchorY, rotation, crop, opacity, tween? }`, fractions of the frame |
 | `…layer/<n>/blend` | blend mode (`normal`, `add`, `multiply`, `screen`) |
 | `…layer/<n>/volume` / `…master` | dB, at most +12 (no lower limit: JSON has no −∞, a very low value is silence) |
+| `…layer/<n>/mute` / `…masterMute` | boolean: silences the layer or the whole channel; picture and volume stay as they are |
 | `…layer/<n>/label` | string |
 | `…layer/<n>/live` | LayerLive (RO) |
 | `…stinger` | `{ file, cutPoint?, mix?, layer?, beneath? }`: a compound-take preset |
 | `…live` | `{ layers, onAir, next }` (RO) |
 | `…output/<o>` / `on` / `status` | the output record / boolean / status (RO, not persisted) |
 | `playout/input/<i>` / `status` / `tally` | the input record / status (RO, not persisted) / tally (RO, not persisted) |
+| `config/playout/recording` | what is recorded by track, and how: `{ node, device, name, format }` (a config document) |
+| `playout/recording/track/<n>` | a channel's name and switches: `{ name?, off?, stereo? }` |
+| `playout/recording/state` / `devices` | the recording now / the devices to choose from (RO, not persisted) |
+| `playout/recording/wanted` | the recording that somebody began and nobody stopped (RO): what goes on after a restart |
 
 Schemas: the manifest's `properties`. The schema subset has no `oneOf`: a producer is one object whose `type`
 enum names it (`$defs.producer`, no JSON `type` so that null is allowed), and the backend checks the fields
 each type needs. The transition is `$defs.transition`; commands take `$defs.layerArg` = `{ channel?, layer }`.
 
-**Ids.** The channel id `input` is reserved by the SDK guard (`reservedChannelIds`). Input ids
-`layer`, `output`, `master`, `masterProcessor`, `live` and `stinger` are refused because the input record or its
+**Ids.** The channel ids `input` and `recording` are reserved by the SDK guard (`reservedChannelIds`). Input ids
+`layer`, `output`, `master`, `masterMute`, `masterProcessor`, `live` and `stinger` are refused because the input record or its
 status would collide with a channel-level wildcard key; input and output ids follow
 `[a-z0-9][a-z0-9_-]*` (graph ids use `=` as their separator), and layer tokens are plain integers ≥ 1.
 
@@ -114,6 +119,8 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | `server/stinger.js` | pure: the stinger record, its cut point and the take plan |
 | `server/tally.js` | pure: `playout/<c>/live` and `playout/input/<i>/tally` |
 | `server/whep.js` | pure/session: WHEP targets, the `wr=<target>` Consumer, the session table and the `/playout/whep` routes |
+| `tracks.js`, `server/tracks.js` | recording by track: formats, file names and channels, pure; and its keys, the engine's spec and the commands in the backend |
+| `waveform.js` | pure: the waveform of the tracks: its frames, its bars, and the picture of one |
 | `whep-client.js` | the browser WHEP client: recvonly video + audio, DELETE, retry with backoff |
 | `preview.js` | the shared WHEP preview surface of the `switcher` and `multiview` panels |
 | `multiview.js` | pure: the `2x2`…`2+8` layouts, cell rects, labels and the overlay-page test |
@@ -124,7 +131,7 @@ channel pickers filled) or the input record with the devices of `gst/devices`; w
 | `common.js` | what the panels share: the engine banner, the status cell, and the id, name, order and defaults of a new record |
 | `engine-notice.js` | the Inputs/Outputs notice when the engine is not running or renders in software (`ext/gst/<agent>`, `gst/status`) |
 | `selection.js` | the item selection shared by the panels: an input, a channel, an output, a layer or a channel's master |
-| `panels/` | `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs`, `channels`, `inspector` |
+| `panels/` | `layers`, `switcher`, `multiview`, `audio`, `tracks`, `inputs`, `outputs`, `channels`, `inspector` |
 | `locales/` | en and sk |
 
 ## Built
@@ -136,12 +143,15 @@ The channel mixer is `glvideomixer`: the engine translates the layer groups into
 (`xpos`, `ypos`, `width`, `height`, `crop-*`, `alpha`, the blend pair and the two sides' `zorder`), so a
 layer's transform, opacity, visibility, blend and cut/mix/dip transition act on the picture, and a
 transition's alpha follows the tween's easing (see `ext/gst/README.md`, "The channel mixer mapping").
-Inputs run while a layer references them (or `always`/listener/WHIP, or a WHEP viewer watches `input/<i>`); tally and channel live are computed from
+Inputs run while a layer references them (or `always`, or an SRT listener, or a WHEP viewer watches `input/<i>`); tally and channel live are computed from
 the layer live records; `play`/`cut`/`stop`/`pause`/`clear`/`stopOutputs` and `multiview` are served. The channel graph has
 the master processor chain and per-layer strip when the engine reports the `stromdsp-*` elements:
 `stromdsp-broadcastprocessor` → `stromdsp-meter` (the `playout/<c>/@loudness` stream) → `level`, and gate →
-compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; the meter frame
-keeps four bytes per element, layer order then master. A media file is probed once with
+compressor → EQ → fader on every audio side. Layer and master gains are in the runtime records; a mute is a gain
+of zero there, reached in 40 ms so that it does not click. The meter frame keeps four bytes per element: the layers
+that have a producer or a `next`, ascending (`meteredLayers` in `audio.js`), then the master. The Audio extension
+can take a channel's mix as its mixing desk (`ext/audio/README.md`, "Playout as a desk"); it asks for the same keys
+as the panels here. A media file is probed once with
 `gst-discoverer-1.0` (in this backend's files folder, else through its agent's `/files`, which fetches a file
 another agent holds); a silent clip gets a video-only graph (an audio branch would never preroll), an
 audio-bearing one gets both branches. The broadcast processor adds 269 frames in `standard`
@@ -172,42 +182,42 @@ send the panel's transition explicitly with `swap: true`, and the panel seeds th
 `swap` keeps the bus rule even when the staged producer carries an old take's transition. The picture a take
 replaces therefore goes to preview, and its source keeps the green preview tally.
 
-**Multiview.** The `multiview` panel has two views, chosen in the header: **Inputs** (the default) and
-**Composed**. The Inputs view is the switching multiview: one live WHEP preview per `playout/input/<i>`
-(`input/<i>` is its own WHEP target), in operator order and arranged in the selected layout's cells
-(`2x2`…`4x4`, `1+4`, `1+5`, `2+8`; the layout select works in both views). Each cell shows the input's status and
-a red/green frame when it is the target layer's program/next (an input that delivers says **Ready**: only the frame
-says what is on air); inputs beyond the layout's cells are counted in a
-warning above the grid. A card click stages that input on the target layer and a double-click cuts it. A take
-changes the producer, not the layer's `transform`: a layer reused after a grid build can still carry a cell's
-scale, rotation or crop, so the Multiview options menu has **Reset target layer transform** (full frame) and
-**Clear grid** (removes the selected channel's grid cells and its own overlay). A direct input viewer is a
-reference: the backend brings the input up and keeps it running (`WHEP → requestInput`), so cameras stay warm
-for switching even when no layer references them.
+**Multiview.** Every input at a glance, and a click to switch. Nothing is built by hand: input n is in cell n, in the
+operator's order (the Inputs panel's), and the picture follows the inputs as they are added, removed, renamed and
+moved. The header's first select says what the `multiview` panel shows:
 
-**Compose** runs `playout/@command/multiview` and switches the panel to the Composed view. The command reuses
-the dedicated channel (`mv`/`multiview`, created when missing), chooses a layout that fits every input when the
-selected one is too small, and runs `grid` with all `playout/input/*` records in operator order plus the overlay
-page. That channel is an ordinary GStreamer composition: the panel's one WHEP stream, `view.html?channel=<c>`,
-a stream, NDI, DeckLink or record output all carry the same composed picture. Add those in
-the **Outputs** panel; the Web panel's ★ menu lists the channel's `view` page. The Composed view is the
-composition view:
-`playout/@command/grid` writes layers 1…n of a channel as the cells of a layout (`2x2`, `3x3`, `4x4`, `1+4`,
-`1+5`, `2+8`), with each cell's producer, `label` and normalized `transform`; a null cell clears its layer, and
-`overlay: true` adds the transparent `overlay.html?channel=<c>` page on layer 17 (above the cells, below the
-switcher's default keys and black, and below the stinger layer 2000). The overlay page draws a labelled box per
-visible cell, red/green tally borders from `playout/input/*/tally`, the layer and master meters from
-`playout/<c>/@meter`, and the hub clock. The page needs the engine's browser source (`gst/status` field `browser` is
-`cef`); without it, Build/Compose omit the page and the panel draws the same labels and tally borders over the
-WHEP picture itself (the meters and clock stay in `overlay.html` and need a browser source). The channel is shown over WHEP with hit regions from the same layout: a
-click writes the target layer's `next`, a double-click runs `cut`, and Build runs `grid` for the selected layout.
-Build takes the channel's existing cell layers first and fills the
-empty cells with the unused `playout/input/*` records in their operator order, so a fresh multiview channel
-shows every input that fits; if more inputs remain, the panel says to pick a larger layout. A cell layer is
-turned on when it is built, and building into a channel whose program/key/black layers sit above the grid asks
-for confirmation first — a multiview belongs in its own channel, and a fresh panel opens on the channel whose
-id or name says multiview (`mv`, `multiview`) when one exists. A hub monitor gets the same picture through the
-channel's `view` output (`view.html?channel=<c>`).
+- **Inputs** is the panel's own grid, one WHEP preview per `playout/input/<i>` (`input/<i>` is a WHEP target of its
+  own). Each cell has the input's status (an input that delivers says **Ready**: only the frame says what is on air).
+  A direct viewer is a reference: the backend keeps that input running (`WHEP → requestInput`), so cameras stay warm
+  for switching even when no layer shows them. The previews toggle turns the pictures on (one encoder each).
+- **A multiview channel**, by its name, is one picture that the engine composes. Choosing **Multiview** when there is
+  none makes it. It is an ordinary playout channel, so the panel, `view.html?channel=<c>` and any stream, NDI, DeckLink
+  or record output added in **Outputs** carry the same picture.
+
+A click stages the input on the channel and layer that the header names after **Click sends to**, a double-click cuts
+it. A red frame is program, a green one preview. A take changes the producer, not the layer's `transform`: a layer
+that still carries a scale, rotation or crop is put right with **Reset target layer transform** in the options menu.
+
+*Layout.* **Auto** takes the smallest equal grid that holds every input (`2x2`, `3x3`, `4x4`), so another input never
+makes one of them the big one. The named layouts (`2x2`, `3x3`, `4x4`, `1+4`, `1+5`, `2+8`) stay as they are, and a
+note counts the inputs that do not fit. In the Inputs view the layout is the panel's own; that of a multiview channel
+is in its record, the same for every station and output.
+
+*The channel keeps itself.* A channel is a multiview when its record says `multiview` (`auto` or a layout), and
+`overlay` when names, tally and clock are in the picture. The backend compares its layers with the inputs before each
+derive and writes only what differs, so the cells that stay where they are run on untouched, with no panel open too.
+Layers 1…17 of such a channel belong to it: what somebody else puts there is replaced, and `grid` refuses it.
+`playout/@command/multiview` makes one (`channel`, `layout` and `overlay` are optional) or changes the one there is. It
+refuses a channel that feeds the tally: that is a program. To be rid of a multiview, remove its channel in **Channels**.
+
+*Overlay.* Layer 17 carries the transparent `overlay.html?channel=<c>`: a labelled box per visible cell, red/green
+borders from `playout/input/*/tally`, the meters from `playout/<c>/@meter`, and the hub clock. It is above the cells and
+below the switcher's keys and black and the stinger layer 2000. The page needs the engine's browser source
+(`gst/status` field `browser` is `cef`); without it the panel draws the names and borders over the picture itself.
+
+*A grid of your own.* `playout/@command/grid` writes layers 1…n of an ordinary channel as the cells of a layout, once:
+each cell's producer (an input, a route, a page, …), `label` and `transform`. A null cell clears its layer and
+`overlay: true` adds the overlay page.
 
 **Master FX.** The channel graph carries the post-mix `glshader` `vfx` (after the mixer,
 before `gldownload`/the queue) and every sync writes its complete `fx` group: `none`, or the take's effect,
@@ -264,7 +274,7 @@ graph, sessions, routes) and `ext/playout/test/playout-whep-browser.test.mjs` (h
 `framesDecoded` grows, a still media input has a picture at `input/<i>`, DELETE closes the session, the graph goes after 10 s; skipped without a browser).
 `ext/playout/test/playout-preview.test.mjs` (the switcher preview targets, writes and session release), `ext/playout/test/playout-colours.test.mjs`
 (a colour input added in the Inputs panel, recoloured in the Inspector and taken in the Switcher), `ext/playout/test/playout-multiview.test.mjs`
-(layouts and the `grid` command) and `ext/playout/test/playout-multiview-panel.test.mjs` (cell hits, Build, overlay.html)
+(layouts, the `grid` command and the multiview that keeps itself) and `ext/playout/test/playout-multiview-panel.test.mjs` (both views follow the inputs, cell hits, overlay.html)
 cover the previews and the multiview; `ext/playout/test/playout-io-panels.test.mjs` covers the Inputs/Outputs panels, including an OGraf renderer
 output added as a `page` input.
 The NDI/DeckLink graph shapes, record checks and unavailable paths are in `ext/playout/test/playout-templates.test.mjs`;
@@ -296,6 +306,41 @@ Limitations: a route carries no audio (a routed clip is silent until its routing
 layer route reads a layer producer graph, so a layer whose producer is a `color` (inside its channel's mixer), an
 `input` (`in=`, not `ly=`) or another `route` must be routed as a whole channel.
 
+## Streams
+
+Every network source is one kind of input, `stream`, and every network destination one kind of output, `stream`, with one
+address, `uri`. Its scheme chooses the protocol, and with it which of the record's other fields count; the Inspector shows
+only those. The host says who opens the connection: `0.0.0.0`
+(or none) is this machine, which waits; any other is called. Changing the address is all it takes to swap an SRT feed for a camera or an NDI source: layers, tally and the
+multiview refer to the input's id. `stream-address.js` reads the address for the panels and the backend alike.
+
+**Inputs**
+
+| Address | What it is | Fields that count |
+| --- | --- | --- |
+| `srt://0.0.0.0:9000`, `srt://:9000` | waits for an SRT sender on a port of this machine, all the time | `mode`, `latency` (200 ms), `passphrase`, `pbkeylen`, `streamid` |
+| `srt://192.168.1.20:9000` | calls an SRT sender | the same |
+| `rtsp://user:pass@192.168.1.30/live` | an IP camera | `latency` (200 ms), `transport` |
+| `ndi://HOST (Camera)` | an NDI source by its name (percent-encoded works too) | `bandwidth` |
+| `ndi://192.168.1.20:5961` | an NDI source by its address, where multicast is blocked | `bandwidth` |
+| `udp://`, `rtmp://`, `http://` (HLS), … | opened by GStreamer as it is written | `latency` (only how long to wait for data) |
+
+**Outputs**
+
+| Address | What it is | Fields that count (beside the bitrates) |
+| --- | --- | --- |
+| `srt://0.0.0.0:9100` | waits for SRT receivers on a port of this machine | `mode`, `latency` (125 ms), `passphrase`, `pbkeylen`, `autoReconnect`, `waitForConnection` |
+| `srt://192.168.1.20:9000` | calls an SRT receiver | the same |
+| `rtsp://0.0.0.0/program` | served by the engine's RTSP server at that path (`/<c>/<o>` without one), for any number of players: `rtsp://<this machine>:8554/program`. The port is the engine's, so the address has none | |
+| `rtsp://server:8554/live` | published to an RTSP server | `latency` |
+| `rtmp://host/app` | published to an RTMP server | `key`, the stream key |
+| `udp://239.0.0.1:5000` | MPEG-TS over UDP, to one machine or a multicast group | |
+| `ndi://Program` | published under that NDI name, uncompressed: no bitrates | |
+
+`stream` (`audio_video`, `video`, `audio`) leaves out one branch of any of them, and of a recording. An SRT address with `mode` `auto` (the default) listens
+when its host is this machine's (`0.0.0.0`, `[::]` or none) and calls otherwise; another `mode` in the record wins over
+`?mode=` in the address, as the other SRT fields do.
+
 ## SRT and RTMP
 
 SRT is the network output that has to survive a real LAN: a remote encoder restarted, a switch rebooted, a
@@ -305,8 +350,8 @@ small and a diff only carries what the operator changed.
 
 | Record field | Element property / URI key | Default | Meaning |
 | --- | --- | --- | --- |
-| `url` | `srtsink.uri` | — | `srt://host:port[?key=value]`; validated before it reaches the element |
-| `mode` | `?mode=` | `caller` | `caller`, `listener` or `rendezvous` (the element's enum) |
+| `uri` | `srtsink.uri` | — | `srt://host:port[?key=value]`; validated before it reaches the element |
+| `mode` | `?mode=` | by the host | `caller`, `listener` or `rendezvous` (the element's enum) |
 | `latency` | `?latency=` | 125 ms (an input 200) | minimum latency in ms |
 | `passphrase` | `?passphrase=` | none | SRT AES; libsrt takes 10–79 characters |
 | `pbkeylen` | `?pbkeylen=` | none (`0`) | AES key length: 16, 24 or 32 bytes |
@@ -346,7 +391,7 @@ the engine rebuilds the graph after 2, 5, then 10 s. **RTMP** has no reconnect p
 same 2/5/10 s retry applies; each retry starts a new FLV stream, and a receiver sees the stream restart rather
 than a continuous one. RTMP is documented but was not exercised against a local server here (see below).
 
-**Inputs.** SRT, RTMP and other `uri` inputs run inside `fallbacksrc`: no data for 2 s plus the latency
+**Inputs.** Streams other than RTSP and NDI run inside `fallbacksrc`: no data for 2 s plus the latency
 switches to its dummy stream (black and silence), it restarts the source 2 s later and never gives up
 (`retry-timeout` is about 104 days, effectively forever), so a sender that drops is waited for, not lost.
 RTSP is `rtspsrc` plus a `decodebin` on each RTP stream, with no fallback picture: the engine's retry
@@ -404,7 +449,7 @@ Two `gst-launch-1.0` windows on one machine (any spare UDP port; here 9000):
 # the receiver: an SRT listener that writes what it gets
 gst-launch-1.0 -q srtsrc uri='srt://:9000?mode=listener&latency=200' ! filesink location=/tmp/out.ts
 
-# the hub: an output with url srt://127.0.0.1:9000, mode caller, latency 200, then .on = true
+# the hub: a stream output with uri srt://127.0.0.1:9000, latency 200, then .on = true
 ```
 
 The output status turns `live` and `/tmp/out.ts` grows. Kill the receiver with Ctrl-C and start it again:
@@ -435,20 +480,17 @@ extension itself starts and runs without NDI.
 | Windows | NDI Tools plus the GStreamer MSVC runtime/devel MSIs built with the NDI SDK; `gst-inspect-1.0 ndisrc`. |
 | Linux | the NDI SDK for Linux, then a gst-plugins-bad built with it (distribution packages often omit NDI). |
 
-NDI finds senders by mDNS on the LAN. A network that blocks multicast can name the sender's address instead of
-its name (`url`, the element's `url-address`, e.g. `192.168.1.20:5961`). NDI bandwidth modes are `-10`
+NDI finds senders by mDNS on the LAN. On a network that blocks multicast, the input's address names the sender's
+address instead of its name (`ndi://192.168.1.20:5961`, the element's `url-address`). NDI bandwidth modes are `-10`
 (metadata only), `10` (audio only) and `100` (highest); the record's `bandwidth` accepts any integer in that
 range and defaults to 100.
 
 | Record | Field | Meaning |
 | --- | --- | --- |
-| input | `ndiName` or `url` | the sender's NDI name, e.g. `HOST (Camera)`, or its address; one is required |
+| input | `uri` | `ndi://` and the sender's NDI name, e.g. `ndi://HOST (Camera)`, or its address; required |
 | input | `bandwidth` | receive bandwidth, −10..100 (default 100) |
 | input, output | `stream` | `audio_video` (default), `video` or `audio`; the other branch is omitted |
-| output | `ndiName` | the published NDI stream name; required |
-
-`url` is input-only: `ndisink` publishes a name and has no `url-address` property. When an input names both, the
-name is used.
+| output | `uri` | `ndi://` and the name to publish, e.g. `ndi://Program`; required |
 
 **Graphs.** An input is `ndisrc` (name/address, bandwidth, `timeout` 5000 ms, `connect-timeout` 10000 ms) →
 `ndisrcdemux`; its `video` and `audio` pads are converted into intersink `in=<i>=v|a`. An output is raw video
@@ -464,7 +506,7 @@ until the sender returns. A sender that restarts under the same name is picked u
 `ndisink`/`ndisinkcombiner` (output), the builder refuses the graph with `GraphError` code `unavailable`,
 the record's status becomes `unavailable` with `code: "ndi-runtime"`, and `event/playout/error` carries the
 same code, the missing factory and what to install. No graph is written; the rest of the channel keeps running.
-The Inputs and Outputs add menus mark NDI, DeckLink, Text and Screen as *Not on <node>* when the node playout
+The add menus mark DeckLink and Text (Inputs) and DeckLink and Screen (Outputs) as *Not on <node>* when the node playout
 drives reports their factories missing (`pipelines.js` `RUNTIME_FACTORIES`); they can still be added.
 A plugin that is installed but cannot load the NDI SDK at runtime is the element's own error
 (`Failed loading NDI SDK`): the status is `retry` with that message, the channel keeps running, and no graph
@@ -524,6 +566,60 @@ the rest of the channel keeps running.
 **Test.** `ext/playout/test/playout-templates.test.mjs` checks the graphs, mode/interlace mapping and unavailable paths.
 `ext/playout/test/playout-io-hardware.test.mjs` runs video+audio out and capture in when `PLAYOUT_IO_HARDWARE=1`, the
 factories are present and the device monitor sees a card; otherwise it skips with the missing piece named.
+
+## Recording by track
+
+The **Tracks** panel records every channel of an audio device to a file of its own, and shows the waveform of each while
+it comes in. A mixing desk connected by USB is such a device. No playout channel takes part.
+
+- Choose the device once, in the header. It is open while the panel is visible, so a silent microphone or a clipping one
+  shows before the recording begins. Grey is heard, red is recorded, yellow reached full scale. The picture is up to a third
+  of a second behind the sound.
+- A press on a number leaves that channel out, a press on a name changes it. The menu of a row (right click or a long press)
+  makes it stereo with the next one. What is recorded is chosen before the recording begins; a name given later goes to the
+  next one.
+- **Time:** the magnifiers show from ten seconds to two hours, or everything since the beginning; so does the wheel with
+  Ctrl or ⌘, or a pinch on a trackpad. **Height:** drag the border under any track, and all get the same; a double-click on it shares the
+  panel among them again. With a finger, drag it under the name: on a waveform a finger scrolls.
+- **Format**, beside the device, with what an hour of the tracks that are on takes. For 48 channels at 48 kHz:
+
+  | Format | An hour | |
+  | --- | --- | --- |
+  | WAV 24, 16 bit, 32 bit float | 25, 17, 33 GB | opens everywhere |
+  | FLAC 24, 16 bit | about 14, 6 GB | the same sound in less space; not every audio workstation reads it |
+  | Opus 64, 96, 128 kb/s | 1.4, 2.1, 2.8 GB | for listening back |
+  | AAC 128, 192, 256 kb/s | 2.8, 4.1, 5.5 GB | for listening back, plays on every phone |
+
+  A desk sends 24 bits, so 24 bit keeps everything. A WAV longer than 4 GB (a stereo pair after four hours) is an RF64, which not
+  every program opens.
+- **Stop** needs a hold. The files are in the Media panel, in `recordings`, a folder for each recording named by date and time
+  (`files/ograf/media/recordings/…`), with names such as `01 Kick.flac` and `05-06 Keys.flac`.
+- Panels, tabs and browsers have nothing to do with the recording: they may all be closed. When the device is unplugged
+  or the computer restarts, the files so far are whole, and it goes on in a folder `… (2)` by itself, unless it was away for more than
+  ten minutes. It ends by itself only when the disk is nearly full, and says so.
+- On a Mac, the program that started Studio needs the permission for the microphone (System Settings, Privacy & Security,
+  Microphone), also for a desk. Without it, macOS gives silence and no error: all waveforms are flat lines.
+
+**The engine records, the backend says what.** A recording is one spec, `gst/capture/tracks` ([ext/gst](../gst/README.md),
+"Captures"), written while a visible panel holds `playout/@watchtracks/<view>` or something is recorded. Node touches no sound.
+
+**The waveform costs next to nothing.** The engine takes the loudest sample of every tenth of a second, a byte per
+channel, and sends them on `playout/@waveform` five times a second: half a kilobyte a second for 48 channels. A request on the
+same key gets what was before, already in as many bars as the picture has. The panel moves its picture by a copy and
+draws only the new bars, for the rows in view. Measured on an Apple laptop with 48 channels of noise at 48 kHz: the engine
+took 4 % of a core while only looked at, 15 % recording FLAC, 36 % Opus and 68 % AAC, with 108, 119 and 205 MB in all; the
+page's main thread about 1 %. A playout channel is mixed all the time, also an empty one, for another 10 %: delete the
+channels on a machine that only records.
+
+**Tests.** `playout-tracks-lib` is the pure part, `playout-tracks` the rest with the panel on the real engine and a device made of tones
+(`make -C ext/gst/engine` first; skipped without it). No sound card and no desk's USB has been recorded yet. Check with the
+desk connected:
+
+- that it is listed with all its channels (a WING: 48);
+- a recording of a few minutes, that every track is there, in step with the others, and that the panel reports nothing lost;
+- pulling the cable while it records, and plugging it in again.
+
+Cameras are not recorded this way yet: a recording has only the tracks of one audio device.
 
 ## Recording and custom pipelines
 
@@ -624,13 +720,13 @@ this section is the operator's view.
   `playout/<c>/@loudness` (`momentary`, `shortTerm`, `integrated`, `range`, `truePeak`, `samplePeak`, `rms`,
   `correlation`, `channels`, `time`; silence is −200). The broadcast processor adds 5.60 ms in `standard` mode at
   48 kHz, inside the one-frame budget at 50p.
-- **Inputs and outputs:** `playout/input/<i>` is a shared live source (SRT/RTSP/URI/device/NDI/DeckLink, a browser page, a media channel, a text card, or a solid colour). An input
-  runs while a layer references it or its record says `always` (a listener or WHIP input defaults to always). The
+- **Inputs and outputs:** `playout/input/<i>` is a shared live source (a network stream, a device, DeckLink, a browser page, a media channel, a text card, or a solid colour). An input
+  runs while a layer references it or its record says `always` (an SRT listener always runs). The
   Inputs panel's **Add input** menu also lists the other extensions' output pages under **From output page**, so
   an OGraf renderer (or any output page) becomes a page input in one click, and the media channels under **From
   media channel**, so a clip or still in the Media panel becomes a switcher/multiview source that follows the
   channel's playhead and holds its last frame (or loops) at the end. An
-  output is `playout/<c>/output/<o>` = `{ kind: srt|rtsp|rtmp|record|ndi|screen|decklink, url, mode, … }`, running
+  output is `playout/<c>/output/<o>` = `{ kind: stream|record|decklink|screen|custom, uri, … }`, running
   while its `on` field is true; its `status` is `starting` → `live` → `retry`/`error`, or `unavailable` when an
   optional runtime is missing. `layers: [min, max]` makes a clean feed: the sub-mix as video, the channel's full
   audio. The engine builds SRT, RTSP (serve/push), RTMP, NDI, DeckLink and a native `screen` output: the
@@ -642,14 +738,11 @@ this section is the operator's view.
   back side; the Layers panel is a control table (no preview), and a layer's transform is edited in the Inspector. `playout.grid`
   writes layers 1…n as the cells of `2x2`…`2+8` and adds `overlay.html` on layer 17 (labels, tally, meters, clock;
   without an engine browser source the panel draws the labels and tally borders over the WHEP instead).
-  The `multiview` panel opens on its **Inputs** view: one live WHEP preview per input, arranged in the selected
-  layout's cells for switching (a click stages the target layer's `next`, a double-click cuts); **Compose** runs
-  `playout.multiview` to build all inputs as one real GStreamer channel (grid layers + `overlay.html`,
-  created/reused as `mv`/`multiview`, layout auto-fitted when needed) and switches to its **Composed** view. That
-  channel is then watchable in the panel, through its `view.html` page, or as a screen/SRT/NDI/… output added in
-  Outputs. The Composed view also runs Build, which fills empty cells from the inputs and asks before building
-  under a channel's program layers. The Inputs table lists the state; its Tally column (which channels) is hidden until shown from the columns menu.
-- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `inputs`, `outputs` and `channels` are the operator
+  The `multiview` panel shows every input, as previews of its own or as one composed channel (`multiview` in the
+  channel's record), which the backend keeps in step with the inputs. A click stages the target layer's `next`, a
+  double-click cuts. The channel is watchable through its `view.html` page and any output added in Outputs.
+  The Inputs table lists the state; its Tally column (which channels) is hidden until shown from the columns menu.
+- **Panels:** `layers`, `switcher`, `multiview`, `audio`, `tracks`, `inputs`, `outputs` and `channels` are the operator
   views; drops from the Media library and output pages write `next`/`producer`. Channels adds and removes the mix
   channels; Inputs, Channels, Outputs, Layers and Audio select an item, and the shell's **Inspector** edits it with
   playout's contributed editor (`inspect/item.js`: a channel's format/order/tally, the input/output record, a

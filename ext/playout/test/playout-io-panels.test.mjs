@@ -58,36 +58,63 @@ test(
 
     await until(() => page.eval(`!!document.querySelector('.pi') && !!document.querySelector('.po')`), { timeout: 20_000, what: 'both panels' });
 
-    // ── inputs: the add menu writes a schema-valid SRT record ──
+    // ── inputs: the add menu writes a schema-valid stream that waits for an SRT sender ──
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
-    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'SRT')`), { what: 'the input add menu' });
-    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'SRT').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Stream')`), { what: 'the input add menu' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Stream').click()`);
     const inputKey = await until(async () => {
       const keys = await bus.kv.keys('playout/input/**');
       return keys.find((k) => /^playout\/input\/[^\/]+$/.test(k));
-    }, { timeout: 10_000, what: 'the SRT input record' });
+    }, { timeout: 10_000, what: 'the stream input record' });
     const input = await bus.kv.fetch(inputKey);
-    assert.equal(input.kind, 'srt');
-    assert.equal(input.name, 'SRT 1');
-    assert.equal(input.mode, 'listener');
+    assert.equal(input.kind, 'stream');
+    assert.equal(input.name, 'Stream 1');
+    assert.equal(input.mode, 'auto', 'the address says that it listens');
     assert.match(input.uri, /^srt:\/\/0\.0\.0\.0:\d+$/);
     assert.deepEqual(input.audio, { gain: 0, delay: 0 });
     assert.equal(input.always, undefined, 'a listener is always on in the backend; no always key is written');
     assert.equal(Number.isInteger(input.order), true);
 
     // Clicking the row selects the input; the Inspector edits its record form.
-    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'SRT 1')`), { timeout: 10_000, what: 'the input row' });
+    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'Stream 1')`), { timeout: 10_000, what: 'the input row' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.pi-tbl .sc-tbl-th')].some((e) => e.textContent.includes('Tally'))`), false, 'the tally column is hidden until the operator shows it');
     assert.equal(await page.eval(`[...document.querySelectorAll('.pi-tbl .sc-tbl-th')].some((e) => e.textContent.includes('Kind'))`), true);
     assert.equal(await page.eval(`document.querySelectorAll('.pi-thumb, [data-input-thumb]').length`), 0, 'the Inputs table has no thumbnail column');
     await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'SRT 1');
+      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Stream 1');
       row.querySelector('.pi-name').click();
     })()`);
-    await until(() => page.eval(`document.querySelector('.pi-tbl .sc-tbl-row.sel .pi-name')?.textContent === 'SRT 1'`), { what: 'the selected input row' });
+    await until(() => page.eval(`document.querySelector('.pi-tbl .sc-tbl-row.sel .pi-name')?.textContent === 'Stream 1'`), { what: 'the selected input row' });
     await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-name"]')`), { what: 'the input form in the Inspector' });
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-name"]'); i.value = 'Camera 1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(inputKey))?.name === 'Camera 1', { timeout: 5000, what: 'the input name write' });
+
+    // One kind and one address field, whose protocol chooses which settings show.
+    const shown = () => page.eval(`[...document.querySelectorAll('.px [data-inspector-record^="playout/input/"] .sc-field-label[for]')].filter((e) => e.checkVisibility()).map((e) => e.htmlFor.split('-').at(-1))`);
+    const kindCell = () => page.eval(`document.querySelector('.pi-tbl .sc-tbl-row.sel .sc-cell:nth-child(2)')?.textContent.trim()`);
+    const address = (uri) => page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-uri"]'); i.focus(); i.value = ${JSON.stringify(uri)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.equal(await kindCell(), 'Stream');
+    const srtFields = await shown();
+    for (const id of ['uri', 'mode', 'latency', 'passphrase', 'streamid', 'stream']) assert.ok(srtFields.includes(id), `an SRT stream shows ${id}: ${srtFields}`);
+    for (const id of ['device', 'pageUrl', 'pipeline', 'transport', 'bandwidth', 'decklinkMode', 'color', 'text']) assert.ok(!srtFields.includes(id), `an SRT stream hides ${id}: ${srtFields}`);
+    await page.shot('stream-srt');
+    await address('ndi://HOST (Camera)');
+    await until(async () => (await bus.kv.fetch(inputKey))?.uri === 'ndi://HOST (Camera)', { timeout: 5000, what: 'the address write' });
+    await until(async () => (await shown()).includes('bandwidth'), { what: 'the fields follow the address' });
+    assert.equal(await kindCell(), 'Stream');
+    const ndiFields = await shown();
+    assert.ok(ndiFields.includes('bandwidth') && !ndiFields.includes('passphrase') && !ndiFields.includes('latency'), `an NDI stream shows its own fields: ${ndiFields}`);
+    assert.match(await page.eval('document.activeElement.id'), /-uri$/, 'the field keeps the focus');
+    await page.shot('stream-ndi');
+
+    // Another kind is refused while the field it needs is empty; filling that field in saves both.
+    await page.eval(`(() => { const s = document.querySelector('.px [data-inspector-record^="playout/input/"] select[id$="-kind"]'); s.value = 'color'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(async () => (await shown()).includes('color'), { what: 'the colour field' });
+    assert.ok(!(await shown()).some((id) => ['uri', 'stream', 'bandwidth'].includes(id)), 'a colour shows no stream fields');
+    await wait(600); // the refused write
+    assert.equal((await bus.kv.fetch(inputKey)).kind, 'stream');
+    await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-color"]'); i.value = '#00ff00'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until(async () => { const r = await bus.kv.fetch(inputKey); return r?.kind === 'color' && r.color === '#00ff00'; }, { timeout: 5000, what: 'the kind and the colour together' });
 
     // ── a text input: the kind defaults and the textarea in the Inspector ──
     await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
@@ -164,17 +191,17 @@ test(
 
     // ── outputs: add an SRT output, turn it on with a press and off with a hold ──
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add output').click()`);
-    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'SRT')`), { what: 'the output add menu' });
-    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'SRT').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Stream')`), { what: 'the output add menu' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Stream').click()`);
     const outputKey = await until(async () => {
       const keys = await bus.kv.keys('playout/main/output/**');
       return keys.find((k) => /^playout\/main\/output\/[^\/]+$/.test(k));
-    }, { timeout: 10_000, what: 'the SRT output record' });
+    }, { timeout: 10_000, what: 'the stream output record' });
     const output = await bus.kv.fetch(outputKey);
-    assert.equal(output.kind, 'srt');
-    assert.equal(output.name, 'SRT 1');
-    assert.equal(output.mode, 'listener');
-    assert.match(output.url, /^srt:\/\/0\.0\.0\.0:\d+$/);
+    assert.equal(output.kind, 'stream');
+    assert.equal(output.name, 'Stream 1');
+    assert.equal(output.mode, 'auto', 'the address says that it listens');
+    assert.match(output.uri, /^srt:\/\/0\.0\.0\.0:\d+$/);
     assert.equal(output.video.bitrate, 6000);
     assert.equal(output.video.keyint, 50);
     assert.equal(output.audio.bitrate, 128);
@@ -183,6 +210,32 @@ test(
     await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/main/output/"] input[id$="-name"]')`), { timeout: 10_000, what: 'the output form in the Inspector' });
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/main/output/"] input[id$="-name"]'); i.value = 'Program SRT'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(outputKey))?.name === 'Program SRT', { timeout: 5000, what: 'the output name write' });
+
+    // One kind and one address field, as for inputs.
+    const outShown = () => page.eval(`[...document.querySelectorAll('.px [data-inspector-record^="playout/main/output/"] .sc-field-label[for]')].filter((e) => e.checkVisibility()).map((e) => e.htmlFor.split('-').at(-1))`);
+    const outKind = () => page.eval(`document.querySelector('.po-tbl .sc-tbl-row.sel .sc-cell:nth-child(2)')?.textContent.trim()`);
+    const outSet = (field, value) => page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/main/output/"] [id$="-${field}"]'); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const shows = async (yes, no, what) => {
+      const fields = await outShown();
+      for (const id of yes) assert.ok(fields.includes(id), `${what} shows ${id}: ${fields}`);
+      for (const id of no) assert.ok(!fields.includes(id), `${what} hides ${id}: ${fields}`);
+    };
+    assert.equal(await outKind(), 'Stream');
+    await shows(['uri', 'mode', 'passphrase', 'autoReconnect', 'stream', 'bitrate'], ['key', 'file', 'pipeline', 'deviceNumber', 'display', 'sound'], 'an SRT stream');
+    await page.shot('output-srt');
+    await outSet('uri', 'ndi://Program');
+    await until(async () => !(await outShown()).includes('mode'), { what: 'the NDI fields' });
+    assert.equal(await outKind(), 'Stream');
+    await shows(['uri', 'stream'], ['mode', 'passphrase', 'latency', 'bitrate', 'key'], 'an NDI stream');
+    await outSet('uri', 'rtmp://host/app');
+    await until(async () => (await outShown()).includes('key'), { what: 'the RTMP fields' });
+    await shows(['key', 'bitrate'], ['mode', 'passphrase', 'latency'], 'an RTMP stream');
+    await outSet('kind', 'screen');
+    await until(async () => (await outShown()).includes('screenMode') || (await outShown()).includes('sound'), { what: 'the screen fields' });
+    await shows(['display', 'sound'], ['uri', 'key', 'bitrate', 'stream', 'width'], 'a full-screen output');
+    await outSet('kind', 'stream');
+    await outSet('uri', output.uri);
+    await until(async () => { const r = await bus.kv.fetch(outputKey); return r?.kind === 'stream' && r.uri === output.uri; }, { timeout: 5000, what: 'the SRT stream again' });
     await until(() => page.eval(`!!document.querySelector('.po-tbl [data-output-on]')`), { what: 'the output toggle' });
     await page.eval(`document.querySelector('.po-tbl [data-output-on]').shadowRoot.querySelector('button').click()`);
     await until(async () => (await bus.kv.fetch(`${outputKey}/on`)) === true, { what: 'the output on write' });
@@ -217,6 +270,41 @@ test(
     await page.eval(`document.querySelector('.po-tbl .sc-row-actions button')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }))`);
     await until(async () => (await bus.kv.fetch(outputKey)) === undefined, { timeout: 5000, what: 'the held output remove' });
 
+    assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
+  },
+);
+
+test(
+  'the Inspector opens on a screen output while the monitors are already known',
+  { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
+  async (t) => {
+    const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}-t`, panel }], activePanel: `${id}-t` });
+    const { bus, page } = await startStation(t, {
+      prefix: 'studio-playout-screen-',
+      layout: 'screens',
+      seed: {
+        'config/ext/playout': { enabled: true },
+        'layout/screens': { id: 'screens', name: 'Screens', order: 0, tree: { type: 'split', id: 's1', direction: 'horizontal', ratio: 0.5, a: pane('p1', 'playout/outputs'), b: pane('p2', 'shell/inspector') } },
+        'channel/playout/main': channel,
+        'playout/main/output/screen-1': { name: 'Screen 1', kind: 'screen', screenMode: 'fullscreen' },
+      },
+    });
+    const screens = (...names) => names.map((name, i) => ({ index: i, name, x: i * 1920, y: 0, width: 1920, height: 1080, scale: 1, primary: i === 0 }));
+    const engine = (list) => bus.kv.write('gst/main/status', { elements: {}, display: { available: true, placement: 'native', screens: list } });
+    const row = `[...document.querySelectorAll('.po-tbl .sc-tbl-row')].find((r) => r.textContent.includes('Screen 1'))`;
+    const form = `document.querySelector('.px [data-inspector-record="playout/main/output/screen-1"]')`;
+    // The Outputs panel follows the engine's status, so the editor finds it in the cache as it mounts.
+    await engine(screens('Built-in'));
+    await until(() => page.eval(`!!${row}`), { timeout: 20_000, what: 'the screen output row' });
+    await wait(500);
+    await page.eval(`${row}.querySelector('[role="cell"], .sc-tbl-cell, span').click()`);
+    await until(() => page.eval(`!!${form}`), { timeout: 10_000, what: 'the screen output form' });
+    assert.equal(await page.eval(`/could not load/.test(document.body.textContent)`), false);
+    assert.equal(await page.eval(`document.querySelectorAll('.px [data-inspector-record]').length`), 1, 'one form');
+    await until(() => page.eval(`${form}.textContent.includes('Built-in')`), { what: 'the monitor by name' });
+    // A monitor plugged in later reaches the open form.
+    await engine(screens('Built-in', 'Projector'));
+    await until(() => page.eval(`${form}.textContent.includes('Projector')`), { what: 'the new monitor' });
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
 );

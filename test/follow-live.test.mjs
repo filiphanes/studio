@@ -107,7 +107,7 @@ test('the verse lists follow the live verse until the operator scrolls', { timeo
   await until(async () => (await bus.kv.fetch('lyrics/current'))?.sections?.length === 30, { what: 'the song' });
   await page.navigate(`http://127.0.0.1:${hub.port}/panel.html?panel=lyrics/operator`);
   await until(() => page.eval(`document.querySelectorAll('.lyr-v .txt').length === 30`), { what: 'the lyrics panel' });
-  await check('lyrics', (n) => bus.kv.put('lyrics/index', n - 1), (n) => `.lyr-v[data-index="${n - 1}"]`);
+  await check('lyrics', (n) => bus.kv.put('lyrics/index', n), (n) => `.lyr-v[data-index="${n}"]`);
 
   if (!fs.existsSync(BIBLE)) return console.log('(skipped the Bible: no translations in files/bible)');
   await bus.kv.put('bible/translation', 'kjv');

@@ -115,6 +115,12 @@ export function parseMeterFrame(frame, count = null) {
   return out;
 }
 
+/**
+ * The layers a meter frame holds, in its order: the ones with a picture or a preloaded next, which are the ones the engine has
+ * a bus for. `lives`: [[layer number, its `…layer/<n>/live` record]].
+ */
+export const meteredLayers = (lives) => lives.filter(([, live]) => live?.producer || live?.next).map(([n]) => n).sort((a, b) => a - b);
+
 // ---- neutral records ----
 
 /** A gate that changes no sound: disabled, 0 dB reduction (none) and ratio 1. */

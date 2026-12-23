@@ -210,7 +210,7 @@ test(
     const man = (await bus.kv.fetch('catalog/ograf')).manifest;
     assert.deepEqual(
       man.outputs.find((o) => o.id === 'key'),
-      { id: 'key', channel: true, url: 'renderer.html?renderer={channel}&bg=transparent' },
+      { id: 'key', channel: true, icon: 'grid', url: 'renderer.html?renderer={channel}&bg=transparent' },
       'the resolved manifest declares the key output',
     );
     for (const [lang, title] of [

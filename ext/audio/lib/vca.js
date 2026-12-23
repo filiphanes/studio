@@ -17,10 +17,10 @@ export const canJoin = (about, kind) => kind !== VCA && ['fader', 'mute'].every(
 /** What a VCA can link: a member's fader, or its send to any bus, moves the others'. */
 export const LINKS = ['link', 'linkSends'];
 
-/** `get(key)` over KV → the VCAs as [{ n, strips: ['ch/1'], link, linkSends }], also the ones without strips. */
+/** `get(param)` of a desk → the VCAs as [{ n, strips: ['ch/1'], link, linkSends }], also the ones without strips. */
 export const vcasOf = (get, count) =>
   Array.from({ length: count }, (_, i) => {
-    const at = (leaf) => get(`audio/${VCA}/${i + 1}/${leaf}`);
+    const at = (leaf) => get(`${VCA}/${i + 1}/${leaf}`);
     return { n: i + 1, strips: at('strips') ?? [], ...Object.fromEntries(LINKS.map((leaf) => [leaf, at(leaf) === true])) };
   });
 

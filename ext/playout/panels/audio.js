@@ -1,10 +1,10 @@
 /**
  * Playout Audio panel: the master strip on top and one vertical channel strip (a mixer column) per layer.
  *
- * State is the audio contract: `playout/<c>/master`, `playout/<c>/masterProcessor`, and
- * `playout/<c>/layer/<n>/volume|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
- * nothing here is a local mirror. Meters come from the bus stream `playout/<c>/@meter` (four bytes per element,
- * layer order then master) and the loudness readout from `playout/<c>/@loudness` (JSON at 2 Hz). Layers are the
+ * State is the audio contract: `playout/<c>/master`, `playout/<c>/masterMute`, `playout/<c>/masterProcessor`, and
+ * `playout/<c>/layer/<n>/volume|mute|gate|comp|eq`. Every control writes its key; the faders write latest-wins, so
+ * nothing here is a local mirror. Meters come from the bus stream `playout/<c>/@meter` (four bytes per element:
+ * the layers of `meteredLayers`, then the master) and the loudness readout from `playout/<c>/@loudness` (JSON at 2 Hz). Layers are the
  * union of the keys under `playout/<c>/layer/**` (a layer exists while any of its keys does) and
  * `playout/<c>/live/layers` (what the backend reports as listed), so a strip is usable before its layer is on
  * air and a take never hides it.
@@ -15,7 +15,7 @@
  */
 export const icon = 'volume'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
+import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, meteredLayers, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
 import { playoutSelection } from '../selection.js';
 import { isObj, clamp } from '@studio/util';
 
@@ -67,6 +67,10 @@ const CSS = `
 .ap-row sc-fader { width:44px; height:100%; min-height:0; }
 .ap-row sc-meter { height:auto; min-height:0; margin:8px 0; } /* level with the fader track (its 8px end padding) */
 .ap-db { flex:none; padding:3px 2px 5px; text-align:center; font:600 10.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ap-mute { min-height:30px; padding:0 6px; }
+.ap-row .ap-mute { margin:0 4px 2px; }
+.ap-master .ap-mute { align-self:flex-start; min-width:76px; }
+.ap-mute.on { background:var(--warn); color:var(--on-warn); border-color:var(--warn); }
 .ap-empty[hidden] { display:none; }
 /* The dB readout lives beside each strip; the fader's own percentage readout would say the same thing twice. */
 .ap sc-fader::part(readout) { display:none; }
@@ -107,6 +111,7 @@ export function mount(container, ctx) {
 
   const keyOf = (n, prop) => `playout/${channel}/layer/${n}/${prop}`;
   const masterKey = () => `playout/${channel}/master`;
+  const masterMuteKey = () => `playout/${channel}/masterMute`;
   const processorKey = () => `playout/${channel}/masterProcessor`;
   const write = (key, value, opts = {}) => ctx.kv.write(key, value, { message: t('audio.writeError'), ...opts });
   const currentProcessor = () => {
@@ -121,10 +126,30 @@ export function mount(container, ctx) {
     return isObj(base) ? merge(base) : ctx.kv.fetch(processorKey()).catch(() => null).then(merge);
   };
 
+  /** A mute button: `keyOf()` is the key it shows and turns. It is the sound's alone, so it selects nothing. */
+  function muteButton(keyOf, name) {
+    const el = h('button', { type: 'button', class: 'sc-btn ap-mute', 'data-audio-mute': '' });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (channel) write(keyOf(), ctx.kv.get(keyOf()) !== true);
+    });
+    return {
+      el,
+      update() {
+        const on = !!channel && ctx.kv.get(keyOf()) === true;
+        el.classList.toggle('on', on);
+        el.setAttribute('aria-pressed', String(on));
+        el.setAttribute('aria-label', `${name()} · ${t('audio.mute')}`);
+        el.textContent = on ? t('audio.muted') : t('audio.mute');
+      },
+    };
+  }
+
   // ── master strip (top) ──
   const masterFader = h('sc-fader', { format: 'pct', wheel: '', default: '0.8333', 'data-master-fader': '', title: t('schemas.master'), 'aria-label': t('schemas.master') });
   const masterMeter = h('sc-meter', { 'data-master-meter': '', title: t('audio.meter'), 'aria-label': t('audio.meter') });
   const masterDb = h('span', { class: 'ap-master-db' });
+  const masterMute = muteButton(masterMuteKey, () => t('audio.master'));
   const loud = {};
   const loudCell = (kind, short, titleKey) => {
     const value = h('b', { class: 'ap-loud-v', 'data-loud': kind });
@@ -135,7 +160,7 @@ export function mount(container, ctx) {
   const masterStrip = h(
     'section',
     { class: 'ap-master', 'data-audio-master': '', tabindex: '0', 'aria-label': t('audio.master') },
-    h('div', { class: 'ap-master-id' }, h('span', { class: 'ap-master-name' }, t('audio.master')), masterDb),
+    h('div', { class: 'ap-master-id' }, h('span', { class: 'ap-master-name' }, t('audio.master')), masterDb, masterMute.el),
     h('div', { class: 'ap-master-faders' }, masterFader, masterMeter),
     h(
       'div',
@@ -186,6 +211,7 @@ export function mount(container, ctx) {
   const setControlsEnabled = (on) => {
     masterFader.toggleAttribute('disabled', !on);
     masterFader.tabIndex = on ? 0 : -1;
+    masterMute.el.disabled = !on;
     processorToggle.setDisabled(!on);
   };
 
@@ -200,6 +226,7 @@ export function mount(container, ctx) {
     masterFader.value = dbToFader(value);
     masterFader.setAttribute('aria-valuetext', formatDb(value));
     masterDb.textContent = formatDb(value);
+    masterMute.update();
   }
 
   /** The processor toggle follows `playout/<c>/masterProcessor`; its form is the Inspector's master item. */
@@ -225,16 +252,17 @@ export function mount(container, ctx) {
 
   function applyMeter() {
     if (!meter?.length) return;
-    const asc = layerNumbers();
-    // The master is the last element by contract; a layer slice is indexed in ascending layer order. A
-    // frame that is still one layer short after a change is harmless: the master stays right and the
-    // next frame carries the new slice.
+    // The master is the last element by contract. A frame of another number of layers than there are now is from
+    // before a change: which layer is which cannot be told, so only the master is taken from it.
+    const metered = meteredLayers([...layers].map(([n, props]) => [n, props.get('live')]));
+    const same = metered.length === meter.length - 1;
     const master = meter[meter.length - 1];
     masterMeter.value = meterNorm(Math.max(master.peakL, master.peakR));
     masterMeter.setAttribute('aria-valuetext', formatDb(Math.max(master.peakL, master.peakR)));
     for (const [n, refs] of rows) {
-      const i = asc.indexOf(n);
-      const el = i >= 0 && i < meter.length - 1 ? meter[i] : null;
+      const i = metered.indexOf(n);
+      if (i >= 0 && !same) continue;
+      const el = i >= 0 ? meter[i] : null;
       const db = el ? Math.max(el.peakL, el.peakR) : -Infinity;
       refs.meter.value = meterNorm(db);
       refs.meter.setAttribute('aria-valuetext', formatDb(db));
@@ -277,7 +305,7 @@ export function mount(container, ctx) {
 
   function buildRow(n) {
     const props = layers.get(n) ?? new Map();
-    const refs = { n, row: null, label: null, db: null, fader: null, meter: null };
+    const refs = { n, row: null, label: null, mute: null, db: null, fader: null, meter: null };
     const label = h('span', { class: 'ap-label' });
     const db = h('span', { class: 'ap-db', 'data-audio-db': '' });
     const fader = h('sc-fader', { format: 'pct', wheel: '', default: '0.8333', 'data-audio-volume': '', title: t('schemas.layer.volume'), 'aria-label': t('schemas.layer.volume') });
@@ -291,6 +319,7 @@ export function mount(container, ctx) {
       write(keyOf(n, 'volume'), value, { latest: true });
     });
     refs.label = label;
+    refs.mute = muteButton(() => keyOf(n, 'mute'), () => refs.label.textContent || t('layers.layerN', { n }));
     refs.db = db;
     refs.fader = fader;
     refs.meter = meterEl;
@@ -299,6 +328,7 @@ export function mount(container, ctx) {
       { class: 'ap-row', 'data-layer': n, tabindex: '0' },
       h('div', { class: 'ap-z' }, String(n)),
       h('div', { class: 'ap-main' }, label),
+      refs.mute.el,
       h('div', { class: 'ap-fader' }, fader, meterEl),
       db,
     );
@@ -332,6 +362,7 @@ export function mount(container, ctx) {
     refs.fader.setAttribute('aria-label', `${label} · ${t('schemas.layer.volume')}`);
     refs.meter.setAttribute('aria-label', `${label} · ${t('audio.meter')}`);
     refs.db.textContent = formatDb(vol);
+    refs.mute.update();
 
     const onAir = liveLayers.has(refs.n);
     refs.row.classList.toggle('is-live', onAir);
@@ -414,6 +445,7 @@ export function mount(container, ctx) {
       offs.push(
         ctx.kv.watch(`playout/${channel}/layer/**`, onLayerKey),
         ctx.kv.watch(masterKey(), () => updateMaster()),
+        ctx.kv.watch(masterMuteKey(), () => masterMute.update()),
         ctx.kv.watch(processorKey(), () => updateProcessor()),
         ctx.kv.watch(`playout/${channel}/live`, (_key, value) => {
           liveLayers.clear();

@@ -85,7 +85,7 @@ test(
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     const channel = { name: 'Program', order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true };
-    const input = (id, name, order) => ({ name, order, kind: 'srt', uri: `srt://127.0.0.1:${9100 + order}`, audio: { gain: 0, delay: 0 } });
+    const input = (id, name, order) => ({ name, order, kind: 'stream', uri: `srt://127.0.0.1:${9100 + order}`, audio: { gain: 0, delay: 0 } });
     const cam1 = { type: 'input', input: 'cam1' };
     const cam2 = { type: 'input', input: 'cam2' };
     const tree = {

@@ -6,7 +6,8 @@
  *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
- *                                       then delivers what changed while it was inactive (a suspended panel)
+ *                                       then delivers what changed while it was inactive (a suspended panel);
+ *                                       unwatch.ready waits for the first such delivery
  *   kv.put(key, value, { merge, create, settle, startAt }) → { ok, revision, value }   kv.delete(key, { startAt }) → { ok }
  *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
  *                                           one write per key in flight, only the newest waiting value follows
@@ -336,7 +337,9 @@ export class Kv {
    * `active` (optional) is a predicate: while it returns false the listener is not called, but the cache
    * still updates and the listener's `seen` map still says what it last showed. `off.refresh()` then
    * delivers current cache values (and deletions) for everything that changed meanwhile — how a
-   * suspended panel catches up when its tab is shown again. Nothing else about the watch changes.
+   * suspended panel catches up when its tab is shown again. `off.ready` means the listener has been given what there is, so for
+   * one that has been inactive from the start it resolves after the first `refresh`: a panel behind another one must not
+   * take "nothing yet" for "there is none" (and leave the channel it was saved with).
    */
   watch(pattern, fn, { active } = {}) {
     checkPattern(pattern);
@@ -361,8 +364,7 @@ export class Kv {
           const e = this.cache.get(key);
           if (e) this._notify(l, key, e.value, { operation: 'PUT', revision: e.revision, updated: e.updated, initial: true });
         }
-        l.ready = true;
-        l.resolveReady();
+        this._caughtUp(l);
       });
     }
     const off = () => {
@@ -386,6 +388,7 @@ export class Kv {
       for (const key of [...l.seen.keys()]) {
         if (!present.has(key)) this._notify(l, key, undefined, { operation: 'DEL', initial: true });
       }
+      if (w.ready) this._caughtUp(l);
     };
     off.ready = ready;
     return off;
@@ -400,6 +403,13 @@ export class Kv {
     } catch (err) {
       console.error('[bus] KV watcher threw', err);
     }
+  }
+
+  /** The listener has been given everything there is, unless it is inactive: then its `refresh` does that. */
+  _caughtUp(l) {
+    if (l.active && !l.active()) return;
+    l.ready = true;
+    l.resolveReady();
   }
 
   _stopWatch(w) {
@@ -498,10 +508,7 @@ export class Kv {
     else this._gone(w, absent);
     w.ready = true;
     w.everReady = true;
-    for (const l of w.listeners) {
-      l.ready = true;
-      l.resolveReady();
-    }
+    for (const l of w.listeners) this._caughtUp(l);
   }
 
   /** The grace is over: of the keys the new hub did not have, those it still does not have are gone. */

@@ -10,7 +10,7 @@ import { RTA, bandHz, formatDb, parseStrip, stripLabel } from '../lib/model.js';
 import { ROWS, ROW_MS, spectrogramCanvas } from '../lib/spectrogram.js';
 import { SPECTRUM_CSS, heardNow, listenTo, sourceTitle, spectrumCanvas, watchSpectrum } from '../lib/spectrum.js';
 import { injectStripCss } from '../lib/strip.js';
-import { deskMenu, deskSetup, followDesk, remembered } from '../lib/ui.js';
+import { deskPanel, followDesk, remembered } from '../lib/ui.js';
 import { UNIT_CSS, openUnit, unitForm } from '../lib/unit.js';
 
 const PANEL_CSS = `
@@ -42,6 +42,10 @@ const RANGES = [[0, -90], [0, -60], [-20, -80], [-40, -100]];
 const READ_MS = 250;
 
 export function mount(container, ctx) {
+  deskPanel(container, ctx, openDesk);
+}
+
+function openDesk(container, ctx, deskId) {
   const { h, Btn, Empty, Select, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
@@ -91,15 +95,12 @@ export function mount(container, ctx) {
   const foot = h('div', { class: 'ws-foot' });
   const main = h('div', { class: 'ws' }, h('div', { class: 'ws-bar' }, source, follow, peaks, pastButton, scale, other, readout), plot, pastBox, foot);
   const none = Empty(t('spectrum.none'));
-  const desk = followDesk(ctx, () => render(), () => {
+  const desk = followDesk(ctx, deskId, () => render(), () => {
     unit.reset();
     open();
   });
-  const setup = deskSetup(ctx, () => desk, () => render());
-  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none, setup.el));
+  container.append(h('div', { class: 'wg sc-view' }, desk.el, main, none));
   const unit = openUnit(ctx, desk, { onDef: () => build(), onChange: () => draw(), also: /\/name$/ });
-  ctx.header.addSpacer();
-  deskMenu(ctx, () => setup.edit());
 
   function drawRange() {
     const [top, bottom] = RANGES[range.get()] ?? RANGES[0];
@@ -189,7 +190,7 @@ export function mount(container, ctx) {
   function drawSources() {
     const label = (id) => {
       const strip = parseStrip(id);
-      const [code, title] = [strip && stripLabel(...strip), sourceTitle(ctx, id)];
+      const [code, title] = [strip && stripLabel(...strip), sourceTitle(desk, id)];
       return !strip || code === title ? title : `${code} · ${title}`;
     };
     const options = (unit.def?.source?.enum ?? []).map((id) => [id, label(id)]);
@@ -206,8 +207,8 @@ export function mount(container, ctx) {
   function render() {
     watch();
     const has = !!desk.about?.rta;
-    none.hidden = setup.shown || !desk.about || has;
-    main.hidden = setup.shown || !has;
+    none.hidden = !desk.about || has;
+    main.hidden = !has;
     if (!has || !unit.at) return;
     drawSources();
     follow.classList.toggle('on', following.get() === 'on');
@@ -216,23 +217,23 @@ export function mount(container, ctx) {
     peaks.setAttribute('aria-pressed', String(holding));
     pastButton.classList.toggle('on', !!picture);
     pastButton.setAttribute('aria-pressed', String(!!picture));
-    const now = heardNow(ctx);
+    const now = heardNow(desk);
     if (now !== undefined && now !== listened) {
       if (listened) picture?.canvas.begin();
       listened = now;
     }
     const elsewhere = now !== undefined && unit.get('source') !== undefined && now !== unit.get('source') && !unit.busy('source');
     other.hidden = !elsewhere;
-    if (elsewhere) other.textContent = t('spectrum.now', { source: sourceTitle(ctx, now) });
+    if (elsewhere) other.textContent = t('spectrum.now', { source: sourceTitle(desk, now) });
     form?.update();
   }
   const draw = rafThrottle(render);
 
   /** The strip this operator picks is what they want to see; opening or reloading the panel asks for nothing. */
   function followSelection() {
-    const { id } = ctx.selection.get('audio');
-    if (following.get() !== 'on' || ctx.suspended || !desk.usable || !unit.def?.source?.enum.includes(id)) return;
-    listenTo(ctx, unit.writer, id);
+    const { channel, id } = ctx.selection.get('audio');
+    if (channel !== desk.id || following.get() !== 'on' || ctx.suspended || !desk.usable || !unit.def?.source?.enum.includes(id)) return;
+    listenTo(desk, unit.writer, id);
   }
   ctx.selection.on(followSelection);
   ctx.addDisposer(() => {

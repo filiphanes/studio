@@ -1,12 +1,11 @@
 /**
- * One strip or effect unit, opened: while the panel is visible the backend mirrors all of it (`audio/@open/<kind>/<n>/<view>`) and
- * publishes what it has as `audio/def/<kind>/<n>`. The forms here are drawn from those definitions, so another desk, model or
+ * One strip or effect unit, opened: while the panel is visible the backend mirrors all of it (`audio/<desk>/@open/<kind>/<n>/<view>`)
+ * and publishes what it has as `audio/<desk>/def/<kind>/<n>`. The forms here are drawn from those definitions, so another desk, model or
  * firmware shows what it has, and no panel names a range or a choice.
  */
 import { recordForm } from '@studio/schema-form';
-import { PREFIX } from './model.js';
 import { inTempo, tapButton } from './tap.js';
-import { createWriter, holdToken, viewId } from './ui.js';
+import { createWriter } from './ui.js';
 
 export const UNIT_CSS = `
 .wc-body { flex:1; min-width:0; overflow:auto; background:var(--panel); container-type:inline-size; }
@@ -22,17 +21,18 @@ export const UNIT_CSS = `
 `;
 
 /**
- * `{ at: [kind, n] | null, def, writer, usable, use(at), reset(), key(leaf), get(leaf), send(leaf, value), busy(leaf), draw() }`. `onDef` runs
- * when there are other definitions, `onChange` when something it shows may differ; `also` matches further keys that count as that.
+ * `{ at: [kind, n] | null, def, desk, writer, usable, use(at), reset(), param(leaf), get(leaf), send(leaf, value), busy(leaf), draw() }`. `onDef` runs
+ * when there are other definitions, `onChange` when something it shows may differ; `also` matches further parameters that count as that.
  */
 export function openUnit(ctx, desk, { onDef, onChange, also }) {
   let at = null;
   let def = null;
-  const writer = createWriter(ctx, () => onChange());
-  const id = viewId(ctx);
-  const updateToken = holdToken(ctx, () => (at ? `audio/@open/${at.join('/')}/${id}` : null));
-  const defKey = () => `audio/def/${at.join('/')}`;
+  const writer = createWriter(ctx, desk, () => onChange());
+  const id = ctx.ui.viewId(ctx);
+  const updateToken = ctx.ui.holdToken(ctx, () => (at ? desk.key(`@open/${at.join('/')}/${id}`) : null));
+  const defined = () => `def/${at.join('/')}`;
   const unit = {
+    desk,
     get at() {
       return at;
     },
@@ -48,31 +48,31 @@ export function openUnit(ctx, desk, { onDef, onChange, also }) {
     },
     writer,
     draw: onChange,
-    key: (leaf) => `${PREFIX}${at.join('/')}/${leaf}`,
-    get: (leaf) => ctx.kv.get(unit.key(leaf)),
-    send: (leaf, value) => writer.send(unit.key(leaf), value),
-    busy: (leaf) => writer.busy(unit.key(leaf)),
+    param: (leaf) => `${at.join('/')}/${leaf}`,
+    get: (leaf) => desk.get(unit.param(leaf)),
+    send: (leaf, value) => writer.send(unit.param(leaf), value),
+    busy: (leaf) => writer.busy(unit.param(leaf)),
     /** Opens another one; false when it is open already. */
     use(next) {
       if (at?.join('/') === next.join('/')) return false;
       at = next;
       updateToken();
-      def = ctx.kv.get(defKey()) ?? null;
+      def = desk.get(defined()) ?? null;
       onDef();
       return true;
     },
-    /** Another desk: what is open is read anew. */
+    /** Another desk is there by now: what is open is read anew. */
     reset: () => (at = null),
   };
-  ctx.kv.watch('audio/**', (key, value) => {
+  desk.watch('**', (param, value) => {
     if (!at) return;
-    if (key === defKey()) {
+    if (param === defined()) {
       // Loaded, or the desk gave a processor other parameters. A definition that goes (the desk is away) leaves the last.
       if (value) {
         def = value;
         onDef();
       }
-    } else if (!key.startsWith(unit.key('')) && !also.test(key)) return;
+    } else if (!param.startsWith(unit.param('')) && !also.test(param)) return;
     onChange();
   });
   return unit;

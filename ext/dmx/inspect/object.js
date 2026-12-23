@@ -4,7 +4,7 @@
  *
  *  - References to other records (a fixture's type, a channel type's family, an effect row's group…) are selects
  *    labelled `<id> · <name>`; the form is rebuilt when those records are renamed, added or removed.
- *  - A fixture type's image is the `dmxImage` widget: the picture, upload into files/dmx/media/, clear.
+ *  - An image is the `dmxImage` widget (lib/pictures.js): the picture and its name; a click opens the picker.
  *  - A preset's values are the `dmxPreset` widget: a bar per channel type, and a cue's effects `dmxCueEffects`: a bar
  *    per effect (level-list.js). A cue's values are `dmxValues`: a sheet of fixtures by channel types (values.js). An effect's channels are `dmxEffect`: one form for all of them or
  *    for one, with their curves (effect.js).
@@ -27,7 +27,8 @@ import { tapTempo } from '../lib/tap.js';
 import { effectWidget } from './effect.js';
 import { cueEffectsWidget, presetWidget } from './level-list.js';
 import { valuesWidget } from './values.js';
-import { formSchema, imageWidget, injectStyles, kindTitle, label, newListItem, playback, putRecord } from '../lib/ui.js';
+import { imageWidget } from '../lib/pictures.js';
+import { formSchema, injectStyles, kindTitle, label, newListItem, playback, putRecord } from '../lib/ui.js';
 
 const CSS = `
 .dmx-insp-live { margin-bottom:8px; }

@@ -107,6 +107,7 @@ const AUDIO_ENCODERS: &[&str] = &[
     "voaacenc",
     "opusenc",
     "lamemp3enc",
+    "flacenc",
 ];
 
 /// The GPU the channel mixer renders on, as `gst/status#gpu` reports it: the backend is `gl` (the

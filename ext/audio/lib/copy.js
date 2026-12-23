@@ -1,6 +1,6 @@
 /**
  * The copy view of the Channel and Effects panels: settings of this strip or effect, or of a preset, put on other strips. What is copied is chosen in
- * parts (parts.js), where to is chosen strip by strip, and one hold does it. Everything goes through `audio/@apply`, which
+ * parts (parts.js), where to is chosen strip by strip, and one hold does it. Everything goes through the desk's `@apply`, which
  * answers with what the strips held before, and Undo sends just that.
  */
 import { MAKES, RACK, stripLabel, stripsOf } from './model.js';
@@ -74,7 +74,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     const self = from ? null : source()?.strip.join('/');
     return targetsOf(desk().about).filter((s) => s.join('/') !== self);
   };
-  const names = (list) => (list.length > 4 ? t(many, { count: list.length }) : list.map((s) => (s[0] === RACK ? stripLabel(...s) : stripTitle(ctx, ...s))).join(', '));
+  const names = (list) => (list.length > 4 ? t(many, { count: list.length }) : list.map((s) => (s[0] === RACK ? stripLabel(...s) : stripTitle(desk(), ...s))).join(', '));
 
   async function send(jobs) {
     busy = true;
@@ -82,7 +82,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     const done = { strips: [], refused: new Set(), before: [], error: null };
     for (const { strip, values } of jobs) {
       try {
-        const { refused, before } = await ctx.bus.request('audio/@apply', { strip, values }, { timeout: APPLY_TIMEOUT_MS });
+        const { refused, before } = await ctx.bus.request(desk().key('@apply'), { strip, values }, { timeout: APPLY_TIMEOUT_MS });
         done.strips.push(strip.split('/'));
         done.before.push({ strip, values: before });
         for (const leaf of refused) done.refused.add(leaf);
@@ -122,7 +122,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
 
   async function savePreset() {
     const values = pick(entries(), chosen());
-    const name = (await ctx.ui.promptPopover(save, { label: t('copy.save.name'), value: stripTitle(ctx, ...source().strip), okLabel: t('copy.save.ok') }))?.trim().slice(0, 40);
+    const name = (await ctx.ui.promptPopover(save, { label: t('copy.save.name'), value: stripTitle(desk(), ...source().strip), okLabel: t('copy.save.ok') }))?.trim().slice(0, 40);
     if (!name) return;
     if ([...presets.values()].some((p) => p.name === name)) return void ctx.toast(t('copy.save.taken', { name }), 'warn');
     if (await ctx.kv.write(PRESETS + crypto.randomUUID().slice(0, 8), { name, desk: desk().about.type, values })) status.textContent = t('copy.saved', { name });
@@ -152,12 +152,12 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     const make = presets.get(from)?.desk;
     note.textContent = make && make !== desk().about?.type ? t('copy.otherDesk', { desk: MAKES[make] ?? make }) : '';
 
-    const now = JSON.stringify([from, source().strip, present(), [...what], [...to], [...presets].map(([id, p]) => [id, p.name]), [source().strip, ...list].map((s) => stripTitle(ctx, ...s))]);
+    const now = JSON.stringify([from, source().strip, present(), [...what], [...to], [...presets].map(([id, p]) => [id, p.name]), [source().strip, ...list].map((s) => stripTitle(desk(), ...s))]);
     if (now === drawn) return;
     drawn = now;
     const focused = document.activeElement?.dataset ?? {};
     fromSelect.replaceChildren(
-      h('option', { value: '' }, stripName(ctx, ...source().strip)),
+      h('option', { value: '' }, stripName(desk(), ...source().strip)),
       presets.size ? h('optgroup', { label: t('copy.presets') }, ...[...presets].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, p]) => h('option', { value: id }, p.name))) : null,
     );
     fromSelect.value = from;
@@ -177,7 +177,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     picks.replaceChildren(
       ...list.map((s) => {
         const id = s.join('/');
-        return pickButton(ctx, s, {
+        return pickButton(ctx, desk(), s, {
           on: to.has(id),
           onPress: () => {
             if (!to.delete(id)) to.add(id);

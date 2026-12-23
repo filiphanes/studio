@@ -48,9 +48,9 @@ test('journal hub: what is shown is recorded with nobody pressing record, across
   await bus.kv.put('lyrics/song', 'Test.txt');
   const song = await recorded('the song', (e) => e.key === 'lyrics/current');
   assert.deepEqual(song.value.sections.map((s) => s.text), ['Refrain here\nsecond line', 'Verse two\nanother line']);
-  await bus.kv.put('lyrics/index', 0);
+  await bus.kv.put('lyrics/index', 1);
   await bus.request('lyrics/@command/next');
-  const verse = await recorded('the second verse', (e) => e.key === 'lyrics/live' && e.value.index === 1);
+  const verse = await recorded('the second verse', (e) => e.key === 'lyrics/live' && e.value.index === 2);
   assert.equal(verse.value.text, 'Verse two\nanother line');
   assert.ok(Math.abs(verse.time - verse.value.updated) < 50, `${verse.time - verse.value.updated} ms from the take`);
   assert.equal(verse.initial, undefined);
@@ -73,7 +73,7 @@ test('journal hub: what is shown is recorded with nobody pressing record, across
   // Off is off, and stays off when the hub starts again.
   await bus.kv.put('recorder/journal', false);
   const atOff = await entries();
-  await bus.kv.put('lyrics/index', 0);
+  await bus.kv.put('lyrics/index', 1);
   await wait(400);
   assert.deepEqual(await entries(), atOff);
   bus.close();
@@ -81,22 +81,22 @@ test('journal hub: what is shown is recorded with nobody pressing record, across
   hub = await startHub({ home });
   await connect();
   assert.equal((await until(() => bus.kv.fetch('recorder/journalState'), { what: 'the journal state' })).recording, false);
-  await bus.kv.put('lyrics/index', 1);
+  await bus.kv.put('lyrics/index', 2);
   await wait(400);
   assert.deepEqual(await entries(), atOff);
 
   // On again: the state it finds is marked, what follows is not.
   await bus.kv.put('recorder/journal', true);
-  await recorded('the verse already there', (e) => e.key === 'lyrics/live' && e.initial && e.value.index === 1);
+  await recorded('the verse already there', (e) => e.key === 'lyrics/live' && e.initial && e.value.index === 2);
 
   // A replayed take is not what a person did.
   await bus.request('recorder/@command/start');
-  await bus.kv.put('lyrics/index', 0);
+  await bus.kv.put('lyrics/index', 1);
   await until(async () => (await bus.request('recorder/@events', {})).events.some((e) => e.key === 'lyrics/index' && !e.initial), { what: 'the take' });
   await bus.request('recorder/@command/stop');
-  await bus.kv.put('lyrics/index', 1);
+  await bus.kv.put('lyrics/index', 2);
   await bus.request('recorder/@command/play');
-  await recorded('the replayed verse', (e) => e.key === 'lyrics/live' && e.playback && e.value.index === 0);
+  await recorded('the replayed verse', (e) => e.key === 'lyrics/live' && e.playback && e.value.index === 1);
   await until(async () => (await bus.kv.fetch('recorder/state'))?.status === 'idle', { what: 'the end of playback' });
 
   await t.test('the panel switches it', { skip: !CHROME && 'no Chromium-based browser found (set CHROME_BIN)' }, async (t2) => {

@@ -1,7 +1,7 @@
 /**
- * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch
- * hub serves a seeded multiview channel and a layout with the panel; a real bus client asserts that a click on a
- * cell writes the target layer's `next`, that Build runs `playout/@command/grid`, and that overlay.html draws the
+ * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch hub serves three inputs and a
+ * layout with the panel; a real bus client asserts that choosing Multiview makes the channel, that both views follow
+ * the inputs with nothing to press, that a click writes the target layer's `next`, and that overlay.html draws the
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
  * the panel must survive.
  *
@@ -92,23 +92,10 @@ const channel = {
   background: '#000000',
   tally: true,
 };
-const multi = {
-  name: 'Multiview',
-  order: 1,
-  width: 1920,
-  height: 1080,
-  frameRate: 50,
-  sampleRate: 48000,
-  audioChannels: 2,
-  background: '#000000',
-  tally: false,
-};
-const channelRecord = (id, rec) => ({ ...rec });
-const topLeft = { x: 0, y: 0, width: 0.5, height: 0.5, opacity: 1 };
-const topRight = { x: 0.5, y: 0, width: 0.5, height: 0.5, opacity: 1 };
+const camera = (n) => ({ name: `Camera ${n}`, order: n - 1, kind: 'stream', uri: `rtsp://example/${n}`, audio: { gain: 0, delay: 0 } });
 
 test(
-  'playout multiview panel: a cell click writes next, Build runs grid, overlay.html draws labels and the clock',
+  'playout multiview panel: both views follow the inputs, a click writes next, overlay.html draws labels and the clock',
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     const tree = {
@@ -118,9 +105,7 @@ test(
         {
           id: 't1',
           panel: 'playout/multiview',
-          // No saved channel: a fresh panel opens on the channel named for a multiview, not on Program.
-          // No saved mode: a new panel starts on the input multiview; the channel view is explicit.
-          state: { layout: '2x2', target: { channel: 'main', layer: 10 }, overlay: true },
+          state: { target: { channel: 'main', layer: 10 } },
         },
       ],
       activePanel: 't1',
@@ -129,17 +114,10 @@ test(
       seed: {
         'config/ext/playout': { enabled: true },
         'layout/playout-multiview': { id: 'playout-multiview', name: 'Multiview', order: 0, tree },
-        'channel/playout/main': channelRecord('main', channel),
-        'channel/playout/mv': channelRecord('mv', multi),
-        'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'rtsp', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-        'playout/input/cam2': { name: 'Camera 2', order: 1, kind: 'rtsp', uri: 'rtsp://example/two', audio: { gain: 0, delay: 0 } },
-        'playout/input/cam3': { name: 'Camera 3', order: 2, kind: 'rtsp', uri: 'rtsp://example/three', audio: { gain: 0, delay: 0 } },
-        'playout/mv/layer/1/producer': { type: 'input', input: 'cam1' },
-        'playout/mv/layer/1/label': 'Camera 1',
-        'playout/mv/layer/1/transform': topLeft,
-        'playout/mv/layer/2/producer': { type: 'input', input: 'cam2' },
-        'playout/mv/layer/2/label': 'Camera 2',
-        'playout/mv/layer/2/transform': topRight,
+        'channel/playout/main': channel,
+        'playout/input/cam1': camera(1),
+        'playout/input/cam2': camera(2),
+        'playout/input/cam3': camera(3),
       },
     });
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -174,6 +152,11 @@ test(
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
 
     // A fresh panel opens on the input multiview: one card per input, not the channel's layers.
+    const choose = (attr, value) => page.eval(`(() => { const s = document.querySelector('[${attr}]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
+    const options = (attr) => page.eval(`[...document.querySelector('[${attr}]').options].map((o) => o.textContent)`);
+    const cards = () => page.eval(`[...document.querySelectorAll('.mv-in:not([hidden])')].map((el) => el.dataset.mvInput)`);
+    const cells = () => page.eval(`[...document.querySelectorAll('.mv-cell:enabled')].map((b) => b.getAttribute('aria-label'))`);
+    const same = (read, want, what) => until(async () => JSON.stringify(await read()) === JSON.stringify(want), { timeout: 10_000, what });
     await until(() => page.eval(`document.querySelectorAll('.mv-in[data-mv-input]').length === 3`), { timeout: 20_000, what: 'the three input cards' });
     assert.equal(await page.eval(`document.querySelector('.mv-stage').hidden`), true, 'the channel view is not the default');
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in .plv')].map((p) => p.dataset.target)`), ['input/cam1', 'input/cam2', 'input/cam3']);
@@ -186,16 +169,37 @@ test(
     const gridAspect = await page.eval(`(() => { const r = document.querySelector('.mv-grid').getBoundingClientRect(); return [r.width, r.height]; })()`);
     assert.ok(gridAspect[0] > 0 && Math.abs(gridAspect[0] / gridAspect[1] - 16 / 9) < 0.02, `the input grid is 16:9 (${gridAspect})`);
 
-    // The channel view has the layout editor and the grid hit regions.
-    await page.eval(`(() => { const s = document.querySelector('[data-mv-mode]'); s.value = 'channel'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.deepEqual(await options('data-mv-view'), ['Inputs', 'Multiview'], 'the multiview is offered before there is one');
+    assert.equal((await options('data-mv-layout'))[0], 'Auto (2x2)');
+    assert.equal(await page.eval(`!!document.querySelector('[data-mv-build], [data-mv-clear]')`), false, 'nothing to build or clear by hand');
+
+    // Two more inputs: the grid grows by itself.
+    await bus.kv.put('playout/input/cam4', camera(4));
+    await bus.kv.put('playout/input/cam5', camera(5));
+    await same(cards, ['cam1', 'cam2', 'cam3', 'cam4', 'cam5'], 'the added inputs');
+    await until(async () => (await options('data-mv-layout'))[0] === 'Auto (3x3)', { what: 'the larger grid' });
+    // A layout that is too small says so; Auto shows them all again.
+    await choose('data-mv-layout', '2x2');
+    await until(() => page.eval(`/1 inputs do not fit/.test(document.querySelector('.mv-note:not([hidden])')?.textContent ?? '')`), { what: 'the note about the input that does not fit' });
+    await choose('data-mv-layout', 'auto');
+    await until(() => page.eval(`document.querySelector('.mv-note').hidden`), { what: 'the note to go' });
+    await bus.kv.delete('playout/input/cam4');
+    await bus.kv.delete('playout/input/cam5');
+    await same(cards, ['cam1', 'cam2', 'cam3'], 'the removed inputs');
+
+    // Choosing Multiview makes the channel: its own, never the program.
+    await choose('data-mv-view', 'new');
+    await until(() => page.eval(`document.querySelector('[data-mv-view]').value === 'channel/multiview'`), { timeout: 10_000, what: 'the multiview view' });
+    const composed = await bus.kv.fetch('channel/playout/multiview');
+    assert.deepEqual([composed.name, composed.tally, composed.multiview, composed.overlay], ['Multiview', false, 'auto', true]);
+    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'multiview'`), { what: 'the WHEP target' });
     await until(() => page.eval(`document.querySelectorAll('.mv-cell[data-cell]').length === 4`), { timeout: 10_000, what: 'the four cell regions' });
-    await until(() => page.eval(`document.querySelectorAll('button.mv-cell').length === 2`), { timeout: 10_000, what: 'the two producer cells' });
-    assert.equal(await page.eval(`document.querySelectorAll('button.mv-cell').length`), 2, 'two cells have producers');
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('button.mv-cell')].map((b) => b.getAttribute('aria-label'))`), ['Camera 1', 'Camera 2']);
-    // The engine has no browser source here, so the panel draws the overlay grid itself.
-    await until(() => page.eval(`document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel overlay grid' });
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-cell-label')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2']);
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-cell[data-cell]')].map((b) => b.dataset.cell)`), ['1', '2', '3', '4']);
+    await same(cells, ['Camera 1', 'Camera 2', 'Camera 3'], 'the input cells');
+    assert.deepEqual(await page.eval(`[...document.querySelector('[data-mv-target-channel]').options].map((o) => o.value)`), ['main'], 'a click cannot be sent to the multiview itself');
+    assert.equal(await bus.kv.fetch('playout/main/layer/1/producer').catch(() => undefined) ?? null, null, 'the program is untouched');
+    // The engine has no browser source here, so the panel draws the names itself.
+    await until(() => page.eval(`document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the names drawn by the panel' });
+    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-cell:enabled .mv-cell-label')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
     await page.shot('01-multiview');
 
     // The regions sit on the video's letterboxed picture (the channel is 1920x1080), not on the whole pane.
@@ -232,27 +236,38 @@ test(
       await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer?.input === 'cam1', { timeout: 5000, what: 'the double-click CUT' });
     }
 
-    // With an engine browser source Build can add overlay.html; the panel grid gives way once that page layer exists.
-    await bus.kv.write('gst/main/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    // A click keeps the region that was clicked, so a double-click lands on one element.
+    assert.equal(await page.eval(`(async () => {
+      const cell = document.querySelector('.mv-cell[data-cell="2"]');
+      cell.focus();
+      cell.click();
+      await new Promise((r) => setTimeout(r, 500));
+      return cell.isConnected && document.activeElement === cell;
+    })()`), true, 'the clicked region stays');
 
-    // The layout editor: pick 1+4 and Build; the grid command writes the transforms and the overlay page.
-    await page.eval(`(() => { const s = document.querySelector('[data-mv-layout]'); s.value = '1+4'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await page.eval(`document.querySelector('[data-mv-build]').click()`);
-    await until(async () => (await bus.kv.fetch('playout/mv/layer/17/producer'))?.type === 'page', { timeout: 8000, what: 'the overlay page layer' });
-    assert.equal(await bus.kv.fetch('playout/mv/layer/17/producer').then((p) => p.url), '/n/playout/overlay.html?channel=mv');
-    await until(() => page.eval(`!document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel overlay grid to give way to the engine overlay' });
-    const main = await bus.kv.fetch('playout/mv/layer/1/transform');
-    assert.ok(Math.abs(main.width - 2 / 3) < 1e-9, 'the main cell takes 2/3 of the frame');
-    const small = await bus.kv.fetch('playout/mv/layer/2/transform');
-    assert.ok(Math.abs(small.x - 2 / 3) < 1e-9 && Math.abs(small.height - 1 / 4) < 1e-9, 'the second cell is the first small cell');
-    // The empty cell is filled from the unused input: Build is a multiview of every input that fits.
-    assert.deepEqual(await bus.kv.fetch('playout/mv/layer/3/producer'), { type: 'input', input: 'cam3' });
-    assert.equal(await bus.kv.fetch('playout/mv/layer/3/label'), 'Camera 3');
+    // The engine gets a browser source: the overlay page joins the picture by itself, and the panel's names give way.
+    await bus.kv.write('gst/main/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    await until(async () => (await bus.kv.fetch('playout/multiview/layer/17/producer'))?.url === '/n/playout/overlay.html?channel=multiview', { timeout: 8000, what: 'the overlay page layer' });
+    await until(() => page.eval(`!document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel names to give way to the engine overlay' });
+
+    // The layout belongs to the channel: chosen here, it is the same for every station and output.
+    await choose('data-mv-layout', '1+4');
+    await until(async () => Math.abs((await bus.kv.fetch('playout/multiview/layer/1/transform')).width - 2 / 3) < 1e-9, { what: 'the large first cell' });
+    assert.equal((await bus.kv.fetch('channel/playout/multiview')).multiview, '1+4');
+    await until(() => page.eval(`document.querySelectorAll('.mv-cell').length === 5`), { what: 'the five regions' });
+
+    // The picture follows a new name and a new input, with nothing to press.
+    await bus.kv.put('playout/input/cam2', { ...camera(2), name: 'Stage left' });
+    await bus.kv.put('playout/input/cam4', camera(4));
+    await same(cells, ['Camera 1', 'Stage left', 'Camera 3', 'Camera 4'], 'the changed inputs');
+    await bus.kv.delete('playout/input/cam4');
+    await bus.kv.put('playout/input/cam2', camera(2));
+    await same(cells, ['Camera 1', 'Camera 2', 'Camera 3'], 'the inputs as they were');
     await wait(300);
-    await page.shot('02-multiview-built');
+    await page.shot('02-multiview-followed');
 
     // overlay.html draws the three cell labels over a transparent page and a hub clock.
-    await page.navigate(`http://127.0.0.1:${hub.port}/n/playout/overlay.html?channel=mv`);
+    await page.navigate(`http://127.0.0.1:${hub.port}/n/playout/overlay.html?channel=multiview`);
     await until(() => page.eval(`document.querySelectorAll('#cells .box').length === 3`), { timeout: 10_000, what: 'the three overlay boxes' });
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('#cells .label')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
     if (commandsReady) {
@@ -264,22 +279,13 @@ test(
     assert.equal(await page.eval(`getComputedStyle(document.body).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the overlay page is transparent');
     await page.shot('03-overlay');
 
-    // A layer above the grid would cover the multiview: Build still runs, and a toast names the layers
-    // that sit above it (no dialog between the operator and the take).
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
-    await until(() => page.eval(`!!document.querySelector('[data-mv-build]')`), { timeout: 10_000, what: 'the multiview panel again' });
-    await bus.kv.put('playout/mv/layer/10/producer', { type: 'color', color: '#0000ff' });
-    await bus.kv.put('playout/mv/layer/1/label', 'Sentinel');
-    await wait(300); // the panel's layer watch before the click
-    await page.eval(`document.querySelector('[data-mv-build]').click()`);
-    await until(() => page.eval(`[...document.querySelectorAll('.toast')].some((t) => /Layers 10 sit above the grid/.test(t.textContent))`), { what: 'the covered-grid warning' });
-    assert.equal(await page.eval(`!!document.querySelector('.sc-dialog')`), false, 'no dialog covers the panel');
+    await until(() => page.eval(`document.querySelector('[data-mv-view]')?.value === 'channel/multiview'`), { timeout: 10_000, what: 'the saved view' });
 
     // ── the inputs view: one live WHEP target per input, not a channel's layers ──
-    await page.eval(`(() => { const s = document.querySelector('[data-mv-mode]'); s.value = 'inputs'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await choose('data-mv-view', 'inputs');
     await until(() => page.eval(`document.querySelectorAll('.mv-in[data-mv-input]').length === 3`), { timeout: 10_000, what: 'the three input cards' });
     assert.equal(await page.eval(`document.querySelector('.mv-stage').hidden`), true, 'the channel preview is hidden in the inputs view');
-    assert.equal(await page.eval(`document.querySelector('[data-mv-channel]').style.display`), 'none', 'the channel picker is hidden in the inputs view');
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in .plv')].map((p) => p.dataset.target)`), ['input/cam1', 'input/cam2', 'input/cam3']);
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in-name')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
     // A click stages that input on the target layer; the card marks it as next.
@@ -312,37 +318,14 @@ test(
       return t && t.x === 0 && t.y === 0 && t.width === 1 && t.height === 1 && t.opacity === 1 && t.rotation === undefined;
     }, { timeout: 5000, what: 'the full-frame target transform' });
 
-    // Clear grid, last in the header and held, removes a grid built into a channel (its cells and its own overlay page).
-    await page.eval(`document.querySelector('[data-mv-clear]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
-    await until(async () => (await bus.kv.fetch('playout/mv/layer/1/producer')) === undefined, { timeout: 8000, what: 'the cleared grid cell 1' });
-    await until(async () => (await bus.kv.fetch('playout/mv/layer/17/producer')) === undefined, { timeout: 8000, what: 'the cleared grid overlay' });
-
-    // Compose: the inputs become one real GStreamer channel (its own layers, overlay and WHEP page), not an HTML grid.
-    // The existing dedicated `mv` channel is reused, so the outputs added to it see the composition.
-    await page.eval(`document.querySelector('[data-mv-build]').click()`);
-    const composed = await until(async () => {
-      const rec = await bus.kv.fetch('channel/playout/mv');
-      return rec ? rec : null;
-    }, { timeout: 10_000, what: 'the dedicated multiview channel' });
-    assert.equal(composed.name, 'Multiview');
-    assert.equal(composed.tally, false);
-    for (let i = 1; i <= 3; i += 1) {
-      await until(async () => (await bus.kv.fetch(`playout/mv/layer/${i}/producer`))?.input === `cam${i}`, { what: `the composed input cell ${i}` });
-    }
-    assert.equal((await bus.kv.fetch('playout/mv/layer/17/producer'))?.url, '/n/playout/overlay.html?channel=mv');
-    await until(() => page.eval(`document.querySelector('[data-mv-mode]').value === 'channel'`), { what: 'the composed view' });
-    await until(() => page.eval(`document.querySelector('[data-mv-channel]').value === 'mv'`), { what: 'the composed channel selected' });
-    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'mv'`), { what: 'the composed WHEP target' });
-
-    // The panel's view/channel live in the layout tab state; a refresh keeps them.
+    // The view is saved with the layout. A multiview removed elsewhere leaves the panel on the inputs.
+    await choose('data-mv-view', 'channel/multiview');
     await wait(700);
-    const saved = await bus.kv.fetch('layout/playout-multiview');
-    const tab = saved?.tree?.tabs?.[0];
-    assert.equal(tab?.state?.channel, 'mv', 'the selected channel is saved in the layout');
-    assert.equal(tab?.state?.mode, 'channel', 'the view is saved in the layout');
-    await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
-    await until(() => page.eval(`document.querySelector('[data-mv-mode]')?.value === 'channel'`), { timeout: 10_000, what: 'the saved view after reload' });
-    await until(() => page.eval(`document.querySelector('[data-mv-channel]')?.value === 'mv'`), { timeout: 10_000, what: 'the saved channel after reload' });
+    const tab = (await bus.kv.fetch('layout/playout-multiview'))?.tree?.tabs?.[0];
+    assert.deepEqual([tab?.state?.mode, tab?.state?.channel], ['channel', 'multiview'], 'the view is saved in the layout');
+    await bus.kv.delete('channel/playout/multiview');
+    await until(() => page.eval(`document.querySelector('[data-mv-view]').value === 'inputs'`), { timeout: 10_000, what: 'the inputs view' });
+    assert.deepEqual(await options('data-mv-view'), ['Inputs', 'Multiview']);
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },

@@ -8,7 +8,7 @@
 export const PARTS = {
   filter: /^filter\//,
   gate: /^gate(key)?\//,
-  dyn: /^dyn(key|xo)?\//,
+  dyn: /^(dyn(key|xo)?|loudness)\//,
   eq: /^[pg]?eq\//,
   delay: /^(delay\/|input\/dly)/,
   automix: /^automix\//,

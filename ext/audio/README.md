@@ -1,6 +1,6 @@
 # Audio
 
-Control of a mixing desk: a mixer, a channel, an effects, a spectrum, a routing and a mute panel, graphic equalisers, tap tempo, own layers, monitor mixes for the musicians' own devices, copying and presets of channels and effects, and the desk's scenes, mutes and faders in rundown cues. The panels are the same for every make.
+Control of mixing desks, several at once: a mixer, a channel, an effects, a spectrum, a routing and a mute panel, graphic equalisers, tap tempo, own layers, monitor mixes for the musicians' own devices, copying and presets of channels and effects, and the desk's scenes, mutes and faders in rundown cues. The panels are the same for every make.
 
 | Desk | Over | What it gives |
 | --- | --- | --- |
@@ -8,24 +8,36 @@ Control of a mixing desk: a mixer, a channel, an effects, a spectrum, a routing 
 | Behringer X32, Midas M32 | UDP 10023 | everything below; **By group** is not told apart |
 | Behringer X-Air (XR, X), Midas M-Air (MR) | UDP 10024 | the same, but meters only for inputs, buses and main |
 | Allen & Heath SQ-5, SQ-6, SQ-7 | TCP 51325 (MIDI) | mutes, levels, pan, assignments, scenes by number. Its protocol has no names, colours, meters, solo, preamps, processing, effects or routing, and it cannot be found by **Find** |
+| Playout, a mix of this hub | the hub itself | each layer's sound as a strip: name, level, mute, meter, gate, dynamics, equaliser, and the main with its loudness processing. No buses, sends, pan, solo, effects, routing or scenes. See [Playout as a desk](#playout-as-a-desk) |
 
-It has been tested against simulated desks only. Read [Not verified on hardware](#not-verified-on-hardware) before the first show.
+The mixing desks have been tested against simulated ones only. Read [Not verified on hardware](#not-verified-on-hardware) before the first show.
 
 ## For operators
 
 1. Turn on **Audio** in the Extensions panel. It is off by default.
-2. Open the **Audio** layout. With no desk set, each panel asks for its make and address. **Find** looks for desks on every network of the hub's machine, and only when it is pressed.
+2. Open the **Audio** layout. While there is no desk, each panel asks for its make and address. **Find** looks for desks on every network of the hub's machine, and only when it is pressed.
 3. On a WING, remote control must not be locked (Setup, Remote). A locked desk is shown, but not changed.
+4. The mixes of Playout are in the same form, under **Mixes of this hub**. A press on one adds it as a desk.
+5. For another desk, choose *Add a desk…* in the menu beside the desk's name, in any of the panels.
+
+**Several desks.** All of them stay connected, for example a WING for the room and a mix of Playout for the stream.
+
+- The first list in a panel's header says which desk it shows, and the layout keeps that choice. Two Mixer panels side by side are two desks at once.
+- A press on a strip's name takes the Channel panel to that strip's desk.
+- Layers, VCAs, links and scenes belong to one desk. Presets are for all.
+- A desk that does not answer holds up no other.
+- The menu beside the name renames a desk, gives it another make or address, or removes it with its layers and VCAs (a hold). Nothing is sent to a desk by that.
+- One desk cannot be added twice, since two connections would work against each other.
 
 **Mixer.** Banks of strips, with the main fader always on the right.
 
 - A fader moves from where it stands: pressing it changes nothing, wherever the press lands. Shift is ten times finer. Several faders can be held at once.
 - The level under a fader takes an exact value.
-- The mute button shows the state, not the action: **On** passes sound, **Muted** is muted on the strip itself, **By group** is muted by a mute group or a DCA (WING only).
+- The mute button shows the state, not the action: **On** passes sound, **Muted** is muted on the strip itself, **By group** is muted by a mute group or a DCA (WING only), **Layer off** is a layer of Playout that is switched off.
 - The list before the banks turns the faders into sends to one bus, effect send or matrix. The panel then says so in a bar, the fader caps take that mix's colour, and the fader on the right is the mix's own.
 - A press on a strip's name selects it, and the Channel panel follows.
 
-**Layers.** The layer button in the header makes a bank of your own: press strips in the order they should stand, of any kind. A layer can belong to a bus. Its faders are then that bus's sends, so it is one musician's monitor mix. Layers belong to the show, not to the desk or the screen, and each screen remembers which one it shows.
+**Layers.** The layer button in the header makes a bank of your own: press strips in the order they should stand, of any kind. A layer can belong to a bus. Its faders are then that bus's sends, so it is one musician's monitor mix. A layer has strips of one desk and is the same on every screen, and each screen remembers which one it shows. One that somebody adds leaves the faders of the others as they are.
 
 **VCAs and linked faders.** Every desk gets eight VCAs from here, the last bank of the Mixer (also under the layers button). A VCA is a DCA of this app: one fader and one mute for any strips, also buses or the desk's own DCAs.
 
@@ -47,7 +59,7 @@ It has been tested against simulated desks only. Read [Not verified on hardware]
 - What the engineer changes in the layer shows on the device at once. If the layer is deleted or no longer belongs to a bus, the page says so and has no faders.
 - *Add to Home Screen* makes it open without the browser's address bar.
 - It keeps people where they belong; **it is not a security barrier**. The hub has no passwords, so somebody who types its address opens the full interface. Keep the audience's Wi-Fi off the hub's network.
-- The same mix can stand in any layout as the **Monitor mix** panel.
+- The same mix can stand in any layout as the **Monitor mix** panel, which offers those of every desk.
 
 **Channel.** Everything about the selected strip that the desk has: input, filters, gate, dynamics with what each takes away, equaliser, sends, DCAs and mute groups, and more under the closed headings. Drag a band in the curve for frequency and gain; its Q and type are below. **48 V** needs a hold, both ways. The curve is a drawing of the settings, not a measurement; **Spectrum** puts one behind it (below).
 
@@ -74,7 +86,7 @@ An X-Air has a graphic equaliser in every bus and the main mix too. It is in the
 **Routing.** What each output of the desk gets, and on an X32 also the blocks behind its inputs, AES50 ports and card.
 
 - Choose a group of outputs, then an output, then its source. Strips are shown by their names. *Tap*, phase and delay are there where the desk has them.
-- **Nothing is sent as you choose.** Changed outputs are marked, with what the desk has now beside them. *Hold to send* sends the changes of the group on show, *Discard* drops them, and *Hold to undo* puts back what those outputs had. Choices are gone when the panel is closed or another desk connected.
+- **Nothing is sent as you choose.** Changed outputs are marked, with what the desk has now beside them. *Hold to send* sends the changes of the group on show, *Discard* drops them, and *Hold to undo* puts back what those outputs had. Choices are gone when the panel is closed or shows another desk.
 - *Continue down* puts the next sources on the next outputs: with bus 1 on output 5, bus 2 on output 6 and so on.
 - *Second set of inputs* is the desk's own switch for a virtual soundcheck: on an X32 the blocks for playback instead of those for recording, on a WING the alternative source of every channel. **It takes the stage away from the mix**, so it waits for the hold too.
 - On a WING an output that gets another group and number is off for the moment between the two, so it never passes a signal nobody chose. If the connection breaks just then, it stays off.
@@ -83,8 +95,8 @@ An X-Air has a graphic equaliser in every bus and the main mix too. It is in the
 **Copying and presets.** The copy button in the Channel panel's header turns the panel into a copy view.
 
 - *From* is the strip shown, or a preset. *What* starts with filters, gate, dynamics and equaliser; gain, sends, groups, fader, name and delay are there to add. *To* is any number of strips. Then hold the button.
-- *Save as preset…* keeps the chosen parts under a name. Presets belong to the show, like layers, and every station has them.
-- **Undo** puts back what the strips held before the last copy, also with a hold. It is gone when the panel is closed or another desk connected, and it does not know what was changed by hand in between.
+- *Save as preset…* keeps the chosen parts under a name. Presets belong to the show, for every desk and every station.
+- **Undo** puts back what the strips held before the last copy, also with a hold. It is gone when the panel is closed or shows another desk, and it does not know what was changed by hand in between.
 - 48 V, mute, solo, the input patch and inserts are never copied.
 - A preset from another make works as far as the desks agree. What this desk does not have, or not in that range, is left out and named, never bent to fit.
 
@@ -92,30 +104,46 @@ An X-Air has a graphic equaliser in every bus and the main mix too. It is in the
 
 **Scenes** are in the header of Mixer and Mutes. They need a hold, because a scene moves everything at once. An SQ gives no list, so its scenes are recalled by number.
 
-**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
+**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. Each has a field for the desk: a new cue is for the first one, and a scene or preset that names none is too. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
 
 When the desk is lost, the panels say so, keep the last known levels on show without meters, and take no input until it is back.
 
-**Not here yet**, compared with an app such as Mixing Station: one tap for several delays, and linking anything but levels.
+**Not here yet**, compared with an app such as Mixing Station: one tap for several delays, linking anything but levels, and a layer or a VCA with strips of two desks.
+
+### Playout as a desk
+
+The sound of a Playout channel is mixed in the GStreamer engine. Added as a desk, it has a strip for each layer, by the layer's number, and the main is the whole channel. Mixer, Channel, own layers, VCAs, linked faders, copying, presets, and mute and fader cues work on it as on any desk.
+
+- **Beside a mixing desk:** both are controlled at the same time (*Several desks*, above). Each mix of Playout is a desk of its own.
+- Strips come and go with the layers. A VCA, an own layer or a cue keeps a strip whose layer is gone, and works again when the layer is back.
+- The faders, mutes and processing are Playout's own, so its Audio panel and Inspector show the same values, and a change there shows here.
+- **A mute silences the layer and leaves its picture.** **Layer off** means that the layer itself is switched off in Playout, picture and sound; a strip cannot switch it on.
+- A strip's name is the layer's label. The main is named by the channel, in Playout's Channels.
+- The gate and the compressor do nothing when they are first switched on: the gate's range starts at 0 dB, the compressor's ratio at 1.
+- Loudness processing on the main brings the whole channel to a standard, such as EBU R128.
+- The layers a stinger plays on (2000 and up) have no strip.
 
 ## Design
 
 - **The desk is the truth.** On every connection its state is read and published. Nothing kept here is ever sent to a desk that comes back, since a level that jumps in a room is dangerous. The mirrored keys are not persisted, and a set without a connected desk is refused (`offline`), as is one while remote control is locked (`busy`). A value outside the desk's range is refused, never clamped.
-- **One vocabulary.** `audio/ch/1/fader` is dB on every desk, `audio/ch/1/mute` is true when muted. A cue, a Logic rule or a layer keeps working when the desk is replaced, as far as the new one has the strip.
-- **The desk describes itself.** The driver publishes `audio/desk`: which strips there are and what each can do. The panels draw that and have no code for a make.
+- **A desk is a channel**, as a mix is in Playout: `channel/audio/<desk>` is its name, make and address, and everything of it is under `audio/<desk>/…`. `desk.js` is one connected desk and knows of no other; `backend.js` is the set of them, and what they share: finding, presets and commands. Sets are taken in one line for each desk (`params.lanes`), so one that is silent keeps only its own waiting.
+- **One vocabulary.** `audio/foh/ch/1/fader` is dB on every desk, `audio/foh/ch/1/mute` is true when muted. A cue, a Logic rule or a layer keeps working when the desk is replaced by another make, as far as the new one has the strip.
+- **The desk describes itself.** The driver publishes `audio/<desk>/about`: which strips there are and what each can do. The panels draw that and have no code for a make.
+- **A panel shows one desk at a time**, and all it has of it is one view (`deskPanel` in `lib/ui.js`, `ctx.openView`). Another desk is another view, so a fader that is still held can write to neither.
 - **One writer per key.** A panel or a cue asks for `set/audio/…`; the backend writes to the desk, and the key takes the value the desk answers with. A change on the desk's surface arrives the same way.
 - **Drags are latest-wins.** A panel has one request per key under way and keeps only the newest value behind it. A fader under a finger ignores what comes back until it is released, then shows what the desk holds.
-- **Many settings at once are one request**, `audio/@apply`: a copy, a preset, a cue and an undo are the same operation with other values. `lib/parts.js` lists what may travel, so a parameter nobody thought of stays where it is. Only what differs is sent: switches that go off first, then a processor's model, then its values, and switches that come on last.
-- **An effect unit is opened like a strip** and is not one: `audio/rack/<n>/model` is always mirrored, `audio/rack/<n>/par/…` while somebody has it open or a cue sets it. A graphic equaliser is any set of parameters named `geq/<Hz>`, so the panel knows no model.
-- **A VCA is a strip like any other**, `audio/vca/<n>`, which the backend adds to what the driver says the desk has; so the mixer, layers, mutes and cues need nothing of their own for it. Linking is a switch of a VCA, one for faders and one for sends, not a second mechanism. Linked sends to one bus are a VCA whose level nobody sees, made when the first of them moves. A member's fader is always worked out as its own level plus its VCAs' (`lib/vca.js`), never as a step from where it is, so a long drag does not drift. The own levels are saved as `audio/balance`.
-- **A group of outputs is opened the same way**, as `audio/patch/<n>` with a parameter for each socket (`to/5/source`; `to/5/group` and `to/5/input` on a WING). A source that is a strip is that strip's address, so the panel can name it. The panel keeps its choices to itself until they go out as one `audio/@apply`, whose answer holds what those outputs had.
-- **Small KV.** What the mixer shows is always mirrored. The rest of a strip is loaded while a view holds the token `audio/@open/<kind>/<n>/<view>`, with its definitions as `audio/def/<kind>/<n>`, and goes three seconds after the last view closed.
-- **Meters are a stream**, `audio/@meter`, asked of the desk only while a view holds `audio/@watch/<view>`. The effect units' are another, `audio/@fxmeter` with `audio/@watchfx/<view>`, so the mixer does not pay for them. Levels that stand still are sent once a second.
-- **The spectrum is the desk's work.** The hub calculates nothing: `audio/@rta` carries a byte per band, about 2 kB a second, only while a visible panel holds `audio/@watchrta/<view>`, and once a second when it does not change. A panel draws a frame as one path when it arrives and has no timer of its own. Measured with a simulated X32 on an Apple laptop, one viewer cost 1 % of a core in the hub and its backend and 0.4 % in the page's script; a hidden panel costs nothing.
+- **Many settings at once are one request**, `audio/<desk>/@apply`: a copy, a preset, a cue and an undo are the same operation with other values. `lib/parts.js` lists what may travel, so a parameter nobody thought of stays where it is. Only what differs is sent: switches that go off first, then a processor's model, then its values, and switches that come on last.
+- **An effect unit is opened like a strip** and is not one: `rack/<n>/model` under the desk's keys is always mirrored, `rack/<n>/par/…` while somebody has it open or a cue sets it. A graphic equaliser is any set of parameters named `geq/<Hz>`, so the panel knows no model.
+- **A VCA is a strip like any other**, `vca/<n>`, which the backend adds to what the driver says the desk has; so the mixer, layers, mutes and cues need nothing of their own for it. Linking is a switch of a VCA, one for faders and one for sends, not a second mechanism. Linked sends to one bus are a VCA whose level nobody sees, made when the first of them moves. A member's fader is always worked out as its own level plus its VCAs' (`lib/vca.js`), never as a step from where it is, so a long drag does not drift. The own levels are saved as `audio/<desk>/balance`.
+- **A group of outputs is opened the same way**, as `patch/<n>` with a parameter for each socket (`to/5/source`; `to/5/group` and `to/5/input` on a WING). A source that is a strip is that strip's address, so the panel can name it. The panel keeps its choices to itself until they go out as one `@apply`, whose answer holds what those outputs had.
+- **Small KV.** What the mixer shows is always mirrored. The rest of a strip is loaded while a view holds the token `audio/<desk>/@open/<kind>/<n>/<view>`, with its definitions as `audio/<desk>/def/<kind>/<n>`, and goes three seconds after the last view closed.
+- **Meters are a stream**, `audio/<desk>/@meter`, asked of the desk only while a view holds `audio/<desk>/@watch/<view>`. The effect units' are another, `@fxmeter` with `@watchfx/<view>`, so the mixer does not pay for them. Levels that stand still are sent once a second.
+- **The spectrum is the desk's work.** The hub calculates nothing: `audio/<desk>/@rta` carries a byte per band, about 2 kB a second, only while a visible panel holds `audio/<desk>/@watchrta/<view>`, and once a second when it does not change. A panel draws a frame as one path when it arrives and has no timer of its own. Measured with a simulated X32 on an Apple laptop, one viewer cost 1 % of a core in the hub and its backend and 0.4 % in the page's script; a hidden panel costs nothing.
 - **The history is made in the panel** from the frames it gets anyway (`lib/spectrogram.js`): a row for a tenth of a second, with the loudest of each band in it. A row is drawn once, and the picture moves down by a copy within its own small canvas. It took the page's script from 0.3 % to 0.5 % of a core in the same measurement.
-- **A musician's set is another request**, `audio/@alone` with a key and a value, which takes no link along. Everything else about it is as in any set.
-- **The analyser is opened like an effect unit**, as `audio/rta/1`: `source` is what is set, `now` what the desk listens to in truth, where it says so. That is asked for once a second, because the desk's own screens move it.
-- **One desk per show.** A second one would be a second prefix, not a rewrite.
+- **A musician's set is another request**, `audio/<desk>/@alone` with a parameter and a value, which takes no link along. Everything else about it is as in any set.
+- **The analyser is opened like an effect unit**, as `rta/1`: `source` is what is set, `now` what the desk listens to in truth, where it says so. That is asked for once a second, because the desk's own screens move it.
+- **Playout is a driver, not a second mixer.** `drivers/playout/` keeps nothing: it reads Playout's keys and asks for changes with the same `set/playout/…` requests as Playout's panels, so Playout stays the one writer. Ranges and choices come from Playout's schemas in the catalog. It is the only driver that uses the bus, and Audio does not need Playout to be there.
+- **A desk may change its strips.** The driver then gives a new `desk` and emits `'desk'`; the panels keep the strips that stayed, so a fader under a finger is still held. `numbers` in `about` lists strips that are not simply 1 to *n*.
 
 | File | |
 | --- | --- |
@@ -123,7 +151,9 @@ When the desk is lost, the panels say so, keep the last known levels on show wit
 | `drivers/index.js` | the list of drivers, and what a driver must do |
 | `drivers/table.js` | for desks with a fixed parameter list: reading, writing, asking again |
 | `drivers/wing/`, `drivers/osc/`, `drivers/sq/` | one protocol each; X32 and X-Air share `osc` |
-| `backend.js` | mirror, sets, scenes, meters, spectrum, discovery, reconnecting |
+| `drivers/playout/` | a mix of Playout: which of its keys and fields are which parameters of a strip |
+| `backend.js` | the desks there are, discovery, commands, presets |
+| `desk.js` | one desk: mirror, sets, scenes, meters, spectrum, reconnecting |
 | `drivers/osc/effects.js` | the 61 effect models of the X32 family, and what their numbered values are |
 | `drivers/osc/reduction.js` | the gain reduction of twelve of them: which words, which scale |
 | `lib/unit.js` | one strip or effect unit opened: its definitions, values and forms |
@@ -138,7 +168,7 @@ When the desk is lost, the panels say so, keep the last known levels on show wit
 | `lib/parts.js`, `lib/copy.js` | what of a strip can be copied, and the copy view |
 | `lib/share.js`, `lib/qr.js` | the link and code for a musician's device |
 
-**Another desk** is another driver: the interface is in the header of `drivers/index.js`. Add it to `DRIVERS`, its name to `MAKES` in `lib/model.js` and its type to `config/audio/desk` in the manifest. Write it from the maker's document, with a simulated desk beside the tests.
+**Another desk** is another driver: the interface is in the header of `drivers/index.js`. Add it to `DRIVERS`, its name to `MAKES` in `lib/model.js` and its type to `channel/audio/*` in the manifest. Write it from the maker's document, with a simulated desk beside the tests.
 
 ## Protocols
 
@@ -251,4 +281,4 @@ First session, with the main outputs off or amplifiers down:
 HUB_BIN=dist/studio-agent node --test ext/audio/test/*.test.mjs
 ```
 
-`audio-lib` is the pure modules and the WING codec against the document's byte examples; `wing`, `x32`, `xair` and `sq` the backend on a real hub, one per desk; `vca` the VCAs; `audio-panels`, `desks-panels`, `effects-panels`, `spectrum-panels`, `routing-panel` and `vca-panels` the panels in Chromium. All use simulated desks on 127.0.0.1. No test may ask for `{ "network": true }` or press **Find**: both broadcast.
+`audio-lib` is the pure modules and the WING codec against the document's byte examples; `wing`, `x32`, `xair` and `sq` the backend on a real hub, one per make; `desks` and `several-desks-panels` a WING, an X32 and a mix of Playout at the same time; `vca` the VCAs; `audio-panels`, `desks-panels`, `effects-panels`, `spectrum-panels`, `routing-panel` and `vca-panels` the panels in Chromium. These use simulated desks on 127.0.0.1. `playout` and `playout-panels` use the real Playout backend, and `playout-engine` test tones through the real engine; it is skipped where the engine is not built. No test may ask for `{ "network": true }` or press **Find**: both broadcast.

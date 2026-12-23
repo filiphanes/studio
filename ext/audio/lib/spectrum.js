@@ -4,8 +4,8 @@
  * for them, or receives them, while no visible panel shows them.
  */
 import { EQ_MAX_HZ, EQ_MIN_HZ } from './eq.js';
-import { PREFIX, RTA, bandHz, parseStrip } from './model.js';
-import { holdToken, remembered, stripTitle, viewId } from './ui.js';
+import { RTA, bandHz, parseStrip } from './model.js';
+import { remembered, stripTitle } from './ui.js';
 
 export const SPECTRUM_CSS = `
 .ws-canvas { position:absolute; left:0; top:0; width:100%; height:100%; color:var(--accent-fill); outline-color:var(--text-dim); pointer-events:none; }
@@ -18,26 +18,26 @@ export const SPECTRUM_CSS = `
 .ws-show.else { box-shadow:inset 0 0 0 1px var(--accent); }
 `;
 
-const SOURCE = `${PREFIX}${RTA}/source`;
-const NOW = `${PREFIX}${RTA}/now`;
+const SOURCE = `${RTA}/source`;
+const NOW = `${RTA}/now`;
 /** The strip (or `Monitor`, `OFF`) the desk's analyser listens to: what it says in truth, where it does, else what is set. */
-export const heardNow = (ctx) => ctx.kv.get(NOW) ?? ctx.kv.get(SOURCE);
-export const sourceTitle = (ctx, id) => (parseStrip(id) ? stripTitle(ctx, ...parseStrip(id)) : (id ?? '—'));
+export const heardNow = (desk) => desk.get(NOW) ?? desk.get(SOURCE);
+export const sourceTitle = (desk, id) => (parseStrip(id) ? stripTitle(desk, ...parseStrip(id)) : (id ?? '—'));
 /** Asks the desk to listen to a strip; one it listens to already is not asked for again. */
-export const listenTo = (ctx, writer, id) => (ctx.kv.get(SOURCE) !== id || heardNow(ctx) !== id) && writer.send(SOURCE, id);
+export const listenTo = (desk, writer, id) => (desk.get(SOURCE) !== id || heardNow(desk) !== id) && writer.send(SOURCE, id);
 
 /** The frames, for as long as the panel is visible and `wanted()`: `onFrame(bytes)`, and null when they end. Call the result when `wanted` may differ. */
 export function watchSpectrum(ctx, desk, wanted, onFrame) {
-  const token = `audio/@watchrta/${viewId(ctx)}`;
+  const token = desk.key(`@watchrta/${ctx.ui.viewId(ctx)}`);
   let off = null;
   const draw = ctx.ui.rafThrottle((bytes) => off && onFrame(bytes));
   const want = () => desk.online && !!desk.about?.rta && wanted();
-  const hold = holdToken(ctx, () => (want() ? token : null));
+  const hold = ctx.ui.holdToken(ctx, () => (want() ? token : null));
   const update = () => {
     hold();
     const on = !ctx.suspended && want();
     if (on === !!off) return;
-    if (on) off = ctx.bus.subscribe('audio/@rta', (bytes) => bytes?.byteLength && draw(bytes));
+    if (on) off = ctx.bus.subscribe(desk.key('@rta'), (bytes) => bytes?.byteLength && draw(bytes));
     else {
       off();
       off = null;
@@ -132,9 +132,9 @@ export function spectrumBehind(ctx, desk, writer) {
   const choice = remembered(ctx, 'spectrum');
   const isOn = () => choice.get() === 'on';
   const layers = new Set();
-  const shows = (layer) => isOn() && !!layer.strip() && layer.strip() === heardNow(ctx);
+  const shows = (layer) => isOn() && !!layer.strip() && layer.strip() === heardNow(desk);
   const watch = watchSpectrum(ctx, desk, () => [...layers].some(shows), (bytes) => layers.forEach((l) => l.canvas.draw(shows(l) ? bytes : null)));
-  const listen = (id) => desk.usable && listenTo(ctx, writer(), id);
+  const listen = (id) => desk.usable && listenTo(desk, writer(), id);
   const update = () => {
     watch();
     for (const l of layers) l.update();
@@ -167,8 +167,8 @@ export function spectrumBehind(ctx, desk, writer) {
           button.classList.toggle('else', other);
           button.setAttribute('aria-pressed', String(on));
           button.disabled = !desk.usable && !on;
-          const title = other ? t('spectrum.other', { source: sourceTitle(ctx, heardNow(ctx)) }) : t('spectrum.behind');
-          const text = other ? `${t('spectrum')}: ${sourceTitle(ctx, heardNow(ctx))}` : t('spectrum');
+          const title = other ? t('spectrum.other', { source: sourceTitle(desk, heardNow(desk)) }) : t('spectrum.behind');
+          const text = other ? `${t('spectrum')}: ${sourceTitle(desk, heardNow(desk))}` : t('spectrum');
           if (button.title !== title) button.title = title;
           if (button.textContent !== text) button.textContent = text;
           if (!on) canvas.draw(null);

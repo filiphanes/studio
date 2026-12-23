@@ -284,7 +284,7 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 
 **Revisions** are the writes' Zenoh timestamps (NTP64) as decimal strings. A writer stamps its writes from its own hybrid logical clock on the show clock, so a write made after seeing a value is newer than it; an owner stamps a request's write at the time the request arrived, so `updated` is the origin of what it started (a tween). Revisions order changes. They are strings: compare them with `newerRevision` ([public/revision.js](../public/revision.js)), never with `<` or arithmetic.
 
-**Wire and payloads.** The wire is the Zenoh protocol everywhere: browsers over the router's WebSocket listener, Node backends over TCP, both through the same native client ([public/zenoh-native](../public/zenoh-native/)). QoS classes ([public/qos.js](../public/qos.js)) map what a key carries to Zenoh's priority and congestion control: `control` (requests an operator waits for), `state` (KV writes, never dropped), `event`, and `stream` (high rate, the newest wins). A publish a congested link cannot take is dropped; a KV put waits until it is sent. Payloads are JSON (`z_get -s set/lyrics/index -p 3`, or `curl -d 3 http://studio.local:8000/set/lyrics/index`); `application/octet-stream` marks raw bytes and `text/*` a string, and a payload without an encoding is read leniently (JSON, else text, else bytes). No value is an empty payload.
+**Wire and payloads.** The wire is the Zenoh protocol everywhere: browsers over the router's WebSocket listener, Node backends over TCP, both through the same native client ([public/zenoh-native](../public/zenoh-native/)). QoS classes ([public/qos.js](../public/qos.js)) map what a key carries to Zenoh's priority and congestion control: `control` (requests an operator waits for), `state` (KV writes, never dropped), `event`, and `stream` (high rate, the newest wins). A publish a congested link cannot take is dropped; a KV put waits until it is sent, and so do the replies to a read (a reply travels with its query's congestion control). Payloads are JSON (`z_get -s set/lyrics/index -p 3`, or `curl -d 3 http://studio.local:8000/set/lyrics/index`); `application/octet-stream` marks raw bytes and `text/*` a string, and a payload without an encoding is read leniently (JSON, else text, else bytes). No value is an empty payload.
 
 ### Several instances
 
@@ -384,9 +384,9 @@ Two gst nodes run the same channels, and either one carries the show alone. Losi
 | --- | --- |
 | media, color, text | nothing: each node mirrors the files from the agents ("Files") |
 | page | nothing: each node renders the page from the same keys |
-| SRT caller, RTMP, RTSP, `uri` | a source that takes two receivers (an SRT listener, an RTSP server, an RTMP relay) |
-| SRT listener | the sender calls both nodes, or a relay calls them |
-| NDI | nothing: NDI sends to several receivers |
+| stream: SRT caller, RTMP, RTSP, HTTP | a source that takes two receivers (an SRT listener, an RTSP server, an RTMP relay) |
+| stream: SRT listener | the sender calls both nodes, or a relay calls them |
+| stream: NDI | nothing: NDI sends to several receivers |
 | DeckLink, device | the signal split to both machines (a distribution amplifier) |
 
 The input side is only as redundant as its sources. A single camera cable into one machine is still a single point of failure.
@@ -398,9 +398,9 @@ The input side is only as redundant as its sources. A single camera cable into o
 | DeckLink | every | both feed a changeover switch or a router, which picks |
 | screen | every | each machine drives its own display |
 | record | every | two recordings, each with its own path |
-| RTSP served, SRT listener | every | each node offers its own address; the receiver connects to one, or to both as main and backup |
-| SRT caller or rendezvous, RTMP, RTSP push | one | a destination takes one sender |
-| NDI | one | NDI names a source by its machine, so two senders would be two sources (see "Open") |
+| stream: RTSP served, SRT listener | every | each node offers its own address; the receiver connects to one, or to both as main and backup |
+| stream: SRT caller or rendezvous, RTMP, UDP, RTSP published to a server | one | a destination takes one sender |
+| stream: NDI | one | NDI names a source by its machine, so two senders would be two sources (see "Open") |
 | custom | one | the engine cannot know |
 
 **One at a time: the engines choose.** The controller is not needed to fail over, so the output survives the playout leader's loss too:

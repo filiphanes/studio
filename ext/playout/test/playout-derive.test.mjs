@@ -74,7 +74,7 @@ function base(extra = {}) {
   );
 }
 
-const output = (kind, extra = {}) => ({ name: kind, kind, url: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 4000, keyint: 50 }, audio: { bitrate: 128 }, ...extra });
+const output = (kind, extra = {}) => ({ name: kind, kind, uri: 'srt://127.0.0.1:9000', mode: 'listener', video: { bitrate: 4000, keyint: 50 }, audio: { bitrate: 128 }, ...extra });
 
 test('the desired keys are one producer, one channel and its runtime groups', () => {
   const { entries, problems } = desiredKeys(base(), OPTS);
@@ -156,6 +156,35 @@ test('a single transform change writes exactly one group with set', async () => 
   assert.equal(writes[0].value.pads.mix.sink_20.transform.values.x, 0.25);
 });
 
+test('a mute takes the sound and leaves the picture and the volume, over a few ms so that it does not click', () => {
+  const volumeOf = (extra) => {
+    const { entries } = desiredKeys(base({ 'playout/main/layer/10/volume': at(-6), ...extra }), OPTS);
+    const layer = entries.get('gst/channel/main/layer/10').value;
+    return { sound: layer.elements.vol_10_a.audio, visible: layer.pads.mix.sink_20.visibility.values.visibility, master: entries.get('gst/channel/main/master').value.elements.master.audio };
+  };
+  const half = 10 ** (-6 / 20);
+  const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-9, `${got}, not ${want}`);
+  const plain = volumeOf({});
+  near(plain.sound.values.volume, half);
+  assert.equal(plain.sound.tween, undefined);
+
+  const muted = volumeOf({ 'playout/main/layer/10/mute': at(true, 2000) });
+  assert.equal(muted.sound.values.volume, 0);
+  assert.equal(muted.visible, 1, 'the picture stays');
+  assert.equal(muted.sound.tween.startedAt, 2000);
+  assert.ok(muted.sound.tween.duration > 0 && muted.sound.tween.duration <= 50);
+  near(muted.sound.tween.from.volume, half);
+
+  const back = volumeOf({ 'playout/main/layer/10/mute': at(false, 3000) });
+  near(back.sound.values.volume, half);
+  assert.equal(back.sound.tween.from.volume, 0);
+
+  const master = volumeOf({ 'playout/main/master': at(-6), 'playout/main/masterMute': at(true, 2000) });
+  assert.equal(master.master.values.volume, 0);
+  near(master.master.tween.from.volume, half);
+  near(master.sound.values.volume, half);
+});
+
 test('a removed layer deletes its producer, groups and transport', async () => {
   const kv = fakeKv();
   const derive = createDerive(kv, OPTS);
@@ -169,7 +198,7 @@ test('a removed layer deletes its producer, groups and transport', async () => {
   assert.deepEqual(writes.filter((w) => w.op !== 'delete').map((w) => w.key), ['gst/channel/main']);
 });
 
-const SRT_IN = { name: 'Cam 1', kind: 'srt', uri: 'srt://127.0.0.1:9001', mode: 'caller' };
+const SRT_IN = { name: 'Cam 1', kind: 'stream', uri: 'srt://127.0.0.1:9001', mode: 'caller' };
 
 test('an input and an output status are derived from the engine status of their graphs', async () => {
   const kv = fakeKv();
@@ -177,7 +206,7 @@ test('an input and an output status are derived from the engine status of their 
   const snap = (extra = {}) =>
     base({
       'playout/input/cam1': at(SRT_IN, 1200),
-      'playout/main/output/srt1': at(output('srt'), 1300),
+      'playout/main/output/srt1': at(output('stream'), 1300),
       'playout/main/output/srt1/on': at(true, 1400),
       ...extra,
     });
@@ -213,7 +242,7 @@ test('a status left from before a restart goes when its input or output no longe
 
 test('the input and output status of an engine state', () => {
   assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'media' }), { state: 'live', since: 5 });
-  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'srt' }), { state: 'idle', since: 5 });
+  assert.deepEqual(inputStatus({ state: 'paused', since: 5 }, { kind: 'stream' }), { state: 'idle', since: 5 });
   assert.deepEqual(inputStatus({ state: 'null', since: 1100 }, null), { state: 'connecting', since: 1100 });
   assert.deepEqual(inputStatus(undefined, { kind: 'media' }, { since: 7, graph: false }), { state: 'idle', since: 7 });
   assert.deepEqual(inputStatus({ state: 'idle', since: 1200 }), { state: 'idle', since: 1200 });
@@ -253,7 +282,7 @@ test('statusInfo reports the DeckLink device and mode, and nothing for other kin
   assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 2, decklinkMode: '1080p50' }, 'output'), { device: 2, mode: '1080p50' });
   assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 1, stream: 'audio', decklinkMode: '2160p59.94' }, 'output'), { device: 1, mode: '1080p25' });
   assert.deepEqual(statusInfo({ kind: 'decklink' }, 'input'), { device: 0, mode: 'auto' });
-  assert.deepEqual(statusInfo({ kind: 'ndi', ndiName: 'x' }, 'input'), {});
+  assert.deepEqual(statusInfo({ kind: 'stream', uri: 'ndi://x' }, 'input'), {});
   const { entries } = desiredKeys(
     base({
       'gst/status': at({ ...STATUS, elements: { ...STATUS.elements, decklinkvideosink: true, decklinkaudiosink: true } }),

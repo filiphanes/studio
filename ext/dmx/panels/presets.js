@@ -34,6 +34,7 @@ export function mount(el, ctx) {
         { icon: 'play', label: t('presets.recall'), onClick: () => recall(r) },
         { icon: 'record', label: t('presets.store'), disabled: !model.live.programmer.size, onClick: () => store(r) },
       ],
+      hidden: ['image'],
       watch: ['channel-type'],
       columns: () => [thumbColumn(t('objects.look'), (r) => presetThumb(model, r))],
       add: () => {

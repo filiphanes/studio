@@ -857,6 +857,12 @@ van.add(
   LayoutTabs(),
   div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LockToggle(), LangToggle(), problemsBtn, BusIcon()),
 );
+{
+  // A mouse wheel has no sideways axis: it scrolls the bar across on a phone, and the layout tabs on a wide screen.
+  const sysbar = document.getElementById('sysbar');
+  uiKit.wheelAcross(sysbar);
+  uiKit.wheelAcross(sysbar.querySelector('.ltabs-list'));
+}
 const workspaceEl = document.getElementById('workspace');
 van.derive(() => (workspaceEl.dataset.offlineText = t('bus.offlineBanner')));
 

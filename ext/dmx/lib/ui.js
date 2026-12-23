@@ -8,6 +8,7 @@ import * as schemas from '@studio/schemas';
 import { executeCommand, suggest } from './command.js';
 import { cueKey, fmtCue, get, list, recordKey } from './model.js';
 import { nextCueId, prevCueId } from './sequencer.js';
+import { imageWidget, openPictures, pickFile } from './pictures.js';
 import { paint } from './thumbs.js';
 import { isObj } from '@studio/util';
 
@@ -39,11 +40,25 @@ const CSS = `
 .dmx-fader-cell { display:block; width:100%; }
 .dmx-fader-cell sc-fader { height:24px; }
 .dmx-fader-cell.bare sc-fader::part(readout) { display:none; }
-/* image field */
-.dmx-img { display:flex; align-items:center; gap:1px; min-width:0; }
-.dmx-img-prev { width:44px; height:44px; flex:none; background:var(--bg-deep); object-fit:contain; border:1px solid var(--border); }
-.dmx-img-prev:not([src]), .dmx-img-prev[src=""] { display:none; }
-.dmx-img-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px var(--mono); color:var(--text-dim); padding:0 6px; }
+/* image fields (lib/pictures.js): the picture in a cell, the form's button, the picker */
+.dmx-pic-cell { display:flex; align-items:center; justify-content:center; height:20px; }
+.dmx-pic-cell > * { width:100%; height:100%; max-width:28px; object-fit:contain; }
+.dmx-img { width:100%; min-width:0; justify-content:flex-start; }
+.dmx-img > :is(svg, img) { width:20px; height:20px; flex:none; object-fit:contain; }
+.dmx-img-name { min-width:0; line-height:1.5; font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dmx-pics { width:320px; overflow:hidden; }
+.dmx-pics:popover-open { display:flex; flex-direction:column; }
+.dmx-pics-bar { display:flex; gap:1px; }
+.dmx-pics-bar .picker-search { flex:1; margin:0; }
+.dmx-pics-body { flex:1; min-height:0; overflow:auto; }
+.dmx-pics-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(max(34px, var(--target)), 1fr)); gap:1px; }
+.dmx-pics-grid[hidden] { display:none; }
+.dmx-pic { all:unset; box-sizing:border-box; aspect-ratio:1; padding:5px; display:grid; place-items:center; cursor:pointer; background:var(--panel); }
+.dmx-pic[hidden] { display:none; }
+.dmx-pic > * { width:100%; height:100%; min-width:0; min-height:0; object-fit:contain; }
+.dmx-pic:hover { background:var(--bg-deep); }
+.dmx-pic.active { background:var(--accent); }
+.dmx-pic:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 `;
 
 export const injectStyles = (ctx) => ctx.ui.injectCss('dmx-kit', CSS);
@@ -80,33 +95,6 @@ export function thumbCanvas(spec, { w = 64, h = 40, cls = 'dmx-thumb' } = {}) {
   cv.className = cls;
   paint(cv, spec);
   return cv;
-}
-
-/** The URL of an image field: `/files/…` and absolute URLs as they are, the engine's `/media/x` and bare names in files/dmx/. */
-export function imageUrl(ctx, v) {
-  if (typeof v !== 'string' || !v) return '';
-  if (/^(https?:|data:|blob:)/.test(v) || v.startsWith('/files/')) return v;
-  if (v.startsWith('/media/')) return ctx.files.url(v.slice(1));
-  if (v.startsWith('/')) return v;
-  return ctx.files.url(v);
-}
-
-/** Pick a file with the browser's picker (resolves the File or null). */
-export function pickFile(accept) {
-  return new Promise((resolve) => {
-    const input = Object.assign(document.createElement('input'), { type: 'file', accept });
-    input.addEventListener('change', () => resolve(input.files?.[0] ?? null), { once: true });
-    input.addEventListener('cancel', () => resolve(null), { once: true });
-    input.click();
-  });
-}
-
-/** Upload an image into files/dmx/media/ and resolve its URL (what an `image` field holds). */
-export async function uploadImage(ctx) {
-  const file = await pickFile('image/*');
-  if (!file) return null;
-  await ctx.files.upload(file, 'media');
-  return ctx.files.url(`media/${file.name}`);
 }
 
 /** Upload a GDTF file into files/dmx/gdtf/ and ask dmx-files to import it: resolves { fixtureTypes } or null. */
@@ -438,10 +426,16 @@ export function formSchema(key, model) {
 
 /**
  * The table `edit` descriptor of one field of a record (refs as selects), merged back with a revision CAS.
- * null when the field is not declared or is read-only.
+ * null when the field is not declared or is read-only. An image field opens its picker.
  */
-export const fieldEdit = (ctx, model, key, record, prop) =>
-  record ? schemas.fieldEdit(formSchema(key, model), record, prop, (value) => patchRecord(ctx, key, { [prop]: value })) : null;
+export function fieldEdit(ctx, model, key, record, prop) {
+  if (!record) return null;
+  const save = (value) => patchRecord(ctx, key, { [prop]: value });
+  const edit = schemas.fieldEdit(formSchema(key, model), record, prop, save);
+  const ui = edit?.schema['x-ui'];
+  if (ui?.widget === 'dmxImage') return { open: (cell) => openPictures(ctx, cell, { value: edit.value ?? '', set: ui.set, onPick: save }) };
+  return edit && { ...edit, widgets: { dmxImage: imageWidget(ctx) } };
+}
 
 /** A declared field's value as cell text: refs as `<id> · <name>`, enums by their label, lists by their length. */
 export function fieldText(t, model, schema, root, value) {
@@ -451,56 +445,13 @@ export function fieldText(t, model, schema, root, value) {
   if (Array.isArray(s.enum)) return s['x-ui']?.labels?.[value] ? t(s['x-ui'].labels[value]) : s.titleKey ? t(`${s.titleKey}.${value}`) : String(value);
   if (s.type === 'boolean') return value ? '✓' : '';
   if (s.type === 'array') return String(value.length ?? 0);
+  if (s.type === 'object' && s.properties && Object.values(value).every((v) => typeof v !== 'object')) return Object.keys(s.properties).map((k) => value[k] ?? 0).join(' / '); // a position
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
 
 /** The table `edit` descriptor of a standalone parameter (a group master, a bpm). */
 export const valueEdit = (ctx, key, value) => schemas.valueEdit(key, value, (v) => ctx.kv.write(key, v));
-
-/** The `dmxImage` form widget: the picture, its file name, upload and clear. */
-export function imageWidget(ctx) {
-  const { h } = ctx.ui;
-  const t = ctx.t;
-  return ({ value, emit, readOnly }) => {
-    const img = h('img', { class: 'dmx-img-prev', alt: '' });
-    const name = h('span', { class: 'dmx-img-name' });
-    const set = (v) => {
-      const url = imageUrl(ctx, v);
-      if (url) img.src = url;
-      else img.removeAttribute('src');
-      name.textContent = v ? String(v).split('/').pop() : t('image.none');
-      name.title = v ?? '';
-    };
-    const upload = ctx.ui.IconBtn({
-      icon: 'upload',
-      title: t('image.upload'),
-      disabled: readOnly,
-      onClick: async () => {
-        try {
-          const url = await uploadImage(ctx);
-          if (url) {
-            set(url);
-            emit(url);
-          }
-        } catch (err) {
-          ctx.toast(t('image.failed', { error: err.message }), 'error');
-        }
-      },
-    });
-    const clear = ctx.ui.IconBtn({
-      icon: 'close',
-      title: t('image.clear'),
-      disabled: readOnly,
-      onClick: () => {
-        set('');
-        emit('');
-      },
-    });
-    set(value);
-    return { el: h('div', { class: 'dmx-img' }, img, name, upload, clear), set };
-  };
-}
 
 // ───────────────────────── records ─────────────────────────
 

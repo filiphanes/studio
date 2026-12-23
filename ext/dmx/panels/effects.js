@@ -65,12 +65,13 @@ export function mount(el, ctx) {
       rowClass: (r) => (running(r) ? 'is-live' : ''),
       watch: ['channel-type', 'group'],
       hide: ['rows'],
-      cells: { speedHz: { cell: (r) => (model.rec['speed-master'].has(r.master) ? `${bpm(r.master)} BPM` : `${Number(r.speedHz.toFixed(2))} Hz`), version: (r) => bpm(r.master) } },
+      hidden: ['image'],
+      cells: { speedHz: { width: 'minmax(68px, .25fr)', cell: (r) => (model.rec['speed-master'].has(r.master) ? `${bpm(r.master)} BPM` : `${Number(r.speedHz.toFixed(2))} Hz`), version: (r) => bpm(r.master) } },
       rowVersion: (r) => JSON.stringify(curves(r)),
       columns: () => [
         thumbColumn(t('effects.curves'), curves, (r) => JSON.stringify(curves(r))),
-        { id: 'group', title: t('kinds.group'), value: (r) => names(r, 'group', 'group') },
-        { id: 'channels', title: t('schemas.channels'), value: (r) => names(r, 'channelType', 'channel-type') },
+        { id: 'group', title: t('kinds.group'), width: 'minmax(56px, .7fr)', value: (r) => names(r, 'group', 'group') },
+        { id: 'channels', title: t('schemas.channels'), width: 'minmax(56px, .7fr)', value: (r) => names(r, 'channelType', 'channel-type') },
         faderColumn(ctx, { id: 'level', title: t('schemas.effectLevel'), get: level, set: setLevel }),
       ],
     };

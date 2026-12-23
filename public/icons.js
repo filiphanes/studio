@@ -45,6 +45,8 @@ const ICONS = {
   cue: '<path d="M5 15s1.5-1 4-1 4.5 2 7 2 4-1 4-1V4s-1.5 1-4 1-4.5-2-7-2-4 1-4 1v18"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/>',
+  zoomIn: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2M11 8v6M8 11h6"/>',
+  zoomOut: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2M8 11h6"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.1 2.1-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21h-3v-.7a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1-2.1-2.1.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-3h.7a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1 2.1-2.1.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3h3v.7a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1 2.1 2.1-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.7v3h-.7a1.7 1.7 0 0 0-1.6 1Z"/>',
   splitH: '<rect x="3" y="4" width="18" height="16"/><path d="M12 4v16"/>',
   splitV: '<rect x="3" y="4" width="18" height="16"/><path d="M3 12h18"/>',
@@ -140,10 +142,9 @@ const GLYPH_ICONS = {
   '○': 'circle', '‹': 'chevronLeft', '¶': 'labels', '⏮': 'skipBack', '✚': 'plus', '⌁': 'actions',
 };
 
-/** A monochrome SVG icon by semantic name (or a legacy glyph). */
+/** A monochrome SVG icon by semantic name (or a legacy glyph), or of an extension's own line drawing (`{ body }`). */
 export function icon(name, { size = 14, className = '' } = {}) {
-  const key = GLYPH_ICONS[name] ?? name;
-  const body = ICONS[key] ?? ICONS.panel;
+  const body = name?.body ?? ICONS[GLYPH_ICONS[name] ?? name] ?? ICONS.panel;
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   el.setAttribute('viewBox', '0 0 24 24');
   el.setAttribute('width', String(size));

@@ -45,7 +45,7 @@ Everything that affects a show is **state in KV**, and every station draws from 
 | --- | --- | --- |
 | **Parameter** | KV key `<ext>/<…>` that only its owner writes; any client asks with a `set/<key>` request, and each applied request is a "take" | `lyrics/index`, `bible/ref` |
 | **Read-only output** | KV key that only the owning backend writes | `lyrics/live`, `media/<ch>/live` |
-| **Channel** | `channel/<ext>/<id>` record, created by an operator | media channels, OGraf renderers, playout channels |
+| **Channel** | `channel/<ext>/<id>` record, created by an operator | media channels, OGraf renderers, playout channels, mixing desks |
 | **Command** | Zenoh query `<ext>/@command/<id>` for relative or compound changes | NEXT, BLANK |
 | **Event** | `event/<origin>/<name>` `{ level, message, address, … }`; the shell shows warnings and errors as toasts and in the list of problems | `event/bible/error` |
 | **Stream** | a key with a verbatim `@` chunk, never stored | `playout/<c>/@meter` |
@@ -94,6 +94,8 @@ The manifest schema declares each key. Every key has one writer, its owner (docs
   - can run on another machine, as an operating-system service under its own node name ([ext/gst/service/](../ext/gst/service/)).
 
   A take changes a runtime record. Playout never controls GStreamer directly.
+
+Playout also records by track: one record, `gst/<node>/capture/tracks`, opens an audio device, writes a file per channel into the media store and sends the waveform the Tracks panel draws.
 
 ## Shipping
 

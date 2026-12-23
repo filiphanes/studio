@@ -13,7 +13,6 @@ import { iconEl } from '@studio/ui-kit';
 import {
   MEDIA_CHANNEL_KINDS,
   channelAccepts,
-  formatMediaTime,
   isMediaFile,
   mediaElapsed,
   mediaEnded,
@@ -23,7 +22,7 @@ import {
 import { isM3uFile } from '@studio/m3u';
 import { DEFAULT_IMAGE_SECONDS, loadPlaylist, loadSequence, playlistSeconds, playlistTitle } from '@studio/sequence';
 import { probeDuration } from '@studio/media-play';
-import { formatDuration } from '@studio/schema-form';
+import { formatLength, formatRunningTime } from '@studio/schema-form';
 import { clamp } from '@studio/util';
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
 
@@ -377,7 +376,7 @@ export function mount(el, ctx) {
         icon.remove();
         box.prepend(image(task.src));
         if (task.duration) {
-          badge.textContent = formatMediaTime(task.duration);
+          badge.textContent = formatLength(task.duration);
           badge.hidden = false;
         }
       };
@@ -389,7 +388,7 @@ export function mount(el, ctx) {
       box.append(div({ class: 'md-icon' }, iconEl('lyrics', { size: 22 })), badge);
       const sync = (task) => {
         if (!task.duration) return;
-        badge.textContent = formatMediaTime(task.duration);
+        badge.textContent = formatLength(task.duration);
         badge.hidden = false;
       };
       const cached = posters.get(entry.url);
@@ -619,8 +618,8 @@ export function mount(el, ctx) {
     const { start, end } = trimValues();
     const raw = tl?.seekValue ?? displayElapsed();
     const shown = span > 0 ? clamp(raw, 0, end > 0 ? end : span) : Math.max(0, raw);
-    if (nowEl) nowEl.textContent = formatMediaTime(shown);
-    if (durEl) durEl.textContent = span > 0 ? formatMediaTime(span) : '—';
+    if (nowEl) nowEl.textContent = formatRunningTime(shown);
+    if (durEl) durEl.textContent = span > 0 ? formatLength(span) : '—';
     tl?.update({ span, start, end, shown });
   }
 
@@ -664,7 +663,7 @@ export function mount(el, ctx) {
       return;
     }
 
-    nowEl = span({ class: 'md-now' }, formatMediaTime(0));
+    nowEl = span({ class: 'md-now' }, formatRunningTime(0));
     durEl = span({ class: 'md-dur' }, '—');
     top.append(span({ class: 'md-time' }, nowEl, ' / ', durEl));
     tl = createTimeline({
@@ -903,7 +902,7 @@ export function mount(el, ctx) {
     // Its length when it scrolls into view (a video without a length of its own is probed).
     observeThumb(card, () =>
       lengthOf(rec).then((seconds) => {
-        badge.textContent = formatDuration(seconds);
+        badge.textContent = formatLength(seconds);
         badge.hidden = !seconds;
       }),
     );

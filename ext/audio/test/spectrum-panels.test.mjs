@@ -9,6 +9,7 @@ import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk as startOsc } from './fake-osc.mjs';
 import { startSq } from './fake-sq.mjs';
 import { startDesk as startWing } from './fake-wing.mjs';
+import { deskSeed } from './hub.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, ...panels) => ({ type: 'pane', id, tabs: panels.map((panel, i) => ({ id: `${id}t${i}`, panel })), activePanel: `${id}t0` });
@@ -20,8 +21,8 @@ async function open(t, type, desk, tree, size) {
     prefix: `studio-spectrum-${type}-`,
     layout: 'desk',
     ...size,
-    seed: { 'config/ext/audio': { enabled: true }, 'config/audio/desk': { type, address: desk.address }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
-    ready: (bus) => until(async () => (await bus.kv.fetch('audio/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
+    seed: { ...deskSeed({ desk: { type, address: desk.address } }), 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree } },
+    ready: (bus) => until(async () => (await bus.kv.fetch('audio/desk/status').catch(() => null))?.state === 'online', { timeout: 30_000, what: 'the desk' }),
   });
   const { page } = station;
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
@@ -85,7 +86,7 @@ test('X32: the panel, and the spectrum behind the channel’s equaliser', { time
 
   // A hidden panel asks for nothing.
   let frames = 0;
-  bus.subscribe('audio/@rta', () => frames++);
+  bus.subscribe('audio/desk/@rta', () => frames++);
   const sends = async () => {
     frames = 0;
     for (let i = 0; i < 8; i++) desk.band(5, -40 - i), await wait(60);
