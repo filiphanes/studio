@@ -13,15 +13,14 @@
  */
 import { mediaKindOfFile } from './media-channel.js';
 import { isM3uFile, parseM3u, resolveUrl } from './m3u.js';
-import { isRundownFile, parseRundown, TRANSITIONS } from './rundown-format.js';
+import { DEFAULT_TRANSITION_MS, isRundownFile, parseRundown, wayInto } from './rundown-format.js';
 import { pathOf } from './util.js';
 
 /** The length an image gets when neither the playlist nor the player names one (seconds). */
 export const DEFAULT_IMAGE_SECONDS = 5;
-export const DEFAULT_TRANSITION_MS = 800;
+export { DEFAULT_TRANSITION_MS };
 const MIN_SECONDS = 0.04; // one frame: a zero length must not stall a timeline walk
 
-const transitionOf = (v) => (TRANSITIONS.includes(v) ? v : null);
 const msOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
 
 /** Whether a file name or URL is something the playlist graphic plays: a rundown file or an M3U playlist. */
@@ -34,31 +33,33 @@ export const kindOfItem = (item) => mediaKindOfFile(item?.url) ?? 'video';
  * A rundown record (as its file has it) as a playable sequence → `{ name, loop, transition, transitionDuration,
  * items }`, the items being `[{ url, title, duration, hold, follow, transition, transitionDuration }]`: the enabled
  * cues whose `media` is an image or video, resolved against the file's URL. `duration` is the cue's own length
- * (null: the file's); `hold` a cue that waits for the next step; `follow` the seconds a `follow` cue waits.
+ * (null: the file's; a picture in a group that plays by itself takes the group's hold); `hold` a cue that waits for the next step; `follow` the seconds a `follow` cue waits.
  */
 export function sequenceOf(record, url = '/') {
   const items = [];
-  for (const cue of Array.isArray(record?.items) ? record.items : []) {
-    if (!cue || cue.enabled === false) continue;
+  const cues = Array.isArray(record?.items) ? record.items : [];
+  const groups = new Map(cues.filter((cue) => cue?.group).map((cue) => [cue.id, cue]));
+  for (const cue of cues) {
+    const group = groups.get(cue?.parent);
+    if (!cue || cue.enabled === false || group?.enabled === false) continue;
     const media = typeof cue.media === 'string' ? cue.media.trim() : '';
     const kind = media ? mediaKindOfFile(media) : null;
     if (kind !== 'image' && kind !== 'video') continue;
-    const cont = cue.continue === 'end' || cue.continue === 'follow' ? cue.continue : 'manual';
+    const plays = group?.group === 'playlist'; // its subcues go on by themselves
+    const cont = plays ? 'end' : cue.continue === 'end' || cue.continue === 'follow' ? cue.continue : 'manual';
     items.push({
       url: resolveUrl(media, url),
       title: typeof cue.title === 'string' ? cue.title : '',
-      duration: Number(cue.duration) > 0 ? Number(cue.duration) : null,
+      duration: Number(cue.duration) > 0 ? Number(cue.duration) : plays && kind === 'image' && Number(group.hold) > 0 ? Number(group.hold) : null,
       hold: cont === 'manual',
       follow: cont === 'follow' ? (msOf(cue.postWait) ?? 0) / 1000 : null,
-      transition: transitionOf(cue.transition),
-      transitionDuration: msOf(cue.transitionDuration),
+      ...wayInto(cue, group),
     });
   }
   return {
     name: typeof record?.name === 'string' ? record.name : '',
     loop: record?.loop === true,
-    transition: transitionOf(record?.transition),
-    transitionDuration: msOf(record?.transitionDuration),
+    ...wayInto(record),
     items,
   };
 }

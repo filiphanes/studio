@@ -91,6 +91,48 @@
           },
           "clock": {
             "type": "object"
+          },
+          "pausedAt": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "rundown/groups": {
+      "type": "array",
+      "readOnly": true,
+      "titleKey": "schemas.groups",
+      "descriptionKey": "schemas.groups.description",
+      "items": {
+        "type": "object",
+        "required": [
+          "list",
+          "group",
+          "cue",
+          "followAt",
+          "followDuration"
+        ],
+        "properties": {
+          "list": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "cue": {
+            "type": "string"
+          },
+          "followAt": {
+            "type": "number"
+          },
+          "followDuration": {
+            "type": "number"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "left": {
+            "type": "number"
           }
         }
       }
@@ -149,15 +191,19 @@
         "transition": {
           "type": "string",
           "enum": [
+            "",
             "cut",
             "fade",
             "dip",
             "slide",
             "zoom"
           ],
-          "default": "fade",
+          "default": "",
           "x-ui": {
-            "order": 4
+            "order": 4,
+            "labels": {
+              "": "schemas.list.transition.none"
+            }
           }
         },
         "transitionDuration": {
@@ -208,6 +254,45 @@
           "pattern": "^([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?$",
           "x-ui": {
             "order": 3
+          }
+        },
+        "parent": {
+          "type": "string",
+          "x-ui": {
+            "readOnly": true,
+            "order": 0
+          }
+        },
+        "group": {
+          "type": "string",
+          "enum": [
+            "step",
+            "playlist",
+            "together"
+          ],
+          "x-ui": {
+            "order": 3.1
+          }
+        },
+        "loop": {
+          "type": "boolean",
+          "default": false,
+          "x-ui": {
+            "visibleWhen": {
+              "group": "playlist"
+            },
+            "order": 3.2
+          }
+        },
+        "hold": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 5,
+          "x-ui": {
+            "visibleWhen": {
+              "group": "playlist"
+            },
+            "order": 3.3
           }
         },
         "continue": {
@@ -331,6 +416,39 @@
           "string",
           "null"
         ]
+      }
+    },
+    "next": {
+      "input": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "previous": {
+      "input": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "playPause": {
+      "input": {
+        "type": [
+          "string",
+          "object",
+          "null"
+        ],
+        "properties": {
+          "cue": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        }
       }
     },
     "reset": {

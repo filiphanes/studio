@@ -61,7 +61,7 @@ if (preview) {
 
 let W = Number(q.get('w')) || 1920;
 let H = Number(q.get('h')) || 1080;
-let frameRate = 50;
+let frameRate = 60;
 // The channel's rendering mode: realtime plays live; non-realtime graphics are loaded once and
 // driven by goToTime()/setActionsSchedule() from the Inspector or a controller.
 let renderType = 'realtime';
@@ -333,6 +333,9 @@ if (thumbId) {
     }));
   }
   function mediaElement(inst) {
+    // A graphic that says which element plays is asked every time: during a crossfade it has two.
+    const own = inst.el?.mediaEl?.();
+    if (own && typeof own.currentTime === 'number') return (inst.mediaEl = own);
     const cached = inst.mediaEl;
     if (cached?.isConnected) return cached;
     // A graphic without a media element (an image cue, a source that is still loading) must not be
@@ -340,8 +343,6 @@ if (thumbId) {
     const now = performance.now();
     if (!cached && inst.mediaChecked && now - inst.mediaChecked < 500) return null;
     inst.mediaChecked = now;
-    const own = inst.el?.mediaEl?.();
-    if (own && typeof own.currentTime === 'number') return (inst.mediaEl = own);
     let found = null; // graphics without mediaEl() still expose an element in a shadow root
     const walk = (root) => {
       if (found) return;

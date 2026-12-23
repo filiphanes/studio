@@ -548,7 +548,7 @@ export const DECKLINK_CONNECTIONS = Object.freeze(['auto', 'sdi', 'hdmi', 'optic
 export const DECKLINK_AUDIO_CHANNELS = Object.freeze([2, 8, 16]);
 export const DECKLINK_KEYERS = Object.freeze(['off', 'internal', 'external']);
 /** The default mode of an output (and the mode of an audio-only output's black filler) and its pixel format. */
-export const DECKLINK_DEFAULT_OUTPUT_MODE = '1080p25';
+export const DECKLINK_DEFAULT_OUTPUT_MODE = '1080p30';
 export const DECKLINK_AUDIO_ONLY_MODE = DECKLINK_DEFAULT_OUTPUT_MODE;
 
 /** `videoFormat` nick → the raw format a capsfilter pins for the sink (none for `auto`: the card negotiates). */
@@ -1116,7 +1116,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     const url = pageUrl(input.pageUrl, status?.httpUrl || opts.httpUrl);
     const width = Number.isInteger(input.width) ? input.width : 1920;
     const height = Number.isInteger(input.height) ? input.height : 1080;
-    const fps = fraction(input.frameRate ?? 50);
+    const fps = fraction(input.frameRate ?? 60);
     return { pipeline: pagePipeline(status, url, { width, height, fps }), has_video: true, has_audio: true };
   }
   if (input.kind === 'media') {
@@ -1126,7 +1126,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     const audioOnly = opts.live.itemKind === 'audio' || mediaKindOfFile(file) === 'audio';
     if (image && opts.live.blank === true) {
       return {
-        pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb('#000000') })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=50/1 ! queue name=out`,
+        pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb('#000000') })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=60/1 ! queue name=out`,
         has_video: true,
         has_audio: false,
       };
@@ -1139,7 +1139,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   }
   if (input.kind === 'color') {
     return {
-      pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb(input.color) })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=${fraction(input.frameRate ?? 50)} ! queue name=out`,
+      pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb(input.color) })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=${fraction(input.frameRate ?? 60)} ! queue name=out`,
       has_video: true,
       has_audio: false,
     };
@@ -1152,7 +1152,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     requireFactories(status, RUNTIME_FACTORIES.input.text, 'text-runtime', `input "${opts.id ?? ''}"`, 'GStreamer’s Pango text plugin (gst-plugins-base)');
     const width = Number.isInteger(input.width) ? input.width : 1920;
     const height = Number.isInteger(input.height) ? input.height : 1080;
-    const fps = fraction(input.frameRate ?? 50);
+    const fps = fraction(input.frameRate ?? 60);
     const font = String(input.font ?? '').trim() || 'Sans Bold 72';
     const align = input.align ?? 'center';
     if (!['left', 'center', 'right'].includes(align)) fail('invalid', `text input alignment ${JSON.stringify(align)} is not left, center or right`);
@@ -1200,7 +1200,7 @@ export function layerProducer(c, n, side, value, status, opts = {}) {
   const ch = isObj(opts.channel) ? opts.channel : {};
   const width = value.width ?? ch.width ?? 1920;
   const height = value.height ?? ch.height ?? 1080;
-  const fps = fraction(value.frameRate ?? ch.frameRate ?? 50);
+  const fps = fraction(value.frameRate ?? ch.frameRate ?? 60);
   return [{ ...producer(id, pagePipeline(status, url, { width, height, fps }), true, true), id }];
 }
 
@@ -1230,7 +1230,7 @@ export function channelSpec(c, channel, layers, opts = {}) {
   if (!isObj(channel)) fail('invalid', `channel "${c}" has no record`);
   const width = channel.width ?? 1920;
   const height = channel.height ?? 1080;
-  const rate = fraction(channel.frameRate ?? 50);
+  const rate = fraction(channel.frameRate ?? 60);
   const sampleRate = channel.sampleRate ?? 48000;
   const audioChannels = channel.audioChannels ?? 2;
   const out = [];
@@ -1283,7 +1283,7 @@ function encoded(status, platform, record, stream) {
     return props(e.props) ? `${e.factory} ${props(e.props)}` : e.factory;
   };
   const branches = [];
-  if (stream !== 'audio') branches.push({ out: 'vparse.', chain: `videoconvert n-threads=2 name=in_v ! ${encoder('h264', { bitrate: v.bitrate ?? 6000, keyint: v.keyint ?? 50 })} ! h264parse config-interval=-1 name=vparse` });
+  if (stream !== 'audio') branches.push({ out: 'vparse.', chain: `videoconvert n-threads=2 name=in_v ! ${encoder('h264', { bitrate: v.bitrate ?? 6000, keyint: v.keyint ?? 60 })} ! h264parse config-interval=-1 name=vparse` });
   if (stream !== 'video') branches.push({ out: 'aparse.', chain: `audioconvert name=in_a ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${encoder('aac', { bitrate: a.bitrate ?? 128 })} ! aacparse name=aparse` });
   return branches;
 }
@@ -1344,7 +1344,7 @@ function decklinkPipeline(record, status, devices) {
   const asink = element('decklinkaudiosink', { 'device-number': s.deviceNumber, async: false });
   const caps = decklinkCaps(s.mode, s.videoFormat);
   const video = s.stream === 'audio'
-    ? `${element('videotestsrc', { pattern: 'black', 'is-live': true })} ! video/x-raw,format=UYVY,width=1920,height=1080,framerate=25/1,interlace-mode=progressive ! ${vsink}`
+    ? `${element('videotestsrc', { pattern: 'black', 'is-live': true })} ! video/x-raw,format=UYVY,width=1920,height=1080,framerate=${decklinkFramerate(DECKLINK_AUDIO_ONLY_MODE)},interlace-mode=progressive ! ${vsink}`
     : `videoconvert n-threads=2 name=in_v ! ${caps} ! ${vsink}`;
   if (s.stream === 'video') return video;
   const audio = `audioconvert name=in_a ! audioresample ! audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=${s.audioChannels} ! ${asink}`;

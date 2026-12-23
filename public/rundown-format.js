@@ -5,9 +5,12 @@
  *
  *   { format: "studio.rundown", version: 1, id, name, loop?, transition?, transitionDuration?,
  *     items: [{ id, title?, enabled?, actions: [{ op: "set"|"put"|"delete"|"get", key, value }], continue?: "manual"|"follow"|"end",
- *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), notes?, media? }] }
+ *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), notes?, media?,
+ *               group?: "step"|"playlist"|"together", loop?, hold? (s), parent? }] }
  *
- * `transition` is one of TRANSITIONS; on a cue it is the way into that cue, on the list the default. `media` is the
+ * A cue with `group` is followed by its subcues, those whose `parent` is its id (ext/rundown/groups.js).
+ * `transition` is one of TRANSITIONS; on a cue it is the way into that cue, on a group into its subcues, on the list the
+ * default (wayInto). `media` is the
  * file a cue shows, written by the Rundown from what its cue items declare (`"duration": "media"` on the action's
  * address, e.g. a Media channel's file): a reader plays that and never guesses it from the actions. It is not in
  * KV; the Rundown computes it on every write.
@@ -17,6 +20,15 @@ export const RUNDOWN_VERSION = 1;
 import { pathOf } from './util.js';
 
 export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
+/** How long a transition takes when nothing says (ms). */
+export const DEFAULT_TRANSITION_MS = 800;
+const styleOf = (v) => (TRANSITIONS.includes(v) ? v : null);
+const msOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
+/** The way into a cue: its own, else its group's, else the rundown's → `{ transition, transitionDuration }`, null where none of them says. */
+export const wayInto = (...from) => ({
+  transition: from.map((x) => styleOf(x?.transition)).find((v) => v != null) ?? null,
+  transitionDuration: from.map((x) => msOf(x?.transitionDuration)).find((v) => v != null) ?? null,
+});
 /** Whether a file name or URL is a rundown file (`<id>.rundown.json`). */
 export const isRundownFile = (name) => /\.rundown\.json$/i.test(pathOf(name));
 

@@ -321,6 +321,17 @@ struct Branch {
     side: LayerSideSpec,
 }
 
+/// A live `audiomixer` that starts at the present. The pipelines share the base time of the engine's start, and by
+/// default a mixer starts at running time 0: one made hours later first mixes all those hours, silent, on a whole core.
+fn audio_mixer(name: &str) -> anyhow::Result<gst::Element> {
+    gst::ElementFactory::make("audiomixer")
+        .name(name)
+        .property("force-live", true)
+        .property_from_str("start-time-selection", "now")
+        .build()
+        .map_err(|_| anyhow!("the channel needs audiomixer"))
+}
+
 /// One layer's audio sub-mix: its `audiomixer`, the post-fader `level`, and the channel mixer request pad.
 struct LayerBus {
     amix: gst::Element,
@@ -453,11 +464,7 @@ impl Channel {
         }
 
         // The channel audio mixer and its master chain.
-        let amix = gst::ElementFactory::make("audiomixer")
-            .name("amix")
-            .property("force-live", true)
-            .build()
-            .map_err(|_| anyhow!("the channel needs audiomixer"))?;
+        let amix = audio_mixer("amix")?;
         pipeline.add(&amix)?;
         elements.insert("amix".into(), amix.clone());
         let acaps = element("capsfilter", "acaps")?;
@@ -891,11 +898,7 @@ impl Channel {
         if self.buses.contains_key(&layer) {
             return Ok(());
         }
-        let amix = gst::ElementFactory::make("audiomixer")
-            .name(format!("amix_{layer}"))
-            .property("force-live", true)
-            .build()
-            .map_err(|_| anyhow!("the channel needs audiomixer"))?;
+        let amix = audio_mixer(&format!("amix_{layer}"))?;
         let level = element("level", &format!("lv_{layer}"))?;
         set(&level, "post-messages", true)?;
         set(&level, "interval", METER_PERIOD.as_nanos() as u64)?;

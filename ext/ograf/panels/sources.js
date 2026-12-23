@@ -333,7 +333,7 @@ export function mount(el, ctx) {
     let id = 'stage';
     if (channelDefs.some((r) => r.id === id)) id = `channel-${n}`;
     for (let i = 2; channelDefs.some((r) => r.id === id); i++) id = `channel-${n}-${i}`;
-    saveChannel(id, { name: t('channels.newName', { n }), width, height, frameRate: 50, renderType: 'realtime', order: n - 1 }).then(() => picker.select(id));
+    saveChannel(id, { name: t('channels.newName', { n }), width, height, frameRate: 60, renderType: 'realtime', order: n - 1 }).then(() => picker.select(id));
   };
   const renameChannel = () => {
     const rid = channel;

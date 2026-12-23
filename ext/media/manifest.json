@@ -21,12 +21,15 @@
         "show": "file",
         "duration": "media",
         "required": true,
+        "files": { "in": "ograf", "folder": "media" },
         "running": {
           "on": "media/{channel}/live#visible",
           "content": "media/{channel}/live#file",
           "clock": "media/{channel}/live",
-          "stop": { "address": "media/@command/stop", "value": { "channel": "{channel}" } }
-        }
+          "stop": { "address": "media/@command/stop", "value": { "channel": "{channel}" } },
+          "pause": "media/{channel}/paused"
+        },
+        "transition": { "address": "media/@command/take", "value": { "channel": "{channel}", "file": "{value}" } }
       }
     }
   },
@@ -226,6 +229,9 @@
           "minimum": 0,
           "titleKey": "schemas.duration"
         },
+        "transition": {
+          "$ref": "#/$defs/transition"
+        },
         "visible": {
           "type": "boolean",
           "titleKey": "schemas.live.visible"
@@ -243,6 +249,41 @@
     ]
   },
   "$defs": {
+    "transition": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "titleKey": "schemas.transition",
+      "descriptionKey": "schemas.transition.description",
+      "required": [
+        "style",
+        "duration"
+      ],
+      "properties": {
+        "style": {
+          "type": "string",
+          "titleKey": "schemas.transition.style",
+          "enum": [
+            "cut",
+            "fade",
+            "dip",
+            "slide",
+            "zoom"
+          ],
+          "default": "fade"
+        },
+        "duration": {
+          "type": "integer",
+          "titleKey": "schemas.transition.duration",
+          "minimum": 0,
+          "default": 800,
+          "x-ui": {
+            "widget": "duration"
+          }
+        }
+      }
+    },
     "channelArg": {
       "type": [
         "object",
@@ -260,6 +301,36 @@
     }
   },
   "commands": {
+    "take": {
+      "input": {
+        "type": "object",
+        "required": [
+          "channel",
+          "file"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.channel",
+            "x-ui": {
+              "suggest": "channel/media/*"
+            }
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "titleKey": "schemas.file",
+            "x-ui": {
+              "suggest": "media/@suggest",
+              "pick": true
+            }
+          },
+          "transition": {
+            "$ref": "#/$defs/transition"
+          }
+        }
+      }
+    },
     "playPause": {
       "keys": [
         "k"

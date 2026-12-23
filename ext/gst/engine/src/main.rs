@@ -138,6 +138,17 @@ fn parse_config(extension_json: &str, env_node: Option<&str>) -> EngineConfig {
     config
 }
 
+/// Puts `jpegdec` ahead of VideoToolbox for JPEG. `vtdec_hw` ranks one above it and takes every JPEG, but decodes only
+/// baseline ones: a progressive one, as most photos from the web are, ends in "No valid frames decoded".
+fn prefer_software_jpeg() {
+    use gst::prelude::PluginFeatureExtManual;
+    if let (Some(software), Some(hardware)) = (gst::ElementFactory::find("jpegdec"), gst::ElementFactory::find("vtdec_hw"))
+        && software.rank() <= hardware.rank()
+    {
+        software.set_rank(hardware.rank() + 1);
+    }
+}
+
 /// Registers the statically linked Rust plugins. Each crate's `plugin_define!`
 /// exports `plugin_register_static()` (checked in gstreamer 0.25's subclass/plugin.rs).
 fn register_plugins() -> anyhow::Result<()> {
@@ -289,6 +300,7 @@ fn main() -> anyhow::Result<()> {
         "GStreamer initialised"
     );
     register_plugins()?;
+    prefer_software_jpeg();
 
     // The shared clock's base time and the one GL display/context are made before the first pipeline.
     engine_context::init();

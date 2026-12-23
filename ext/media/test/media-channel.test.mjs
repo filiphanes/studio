@@ -15,6 +15,7 @@ import {
 test('media files map to the channel kinds', () => {
   assert.equal(mediaKindOfFile('/files/ograf/media/loop.MP4?x=1'), 'video');
   assert.equal(mediaKindOfFile('cover.webp'), 'image');
+  assert.equal(mediaKindOfFile('cover.jxl'), 'image');
   assert.equal(mediaKindOfFile('bed.m4a'), 'audio');
   assert.equal(mediaKindOfFile('notes.pdf'), null);
   assert.equal(channelAccepts('video', 'video'), true);

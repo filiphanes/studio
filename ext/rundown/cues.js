@@ -112,6 +112,8 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       template: raw,
       targets,
       running: e.running && typeof e.running === 'object' ? e.running : null,
+      transition: e.transition && typeof e.transition === 'object' ? e.transition : null, // how it takes a cue's way in (withTransition)
+      files: e.files && typeof e.files === 'object' ? e.files : null, // { in, folder }: where a file dropped to make this cue is stored
       hints,
       match,
       order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
@@ -229,24 +231,53 @@ const filled = (template, chosen) => {
   return template.replace(TARGETS, (part, name) => chosen.get(name) ?? part);
 };
 
+/** Whether an address is the one an item's cue puts its content on (a channel's file), not another one it covers (its volume). */
+const isTake = (item, address) => matchKey(keysOfTarget(item, item.template[0].key), chosenIn(item, address));
+
+/** Whether an action comes in with its cue's transition: its item takes one (`transition` of the contribution). */
+export function takesTransition(action, items) {
+  const address = addressOfAction(action);
+  const item = cueItemFor(address, items);
+  return !!item?.transition && isTake(item, address);
+}
+
 /**
- * What a cue puts on air, as its items declare it (`running: { on, content, clock?, stop }`): `[{ address, on, content,
- * clock, stop }]` for each of them whose first action the cue has (a song, a graphic, a file; a volume alone puts nothing on
+ * An action as it is sent when its cue comes in by `way` (`{ style, duration }`, ms), as its item declares it
+ * (`transition: { address?, value?, styles? }`): the value gets a `transition: { style, duration }`. Where the value is
+ * not an object (a file's address), `address` and `value` say what is sent in its place, `{value}` being the action's own.
+ * `styles` are the owner's names for the ways in, where they differ. A value with a transition of its own keeps it, and
+ * an action whose item takes none is sent as it is.
+ */
+export function withTransition(action, way, items) {
+  if (!way || !takesTransition(action, items)) return action;
+  const { item, targets } = targetsOfAction(action, items) ?? { item: cueItemFor(addressOfAction(action), items), targets: [] };
+  const { address, value, styles } = item.transition;
+  const transition = { ...way, style: styles?.[way.style] ?? way.style };
+  const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!address) return isRecord(action.value) && !action.value.transition ? { ...action, value: { ...action.value, transition } } : action;
+  if (action.value == null || action.value === '') return action;
+  const chosen = new Map([...targets.map((x) => [x.name, x.value]), ['value', action.value]]);
+  return { ...actionOf({ address: filled(address, chosen), value: filled(value, chosen) }), value: { ...filled(value, chosen), transition } };
+}
+
+/**
+ * What a cue puts on air, as its items declare it (`running: { on, content, clock?, stop, pause? }`): `[{ address, on,
+ * content, clock, stop, pause }]` for each of them whose first action the cue has (a song, a graphic, a file; a volume alone puts nothing on
  * air). `on` and `content` are links (`<key>#<path>`): whether it is on, and what is there, which changes when something
  * else takes its place. `clock` is the record a clip's position is computed from and `stop` the action that takes it off
- * air. The addresses are filled with the targets of the cue's own action.
+ * air. `pause` is the address that pauses the clip while it is true. The addresses are filled with the targets of the cue's own action.
  */
 export function onAirOf(cue, items) {
   const out = new Map(); // two actions on one place are one
   for (const action of cue?.actions ?? []) {
     const address = addressOfAction(action);
     const item = cueItemFor(address, items);
-    if (!item?.running?.on || !item.running.content || !matchKey(keysOfTarget(item, item.template[0].key), chosenIn(item, address))) continue;
+    if (!item?.running?.on || !item.running.content || !isTake(item, address)) continue;
     const targets = targetsOfAction(action, items)?.targets ?? [];
     if (targets.some(({ value }) => value == null)) continue; // nothing chosen: nothing is fired either
     const chosen = new Map(targets.map(({ name, value }) => [name, value]));
-    const { on, content, clock, stop } = item.running;
-    const air = { address, on: filled(on, chosen), content: filled(content, chosen), clock: clock ? filled(clock, chosen) : null, stop: stop ? actionOf(filled(stop, chosen)) : null };
+    const { on, content, clock, stop, pause } = item.running;
+    const air = { address, on: filled(on, chosen), content: filled(content, chosen), clock: clock ? filled(clock, chosen) : null, stop: stop ? actionOf(filled(stop, chosen)) : null, pause: pause ? filled(pause, chosen) : null };
     out.set(air.on, air);
   }
   return [...out.values()];

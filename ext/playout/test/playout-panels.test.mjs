@@ -317,7 +317,7 @@ test(
     assert.equal(record.order, 1);
     assert.equal(record.width, 1920);
     assert.equal(record.height, 1080);
-    assert.equal(record.frameRate, 50);
+    assert.equal(record.frameRate, 60);
     assert.equal(record.sampleRate, 48000);
     assert.equal(record.audioChannels, 2);
     assert.equal(record.background, '#000000');

@@ -10,17 +10,24 @@
 //   - transport          (GO plays, PAUSE holds on air, STOP hides, currentTime seeks)
 //   - the lower-band geometry (width/height, theme border/rounding)
 //   - the auto type of the URL cue (extension → image / video / audio)
+//   - the way from one file to the next: `fileTransition` { style, duration },
+//     which a media channel's link brings along with the file. The new file is
+//     loaded unseen, then the two change places (_transition.mjs); without it
+//     the file is replaced in the element that is there.
 //
 // Everything theme-, transition- and dispose-related stays in
 // BaseGraphic (_runtime.mjs); this file adds no module-level state.
 // ===============================================================
 import BaseGraphic, { truthy } from './_runtime.mjs';
+import { isTransition, runTransition } from './_transition.mjs';
 import { mediaKindOfFile } from '@studio/media-channel';
 import { playMedia } from '@studio/media-play';
 
 // `fit` vocabulary shared by the image and video surfaces.
 const FITS = ['contain', 'cover', 'fill'];
 const KINDS = ['image', 'video', 'audio'];
+/** How long a transition waits for the next file before it goes on without it (ms). */
+const LOAD_MS = 3000;
 
 // The root element class per graphic id. Kept stable so the modules
 // remain inspectable/testable by their long-standing class names.
@@ -60,6 +67,8 @@ export default class MediaGraphic extends BaseGraphic {
     this.__fit = FITS.includes(o.fit) ? o.fit : 'contain';
     this.__paused = false;
     this.__appliedCurrentTime = undefined; // last currentTime target actually applied
+    this.__change = null; // a transition: { old, next, end, begun }, `old` null when it comes in over nothing
+    this.__loaded = false; // the first file of a page is shown at once: it was on air before the page was
     this.__rootSel = '.' + (ROOTS[this.type] || 'ograf-media');
     this.stage.innerHTML = this.__chrome();
   }
@@ -209,27 +218,152 @@ export default class MediaGraphic extends BaseGraphic {
 
   render(data) {
     const d = data || {};
+    const src = this.srcOf(d);
+    const from = this.__shown();
+    const way = this.get('fileTransition');
+    const changes = this.__loaded && !!src && src !== (from?.getAttribute('src') ?? '');
+    const goes = changes && this.__box !== 'inline' && isTransition(way);
+    if (goes) this.__leave(from);
+    else if (changes || !src) this.__endChange();
     if (this.__kindOpt === 'auto') this.__setKind(this.kindOf(d));
     if (this.__box === 'lower') this.__applyBand(d);
     if (this.__kind === 'image') this.__paintImage(d);
     else this.__syncMedia(d);
+    if (goes) this.__enter(way);
   }
 
-  // Rebuild the surface when an auto-type cue changes kind (a URL edit can
-  // turn a video into an image). The media element is released first so a
-  // paused old source never keeps playing behind the new surface.
+  // An auto-type cue changes kind (a URL edit can turn a video into an image): what showed the
+  // old one goes, so a paused old source never keeps playing behind the new picture.
   __setKind(kind) {
     if (kind === this.__kind) return;
     this.clearMedia();
+    this.q('.ograf-img')?.remove();
     this.__kind = kind;
-    this.stage.innerHTML = this.__chrome();
     this.__showHint(true);
-    this.applyPosition();
+  }
+
+  // ---- from one file to the next ---------------------------------------
+
+  /** The element that shows the file: the image, or the media element. */
+  __shown() {
+    return this.__kind === 'image' ? this.q('.ograf-img') : this.mediaEl();
+  }
+
+  /** The element on screen makes room: it stays, and the next file gets an element of its own. */
+  __leave(el) {
+    const change = this.__change;
+    let old = el;
+    if (change && !change.begun) {
+      // The file before this one never came on: what was on screen before it still is.
+      old = change.old;
+      this.__change = null;
+      this.__drop(el);
+    } else this.__endChange();
+    this.__mediaEl = null;
+    old?.classList.remove('ograf-img');
+    // Off air there is nothing to leave: the picture comes in by itself.
+    if (old && (!this.__playing || !old.getAttribute('src'))) {
+      this.__drop(old);
+      old = null;
+    }
+    this.__change = { old, next: null, begun: false, end: null };
+  }
+
+  /** The next file's element is there: once it can be drawn, the two change places. */
+  __enter(way) {
+    const change = this.__change;
+    const next = (change.next = this.__shown());
+    if (!next) return this.__endChange();
+    next.style.visibility = 'hidden';
+    const image = next.tagName === 'IMG';
+    const drawn = image
+      ? next.decode().catch(() => {})
+      : new Promise((resolve) => {
+          if (next.readyState >= 2) return resolve();
+          for (const type of ['loadeddata', 'error']) next.addEventListener(type, resolve, { once: true });
+        });
+    if (!image) next.volume = 0;
+    const late = new Promise((resolve) => (change.timer = setTimeout(resolve, LOAD_MS)));
+    Promise.race([drawn, late]).then(() => {
+      clearTimeout(change.timer);
+      if (this.__change !== change) return; // another file, or off air, meanwhile
+      change.begun = true;
+      next.style.visibility = '';
+      const { old } = change;
+      // The sound goes over with the picture.
+      const since = performance.now();
+      const from = old?.volume ?? 0;
+      const fade = setInterval(() => {
+        const p = Math.min(1, (performance.now() - since) / way.duration);
+        if (!image) next.volume = this.__level() * p;
+        if (old && 'volume' in old) old.volume = from * (1 - p);
+      }, 30);
+      change.end = runTransition(next, old, way, {
+        onEnd: () => {
+          clearInterval(fade);
+          if (this.__change === change) this.__change = null;
+          if (!image) next.volume = this.__level();
+          this.__drop(old);
+        },
+      });
+    });
+  }
+
+  /** The volume field as an element takes it (0…1). */
+  __level() {
+    return clamp(Number(this.get('volume', 100)) / 100 || 0, 0, 1);
+  }
+
+  // While a file comes in, its volume is the transition's.
+  setMediaVolume(v) {
+    if (!this.__change?.next || this.__change.next !== this.mediaEl()) super.setMediaVolume(v);
+  }
+
+  /** A transition is over now: the new file stands alone. */
+  __endChange() {
+    const change = this.__change;
+    if (!change) return;
+    this.__change = null;
+    clearTimeout(change.timer);
+    if (change.end) return change.end();
+    if (change.next) {
+      change.next.style.visibility = '';
+      if ('volume' in change.next) change.next.volume = this.__level();
+    }
+    this.__drop(change.old);
+  }
+
+  /** An element that has left the screen: out of the page, its decoder and its listeners let go. */
+  __drop(el) {
+    if (!el) return;
+    this.__listeners = this.__listeners.filter((l) => {
+      if (l.target !== el) return true;
+      el.removeEventListener(l.type, l.fn, l.opts);
+      return false;
+    });
+    if (typeof el.pause === 'function') {
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch (e) { /* ignore */ }
+    }
+    el.remove();
+  }
+
+  async load(params) {
+    const r = await super.load(params);
+    this.__loaded = true;
+    return r;
   }
 
   __paintImage(d) {
-    const img = this.q('.ograf-img');
-    if (!img) return;
+    let img = this.q('.ograf-img');
+    if (!img) {
+      const root = this.q(this.__rootSel);
+      if (!root) return;
+      img = root.appendChild(Object.assign(document.createElement('img'), { className: 'ograf-img', alt: '' }));
+    }
     const src = this.srcOf(d);
     if (src) {
       if (img.getAttribute('src') !== src) img.src = src;
@@ -358,6 +492,7 @@ export default class MediaGraphic extends BaseGraphic {
   }
 
   async stopAction(params) {
+    this.__endChange();
     const el = this.mediaEl();
     if (el && typeof el.pause === 'function') {
       try { el.pause(); } catch (e) { /* ignore */ }
@@ -384,23 +519,13 @@ export default class MediaGraphic extends BaseGraphic {
     const cls = this.__rootSel.slice(1);
     const hint = HINTS[this.type] || 'NO MEDIA';
 
-    if (this.__kind === 'image') {
-      if (this.__box === 'inline') {
-        return `
-          <style>
-            .ograf-img { display: block; max-width: 100%; max-height: 100%;
-                         object-fit: contain; margin: auto; }
-          </style>
-          <div class="ograf-card"><img class="ograf-img" alt=""></div>`;
-      }
+    if (this.__box === 'inline' && this.__kind === 'image') {
       return `
         <style>
-          .${cls} { position: absolute; inset: 0; display: flex; align-items: center;
-                    justify-content: center; overflow: hidden; }
-          .${cls} img { max-width: 100%; max-height: 100%; display: none; }
-          ${this.__kindOpt === 'auto' ? HINT_CSS : ''}
+          .ograf-img { display: block; max-width: 100%; max-height: 100%;
+                       object-fit: contain; margin: auto; }
         </style>
-        <div class="${cls}"><img class="ograf-img" alt="">${this.__kindOpt === 'auto' ? `<div class="ograf-media-hint">${hint}</div>` : ''}</div>`;
+        <div class="ograf-card"><img class="ograf-img" alt=""></div>`;
     }
 
     if (this.__box === 'lower') {
@@ -409,7 +534,7 @@ export default class MediaGraphic extends BaseGraphic {
           .${cls} { position: absolute; left: 4vw; right: 4vw; bottom: 5vh;
                     width: var(--ograf-ML-w, 70vw); height: var(--ograf-ML-h, 26vh);
                     margin-inline: auto; display: flex; align-items: stretch;
-                    justify-content: center; overflow: hidden;
+                    justify-content: center; overflow: hidden; isolation: isolate;
                     background-color: var(--ograf-bg-color, #111);
                     border-radius: var(--ograf-rounding, 0);
                     border-style: solid; border-color: var(--ograf-border-color, #777);
@@ -419,7 +544,7 @@ export default class MediaGraphic extends BaseGraphic {
                       calc(var(--ograf-border-size, .5vw) * var(--ograf-border-bottom, 0))
                       calc(var(--ograf-border-size, .5vw) * var(--ograf-border-left, 0));
                     box-sizing: border-box; }
-          .${cls} video { width: 100%; height: 100%; object-fit: cover; display: block; }
+          .${cls} video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
           ${HINT_CSS}
         </style>
         <div class="${cls}"><div class="ograf-media-hint">${hint}</div></div>`;
@@ -435,14 +560,15 @@ export default class MediaGraphic extends BaseGraphic {
         <div class="${cls}"></div>`;
     }
 
+    // The frame holds one element, an image or a video, and two over each other while they change places.
     return `
       <style>
         .${cls} { position: absolute; inset: 0; display: flex; align-items: center;
-                  justify-content: center; overflow: hidden; }
-        .${cls} video { width: 100%; height: 100%; object-fit: contain; display: block; }
+                  justify-content: center; overflow: hidden; isolation: isolate; }
+        .${cls} img, .${cls} video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
         ${HINT_CSS}
       </style>
-      <div class="${cls}"><div class="ograf-media-hint">${hint}</div></div>`;
+      <div class="${cls}">${this.__kindOpt === 'image' ? '' : `<div class="ograf-media-hint">${hint}</div>`}</div>`;
   }
 
   // ================================================================
@@ -450,6 +576,7 @@ export default class MediaGraphic extends BaseGraphic {
   // ================================================================
 
   async dispose() {
+    this.__endChange();
     this.clearMedia();
     try {
       this.style.removeProperty('--ograf-ML-w');

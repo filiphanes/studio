@@ -312,6 +312,20 @@ test('the WHEP consumer is the encode chain with both tees', () => {
   assert.match(pipeline, /audioconvert name=in_a .*opusenc .*rtpopuspay pt=111 ! tee name=ta allow-not-linked=true/);
 });
 
+test('the WHEP consumer encodes on VideoToolbox when the engine has it, converted on the GPU', () => {
+  const sources = { video: 'ch=main=v', audio: 'ch=main=a' };
+  const elements = { ...STATUS.elements, vtenc_h264_hw: true };
+  const of = (status) => wrGraph(parseTarget('main'), sources, { status }).value.kind.pipeline;
+  for (const gpu of [null, { backend: 'gl', software: false }]) {
+    const pipeline = of({ elements, gpu });
+    assert.match(pipeline, /^glupload name=in_v ! glcolorconvert ! video\/x-raw\(memory:GLMemory\),format=NV12 ! gldownload ! vtenc_h264_hw /);
+    assert.match(pipeline, /video\/x-h264,profile=baseline ! rtph264pay/, 'VideoToolbox refuses constrained-baseline caps');
+    assert.match(pipeline, /vtenc_h264_hw [^!]*rate-control=cbr/, 'its average rate control overshoots many times over');
+    assert.doesNotMatch(pipeline, /x264enc|videoconvert/);
+  }
+  assert.match(of({ elements, gpu: { software: true } }), /^videoconvert .* ! x264enc /, 'a software GPU keeps x264');
+});
+
 test('the WHEP consumer is video-only when the target has no audio, and never without H.264', () => {
   const plan = wrGraph(parseTarget('main'), { video: 'ch=main=v', audio: null }, { status: STATUS });
   assert.equal(plan.audio, null);

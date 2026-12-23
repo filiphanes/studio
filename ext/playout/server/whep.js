@@ -127,8 +127,13 @@ export function resolveTarget(target, state) {
   return producerSources(channel, target.layer, side, mixer.sides?.[side]?.producer);
 }
 
-/** The H.264 encoder for WHEP: x264enc when installed (the WHEP chain, constrained-baseline), else the table. */
+/**
+ * The H.264 encoder for WHEP: VideoToolbox when the engine has it (x264 costs about half a core more per 1080p50
+ * graph), then x264enc when installed, else the table. The engine's elements tell, not `platform`: `gst/status`
+ * names no platform, and its GPU backend is `gl` everywhere.
+ */
 export function whepEncoder(status, platform) {
+  if (status?.gpu?.software !== true && hasElement(status, 'vtenc_h264_hw')) return { factory: 'vtenc_h264_hw', ...ENCODERS.h264.vtenc_h264_hw };
   if (hasElement(status, 'x264enc')) return { factory: 'x264enc', ...ENCODERS.h264.x264enc };
   return chooseEncoder('h264', status, platform);
 }
@@ -151,11 +156,19 @@ export function wrGraph(target, sources, { status = null, platform, pt = 102, id
   };
   const videoBase = base(sources.video);
   const audioBase = sources.audio ? base(sources.audio) : null;
-  const venc = encoderElement(encoder, { bitrate: 6000, keyint: 50 });
+  const venc = encoderElement(encoder, { bitrate: 6000, keyint: 60 });
   const vprops = { ...(venc.props ?? {}) };
   if (encoder.factory === 'x264enc') Object.assign(vprops, { 'speed-preset': 'ultrafast', bframes: 0 });
+  // VideoToolbox takes no RGBA, so the picture is converted to NV12 on the GPU; and it names its profile `baseline`,
+  // which constrained-baseline caps refuse. The other encoders convert on the CPU, as a software GPU would.
+  const vt = encoder.factory === 'vtenc_h264_hw';
+  // Its default rate control only aims at an average: test bars set to 6 Mbit/s came out at 28.
+  if (vt) vprops['rate-control'] = 'cbr';
+  const entry = vt
+    ? 'glupload name=in_v ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload'
+    : 'videoconvert n-threads=2 name=in_v';
   const pipeline = [
-    `videoconvert n-threads=2 name=in_v ! ${venc.factory}${Object.keys(vprops).length ? ` ${Object.entries(vprops).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''} ! h264parse config-interval=-1 ! video/x-h264,profile=constrained-baseline ! rtph264pay config-interval=-1 pt=${pt} ! tee name=t allow-not-linked=true`,
+    `${entry} ! ${venc.factory}${Object.keys(vprops).length ? ` ${Object.entries(vprops).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''} ! h264parse config-interval=-1 ! video/x-h264,profile=${vt ? 'baseline' : 'constrained-baseline'} ! rtph264pay config-interval=-1 pt=${pt} ! tee name=t allow-not-linked=true`,
   ];
   const opus = audioBase ? chooseEncoder('opus', status, platform) : null;
   if (opus) {

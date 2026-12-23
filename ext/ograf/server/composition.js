@@ -34,7 +34,7 @@ export function createComposition(ctx, og) {
         description: String(r?.description ?? ''),
         width: clamp(r?.width, 16, 7680, 1920),
         height: clamp(r?.height, 16, 7680, 1080),
-        frameRate: clamp(r?.frameRate, 1, 120, 50),
+        frameRate: clamp(r?.frameRate, 1, 120, 60),
         renderType: r?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime',
       });
     }

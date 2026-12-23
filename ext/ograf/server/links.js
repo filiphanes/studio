@@ -103,6 +103,9 @@ export function createLinks(ctx, og) {
       show = fileOk && mediaVisible(fileLive);
       // Pause is playback control owned by the channel, not a linkable field: a source fed by its file follows it.
       if (!sameValue(l.data?.paused, fileLive.paused === true)) patch.paused = fileLive.paused === true;
+      // So is the way into the file: it comes with the file, null for a cut.
+      const way = fileLive.transition ?? null;
+      if (!sameValue(l.data?.fileTransition ?? null, way)) patch.fileTransition = way;
     }
     if (visLink && linkValues.has(visLink.key)) {
       const on = !!resolveLink(linkValues.get(visLink.key), visLink.path);

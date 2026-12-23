@@ -104,7 +104,9 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
   await t.test('a seek and a pause show at once', async () => {
     await bus.kv.put('media/program/position', 45);
     await until(async () => (await rows())[1].fill > 0.49, { what: 'half the row' });
-    await bus.kv.put('media/program/paused', true);
+    const main = (i) => `document.querySelectorAll('.rd-rows .rd-cue')[${i}].querySelector('.rd-act.fire')`;
+    assert.deepEqual(await page.eval(`[0, 1, 3].map((i) => document.querySelectorAll('.rd-rows .rd-cue')[i].querySelector('.rd-act.fire').title.split(':')[0])`), ['Go', 'Pause this cue', 'Go'], 'only what can wait has a Pause');
+    await page.eval(`${main(1)}.click()`);
     await until(async () => (await bus.kv.fetch('rundown/running'))[1].clock.paused === true, { what: 'the pause in the record' });
     await wait(300);
     const { time, fill } = (await rows())[1];
@@ -113,6 +115,11 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
     assert.equal(later.time, time);
     assert.ok(Math.abs(later.fill - fill) < 0.002, `${later.fill} ${fill}`);
     await page.shot('31-paused');
+    assert.equal(await page.eval(`${main(1)}.title`), 'Let this cue go on');
+    await page.eval(`${main(1)}.click()`);
+    await until(async () => (await bus.kv.fetch('media/program/live')).paused === false, { what: 'the clip going on' });
+    assert.ok((await bus.kv.fetch('media/program/live')).position >= 45, 'from where it was, not from the beginning');
+    await until(() => page.eval(`${main(1)}.title.startsWith('Pause')`), { what: 'Pause again' });
   });
 
   await t.test('a cue ends when its content is taken off elsewhere, and by its own stop', async () => {

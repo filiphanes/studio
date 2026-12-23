@@ -15,11 +15,12 @@ import { formatDuration as formatTime, formatLength, formatRunningTime, parseDur
 import { deref } from '@studio/schema-registry';
 import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
-import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, targetsOfAction } from './cues.js';
-import { assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, orderAt, patchOf, renumber, same, split } from './store.js';
+import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, takesTransition, targetsOfAction } from './cues.js';
+import { isGroup } from './groups.js';
+import { arrange, assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, patchOf, placeIn, same, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
-export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, targetsOfAction };
+export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, takesTransition, targetsOfAction };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -112,7 +113,15 @@ const brief = (v) => {
 const pct = (v) => `${Math.round(Math.min(1, Math.max(0, Number(v) || 0)) * 100)}%`;
 
 const leafName = (path) => String(path ?? '').split('/').pop().replace(/\.[^.]+$/, '').trim();
-const fileName = (path) => String(path ?? '').split('/').pop().trim();
+/** The name of a file by its path or address (`/files/…`, encoded). */
+const fileName = (path) => {
+  const name = String(path ?? '').split('/').pop().trim();
+  try {
+    return String(path).startsWith('/files/') ? decodeURIComponent(name) : name;
+  } catch {
+    return name; // a % that encodes nothing
+  }
+};
 
 /** The plain values an action sets (a command's arguments); a switch says only "off". */
 const plainOf = (v, t) =>
@@ -208,7 +217,7 @@ export function summaryOf(item) {
  * the song, verse, graphic or media file it puts on air ("walk-in.mp4"), else what it does ("Desk fader: 75%"). The
  * row's icon says which kind of content it is.
  */
-export const nameOf = (item, t, items) => String(item?.title ?? '').trim() || (partsOf(item, t, items)[0]?.name ?? t('cue.newDefault'));
+export const nameOf = (item, t, items) => String(item?.title ?? '').trim() || (partsOf(item, t, items)[0]?.name ?? t(isGroup(item) ? 'group.default' : 'cue.newDefault'));
 
 export const cueIncomplete = (item, items = []) => (item?.actions ?? []).some((action) => isActionIncomplete(action, items));
 
@@ -375,29 +384,34 @@ export function rundown(ctx) {
     remove: (list, id) => write(cueKey(list, id), undefined),
     /**
      * Insert `cue` (with its id) at index `at` of `items` (the list's cues in order, without it; −1 appends). When no
-     * `order` fits between its neighbours any more, the list is numbered again first. The cue goes into `items` at
-     * once, so a second insert before the echo places itself after it.
+     * `order` fits between its neighbours any more, they are numbered again first. The cue goes into `items` at once, so a
+     * second insert before the echo places itself after it. Its `parent` is the group it goes into.
      */
     insert: (list, items, cue, at = -1) => {
       const i = at < 0 ? items.length : Math.min(at, items.length);
       const done = place(list, items.slice(), cue, i, { create: true });
       items.splice(i, 0, cue);
+      items.splice(0, items.length, ...arrange(items));
       return done;
     },
-    /** Move the cue at index `at` of `items` (the list's cues in their new order): its `order` alone is written. */
-    move: (list, items, at) => place(list, items.filter((_, i) => i !== at), items[at], at, { merge: true }),
+    /**
+     * Move `cue` to index `at` of `items` (the list's cues in order, without it and its subcues), into the group `parent`
+     * (null: none). Only the cue is written, its `order` and, when that changes, its group.
+     */
+    move: (list, items, cue, at, parent = null) => {
+      const joins = (cue.parent ?? null) !== parent;
+      if (parent) cue.parent = parent;
+      else delete cue.parent;
+      return place(list, items, cue, at, { merge: true, ...(joins && { patch: { parent } }) });
+    },
   };
-  async function place(list, others, cue, at, opts) {
-    let order = orderAt(others, at);
-    if (order == null) {
-      const numbered = renumber(others);
-      const moved = others.filter((c, i) => c.order !== numbered[i].order);
-      others.forEach((c, i) => (c.order = numbered[i].order)); // the local copies too
-      await Promise.all(moved.map((c) => write(cueKey(list, c.id), { order: c.order }, { merge: true })));
-      order = orderAt(others, at);
-    }
-    cue.order = order; // the local copy too, so the echo leaves the rows as they are
-    return write(cueKey(list, cue.id), opts.merge ? { order } : { ...cueValue(cue), order }, opts);
+  async function place(list, others, cue, at, { patch = {}, ...opts }) {
+    const { order, moved } = placeIn(others, cue, at);
+    cue.order = order; // the local copies too, so the echo leaves the rows as they are
+    for (const { id, order: n } of moved) others.find((x) => x.id === id).order = n;
+    // With nothing to number again it is sent at once: a removal right after it must not overtake it.
+    if (moved.length) await Promise.all(moved.map((x) => write(cueKey(list, x.id), { order: x.order }, { merge: true })));
+    return write(cueKey(list, cue.id), opts.merge ? { order, ...patch } : { ...cueValue(cue), order }, opts);
   }
   const lists = {
     /** Merge `patch` into a list's own fields (name, loop, transition…). */
@@ -464,7 +478,28 @@ export const CSS = `
 .rd-cue.drop-after::after { bottom:-1px; }
 .rd-cue.dragging { opacity:.4; }
 .rd-rows > .rd-cue { view-transition-name: match-element; content-visibility: auto; contain-intrinsic-size: auto 28px; scroll-margin-block: 6px; }
-/* The list's own last row: add a cue at the end, in the list rather than in the pane header. */
+/* A picture or a clip has its thumbnail as its icon; the cues beside it keep its width, so the names stay in line. */
+.rd-cue.pics { grid-template-columns:22px 46px minmax(0,1fr) auto auto; }
+.rd-cue.pics .rd-ico { width:46px; height:26px; }
+.rd-ico .sc-thumb { background:var(--bg-deep); }
+/* Groups: the subcues are set in under their group, with a line along them. */
+.rd-cue.sub { padding-left:20px; grid-template-columns:28px 15px minmax(0,1fr) auto auto; background:var(--panel-2); }
+.rd-cue.sub:hover { background:color-mix(in srgb, var(--panel-2) 80%, var(--border)); }
+.rd-cue.sub.sel { background:var(--select); }
+.rd-cue.sub.onair { background:color-mix(in srgb, var(--tally) 12%, var(--panel-2)); }
+.rd-cue.sub.onair.sel { background:color-mix(in srgb, var(--tally) 14%, var(--select)); }
+.rd-cue.sub.pics { grid-template-columns:28px 46px minmax(0,1fr) auto auto; }
+.rd-cue.folded { display:none; }
+.rd-fold { width:21px; height:100%; margin-left:-3px; padding:0; color:var(--text-dim); background:transparent; }
+.rd-fold:hover { color:var(--text); }
+.rd-fold .sc-ico { width:12px; height:12px; }
+.rd-cue.drop-into { box-shadow:inset 0 0 0 2px var(--accent); }
+.rd-loop { display:grid; place-items:center; }
+.rd-loop[hidden] { display:none; }
+.rd-loop .sc-ico { width:11px; height:11px; }
+/* The list's own last row: add a cue or a group at the end, in the list rather than in the pane header. */
+.rd-adds { display:flex; }
+.rd-adds .rd-add:last-child { width:auto; flex:none; padding-right:12px; }
 .rd-add { box-sizing:border-box; display:flex; align-items:center; gap:7px; width:100%; min-height:28px; padding:0 8px;
   border:0; border-bottom:1px solid rgba(255,255,255,.035); background:transparent; color:var(--text-faint); cursor:pointer;
   font:600 12px var(--sans); text-align:left; }

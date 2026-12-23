@@ -66,3 +66,19 @@ fn the_stromdsp_plugin_registers_its_meter() {
         "stromdsp-meter is not registered"
     );
 }
+
+#[test]
+fn a_progressive_jpeg_is_decoded() {
+    use gst::prelude::*;
+    gst::init().unwrap();
+    prefer_software_jpeg();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/main/progressive.jpg");
+    let pipeline = gst::parse::launch(&format!("filesrc location=\"{file}\" ! decodebin3 ! fakesink sync=false")).unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let end = pipeline.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(10), &[gst::MessageType::Eos, gst::MessageType::Error]);
+    pipeline.set_state(gst::State::Null).unwrap();
+    match end.as_ref().map(|message| message.view()) {
+        Some(gst::MessageView::Eos(_)) => {}
+        other => panic!("the picture was not decoded: {other:?}"),
+    }
+}

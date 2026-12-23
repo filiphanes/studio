@@ -9,7 +9,6 @@ export const icon = 'media'; // the panel menu reads this literal (core/src/mani
 export const role = 'browse';
 import { idFrom } from '@studio/keyexpr';
 import { contributions, onExtensionsChange } from '@studio/extensions';
-import { iconEl } from '@studio/ui-kit';
 import {
   MEDIA_CHANNEL_KINDS,
   channelAccepts,
@@ -21,7 +20,8 @@ import {
 } from '@studio/media-channel';
 import { isM3uFile } from '@studio/m3u';
 import { DEFAULT_IMAGE_SECONDS, loadPlaylist, loadSequence, playlistSeconds, playlistTitle } from '@studio/sequence';
-import { probeDuration } from '@studio/media-play';
+import { knownDuration, probeDuration } from '@studio/media-play';
+import { mediaThumb, whenSeen } from '@studio/media-thumb';
 import { formatLength, formatRunningTime } from '@studio/schema-form';
 import { clamp } from '@studio/util';
 import { MIN_TRIM, createTimeline, round1 } from '../timeline.js';
@@ -37,19 +37,13 @@ const CSS = `
 .md-card.live { border-color:var(--tally); background:color-mix(in srgb, var(--tally) 10%, var(--panel-2)); }
 .md-card.live::after { content:''; position:absolute; inset:-1px; border:2px solid var(--tally); pointer-events:none; z-index:2; }
 .md-card.loaded { border-color:color-mix(in srgb, var(--warn) 45%, var(--border)); }
-/* The transparency checker (8px squares) is a conic pattern so it can take the theme's variables. */
-.md-thumb { position:relative; aspect-ratio:16/9; overflow:hidden; background-color:var(--panel);
-  background-image:conic-gradient(var(--panel-2) 25%, transparent 0 50%, var(--panel-2) 0 75%, transparent 0);
-  background-size:16px 16px; }
-.md-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; -webkit-user-drag:none; }
-.md-thumb .md-icon { position:absolute; inset:0; display:grid; place-items:center; color:var(--text-faint); }
 .md-badge { position:absolute; right:3px; bottom:3px; font:10px/1 var(--mono); padding:2px 4px; border-radius:0; background:rgba(0,0,0,.68); color:var(--text); }
 .md-meta { min-width:0; }
 .md-name { min-width:0; }
 .md-sub { min-width:0; }
 .md-folder { display:flex; align-items:center; gap:6px; }
 .md-playlist.drop-target { border-color:var(--accent); }
-.md-folder .md-icon { font-size:23px; }
+.md-folder .sc-thumb { height:54px; font-size:23px; }
 .md-transport { flex:none; border-bottom:1px solid var(--border); background:var(--panel); padding:4px 6px 5px; display:flex; flex-direction:column; gap:4px; }
 .md-trow { display:flex; align-items:center; flex-wrap:wrap; gap:1px; min-width:0; }
 .md-title { flex:1; min-width:0; font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -111,16 +105,7 @@ export function mount(el, ctx) {
   let query = '';
   let liveOff = null;
   let lastVolume = Math.max(0, Math.min(100, Number(ctx.state.get().volume) || 100));
-  const posters = new Map(); // url → probe task { kind, run, listeners, src?, duration?, error? }
-  const durations = new Map(); // url → seconds, from a metadata-only probe of the live file
-  const posterQueue = [];
-  const durationPending = new Set();
   let durationFor = null; // live file whose duration was already reported to the backend
-  let posterActive = 0;
-  const posterVideos = new Set();
-  const audioProbes = new Set();
-  let thumbObserver = null;
-  let thumbStarts = new WeakMap(); // card element → the queueing step its observation runs
   let disposed = false;
 
   const channel = () => channels.val.find((c) => c.id === channelId) ?? null;
@@ -144,8 +129,6 @@ export function mount(el, ctx) {
   async function loadDir() {
     const run = ++dirLoads;
     loading.val = true;
-    resetThumbs();
-    cancelQueuedThumbTasks();
     try {
       const list = await files.list(currentPath());
       if (run !== dirLoads) return;
@@ -161,241 +144,20 @@ export function mount(el, ctx) {
     }
   }
 
-  // ── poster / duration probes (lazy, no ffmpeg) ──────────────────────
-  // One shared queue runs at most two probes at once; cards subscribe to a task and are called back when
-  // it settles, so no card polls. Audio only needs the metadata probe; video also captures a frame.
-  const POSTER_CACHE_MAX = 150;
-  const PROBE_ACTIVE_MAX = 2;
-
-  // Cap the data-URL cache; never evict a running probe or the file the playhead reads.
-  function trimPosters() {
-    if (posters.size <= POSTER_CACHE_MAX) return;
-    for (const [url, task] of posters) {
-      if (posters.size <= POSTER_CACHE_MAX) return;
-      if (url === liveFile()) continue; // the playhead still reads this duration
-      if (task.src || task.duration || task.error) posters.delete(url);
-    }
-  }
-
-  function queueThumbTask(url, kind) {
-    const cached = posters.get(url);
-    if (cached) return cached;
-    const task = {
-      url,
-      kind,
-      run: kind === 'video' ? capturePoster : (u) => probeFileDuration(u, 'audio'),
-      listeners: new Set(),
-    };
-    posters.set(url, task);
-    trimPosters();
-    posterQueue.push(task);
-    pumpThumbTasks();
-    return task;
-  }
-
-  function pumpThumbTasks() {
-    while (!disposed && posterActive < PROBE_ACTIVE_MAX && posterQueue.length) {
-      const task = posterQueue.shift();
-      posterActive++;
-      Promise.resolve()
-        .then(() => task.run(task.url))
-        .then(
-          (result) => settleThumbTask(task, typeof result === 'number' ? { duration: result } : result),
-          () => settleThumbTask(task, { error: true }),
-        )
-        .finally(() => {
-          posterActive--;
-          pumpThumbTasks();
-        });
-    }
-  }
-
-  function settleThumbTask(task, patch) {
-    Object.assign(task, patch);
-    if (!disposed) {
-      for (const fn of task.listeners) {
-        try {
-          fn(task);
-        } catch {
-          /* a card listener must not stall the queue */
-        }
-      }
-    }
-    task.listeners.clear();
-    trimPosters();
-  }
-
-  // Sync runs now when the task already settled, else on completion. An in-flight probe may still finish
-  // into a card that a re-render detached; that result stays cached for the card that replaced it.
-  function attachThumbTask(task, box, sync) {
-    if (task.src || task.duration || task.error) {
-      sync(task);
-      return;
-    }
-    task.listeners.add((done) => {
-      if (box.isConnected) sync(done);
-    });
-  }
-
-  function observeThumb(target, start) {
-    if (!start) return;
-    if (!thumbObserver) {
-      start(); // no IntersectionObserver: queue as soon as the card is built
-      return;
-    }
-    thumbStarts.set(target, start);
-    thumbObserver.observe(target);
-  }
-
-  // A folder change drops probes that have not started; in-flight probes finish without touching detached cards.
-  function cancelQueuedThumbTasks() {
-    for (const task of posterQueue) {
-      task.listeners.clear();
-      if (posters.get(task.url) === task) posters.delete(task.url);
-    }
-    posterQueue.length = 0;
-    trimPosters();
-  }
-
-  // Metadata only: a live URL may be cross-origin, so no canvas and no frame decode. This is also
-  // much cheaper than a poster when only the duration is missing.
-  function probeFileDuration(url, kind) {
-    return new Promise((resolve, reject) => {
-      const el = document.createElement(kind === 'audio' ? 'audio' : 'video');
-      (kind === 'audio' ? audioProbes : posterVideos).add(el);
-      el.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-      document.body.append(el);
-      let done = false;
-      const finish = (fn, value) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        try {
-          el.removeAttribute('src');
-          el.load();
-        } catch {
-          /* ignore */
-        }
-        (kind === 'audio' ? audioProbes : posterVideos).delete(el);
-        el.remove();
-        fn(value);
-      };
-      const timer = setTimeout(() => finish(reject, new Error('metadata timeout')), 8000);
-      el.preload = 'metadata';
-      el.onloadedmetadata = () => {
-        const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
-        if (duration) finish(resolve, duration);
-        else finish(reject, new Error('unknown duration'));
-      };
-      el.onerror = () => finish(reject, new Error('unsupported media'));
-      el.src = url;
-    });
-  }
-
-  function capturePoster(url) {
-    return new Promise((resolve, reject) => {
-      const video = document.createElement('video');
-      posterVideos.add(video);
-      // A detached <video> may never fetch in Chromium; keep it in the DOM but invisible while
-      // decoding one frame.
-      video.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-      document.body.append(video);
-      let done = false;
-      const finish = (fn, value) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        try {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        } catch {
-          /* ignore */
-        }
-        posterVideos.delete(video);
-        video.remove();
-        fn(value);
-      };
-      const timer = setTimeout(() => finish(reject, new Error('metadata timeout')), 8000);
-      video.preload = 'auto';
-      video.muted = true;
-      video.playsInline = true;
-      video.src = url;
-      let duration = 0;
-      const draw = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = 320;
-          canvas.height = 180;
-          const c = canvas.getContext('2d');
-          c.fillStyle = '#101114';
-          c.fillRect(0, 0, 320, 180);
-          const vw = video.videoWidth || 16;
-          const vh = video.videoHeight || 9;
-          const scale = Math.max(320 / vw, 180 / vh);
-          c.drawImage(video, (320 - vw * scale) / 2, (180 - vh * scale) / 2, vw * scale, vh * scale);
-          finish(resolve, { src: canvas.toDataURL('image/jpeg', 0.72), duration });
-        } catch (err) {
-          finish(reject, err);
-        }
-      };
-      video.onerror = () => finish(reject, new Error('unsupported media'));
-      video.onloadedmetadata = () => {
-        duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      };
-      video.onloadeddata = () => {
-        if (video.videoWidth && video.videoHeight) {
-          try {
-            video.currentTime = duration ? Math.min(0.5, duration * 0.05) : 0;
-          } catch {
-            /* ignore */
-          }
-          /* draw on the next frame, when the seek has produced a picture */
-          if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(() => draw());
-          else video.onseeked = draw;
-        } else {
-          draw();
-        }
-      };
-    });
-  }
-
+  /** A file's thumbnail with its length on it, as far as it has one. */
   function thumbFor(entry) {
     const kind = kindOf(entry);
-    const box = div({ class: 'md-thumb' });
-    const image = (src) => van.tags.img({ src, alt: '', loading: 'lazy', decoding: 'async' });
-    let start = null;
-    if (kind === 'image') {
-      box.append(image(entry.url));
-    } else if (kind === 'video') {
-      const icon = div({ class: 'md-icon' }, iconEl('play', { size: 22 }));
-      const badge = span({ class: 'md-badge', hidden: true });
-      box.append(icon, badge);
-      const sync = (task) => {
-        if (!task.src) return;
-        icon.remove();
-        box.prepend(image(task.src));
-        if (task.duration) {
-          badge.textContent = formatLength(task.duration);
-          badge.hidden = false;
-        }
-      };
-      const cached = posters.get(entry.url);
-      if (cached) attachThumbTask(cached, box, sync);
-      else start = () => attachThumbTask(queueThumbTask(entry.url, 'video'), box, sync);
-    } else if (kind === 'audio') {
-      const badge = span({ class: 'md-badge', hidden: true });
-      box.append(div({ class: 'md-icon' }, iconEl('lyrics', { size: 22 })), badge);
-      const sync = (task) => {
-        if (!task.duration) return;
-        badge.textContent = formatLength(task.duration);
-        badge.hidden = false;
-      };
-      const cached = posters.get(entry.url);
-      if (cached) attachThumbTask(cached, box, sync);
-      else start = () => attachThumbTask(queueThumbTask(entry.url, 'audio'), box, sync);
-    }
-    return { el: box, start };
+    const badge = span({ class: 'md-badge', hidden: true });
+    const length = () => {
+      const seconds = knownDuration(entry.url);
+      badge.textContent = formatLength(seconds);
+      badge.hidden = !(seconds > 0);
+    };
+    const box = mediaThumb(entry.url, { kind, onPoster: length });
+    if (kind === 'audio') whenSeen(box, () => probeDuration(entry.url).then(length));
+    if (kind !== 'image') length();
+    box.append(badge);
+    return box;
   }
 
   // ── channel parameters ──────────────────────────────────────────────
@@ -417,8 +179,7 @@ export function mount(el, ctx) {
   const liveEnded = () => mediaEnded(live.val, hubNow(), currentDuration());
   function currentDuration() {
     if (Number(live.val?.duration) > 0) return Number(live.val.duration);
-    const url = liveFile() ?? '';
-    return Number(posters.get(url)?.duration) || durations.get(url) || 0;
+    return knownDuration(liveFile()) || 0;
   }
 
   function take(entry) {
@@ -426,7 +187,7 @@ export function mount(el, ctx) {
     if (!kind) return;
     if (live.val?.file === entry.url && !live.val.blank) return; // already on air; use restart for a replay
     // The take; the duration (when the poster probe already knows it) follows in KV order.
-    const known = Number(posters.get(entry.url)?.duration) || 0;
+    const known = knownDuration(entry.url) || 0;
     param('file', entry.url).then(() => known && param('duration', known));
   }
 
@@ -440,23 +201,13 @@ export function mount(el, ctx) {
       durationFor = url;
       return;
     }
-    if (durationFor === url || durationPending.has(url)) return;
+    if (durationFor === url) return;
     const kind = l.itemKind ?? mediaKindOfFile(url);
     if (kind === 'image') return;
     durationFor = url;
-    const known = Number(posters.get(url)?.duration) || durations.get(url) || 0;
-    if (known) {
-      param('duration', known);
-      return;
-    }
-    durationPending.add(url);
-    probeFileDuration(url, kind)
-      .then((duration) => {
-        durations.set(url, duration);
-        if (!disposed && liveFile() === url && !(Number(live.val?.duration) > 0)) param('duration', duration);
-      })
-      .catch(() => {})
-      .finally(() => durationPending.delete(url));
+    probeDuration(url).then((duration) => {
+      if (duration > 0 && !disposed && liveFile() === url && !(Number(live.val?.duration) > 0)) param('duration', duration);
+    });
   }
 
   // ── transport ───────────────────────────────────────────────────────
@@ -684,22 +435,6 @@ export function mount(el, ctx) {
   const grid = ctx.ui.Grid({ min: '132px', class: 'md-grid', role: 'listbox', 'aria-label': t('library') });
   const empty = ctx.ui.Empty('', null, { hidden: true });
   const scrollEl = div({ class: 'sc-scroll' }, empty, grid);
-  // One panel-wide observer queues a card's probe only once the card is near the viewport. The queue and
-  // the cache outlive a render; the observations do not (renderGrid disconnects them first).
-  if (typeof IntersectionObserver === 'function') {
-    thumbObserver = new IntersectionObserver(
-      (list) => {
-        for (const entry of list) {
-          if (!entry.isIntersecting) continue;
-          thumbObserver.unobserve(entry.target);
-          const start = thumbStarts.get(entry.target);
-          thumbStarts.delete(entry.target);
-          start?.();
-        }
-      },
-      { root: scrollEl, rootMargin: '200px' },
-    );
-  }
 
   /** Append a file to the Rundown as a media cue on this channel (the same cue a drag makes). */
   const addToRundown = async (entry) => {
@@ -877,7 +612,7 @@ export function mount(el, ctx) {
     const card = ctx.ui.Card(
       {
         class: 'md-card md-playlist',
-        media: div({ class: 'md-thumb' }, div({ class: 'md-icon' }, iconEl('list', { size: 22 })), badge),
+        media: [mediaThumb('', { icon: 'list' }), badge],
         title: nameOfList(rec),
         tip: `${nameOfList(rec)}\n${t('playlist.hint')}`,
         draggable: 'true', // into the Rundown: a playlist cue
@@ -900,7 +635,7 @@ export function mount(el, ctx) {
       { icon: 'trash', label: t('playlist.delete'), hold: true, onClick: () => deleteList(rec.id) },
     ]);
     // Its length when it scrolls into view (a video without a length of its own is probed).
-    observeThumb(card, () =>
+    whenSeen(card, () =>
       lengthOf(rec).then((seconds) => {
         badge.textContent = formatLength(seconds);
         badge.hidden = !seconds;
@@ -915,7 +650,7 @@ export function mount(el, ctx) {
     const card = ctx.ui.Card(
       {
         class: 'md-card md-m3u',
-        media: div({ class: 'md-thumb' }, div({ class: 'md-icon' }, iconEl('list', { size: 22 }))),
+        media: mediaThumb('', { icon: 'list' }),
         title: entry.name,
         tip: `${entry.name}\n${t('playlist.m3uHint')}`,
         draggable: 'true',
@@ -956,7 +691,7 @@ export function mount(el, ctx) {
             }
           },
         },
-        div({ class: 'md-thumb', style: 'aspect-ratio:auto;min-height:54px;display:grid;place-items:center' }, span({ class: 'md-icon' }, iconEl('chevronRight', { size: 18 }))),
+        mediaThumb('', { icon: 'chevronRight', size: 18 }),
         div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, entry.agent ? t('folderOn', { agent: entry.agent }) : t('folder'))),
       );
       ctx.ui.contextMenu(folder, () => [
@@ -968,10 +703,9 @@ export function mount(el, ctx) {
     }
     const url = entry.url;
     const current = liveFile() === url;
-    const thumb = thumbFor(entry);
     const card = ctx.ui.Card({
       class: `md-card${current && !live.val?.blank ? ' live' : current ? ' loaded' : ''}`,
-      media: thumb.el,
+      media: thumbFor(entry),
       title: mediaTitle(entry.name),
       tip: `${entry.name}\n${t('takeHint')}${entry.agent ? `\n${t('onAgent', { agent: entry.agent })}` : ''}`,
       draggable: 'true', // drag into the Rundown to make it a cue on this channel
@@ -1009,17 +743,10 @@ export function mount(el, ctx) {
         ...manageItems(card, entry),
       ];
     });
-    observeThumb(card, thumb.start);
     return card;
   };
 
-  function resetThumbs() {
-    thumbObserver?.disconnect();
-    thumbStarts = new WeakMap();
-  }
-
   function renderGrid() {
-    resetThumbs();
     const q = query.toLowerCase();
     const dirs = dirEntries().filter((x) => !q || x.name.toLowerCase().includes(q));
     // Playlists are rundowns, not files of a folder: they head the library's top level.
@@ -1384,29 +1111,7 @@ export function mount(el, ctx) {
     offChannels?.();
     offFiles?.();
     liveOff?.();
-    resetThumbs();
-    cancelQueuedThumbTasks();
     visible.disconnect();
-    for (const v of posterVideos) {
-      try {
-        v.pause();
-        v.removeAttribute('src');
-        v.load();
-      } catch {
-        /* ignore */
-      }
-    }
-    posterVideos.clear();
-    for (const a of audioProbes) {
-      try {
-        a.removeAttribute('src');
-        a.load();
-      } catch {
-        /* ignore */
-      }
-      a.remove();
-    }
-    audioProbes.clear();
     refreshFiles.cancel?.();
   });
 

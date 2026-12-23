@@ -25,8 +25,10 @@
           "on": "playout/{channel}/layer/{layer}/live#visible",
           "content": "playout/{channel}/layer/{layer}/live#producer",
           "clock": "playout/{channel}/layer/{layer}/live",
-          "stop": { "address": "playout/@command/stop", "value": { "channel": "{channel}", "layer": "{layer}" } }
+          "stop": { "address": "playout/@command/stop", "value": { "channel": "{channel}", "layer": "{layer}" } },
+          "pause": "playout/{channel}/layer/{layer}/paused"
         },
+        "transition": { "styles": { "fade": "mix", "slide": "push", "zoom": "mix" } },
         "match": "playout/*/layer/*/**",
         "order": 40
       },
@@ -208,7 +210,7 @@
           "titleKey": "schemas.frameRate",
           "minimum": 1,
           "maximum": 240,
-          "default": 50
+          "default": 60
         },
         "sampleRate": {
           "type": "integer",
@@ -1281,7 +1283,7 @@
               "titleKey": "schemas.output.keyint",
               "descriptionKey": "schemas.output.keyint.description",
               "minimum": 1,
-              "default": 50
+              "default": 60
             }
           },
           "required": [
@@ -1900,7 +1902,7 @@
           "titleKey": "schemas.frameRate",
           "minimum": 1,
           "maximum": 240,
-          "default": 50,
+          "default": 60,
           "x-ui": {
             "visibleWhen": {
               "kind": [
@@ -2224,7 +2226,7 @@
         "name": "Program",
         "width": 1920,
         "height": 1080,
-        "frameRate": 50,
+        "frameRate": 60,
         "sampleRate": 48000,
         "audioChannels": 2,
         "background": "#000000",

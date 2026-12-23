@@ -14,6 +14,7 @@
     "@studio/media-channel": "/media-channel.js",
     "@studio/media-follower": "/media-follower.js",
     "@studio/media-play": "/media-play.js",
+    "@studio/media-thumb": "/media-thumb.js",
     "@studio/m3u": "/m3u.js",
     "@studio/sequence": "/sequence.js",
     "@studio/panel-url": "/panel-url.js",

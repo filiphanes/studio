@@ -645,6 +645,34 @@ fn every_layer_has_an_audio_bus_and_a_meter_even_without_sound() {
 /// silent on the layer and in the master while its picture shows. And the mixers have to wait as long as its source takes,
 /// or they drop all but a few buffers.
 #[test]
+fn the_sound_of_a_channel_made_later_starts_at_the_present() {
+    gst::init().unwrap();
+    crate::engine_context::clock_and_base_time();
+    std::thread::sleep(Duration::from_millis(1500));
+    // A name of its own: the other tests' channels play in this process too, and an intersink's name is taken once.
+    let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000ff")]));
+    spec.id = "later".into();
+    let channel = Channel::new(&spec).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for name in ["amix", "amix_1"] {
+        let tx = tx.clone();
+        let pad = channel.pipeline().by_name(name).unwrap().static_pad("src").unwrap();
+        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+                let _ = tx.send((name, buffer.pts()));
+            }
+            gst::PadProbeReturn::Remove
+        });
+    }
+    channel.pipeline().set_state(gst::State::Playing).unwrap();
+    for _ in 0..2 {
+        let (name, pts) = rx.recv_timeout(Duration::from_secs(5)).expect("both mixers run");
+        assert!(pts >= Some(gst::ClockTime::from_mseconds(1400)), "{name} starts at {pts:?}, not at the present");
+    }
+    channel.pipeline().set_state(gst::State::Null).unwrap();
+}
+
+#[test]
 fn a_layer_added_to_a_running_channel_is_heard() {
     gst::init().unwrap();
     let mut channel = Channel::new(&channel_spec(serde_json::json!([]))).unwrap();

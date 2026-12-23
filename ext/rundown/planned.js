@@ -5,6 +5,8 @@
  * A list with a `date` runs on that day: its times follow each other, so one earlier than the planned time before it is
  * after midnight. A list without a date runs every day.
  */
+import { isOn } from './groups.js';
+
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -33,7 +35,7 @@ export function plannedCues(list, from) {
       if (due < before) due = at(time, date, ++day);
       before = due;
     } else if (due < from) due = at(time, date, 1);
-    if (cue.enabled !== false && due >= from) out.push({ id: cue.id, index, at: due });
+    if (isOn(list.items, cue) && due >= from) out.push({ id: cue.id, index, at: due });
   });
   return out;
 }

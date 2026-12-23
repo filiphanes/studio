@@ -20,14 +20,17 @@ const GATHER = 40;
 const CLOCK = ['file', 'position', 'startedAt', 'start', 'end', 'duration', 'speed', 'loop', 'paused'];
 
 /**
- * `watch(key, fn)` follows a KV key (→ off), `now()` is the show clock, `publish(record)` writes the record.
- * The record: `[{ list, cue, since, of, on: { "<address>": <content> }, clock? }]` in the order they were fired; `of` is
- * how many things the cue puts on air, `on` those that are, `clock` the transport of the first clip among them.
+ * `watch(key, fn)` follows a KV key (→ off), `now()` is the show clock, `publish(record)` writes the record, `changed()`
+ * is called after every look at what the owners publish, whether the record changed or not, and `lost(list, cue)` when another cue has taken a place of that one.
+ * The record: `[{ list, cue, since, of, on: { "<address>": <content> }, clock?, pausedAt? }]` in the order they were fired;
+ * `of` is how many things the cue puts on air, `on` those that are, `clock` the transport of the first clip among them,
+ * `pausedAt` since when that is paused: the cue's time stands still, and `since` moves on by the pause when it goes on.
  */
-export function createRunning({ watch, now, publish }) {
+export function createRunning({ watch, now, publish, changed: onChange = () => {}, lost = () => {} }) {
   const places = new Map(); // the address that says it is on → { list, cue, of, since, settling, content, air }
   const values = new Map(); // key → its value
   const watched = new Map(); // key → off
+  const held = new Map(); // "<list>/<cue>" → since when its clip is paused
   let loading = 0; // watches whose first value is still to come
   let timer = null;
   let ends = null; // the end of a sound, which leaves nothing on air
@@ -54,6 +57,9 @@ export function createRunning({ watch, now, publish }) {
     return finished(place) ? undefined : content;
   };
 
+  /** The clips of a cue that are on air and can be paused. */
+  const clipsOf = (list, id) => [...places.values()].filter((place) => place.list === list && place.cue === id && place.air.pause && clockOf(place) && contentOf(place) !== undefined);
+
   const records = () => {
     const cues = new Map();
     for (const [address, place] of places) {
@@ -71,6 +77,18 @@ export function createRunning({ watch, now, publish }) {
       const clock = rec.clock ? null : clockOf(place);
       if (clock) rec.clock = Object.fromEntries(CLOCK.filter((k) => clock[k] !== undefined).map((k) => [k, clock[k]]));
     }
+    for (const id of held.keys()) if (!cues.has(id)) held.delete(id);
+    for (const [id, rec] of cues) {
+      if (rec.clock?.paused) {
+        if (!held.has(id)) held.set(id, now());
+        rec.pausedAt = held.get(id);
+      } else if (held.has(id)) {
+        const pause = now() - held.get(id);
+        held.delete(id);
+        rec.since += pause;
+        for (const place of places.values()) if (place.list === rec.list && place.cue === rec.cue && place.since != null) place.since += pause;
+      }
+    }
     return [...cues.values()];
   };
   const report = () => {
@@ -83,6 +101,7 @@ export function createRunning({ watch, now, publish }) {
       last = next;
       publish(next);
     }
+    onChange();
     clearTimeout(ends);
     const left = [...places.values()].filter((place) => contentOf(place) !== undefined).flatMap((place) => {
       const clock = clockOf(place);
@@ -139,7 +158,7 @@ export function createRunning({ watch, now, publish }) {
           if (failed.has(place.air.address) && places.get(place.air.on) === place) {
             if (place.before) places.set(place.air.on, place.before);
             else places.delete(place.air.on);
-          }
+          } else if (place.before) lost(place.before.list, place.before.cue);
           place.before = null;
         }
         changed();
@@ -154,7 +173,8 @@ export function createRunning({ watch, now, publish }) {
     },
     /** What was running when the engine stopped, from its last record: `cueOf(list, id)` is the cue, or null. */
     restore(record, cueOf, items) {
-      for (const { list, cue: id, since, of, on } of Array.isArray(record) ? record : []) {
+      for (const { list, cue: id, since, of, on, pausedAt } of Array.isArray(record) ? record : []) {
+        if (pausedAt) held.set(`${list}/${id}`, pausedAt);
         const cue = cueOf(list, id);
         for (const air of cue ? onAirOf(cue, items) : []) {
           if (places.has(air.on) || !Object.hasOwn(on ?? {}, air.on)) continue;
@@ -165,17 +185,42 @@ export function createRunning({ watch, now, publish }) {
       follow();
       changed();
     },
-    /** The actions that take a cue (by id; every running cue without one) off air: [{ list, cue, actions }]. */
-    stops(id = null) {
+    /** The actions that take cues (by id; every running cue without `ids`) off air: [{ list, cue, actions }]. */
+    stops(ids = null) {
       const out = new Map();
       for (const place of places.values()) {
-        if ((id != null && place.cue !== id) || contentOf(place) === undefined || !place.air.stop) continue;
+        if ((ids && !ids.includes(place.cue)) || contentOf(place) === undefined || !place.air.stop) continue;
         const key = `${place.list}/${place.cue}`;
         if (!out.has(key)) out.set(key, { list: place.list, cue: place.cue, actions: [] });
         out.get(key).actions.push(place.air.stop);
       }
       return [...out.values()];
     },
+    /**
+     * Whether a cue still has a place it took: `null` while its owners settle, else true or false. A sound that is over keeps
+     * its place until something else takes it.
+     */
+    holds(list, id) {
+      const mine = [...places.values()].filter((place) => place.list === list && place.cue === id);
+      if (mine.some((place) => place.settling)) return null;
+      return mine.some((place) => read(place.air.on) && same(read(place.air.content), place.content));
+    },
+    /** The seconds the first clip of a cue plays for, as its owner knows it, else 0. */
+    clipOf(list, id) {
+      for (const place of places.values()) {
+        const clock = place.list === list && place.cue === id && !place.settling ? clockOf(place) : null;
+        if (clock) return Math.max(0, mediaLimit(clock) - (Number(clock.start) || 0)) / (Number(clock.speed) || 1);
+      }
+      return 0;
+    },
+    /** Whether the first clip of a cue that can be paused is; null: none of it is on air. */
+    paused(list, id) {
+      const place = clipsOf(list, id)[0];
+      return place ? clockOf(place).paused === true : null;
+    },
+    /** The actions that pause the clips of a cue (`on`), or let them play on. */
+    pauses: (list, id, on) =>
+      clipsOf(list, id).map(({ air }) => ({ op: 'set', key: air.pause, value: on })),
     /** The running cues of a list: their ids. */
     of: (list) => [...new Set([...places.values()].filter((place) => place.list === list && contentOf(place) !== undefined).map((place) => place.cue))],
     close() {

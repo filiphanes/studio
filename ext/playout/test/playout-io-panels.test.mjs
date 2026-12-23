@@ -203,7 +203,7 @@ test(
     assert.equal(output.mode, 'auto', 'the address says that it listens');
     assert.match(output.uri, /^srt:\/\/0\.0\.0\.0:\d+$/);
     assert.equal(output.video.bitrate, 6000);
-    assert.equal(output.video.keyint, 50);
+    assert.equal(output.video.keyint, 60);
     assert.equal(output.audio.bitrate, 128);
 
     // Adding an output selects it; the Inspector edits the record, the row's toggle operates it.

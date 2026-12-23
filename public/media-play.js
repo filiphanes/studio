@@ -82,16 +82,65 @@ export function probeDuration(url) {
 /** The length already known for a URL (seconds), else undefined: lets a renderer draw without waiting. */
 export const knownDuration = (url) => settled.get(String(url ?? '').trim());
 const settled = new Map();
+
+/**
+ * A small picture of a clip (a data URL), drawn by the browser from one of its first frames; '' when it cannot be read.
+ * The probes share the queue of the lengths, and a poster brings its clip's length along (knownDuration). `wanted()` is
+ * asked when its turn comes: one nobody shows any more (another folder is open) is left out. The newest are kept.
+ */
+const posters = new Map(); // url → { promise, wanted: [fn], done }
+const POSTERS_KEPT = 150;
+export function probePoster(url, wanted = () => true) {
+  const key = String(url ?? '').trim();
+  const known = posters.get(key);
+  if (known) {
+    known.wanted.push(wanted);
+    return known.promise;
+  }
+  const job = { wanted: [wanted], done: false };
+  job.promise = new Promise((resolve) => waiting.push({ url: key, poster: job, resolve })).then((src) => {
+    if (src === null) posters.delete(key); // left out: asked again, it is made
+    job.done = true;
+    job.wanted.length = 0;
+    nextProbe();
+    return src ?? '';
+  });
+  posters.set(key, job);
+  for (const [old, { done }] of posters) {
+    if (posters.size <= POSTERS_KEPT) break;
+    if (done) posters.delete(old);
+  }
+  nextProbe();
+  return job.promise;
+}
+
+const POSTER = { width: 320, height: 180 };
+/** The frame a video shows now, filling a small picture. */
+function drawPoster(video) {
+  const { width, height } = POSTER;
+  const canvas = Object.assign(document.createElement('canvas'), POSTER);
+  const c = canvas.getContext('2d');
+  const [w, h] = [video.videoWidth || width, video.videoHeight || height];
+  const scale = Math.max(width / w, height / h);
+  c.drawImage(video, (width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale);
+  return canvas.toDataURL('image/jpeg', 0.72);
+}
+
 function nextProbe() {
   while (probing < 2 && waiting.length) {
-    const { url, resolve } = waiting.shift();
+    const { url, poster, resolve } = waiting.shift();
+    if (poster && !poster.wanted.some((fn) => fn())) {
+      resolve(null);
+      continue;
+    }
     probing++;
     const el = document.createElement('video');
     el.muted = true;
-    el.preload = 'metadata';
+    el.playsInline = true;
+    el.preload = poster ? 'auto' : 'metadata';
     el.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
     let done = false;
-    const finish = (seconds) => {
+    const finish = (result) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -103,12 +152,35 @@ function nextProbe() {
       }
       el.remove();
       probing--;
-      settled.set(url, seconds);
-      resolve(seconds);
+      if (!poster) settled.set(url, result);
+      resolve(result);
     };
-    const timer = setTimeout(() => finish(0), 10_000);
-    el.onloadedmetadata = () => (missing.delete(url), finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0));
-    el.onerror = () => checkMissing(url).finally(() => finish(0));
+    const failed = poster ? '' : 0;
+    const timer = setTimeout(() => finish(failed), 10_000);
+    el.onloadedmetadata = () => {
+      missing.delete(url);
+      const seconds = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      if (!poster) return finish(seconds);
+      if (!seconds) return;
+      settled.set(url, seconds);
+      if (!durations.has(url)) durations.set(url, Promise.resolve(seconds));
+    };
+    if (poster) {
+      el.onloadeddata = () => {
+        if (!el.videoWidth) return finish('');
+        const draw = () => {
+          try {
+            finish(drawPoster(el));
+          } catch {
+            finish(''); // another origin's picture may not be read
+          }
+        };
+        el.currentTime = Number.isFinite(el.duration) ? Math.min(0.5, el.duration * 0.05) : 0; // the very first frame is often black
+        if (typeof el.requestVideoFrameCallback === 'function') el.requestVideoFrameCallback(draw);
+        else el.onseeked = draw;
+      };
+    }
+    el.onerror = () => checkMissing(url).finally(() => finish(failed));
     document.body.append(el); // a detached element may never fetch in Chromium
     el.src = url;
   }

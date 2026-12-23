@@ -33,12 +33,13 @@ export const MEDIA_DEFAULTS = Object.freeze({
   volume: 100,
   speed: 1,
   duration: 0,
+  transition: null, // the way into the file: { style, duration } (rundown-format.js TRANSITIONS, ms), null for a cut
 });
 
 /** The folder of the media store that recordings go to, each in a folder of its own. */
 export const RECORDINGS = 'recordings';
 
-const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp']);
+const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'jxl', 'svg', 'bmp']);
 const VIDEO_EXT = new Set(['mp4', 'm4v', 'webm', 'ogv', 'mov', 'mkv']);
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus']);
 
@@ -142,12 +143,12 @@ const MEDIA_SEEK_DRIFT = 5;
  * (paused/blank) is paused and aligned to its frozen frame. The renderer additionally seeks when
  * the target itself jumps (a command), which is the common case.
  *
- * `frameRate` is the renderer's declared frame rate (50 by default), `duration` the loaded
+ * `frameRate` is the renderer's declared frame rate (60 by default), `duration` the loaded
  * element's duration when known.
  */
-export function mediaSync(live, now, currentTime, frameRate = 50, duration = 0) {
+export function mediaSync(live, now, currentTime, frameRate = 60, duration = 0) {
   const l = live || {};
-  const fps = Number(frameRate) > 0 ? Number(frameRate) : 50;
+  const fps = Number(frameRate) > 0 ? Number(frameRate) : 60;
   const frame = 1 / fps;
   const rate = clamp(Number(l.speed) || 1, 0.25, 4);
   const target = mediaElapsed(l, now, duration);

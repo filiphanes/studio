@@ -32,8 +32,8 @@ export const PRODUCER_FIELDS = Object.freeze({
 });
 export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
 
-/** The first channel (`main`, 1920×1080 at 50 fps, 48 kHz stereo, feeding tally) and the record defaults. */
-export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true });
+/** The first channel (`main`, 1920×1080 at 60 fps, 48 kHz stereo, feeding tally) and the record defaults. */
+export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, height: 1080, frameRate: 60, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true });
 
 /**
  * What a `playout/…` key addresses: `{ kind: 'input', input, prop }`,

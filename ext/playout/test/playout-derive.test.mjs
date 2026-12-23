@@ -280,7 +280,7 @@ test('derive reports an ownership conflict instead of overwriting the other owne
 
 test('statusInfo reports the DeckLink device and mode, and nothing for other kinds', async () => {
   assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 2, decklinkMode: '1080p50' }, 'output'), { device: 2, mode: '1080p50' });
-  assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 1, stream: 'audio', decklinkMode: '2160p59.94' }, 'output'), { device: 1, mode: '1080p25' });
+  assert.deepEqual(statusInfo({ kind: 'decklink', deviceNumber: 1, stream: 'audio', decklinkMode: '2160p59.94' }, 'output'), { device: 1, mode: '1080p30' });
   assert.deepEqual(statusInfo({ kind: 'decklink' }, 'input'), { device: 0, mode: 'auto' });
   assert.deepEqual(statusInfo({ kind: 'stream', uri: 'ndi://x' }, 'input'), {});
   const { entries } = desiredKeys(

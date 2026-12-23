@@ -263,7 +263,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
 test('channels: main is seeded and validates', () => {
   const seeded = seedChannels(manifest.config.channels);
   assert.deepEqual(Object.keys(seeded), ['main']);
-  assert.deepEqual(seeded.main, { name: 'Program', width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true, order: 0 });
+  assert.deepEqual(seeded.main, { name: 'Program', width: 1920, height: 1080, frameRate: 60, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true, order: 0 });
   const e = matchSchema(schemaEntries([manifest]), 'kv', 'channel/playout/main');
   assert.deepEqual(validate(seeded.main, e.schema, e.root), []);
   assert.deepEqual(Object.keys(seedChannels(undefined)), ['main']);

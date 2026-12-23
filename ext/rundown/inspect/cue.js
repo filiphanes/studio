@@ -44,9 +44,11 @@ import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts } from 
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { extensionCommands } from '@studio/extensions';
+import { mediaKindOfFile } from '@studio/media-channel';
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { isUnchosen, normalizeAction } from '../address.js';
-import { addressOfAction, cueItemFor, cueSelection, formatDuration, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, targetsOfAction, titleOfAddress } from '../common.js';
+import { groupOf, holdOf, isGroup, subcuesOf } from '../groups.js';
+import { addressOfAction, cueItemFor, cueSelection, formatDuration, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -142,7 +144,19 @@ export function mount(el, ctx) {
     return { root: cueRoots.get(root), extId: hit.extId };
   };
   // The id is internal (the cue is the one selected in the Rundown) and so is its place (the Rundown's drag).
-  const ELSEWHERE = new Set(['id', 'order']);
+  const ELSEWHERE = new Set(['id', 'order', 'parent']);
+  const OF_GROUP = new Set(['group', 'loop', 'hold']);
+  const NOT_OF_GROUP = new Set(['duration', 'actions']); // what its subcues do is theirs
+  const GOES_ON = new Set(['continue', 'postWait']);
+  const WAY_IN = new Set(['transition', 'transitionDuration']);
+  /** Whether what a cue shows (a group: one of its cues, or none yet) can come in with a transition. */
+  const comesIn = (c) => {
+    const cues = isGroup(c) ? subcuesOf(record.val?.items ?? [], c) : [c];
+    return !cues.length || cues.some((x) => (x.actions ?? []).some((action) => takesTransition(action, R.cues.list())));
+  };
+  const inPlaylist = (c) => groupOf(record.val?.items ?? [], c)?.group === 'playlist';
+  /** The fields that say nothing about this cue: a group's own on another cue, how it goes on where its group decides. */
+  const isIdle = (c, key) => (isGroup(c) ? NOT_OF_GROUP : OF_GROUP).has(key) || (GOES_ON.has(key) && (c.group === 'step' || inPlaylist(c))) || (WAY_IN.has(key) && !comesIn(c));
 
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
@@ -515,7 +529,7 @@ export function mount(el, ctx) {
   const structural = (c) =>
     !c
       ? ['empty', selId.val ?? '', activeId.val ?? '', record.val ? '1' : '0'].join(':')
-      : [selId.val, (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
+      : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
 
   function renderBody() {
     syncFns = [];
@@ -570,7 +584,8 @@ export function mount(el, ctx) {
         const url = mediaOfCue(cc, R.cues.list());
         const known = url ? knownDuration(url) : undefined;
         if (url && known === undefined) probeDuration(url).then(() => durIn.isConnected && sync());
-        durIn.placeholder = known ? t('cue.durationAuto', { time: formatDuration(known) }) : t('cue.durationPlaceholder');
+        const hold = !url || mediaKindOfFile(url) === 'image' ? inPlaylist(cc) && holdOf(groupOf(record.val.items, cc)) : 0;
+        durIn.placeholder = hold ? t('cue.durationHold', { time: formatDuration(hold) }) : known ? t('cue.durationAuto', { time: formatDuration(known) }) : t('cue.durationPlaceholder');
       };
       sync();
       return { el: durIn, set: sync };
@@ -603,7 +618,7 @@ export function mount(el, ctx) {
     const form = recordForm(cs.root, c, {
       t: schemaT(cs.extId),
       idPrefix: `rd-${ctx.instanceId}-cue`,
-      hide: (key, path) => path.length === 1 && ELSEWHERE.has(key),
+      hide: (key, path) => path.length === 1 && (ELSEWHERE.has(key) || isIdle(c, key)),
       widgets: { cueDuration, cueAction },
       divide: (path, i, actions) => path.length === 1 && path[0] === 'actions' && beginsItem(i, actions),
       addItem: (path, { anchor, insert, event }) => path.length === 1 && path[0] === 'actions' && (addMenu(anchor, insert, event?.detail === 0), true),

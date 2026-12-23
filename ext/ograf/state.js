@@ -228,7 +228,7 @@ export function createRendererAssembler(rid) {
       ...(config?.description ? { description: config.description } : {}),
       width: config?.width ?? 1920,
       height: config?.height ?? 1080,
-      frameRate: config?.frameRate ?? 50,
+      frameRate: config?.frameRate ?? 60,
       renderType: config?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime',
       layers: Object.values(sources).sort((a, b) => a.layer - b.layer),
       sources,

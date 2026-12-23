@@ -20,12 +20,13 @@
 // playbackRate nudges, so the decoder is never restarted to chase drift.
 // ===============================================================
 import BaseGraphic from '../_runtime.mjs';
+import { isTransition, runTransition } from '../_transition.mjs';
 import { DEFAULT_IMAGE_SECONDS, DEFAULT_TRANSITION_MS, itemDurations, kindOfItem, loadSequence, positionAt } from '@studio/sequence';
 import { MediaFollower } from '@studio/media-follower';
 import { playMedia, probeDuration } from '@studio/media-play';
 
 const CSS = `
-  .pl { position: absolute; inset: 0; overflow: hidden; background: #000; }
+  .pl { position: absolute; inset: 0; overflow: hidden; background: #000; isolation: isolate; }
   .pl-frame { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
   .pl-frame img, .pl-frame video { width: 100%; height: 100%; display: block; object-fit: var(--pl-fit, contain); }
   .pl-frame.pl-pending { visibility: hidden; }
@@ -34,14 +35,6 @@ const CSS = `
 `;
 const FITS = ['contain', 'cover', 'fill'];
 const PRELOAD_MS = 2500; // the next item is decoded this long before its turn
-
-// Keyframes per transition: [incoming, outgoing]; dip runs the two halves one after the other.
-const MOTIONS = {
-  fade: [[{ opacity: 0 }, { opacity: 1 }], null],
-  dip: [[{ opacity: 0 }, { opacity: 1 }], [{ opacity: 1 }, { opacity: 0 }]],
-  slide: [[{ transform: 'translateX(100%)' }, { transform: 'none' }], [{ transform: 'none' }, { transform: 'translateX(-100%)' }]],
-  zoom: [[{ opacity: 0, transform: 'scale(1.08)' }, { opacity: 1, transform: 'none' }], null],
-};
 
 class Graphic extends BaseGraphic {
   constructor() {
@@ -88,10 +81,10 @@ class Graphic extends BaseGraphic {
   // The way into an item: its own transition, else the file's default, else this graphic's fields.
   transitionOf(index) {
     const item = this.items[index];
-    const type = item?.transition ?? this.seq?.transition ?? String(this.get('transition', 'fade'));
+    const style = item?.transition ?? this.seq?.transition ?? String(this.get('transition', 'fade'));
     const own = item?.transitionDuration ?? this.seq?.transitionDuration;
     const ms = own ?? Number(this.get('transitionDuration', DEFAULT_TRANSITION_MS));
-    return { type, ms: Math.max(0, Number(ms) || 0) };
+    return { style, duration: Math.max(0, Number(ms) || 0) };
   }
 
   // Read the playlist and the length of every item (a take reads the file again: it may have been edited).
@@ -201,6 +194,7 @@ class Graphic extends BaseGraphic {
 
   // ---- frames ----------------------------------------------------------
   reset() {
+    this.endChange?.();
     clearTimeout(this.tick);
     this.tick = 0;
     this.unfollow();
@@ -333,6 +327,7 @@ class Graphic extends BaseGraphic {
   }
 
   show(pos, animate) {
+    this.endChange?.(); // a step during a transition: what was leaving goes at once
     const old = this.shown;
     let frame;
     if (this.pending && this.pending.index === pos.index && this.pending.start === pos.start) {
@@ -347,25 +342,20 @@ class Graphic extends BaseGraphic {
     this.shown = { index: pos.index, start: pos.start, frame };
     this.follow();
 
-    const { type, ms } = this.transitionOf(pos.index);
-    const motion = MOTIONS[type];
+    const way = this.transitionOf(pos.index);
     // Late (a window that opened mid-item, a step that arrived late): the transition is already part way through.
     const late = Math.max(0, this.clock() - pos.start);
-    if (!old || !animate || !motion || !ms || late >= ms) {
+    if (!old || !animate || !isTransition(way) || late >= way.duration) {
       if (old) this.drop(old.frame);
       return;
     }
-    const [inKeys, outKeys] = motion;
-    const dip = type === 'dip';
-    const half = dip ? ms / 2 : ms;
-    const run = (el, keys, delay) => {
-      const a = el.animate(keys, { duration: half, delay, easing: 'ease-in-out', fill: 'both' });
-      a.currentTime = late;
-      return a;
-    };
-    run(frame, inKeys, dip ? half : 0);
-    if (outKeys) run(old.frame, outKeys, 0);
-    setTimeout(() => this.drop(old.frame), Math.max(0, ms - late) + 50);
+    this.endChange = runTransition(frame, old.frame, way, {
+      late,
+      onEnd: () => {
+        this.endChange = null;
+        this.drop(old.frame);
+      },
+    });
   }
 }
 

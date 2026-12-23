@@ -15,7 +15,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `media/*/duration` | number | ≥ 0 |  | **Duration (s).** The file's length, learned by the Media panel. |
 | `media/*/file` | string | at least 1 char |  | **File.** Takes this file to air from its beginning (unblanks and plays) |
 | `media/*/in` | number | ≥ 0 |  | **In point (s).** Trim start of the item on air (0 = none) |
-| `media/*/live` | object |  | read-only output | **Channel output** Fields: `blank`: boolean; `duration`: number (≥ 0); `end`: number (≥ 0); `file`: string or null; `itemKind`: string or null; `loop`: boolean; `paused`: boolean; `position`: number (≥ 0); `speed`: number (0.25–4); `start`: number (≥ 0); `startedAt`: number; `title`: string; `visible`: boolean; `volume`: number (0–100) |
+| `media/*/live` | object |  | read-only output | **Channel output** Fields: `blank`: boolean; `duration`: number (≥ 0); `end`: number (≥ 0); `file`: string or null; `itemKind`: string or null; `loop`: boolean; `paused`: boolean; `position`: number (≥ 0); `speed`: number (0.25–4); `start`: number (≥ 0); `startedAt`: number; `title`: string; `transition`: object or null {`duration`: integer (required; ≥ 0; default `800`); `style`: string (required; `cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`)}; `visible`: boolean; `volume`: number (0–100) |
 | `media/*/loop` | boolean |  |  | **Loop** |
 | `media/*/out` | number | ≥ 0 |  | **Out point (s).** Trim end of the item on air (0 = none) |
 | `media/*/paused` | boolean |  |  | **Paused.** Pauses or resumes; resuming at the out point restarts from the in point. |
@@ -42,6 +42,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 | `media.playPause` (`command/media/playPause`) | object or string: `channel`: string | `k` | **Play / pause the media channel.** Needs the Media panel; pauses or resumes playout of the channel it is showing. |
 | `media.restart` (`command/media/restart`) | object or string: `channel`: string | — | **Restart the media item.** Needs the Media panel; seeks the channel back to its start and plays. |
 | `media.stop` (`command/media/stop`) | object or string: `channel`: string | `shift+k` | **Stop the media channel.** Needs the Media panel; takes the channel it is showing off air and keeps its position. (idempotent) |
+| `media.take` (`command/media/take`) | object: `channel`: string (required); `file`: string (required; at least 1 char); `transition`: object or null {`duration`: integer (required; ≥ 0; default `800`); `style`: string (required; `cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`)} | — | **Take a file.** Puts a file on a media channel, with a transition when it is given one. |
 
 ## Events
 

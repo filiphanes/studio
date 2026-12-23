@@ -1,7 +1,7 @@
 /**
  * Media channels backend. A channel is `channel/media/<ch>`; clients write `media/<ch>/<param>` and this
  * backend applies each take and keeps the read-only `media/<ch>/live` record for OGraf links and renderers.
- * Commands: media/@command/playPause|stop|restart. Events: event/media/error. Requests: media/@suggest.
+ * Commands: media/@command/take|playPause|stop|restart. Events: event/media/error. Requests: media/@suggest.
  * Keys and playback semantics: ext/media/README.md.
  */
 import { createFiles } from '../../public/files.js';
@@ -81,14 +81,20 @@ export async function activate(ctx) {
     p.update(hold(p, { blank: false, paused: false }));
   };
 
+  // The file a `take` is putting on a channel and the way into it: the write of the file itself carries only the address.
+  // The next file of the channel uses it up, whichever it is.
+  const ways = new Map(); // channel id → { file, transition }
+
   // Parameters. A value replayed at startup (initial) is already reflected in the restored live record.
   const handlers = {
-    file(p, value) {
+    file(p, value, id) {
       const file = String(value ?? '').trim();
       if (!file) throw new Error('choose a media file');
       const itemKind = mediaKindOfFile(file);
       if (!itemKind) throw new Error(`unknown media type: ${file}`);
-      p.update(begin({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0 }));
+      const way = ways.get(id);
+      ways.delete(id);
+      p.update(begin({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, transition: way?.file === file ? way.transition : null }));
     },
     paused(p, value) {
       if (!value) return play(p);
@@ -144,7 +150,7 @@ export async function activate(ctx) {
       `media/*/${name}`,
       (value, meta) => {
         if (meta.initial || meta.deleted) return;
-        handlers[name](channelOf(meta.key), value);
+        handlers[name](channelOf(meta.key), value, meta.key.split('/')[1]);
       },
       { check: (_value, meta) => void (meta.deleted || channelOf(meta.key)) },
     );
@@ -180,6 +186,13 @@ export async function activate(ctx) {
     return { id, l: entry.p.live ?? {} };
   };
   const run = {
+    async take({ channel, file, transition = null }) {
+      const { id } = target(channel);
+      const url = String(file ?? '').trim();
+      if (!mediaKindOfFile(url)) throw new Error(url ? `unknown media type: ${url}` : 'choose a media file');
+      ways.set(id, { file: url, transition: transition && transition.style !== 'cut' && transition.duration > 0 ? transition : null });
+      await params.set(`media/${id}/file`, url);
+    },
     async playPause(arg) {
       const { id, l } = target(arg);
       if (!l.file) throw new Error('choose a media file');

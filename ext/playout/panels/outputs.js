@@ -237,7 +237,7 @@ export function mount(container, ctx) {
     const id = freeId(name, outputs.keys(), 'output');
     if (!id) return void ctx.toast(t('outputs.duplicate'), 'warn');
     const key = keyOf(id);
-    const base = recordDefaults(key, { video: { bitrate: 6000, keyint: 50 }, audio: { bitrate: 128 } });
+    const base = recordDefaults(key, { video: { bitrate: 6000, keyint: 60 }, audio: { bitrate: 128 } });
     const picked = channel;
     write(key, { ...base, name, kind, ...kindDefaults(kind, id) }).then((ok) => ok && selectOutput(picked, id));
   }

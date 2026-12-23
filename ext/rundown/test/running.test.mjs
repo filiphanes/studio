@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { cueItemsFrom, newActions, onAirOf } from '../cues.js';
+import { cueItemsFrom, newActions, onAirOf, withTransition } from '../cues.js';
+import { wayInto } from '../../../public/rundown-format.js';
 import { createRunning } from '../running.js';
 
 const EXT = new URL('../../', import.meta.url);
@@ -56,6 +57,7 @@ test('what a cue puts on air comes from the items it uses; a fader, a volume and
     content: 'media/main/live#file',
     clock: 'media/main/live',
     stop: { op: 'get', key: 'media/@command/stop', value: { channel: 'main' } },
+    pause: 'media/main/paused',
   });
   assert.deepEqual(onAirOf(cue('l', ['playout/main/layer/10/producer', {}]), items)[0].stop, { op: 'get', key: 'playout/@command/stop', value: { channel: 'main', layer: 10 } });
   for (const [key, value] of [['audio/foh/ch/1/fader', 0], ['media/main/volume', 50], ['playout/{channel}/layer/10/producer', {}], ['ograf/main/cue/data/name', 'Ada'], ['lyrics/@command/next', null]]) assert.deepEqual(onAirOf(cue('x', [key, value]), items), [], key);
@@ -118,9 +120,9 @@ test('part of a cue: how many of its things are still on, and what stops them', 
   await wait(60);
   assert.deepEqual([s.last()[0].of, s.last()[0].on], [2, { 'ograf/main/two/playing': 'g2' }]);
   const stop = [{ list: 'show', cue: 'both', actions: [{ op: 'set', key: 'ograf/main/two/playing', value: false }] }];
-  assert.deepEqual(s.running.stops('both'), stop);
+  assert.deepEqual(s.running.stops(['both']), stop);
   assert.deepEqual(s.running.stops(), stop);
-  assert.deepEqual(s.running.stops('other'), []);
+  assert.deepEqual(s.running.stops(['other']), []);
   s.running.close();
 });
 
@@ -138,6 +140,29 @@ test('a sound is over at its end; a picture stays until something replaces it', 
   s.running.close();
 });
 
+test('a paused clip stops the time of its cue, and only what is on air can be paused', async () => {
+  const s = station();
+  const file = '/files/a.mp4';
+  await s.fire(clip('b', file), { effect: shows(s, file) });
+  const { since } = s.last()[0];
+  assert.equal(s.running.paused('show', 'b'), false);
+  assert.deepEqual(s.running.pauses('show', 'b', true), [{ op: 'set', key: 'media/main/paused', value: true }]);
+  s.clock.now += 5000;
+  shows(s, file, { paused: true, position: 5 })();
+  await wait(100);
+  assert.equal(s.running.paused('show', 'b'), true);
+  assert.equal(s.last()[0].pausedAt, since + 5000);
+  s.clock.now += 60_000;
+  shows(s, file, { position: 5 })();
+  await wait(100);
+  assert.deepEqual([s.last()[0].since, s.last()[0].pausedAt], [since + 60_000, undefined]);
+  shows(s, '/files/other.mp4')(); // an operator's own clip is not the cue's to pause
+  await wait(100);
+  assert.equal(s.running.paused('show', 'b'), null);
+  assert.deepEqual(s.running.pauses('show', 'b', true), []);
+  s.running.close();
+});
+
 test('a restarted engine keeps what still runs, with its start', async () => {
   const s = station();
   const cues = { a: graphic('a', 'lower'), b: clip('b', '/files/a.mp4') };
@@ -151,4 +176,24 @@ test('a restarted engine keeps what still runs, with its start', async () => {
   assert.deepEqual(again.ids(), ['a']);
   assert.equal(again.last()[0].since, 1000);
   again.running.close();
+});
+
+test('the way into a cue: its own, its group\'s, its rundown\'s; each owner is told in its own terms', () => {
+  const fade = { transition: 'fade', transitionDuration: 500 };
+  assert.deepEqual(wayInto({}, null, {}), { transition: null, transitionDuration: null });
+  assert.deepEqual(wayInto({ transition: '' }, { transition: '' }, fade), fade);
+  assert.deepEqual(wayInto({ transition: 'cut' }, fade, { transition: 'dip' }), { transition: 'cut', transitionDuration: 500 });
+
+  const way = { style: 'fade', duration: 500 };
+  const set = (key, value) => ({ op: 'set', key, value });
+  assert.deepEqual(withTransition(set('media/screen/file', '/files/a.png'), way, items), {
+    op: 'get',
+    key: 'media/@command/take',
+    value: { channel: 'screen', file: '/files/a.png', transition: way },
+  });
+  assert.deepEqual(withTransition(set('playout/main/layer/10/producer', { type: 'color', color: '#fff' }), way, items).value, { type: 'color', color: '#fff', transition: { style: 'mix', duration: 500 } });
+  // As it is: a cut, a value with a transition of its own, an address that shows nothing, one still empty, an owner without any.
+  const own = set('playout/main/layer/10/producer', { type: 'color', transition: { style: 'wipe', duration: 1 } });
+  assert.equal(withTransition(set('media/screen/file', 'a.png'), null, items).key, 'media/screen/file');
+  for (const action of [own, set('media/screen/volume', 40), set('media/screen/file', ''), set('playout/main/layer/10/on', true), set('lyrics/song', 'a')]) assert.equal(withTransition(action, way, items), action);
 });

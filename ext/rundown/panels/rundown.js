@@ -12,12 +12,16 @@
  *    is named by its content.
  *    The last row is Add cue: it appends an empty cue — a note until it gets actions — selects it for the
  *    Inspector and opens its name for typing.
- *    The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
+ *    A picture or a clip has its thumbnail as its icon. The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
  *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
  *    auto-continue wait. Red = running (its content is still on air; any number of cues), green = what GO fires
  *    next, blue = selection. A running row fills as its clip or its own duration goes, shows the time gone and left
  *    in place of the duration, and has ■; the header's ■ (press and hold) stops them all.
  *    A planned cue shows the time it fires by itself; the header counts down to the next one and holds them.
+ *  - Groups (../groups.js): a group's subcues are set in under it, numbered 3.1, 3.2…, and folded away with its chevron
+ *    (or ←/→; what is folded is this panel's own view). A cue dropped
+ *    on the middle of a group's row goes into it, picture, video and sound files from the computer are uploaded and become
+ *    its subcues, and its + does both. A group that plays by itself has ‹ ⏸ › in its row and says how far it is.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
@@ -32,10 +36,15 @@ import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { extensionTitle } from '@studio/extensions';
 import { ownText, t as translate } from '@studio/i18n';
 import { idFrom } from '@studio/keyexpr';
-import { mediaElapsed, mediaLimit } from '@studio/media-channel';
+import { mediaElapsed, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
+import { mediaThumb } from '@studio/media-thumb';
+import { DEFAULT_TRANSITION_MS } from '@studio/sequence';
 import { formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
-import { cueIncomplete, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf } from '../common.js';
+import { onAirOf } from '../cues.js';
+import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
+import { cueValue } from '../store.js';
+import { addressOfAction, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -48,12 +57,13 @@ export function mount(el, ctx) {
   const activeId = van.state(null); // KV rundown/active
   const live = van.state(null); // KV rundown/live — the playhead
   const running = van.state([]); // KV rundown/running — the cues whose content is still on air
+  const playing = van.state([]); // KV rundown/groups — the groups that play by themselves, and the subcue each is at
+  const folded = van.state(new Set(ctx.state.get().folded ?? [])); // the ids of the groups folded in this panel
   const planned = van.state(null); // KV rundown/planned — the next planned cue and when it fires
   const hold = van.state(false); // KV rundown/hold — planned cues wait
   const engineDown = van.state(!ctx.backend.online);
   const selId = van.state(null);
   const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
-  let dragFrom = -1;
   let renameOnMount = null; // the id of a cue just added with the Add row: its name opens for typing once it renders
   const status = div({ class: 'visually-hidden', role: 'status' }); // one announcement per edit
   let checking = false; // a show check is under way
@@ -61,6 +71,27 @@ export function mount(el, ctx) {
 
   const active = () => lists.val.find((l) => l.id === activeId.val) ?? null;
   const items = () => active()?.items ?? [];
+  const groupIn = (c) => groupOf(items(), c);
+  /** The kind of picture a cue shows: 'image', 'video' (a frame of it), or null. */
+  const pictureOf = (c) => ['image', 'video'].find((kind) => kind === mediaKindOfFile(mediaOfCue(c, R.cues.list()))) ?? null;
+  const subcues = (c) => subcuesOf(items(), c);
+  /** Whether a cue plays by itself in its group: how it goes on is the group's business. */
+  const isPlayed = (c) => groupIn(c)?.group === 'playlist';
+  const isHidden = (c) => !!c?.parent && folded.val.has(c.parent);
+  /** The number a row shows: 3, and 3.2 for a subcue. */
+  const numberOf = (c) => {
+    const n = (cues, x) => cues.indexOf(x) + 1;
+    const top = items().filter((x) => !x.parent);
+    const group = groupIn(c);
+    return group ? `${n(top, group)}.${n(subcues(group), c)}` : String(n(top, c));
+  };
+  const fold = (id, on) => {
+    const next = new Set(folded.val);
+    if (on) next.add(id);
+    else next.delete(id);
+    folded.val = next;
+    ctx.state.set({ folded: [...next].filter((x) => lists.val.some((l) => l.items.some((c) => c.id === x))) });
+  };
   /** A cue's display name: its title, or one derived from its first action (see common.js). */
   const cueName = (c) => nameOf(c, t, R.cues.list());
 
@@ -103,6 +134,12 @@ export function mount(el, ctx) {
     for (const show of runShown.values()) show();
     syncTransport();
   });
+  ctx.kv.watch('rundown/groups', (_k, v) => {
+    playing.val = Array.isArray(v) ? v : [];
+    for (const show of runShown.values()) show();
+  });
+  /** The playing state of a group: { cue, followAt, followDuration, paused, left }, or null. */
+  const playOf = (group) => (group && playing.val.find((g) => g.group === group.id && g.list === activeId.val)) ?? null;
   const runShown = new Map(); // cue id → its row shows whether and how far it runs
   const runOf = (id) => running.val.find((r) => r.cue === id && r.list === activeId.val) ?? null;
   const runTick = setInterval(() => {
@@ -146,21 +183,14 @@ export function mount(el, ctx) {
             ? live.val.index
             : -1;
     }
-    let nextIndex = -1;
-    for (let i = liveIndex + 1; i < arr.length; i++) {
-      if (arr[i]?.enabled !== false) {
-        nextIndex = i;
-        break;
-      }
-    }
-    // A looping rundown goes on from the top after its last cue (the engine does the same).
-    if (nextIndex < 0 && active()?.loop === true) nextIndex = arr.findIndex((x) => x?.enabled !== false);
+    const next = active() ? nextIndex(active(), liveIndex) : -1; // the engine's own rule (groups.js)
     playheadCache = {
       key,
+      pics: new Set(arr.filter(pictureOf).map((x) => x.parent ?? '')), // where a cue has a thumbnail: its group, or '' for the list
       liveIndex,
       liveId: liveIndex >= 0 ? arr[liveIndex]?.id ?? null : null,
-      nextIndex,
-      nextId: nextIndex >= 0 ? arr[nextIndex]?.id ?? null : null,
+      nextIndex: next,
+      nextId: next >= 0 ? arr[next]?.id ?? null : null,
     };
     return playheadCache;
   };
@@ -202,8 +232,10 @@ export function mount(el, ctx) {
   const renumber = () =>
     rows().forEach((row, i) => {
       const n = row.querySelector('.rd-n');
-      if (n) n.textContent = String(i + 1);
-      rowLabel(row, i + 1);
+      const c = items()[i];
+      if (!n || !c) return;
+      n.textContent = numberOf(c);
+      rowLabel(row, numberOf(c));
     });
   // A view transition changes the rows a frame later, while the list has changed already. The next action applies
   // that change first (flushRows), or it would count rows in the old order and act on another cue.
@@ -230,59 +262,99 @@ export function mount(el, ctx) {
 
   /** Keep the next cue in view while the show moves; never fight an inline field being edited. */
   function scrollToPlayhead() {
-    if (dragFrom >= 0) return;
+    if (dragged) return;
     const focus = document.activeElement;
     if (focus && el.contains(focus) && focus.closest?.('.rd-rows') && /^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName)) return;
     const i = nextIdx() >= 0 ? nextIdx() : liveIdx();
-    rows()[i]?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const c = items()[i];
+    rows()[isHidden(c) ? items().indexOf(groupIn(c)) : i]?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
 
-  const move = (from, to) => {
+  /** The cue after `c` among those it is with: the subcues of its group, or the cues of the list. */
+  const siblingAfter = (c) => {
+    const peers = items().filter((x) => (x.parent ?? null) === (c.parent ?? null));
+    return peers[peers.findIndex((x) => x.id === c.id) + 1] ?? null;
+  };
+  /**
+   * A cue as the list has it now, or null: a menu left open or a drag under way still holds the record it began with, and
+   * another station's edit has replaced that since. Every action on a cue starts here.
+   */
+  const current = (c) => (c && items().find((x) => x.id === c.id)) ?? null;
+  /** The index in `arr` of a place: `{ parent, before }`, a group (its id, or null) and the cue it is before (null: the end). */
+  const indexAt = (arr, { parent = null, before = null }) => {
+    const i = before ? arr.findIndex((x) => x.id === before.id) : -1;
+    if (i >= 0) return i;
+    const group = parent && arr.find((x) => x.id === parent);
+    return group ? arr.indexOf(group) + 1 + subcuesOf(arr, group).length : arr.length;
+  };
+  /** Move a cue, a group with its subcues, to a place. */
+  const moveTo = (cue, spot) => {
     flushRows();
     const arr = items();
-    if (from < 0 || from >= arr.length || to < 0 || to >= arr.length || from === to) return;
-    const [c] = arr.splice(from, 1);
-    arr.splice(to, 0, c);
+    const c = current(cue);
+    const parent = spot.parent ?? null;
+    if (!c || (parent && (isGroup(c) || !current({ id: parent })))) return;
+    const before = spot.before?.id === c.id ? siblingAfter(c) : current(spot.before);
+    if (parent === (c.parent ?? null) && before === siblingAfter(c)) return; // it is there
+    const nodes = new Map(rows().map((row, i) => [arr[i]?.id, row]));
+    const block = [c, ...subcues(c)];
+    const others = arr.filter((x) => !block.includes(x));
+    const at = indexAt(others, { parent, before });
+    const saved = R.cue.move(activeId.val, others, c, at, parent);
+    arr.splice(0, arr.length, ...others.slice(0, at), ...block, ...others.slice(at));
     bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
-    const all = rows();
-    const node = all[from];
-    const wasFocused = document.activeElement === node;
+    const wasFocused = document.activeElement === nodes.get(c.id);
     reorderDom(() => {
-      const ref = rows().filter((r) => r !== node)[to] ?? null;
-      if (node) place(rowsEl(), node, ref);
+      const ref = nodes.get(others[at]?.id) ?? null;
+      for (const x of block) if (nodes.get(x.id)) place(rowsEl(), nodes.get(x.id), ref);
       renumber();
-      if (wasFocused) node?.focus({ preventScroll: true }); // Alt+↑/↓ stays on the cue it is moving
+      for (const show of runShown.values()) show();
+      if (wasFocused) nodes.get(c.id)?.focus({ preventScroll: true }); // Alt+↑/↓ stays on the cue it is moving
     });
-    status.textContent = t('cue.moved', { title: cueName(c), n: to + 1, total: arr.length });
-    R.cue.move(activeId.val, arr, to); // its new `order` alone
+    const all = arr.filter((x) => (x.parent ?? null) === parent);
+    status.textContent = t('cue.moved', { title: cueName(c), n: all.indexOf(c) + 1, total: all.length });
+    if (parent) fitLength(c);
+    return saved;
+  };
+  /** Alt+↑/↓: one place up or down; past the end of its group, out of it. */
+  const step = (cue, delta) => {
+    const c = current(cue);
+    if (!c) return;
+    const all = items().filter((x) => (x.parent ?? null) === (c.parent ?? null));
+    const i = all.indexOf(c) + delta;
+    const group = groupIn(c);
+    if (i >= 0 && i < all.length) moveTo(c, { parent: c.parent, before: delta < 0 ? all[i] : (all[i + 1] ?? null) });
+    else if (group) moveTo(c, { before: delta < 0 ? group : siblingAfter(group) });
   };
   /** ↑/↓: the focus and the selection go together, so Enter and Delete act on the cue the Inspector shows. */
-  const selectAt = (i) => {
+  const selectAt = (i, delta = 1) => {
+    while (isHidden(items()[i])) i += delta;
     const c = items()[i];
     if (!c) return;
     rows()[i]?.focus();
     selection.set({ cueId: c.id });
   };
-  const removeAt = (i) => {
+  const removeCue = (cue) => {
     flushRows();
-    const c = items()[i];
-    if (!c) return;
-    // No dialog, also for the live cue: the removal is one KV write and the next cue takes over at once.
+    const c = current(cue);
+    // No dialog, also for the live cue: the removal is one KV write and the next cue takes over at once. A group's
+    // subcues go with it (the engine deletes them).
     const arr = items();
-    const at = arr.findIndex((x) => x.id === c.id);
+    const at = arr.indexOf(c);
     if (at < 0) return;
-    const fallback = arr[at + 1] ?? arr[at - 1] ?? null;
-    arr.splice(at, 1);
+    const n = 1 + subcues(c).length;
+    const fallback = arr[at + n] ?? arr[at - 1] ?? null;
+    const gone = rows().slice(at, at + n);
+    const next = rows()[at + n] ?? rows()[at - 1];
+    arr.splice(at, n);
     bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
-    const node = rows()[at];
-    const next = node?.nextElementSibling ?? node?.previousElementSibling;
     reorderDom(() => {
-      node?.remove();
+      for (const node of gone) node.remove();
       renumber();
     });
     next?.focus();
     status.textContent = t('cue.removed', { title: cueName(c), total: arr.length });
-    if (selId.val === c.id) selection.set({ cueId: fallback?.id ?? null });
+    if (selId.val === c.id || c.id === arr.find((x) => x.id === selId.val)?.parent) selection.set({ cueId: fallback?.id ?? null });
     R.cue.remove(activeId.val, c.id);
   };
   /** Patch one cue by id: locally (the rows we already have) and in its key (a merge of those fields). */
@@ -293,53 +365,152 @@ export function mount(el, ctx) {
     bump.val++; // rows read this in their class bindings: enable/disable restyles at once
     R.cue.patch(activeId.val, id, patch);
   };
-  const duplicate = (i) => {
-    const arr = items();
-    if (i < 0 || i >= arr.length) return;
-    const source = arr[i];
-    // Actions are cloned: the copy must not share arrays with the original while the KV echo is in flight.
-    // An untitled cue stays untitled, so it keeps showing the same derived name.
-    const c = {
-      ...(source.title ? { title: t('cue.copyOf', { title: source.title }) } : {}),
-      id: newCueId(arr),
-      actions: structuredClone(source.actions ?? []),
-    };
-    R.cue.insert(activeId.val, arr, c, i + 1);
+  /** Put a new cue at a place (moveTo), select it, and say so. */
+  const insertCue = (c, spot = {}) => {
+    if (spot.parent) c.parent = spot.parent;
+    const saved = R.cue.insert(activeId.val, items(), c, indexAt(items(), spot));
     lists.val = [...lists.val]; // the cue is in the local list already: its row now, the echo changes nothing
     selection.set({ cueId: c.id });
     status.textContent = t('cue.added', { title: cueName(c) });
+    fitLength(c);
+    return saved;
   };
-  const addCue = () => {
+  const duplicate = (cue) => {
+    const c = current(cue);
+    if (!c) return;
+    const taken = items().map((x) => x.id);
+    const fresh = () => taken[taken.push(newCueId(taken)) - 1];
+    const { order, plannedTime, parent, ...whole } = structuredClone({ id: '', ...cueValue(c) });
+    // Actions are cloned: the copy must not share arrays with the original while the KV echo is in flight.
+    // An untitled cue stays untitled, so it keeps showing the same derived name.
+    const copy = {
+      ...(c.parent || isGroup(c) ? whole : { actions: whole.actions ?? [] }),
+      ...(c.title ? { title: t('cue.copyOf', { title: c.title }) } : {}),
+      id: fresh(),
+    };
+    const subs = subcues(c);
+    insertCue(copy, { parent: c.parent, before: siblingAfter(c) });
+    for (const x of subs) {
+      const { order: _, plannedTime: __, ...sub } = structuredClone(cueValue(x));
+      insertCue({ ...sub, id: fresh() }, { parent: copy.id });
+    }
+    if (subs.length) selection.set({ cueId: copy.id });
+  };
+  /** An empty cue, no title: the row derives one, the cue editor starts empty. */
+  const addCue = (spot = {}) => {
     if (!active()) return;
-    const c = { id: newCueId(items()), actions: [] }; // no title: the row derives one, the cue editor starts empty
+    const c = { id: newCueId(items()), actions: [] };
     renameOnMount = c.id; // a note is mostly its name: type it at once (Escape keeps the derived one)
-    R.cue.insert(activeId.val, items(), c);
-    lists.val = [...lists.val];
-    selection.set({ cueId: c.id }); // the Inspector opens it when the watch echoes
-    status.textContent = t('cue.added', { title: cueName(c) });
+    if (spot.parent) fold(spot.parent, false);
+    insertCue(c, spot);
   };
+
+  // ── groups ──
+  const GROUP_ICON = { step: 'list', playlist: 'loop', together: 'tiles' };
+  /** A new group; one that plays by itself goes round and round, one picture fading into the next, like a slideshow. */
+  const newGroup = (mode) => ({ id: newCueId(items()), group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_MS } : {}), actions: [] });
+  const groupMenu = (make) => Object.entries(GROUP_ICON).map(([mode, icon]) => ({ icon, label: t(`group.${mode}`), title: t(`group.${mode}.hint`), onClick: () => make(newGroup(mode)) }));
+  const addGroup = (e) =>
+    openMenu(
+      e.currentTarget,
+      groupMenu((group) => {
+        renameOnMount = group.id;
+        insertCue(group);
+      }),
+      { fromKeyboard: e.detail === 0 },
+    );
+  const wrap = (c, group) => {
+    insertCue(group, { before: c });
+    moveTo(c, { parent: group.id });
+  };
+  /** Its subcues take its place in the list. */
+  const ungroup = async (group) => {
+    const after = siblingAfter(group);
+    await Promise.all(subcues(group).map((c) => moveTo(c, { before: after })));
+    removeCue(group);
+  };
+  /** A clip in a group that plays by itself needs its length: the engine cannot read it from the file. */
+  async function fitLength(c) {
+    const url = isPlayed(c) && !ownDuration(c) ? mediaOfCue(c, R.cues.list()) : null;
+    if (!['video', 'audio'].includes(mediaKindOfFile(url))) return;
+    const secs = await probeDuration(url);
+    if (secs > 0 && !disposed && !ownDuration(c)) patchCueById(c.id, { duration: Math.round(secs * 1000) / 1000 });
+    for (const show of runShown.values()) show();
+  }
+
+  // ── files from the computer ──
+  /** The cue item that plays a file, and where its extension keeps them (`files` of the contribution). */
+  const fileItem = () => R.cues.list().find((item) => item.files?.in) ?? null;
+  /** The channel the others of a group go to, so a new picture joins them. */
+  const channelOf = (parent, item) => {
+    for (const c of items().filter((x) => parent && x.parent === parent)) {
+      for (const action of c.actions ?? []) {
+        if (cueItemFor(addressOfAction(action), [item])) return targetsOfAction(action, [item])?.targets.find((x) => x.name === 'channel')?.value ?? undefined;
+      }
+    }
+    return undefined;
+  };
+  /**
+   * Upload files and make a cue of each, in the order of their names. A file the store has already (its name and size) is
+   * used as it is; another one of the same name gets a new name, since a cue elsewhere may play the old one.
+   */
+  async function addFiles(list, spot = {}) {
+    const item = fileItem();
+    const all = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const fits = item ? all.filter((f) => mediaKindOfFile(f.name)) : [];
+    if (!active()) return ctx.toast?.(t('rundown.pick'), 'warn');
+    const listId = activeId.val;
+    if (fits.length) ctx.toast?.(t('files.uploading', { n: fits.length }), 'info');
+    const urls = [];
+    try {
+      const store = item && ctx.files.in(item.files.in);
+      const there = new Map(fits.length ? (await store.list(item.files.folder)).map((x) => [x.name, x]) : []);
+      for (const file of fits) {
+        const [, base, ext] = /^(.*?)(\.[^.]*)$/.exec(file.name);
+        let name = file.name;
+        for (let n = 2; there.has(name) && there.get(name).size !== file.size; n++) name = `${base} ${n}${ext}`;
+        const url = there.get(name)?.url ?? (await store.put(`${item.files.folder}/${name}`, file)).url;
+        there.set(name, { name, size: file.size, url });
+        urls.push(url);
+      }
+    } catch (err) {
+      ctx.toast?.(t('error', { error: err.message }), 'error');
+    }
+    if (disposed) return;
+    // Their cues in one go, so each finds its place after the one before it.
+    if (activeId.val === listId) for (const url of urls) appendCue({ item: item.id, value: url }, spot);
+    if (urls.length) ctx.toast?.(t('files.added', { n: urls.length }), 'info');
+    const odd = all.filter((f) => !fits.includes(f)).map((f) => f.name);
+    if (odd.length) ctx.toast?.(t('files.odd', { names: odd.slice(0, 3).join(', ') + (odd.length > 3 ? '…' : '') }), 'warn');
+  }
+  const pickFiles = (spot) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*' });
+    input.addEventListener('change', () => addFiles(input.files, spot));
+    input.click();
+  };
+  const hasFiles = (e) => !!fileItem() && !!e.dataTransfer?.types?.includes('Files');
 
   /**
    * A cue dropped from another panel (the song library, the media library, the Graphics panel): the payload
    * names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
    * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
    */
-  /** Insert a cue built from a cue payload (a drop, or another panel's "add to rundown") at `at` (−1 = the end). */
-  const appendCue = (payload, at = -1) => {
-    const built = R.cueFrom(payload);
+  /** Insert a cue built from a cue payload (a drop, or another panel's "add to rundown") at a place (else the end). */
+  const appendCue = (payload, spot = {}) => {
+    const item = payload?.channel == null && R.cues.list().find((x) => x.id === payload?.item);
+    const channel = item ? channelOf(spot.parent, item) : undefined;
+    const built = R.cueFrom(channel ? { ...payload, channel } : payload);
     if (!built) return false;
     if (!active()) {
       ctx.toast?.(t('rundown.pick'), 'warn');
       return false;
     }
     const c = { id: newCueId(items()), ...built };
-    R.cue.insert(activeId.val, items(), c, at);
-    lists.val = [...lists.val];
-    selection.set({ cueId: c.id });
-    status.textContent = t('cue.added', { title: cueName(c) });
+    if (Number(payload.duration) > 0) c.duration = Number(payload.duration);
+    insertCue(c, spot);
     return { title: cueName(c), rundown: active()?.name ?? active()?.id };
   };
-  const dropCue = (e, at) => appendCue(cueDrop(e), at);
+  const dropCue = (e, spot) => (hasCueDrop(e) ? appendCue(cueDrop(e), spot) : addFiles(e.dataTransfer.files, spot));
   // Other panels offer content with ctx.ui.addCue(payload) (the Songs "+"): this panel appends it to the end.
   ctx.addDisposer(ctx.ui.onCueAdd((payload) => appendCue(payload)));
 
@@ -362,9 +533,14 @@ export function mount(el, ctx) {
    */
   const progressOf = (c, run) => {
     const now = ctx.bus.now();
-    const since = Math.max(0, now - run.since) / 1000;
+    const play = playOf(groupIn(c)); // in a group that plays by itself: its time there
+    if (play?.cue === c.id && play.followDuration) {
+      const left = play.paused ? play.left : play.followAt - now;
+      return { at: Math.max(0, play.followDuration - left) / 1000, total: play.followDuration / 1000, moving: !play.paused, loop: false, rate: 1 };
+    }
+    const since = Math.max(0, (run.pausedAt ?? now) - run.since) / 1000;
     const own = ownDuration(c);
-    if (own) return { at: Math.min(own, since), total: own, moving: true, loop: false, rate: 1 };
+    if (own) return { at: Math.min(own, since), total: own, moving: !run.pausedAt, loop: false, rate: 1 };
     const known = run.clock?.file ? knownDuration(run.clock.file) : null;
     const limit = run.clock ? mediaLimit(run.clock, known ?? 0) : 0;
     if (!limit) return { at: run.clock ? mediaElapsed(run.clock, now) : since, total: 0 };
@@ -372,8 +548,25 @@ export function mount(el, ctx) {
     return { at: Math.max(0, mediaElapsed(run.clock, now, known ?? 0) - start), total: limit - start, moving: !run.clock.paused, loop: run.clock.loop === true, rate: Number(run.clock.speed) || 1 };
   };
 
+  /** The playing group a row's Pause is for: its own, or the one whose subcue it is at. */
+  const heldBy = (c) => playOf(c) ?? [playOf(groupIn(c))].find((play) => play?.cue === c.id) ?? null;
+  /** What ▶ on a row does: `pause` or `resume` for what can wait (a playing group, a clip that is not over), else `fire`. */
+  const mainOf = (c) => {
+    const clock = runOf(c.id)?.clock;
+    const now = heldBy(c) ?? (clock && !mediaEnded(clock, ctx.bus.now(), knownDuration(clock.file) ?? 0) && onAirOf(c, R.cues.list()).some((x) => x.clock && x.pause) ? clock : null);
+    return !now ? 'fire' : now.paused ? 'resume' : 'pause';
+  };
+  const mainLabel = (c, does) => t(`${heldBy(c) ? 'group' : 'cue'}.${does}`);
+  /** It says which of the two it means, so a press that comes late never starts the cue again. */
+  const main = (c, does = mainOf(c)) => {
+    if (does === 'fire') return fire(c);
+    if (engineDown.val) return ctx.toast?.(t('common.backendDown'), 'error');
+    ctx.commands.run('rundown.playPause', { cue: c.id, paused: does === 'pause' });
+  };
+
   /** The follow marker: an arrow plus the wait, never a badge that competes with the playhead colors. */
   const followOf = (c) => {
+    if (c.continue === 'end' && isGroup(c)) return { wait: '', title: t('group.followEnd') };
     if (c.continue === 'end') {
       const time = ownDuration(c) ? formatDuration(ownDuration(c)) : '';
       return { wait: time, title: time ? t('cue.followEnd', { time }) : t('cue.followEndUnknown') };
@@ -386,7 +579,7 @@ export function mount(el, ctx) {
     const f = found.val.get(c.id);
     return f && f.actions === JSON.stringify(c.actions) ? f.texts.join('\n') : '';
   };
-  const continues = (c) => c.continue === 'follow' || c.continue === 'end';
+  const continues = (c) => (c.continue === 'follow' || c.continue === 'end') && c.group !== 'step' && !isPlayed(c);
   const rowLabel = (row, n) => {
     const title = row.querySelector('.rd-t')?.textContent ?? '';
     const detail = [row.querySelector('.rd-to')?.textContent, row.querySelector('.rd-dur')?.textContent].filter(Boolean).join(', ');
@@ -394,18 +587,28 @@ export function mount(el, ctx) {
   };
 
   // ── rows ──
-  const Row = (c, i0) => {
+  /** Whether a cue runs: what it put on air is there; a group while it plays or one of its subcues runs. */
+  const isRunning = (c) => !!runOf(c.id) || !!playOf(c) || (isGroup(c) && subcues(c).some((x) => runOf(x.id)));
+  /** How long a subcue is on in a group that plays by itself (seconds), as far as it is known. */
+  const lengthOf = (c) => {
+    const url = mediaOfCue(c, R.cues.list());
+    return ownDuration(c) || (['video', 'audio'].includes(mediaKindOfFile(url)) ? (knownDuration(url) ?? 0) : holdOf(groupIn(c)));
+  };
+  let dragged = null; // the cue a drag inside the list moves
+  const Row = (c) => {
     let row;
-    const idx = () => (row ? rows().indexOf(row) : i0);
     /** The row's place for an action: after a change still waiting for its animation. */
     const at = () => {
       flushRows();
-      return idx();
+      return items().indexOf(items().find((x) => x.id === c.id));
     };
     const detail = detailOf(c, t, R.cues.list());
     const target = targetOf(c, t, R.cues.list());
     const tech = summaryOf(c);
-    const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : '');
+    const media = mediaOfCue(c, R.cues.list());
+    const noLength = () => isPlayed(c) && !ownDuration(c) && ['video', 'audio'].includes(mediaKindOfFile(media)) && !(knownDuration(media) > 0);
+    const problem = problemsOf(c) || (cueIncomplete(c, R.cues.list()) ? t('cue.incompleteCue') : noLength() ? t('group.noLength') : '');
+    const group = isGroup(c);
     const followTitle = () => (continues(c) ? followOf(c).title : '');
     /** "Playing", or how much of it: "2 of 3 playing" once something else took a place of the cue. */
     const runText = () => {
@@ -413,17 +616,23 @@ export function mount(el, ctx) {
       return !run ? '' : run.of > 1 ? t('cue.playingOf', { n: Object.keys(run.on).length, of: run.of }) : t('cue.playing');
     };
     const tooltip = () =>
-      [cueName(c), runText(), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+      [cueName(c), runText(), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, group ? t(`group.${c.group}.hint`) : !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');
+    /** Whether the row stands for the cue `id`: its own, or, folded, one of its subcues. */
+    const isAt = (x, id) => !!id && (x.id === id || (folded.val.has(x.id) && subcues(x).some((sub) => sub.id === id)));
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
       return cx(
         'rd-cue',
-        !(c.actions ?? []).length && 'note',
-        c.enabled === false && 'off',
+        group && 'group',
+        c.parent && 'sub',
+        p.pics.has(c.parent ?? '') && 'pics',
+        isHidden(c) && 'folded',
+        !group && !(c.actions ?? []).length && 'note',
+        (c.enabled === false || groupIn(c)?.enabled === false) && 'off',
         selId.val === c.id && 'sel',
-        runOf(c.id) && 'onair',
-        p.liveId === c.id && 'last',
-        p.nextId === c.id && 'up',
+        isRunning(c) && 'onair',
+        isAt(c, p.liveId) && 'last',
+        isAt(c, p.nextId) && 'up',
         planned.val?.cue === c.id && 'timed',
       );
     };
@@ -442,27 +651,52 @@ export function mount(el, ctx) {
     /** The row's context menu (right-click, a long press, or the menu key on the focused row). */
     const menuItems = () => {
       selection.set({ cueId: c.id }); // the menu acts on this cue: the Inspector follows it
+      const others = c.parent || group ? [] : items().filter(isGroup);
       return [
+        ...[mainOf(c)].filter((does) => does !== 'fire').map((does) => ({ icon: does === 'pause' ? 'pause' : 'play', label: mainLabel(c, does), onClick: () => main(c, does) })),
         { icon: 'play', label: t('cue.fire'), onClick: () => fire(c) },
-        ...(runOf(c.id) ? [{ icon: 'stop', label: t('cue.stop'), onClick: () => stop(c) }] : []),
+        ...(isRunning(c) ? [{ icon: 'stop', label: t('cue.stop'), onClick: () => stop(c) }] : []),
         { icon: 'edit', label: t('cue.rename'), onClick: rename },
         { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
-        { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(at()) },
-        { icon: 'follow', label: t('cue.follow'), active: continues(c), onClick: toggleFollow },
+        { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(c) },
+        ...(c.group === 'step' || isPlayed(c) ? [] : [{ icon: 'follow', label: t(group ? 'group.follow' : 'cue.follow'), active: continues(c), onClick: toggleFollow }]),
+        ...(c.group === 'playlist' ? [{ icon: 'loop', label: t('group.loop'), active: c.loop === true, onClick: () => (patchCueById(c.id, { loop: c.loop !== true }), refresh()) }] : []),
         '-',
-        { icon: 'trash', label: t('cue.remove'), hold: true, onClick: () => removeAt(at()) },
+        ...(group ? [...addItems(), { icon: 'unlink', label: t('group.ungroup'), onClick: () => ungroup(c) }] : []),
+        ...(c.parent ? [{ icon: 'arrowLeft', label: t('group.leave'), onClick: () => moveTo(c, { before: siblingAfter(groupIn(c)) }) }] : []),
+        ...(others.length ? [{ group: t('group.into') }, ...others.map((x) => ({ icon: GROUP_ICON[x.group], label: `${numberOf(x)}. ${cueName(x)}`, onClick: () => moveTo(c, { parent: x.id }) }))] : []),
+        ...(c.parent || group ? [] : [{ group: t('group.wrap') }, ...groupMenu((made) => wrap(c, made))]),
+        '-',
+        { icon: 'trash', label: t(group ? 'group.remove' : 'cue.remove'), hold: true, onClick: () => removeCue(c) },
       ];
     };
-    const afterOf = (e) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      return e.clientY > r.top + r.height / 2;
+    /** What a group's + offers: files from the computer, an empty cue. */
+    const addItems = () => [
+      ...(fileItem() ? [{ icon: 'upload', label: t('group.addFiles'), onClick: () => pickFiles({ parent: c.id }) }] : []),
+      { icon: 'plus', label: t('cue.new'), onClick: () => addCue({ parent: c.id }) },
+    ];
+    /**
+     * Where a drop on this row goes, `{ parent, before, mark }`: before or after it; into a group on the middle of its row,
+     * or as its first subcue under it. A group goes only between the cues of the list.
+     */
+    const dropAt = (e) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      const y = (e.clientY - box.top) / box.height;
+      const top = groupIn(c) ?? c;
+      if (dragged && isGroup(dragged)) return y < 0.5 && top === c ? { before: c, mark: 'before' } : { before: siblingAfter(top), mark: 'after' };
+      if (!group) return { parent: c.parent, before: y < 0.5 ? c : siblingAfter(c), mark: y < 0.5 ? 'before' : 'after' };
+      if (y < 0.3) return { before: c, mark: 'before' };
+      if (y < 0.7) return { parent: c.id, mark: 'into' };
+      return folded.val.has(c.id) ? { before: siblingAfter(c), mark: 'after' } : { parent: c.id, before: subcues(c)[0], mark: 'after' };
     };
+    const MARKS = ['drop-before', 'drop-after', 'drop-into'];
     function toggleFollow() {
       const follow = !continues(c);
-      patchCueById(c.id, { continue: follow ? 'follow' : 'manual' });
+      patchCueById(c.id, { continue: follow ? (group ? 'end' : 'follow') : 'manual' });
       refresh();
       status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
     }
+    const loopFlag = span({ class: 'rd-loop', role: 'img', title: t('group.loops'), 'aria-label': t('group.loops') }, ctx.ui.iconEl('loop', { size: 11 }));
     const followFlag = span({ class: 'rd-follow', role: 'img' });
     const planFlag = span({ class: () => cx('rd-plan', hold.val && 'held') });
     const durFlag = span({ class: 'rd-dur' });
@@ -470,12 +704,42 @@ export function mount(el, ctx) {
     const fill = span({ class: 'rd-fill', 'aria-hidden': 'true', hidden: true });
     const stopBtn = ctx.ui.IconBtn({ class: 'rd-act stop', icon: 'stop', title: t('cue.stop'), onClick: (e) => (e.stopPropagation(), stop(c)) });
     stopBtn.hidden = true;
+    // A group that plays by itself is driven from its own row, also while the show is somewhere else.
+    const steer = (command, icon, title) => ctx.ui.IconBtn({ class: 'rd-act steer', icon, title: t(title), onClick: (e) => (e.stopPropagation(), ctx.commands.run(`rundown.${command}`, c.id)) });
+    const steers = c.group === 'playlist' ? [steer('previous', 'chevronLeft', 'group.previous'), steer('next', 'chevronRight', 'group.next')] : [];
+    for (const b of steers) b.hidden = true;
+    const addBtn = group && ctx.ui.IconBtn({ class: 'rd-act', icon: 'plus', title: t('group.add'), onClick: (e) => (e.stopPropagation(), openMenu(e.currentTarget, addItems(), { fromKeyboard: e.detail === 0 })) });
+    let does = 'fire'; // what the button shows, and so does
+    const mainBtn = ctx.ui.IconBtn({ class: 'rd-act fire', icon: 'play', title: t('cue.fire'), onClick: (e) => (e.stopPropagation(), main(c, does)) });
+    const showMain = () => {
+      const next = mainOf(c);
+      const label = mainLabel(c, next);
+      if (next === does && mainBtn.title === label) return;
+      does = next;
+      mainBtn.title = label;
+      mainBtn.setAttribute('aria-label', label);
+      mainBtn.querySelector('.sc-btn-ico').replaceChildren(ctx.ui.iconEl(does === 'pause' ? 'pause' : 'play', { size: 13 }));
+    };
+    const foldBtn = () =>
+      button(
+        {
+          class: 'rd-fold sc-btn',
+          tabindex: '-1', // ←/→ on the row
+          title: () => t(folded.val.has(c.id) ? 'group.unfold' : 'group.fold'),
+          'aria-expanded': () => String(!folded.val.has(c.id)),
+          onclick: (e) => (e.stopPropagation(), fold(c.id, !folded.val.has(c.id))),
+          ondblclick: (e) => e.stopPropagation(),
+        },
+        () => ctx.ui.iconEl(folded.val.has(c.id) ? 'chevronRight' : 'chevronDown', { size: 12 }),
+      );
     let shown = null; // what the fill was drawn from
     /**
      * A running cue: its times in place of the duration, and the row filled as far as it is. The fill is one CSS
      * animation set off at the cue's position, drawn again only when that changes (a pause, a seek); the times tick.
      */
     function showRun() {
+      showMain();
+      if (group) return showGroup();
       const run = runOf(c.id);
       if (!row || (!run && !shown)) return;
       durFlag.hidden = !!run;
@@ -484,13 +748,13 @@ export function mount(el, ctx) {
         shown = null;
         fill.hidden = true;
         row.title = tooltip();
-        rowLabel(row, idx() + 1);
+        rowLabel(row, numberOf(c));
         return;
       }
       const { at: secs, total, moving, loop, rate } = progressOf(c, run);
       const left = total && !loop ? ` / −${formatRunningTime(Math.ceil(total - secs))}` : '';
       runFlag.textContent = `${formatRunningTime(secs)}${left}`;
-      const drawn = JSON.stringify([run, total]);
+      const drawn = JSON.stringify([run, total, playOf(groupIn(c))]);
       if (shown === drawn) return;
       shown = drawn;
       const file = run.clock?.file;
@@ -503,21 +767,38 @@ export function mount(el, ctx) {
         fill.style.animation = `rd-fill ${ms(total)}ms linear ${-ms(secs)}ms ${loop ? 'infinite' : 1} both ${moving ? 'running' : 'paused'}`;
       }
       row.title = tooltip();
-      rowLabel(row, idx() + 1);
+      rowLabel(row, numberOf(c));
+    }
+    /** A group: how far it is ("3/12") while it plays, else how many cues it has and how long they take. */
+    function showGroup() {
+      if (!row) return;
+      const play = playOf(c);
+      const subs = subcues(c);
+      const on = isRunning(c);
+      durFlag.hidden = !!play;
+      runFlag.hidden = !play;
+      stopBtn.hidden = !on;
+      loopFlag.hidden = c.group !== 'playlist' || c.loop !== true;
+      for (const b of steers) b.hidden = !play;
+      if (play) runFlag.textContent = `${subs.findIndex((x) => x.id === play.cue) + 1}/${subs.length}`;
+      const secs = c.group === 'playlist' ? subs.filter((x) => x.enabled !== false).reduce((sum, x) => sum + lengthOf(x), 0) : 0;
+      durFlag.textContent = [t('group.count', { n: subs.length }), formatDuration(secs)].filter(Boolean).join(' · ');
+      rowLabel(row, numberOf(c));
     }
     /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
     function showDuration() {
+      if (group) return showGroup();
       const own = ownDuration(c);
       const url = own ? null : mediaOfCue(c, R.cues.list());
       const known = url ? knownDuration(url) : undefined;
       if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && showDuration());
-      const secs = own || known || 0;
+      const secs = own || known || (isPlayed(c) && !noLength() ? holdOf(groupIn(c)) : 0);
       // A cue whose file is gone says so before it is fired, not when nothing comes on air.
       const gone = !!url && known !== undefined && mediaMissing(url);
       durFlag.textContent = gone ? t('cue.mediaMissing') : formatDuration(secs);
       durFlag.classList.toggle('auto', !own && !gone);
       durFlag.classList.toggle('missing', gone);
-      durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : 'cue.durationRowAuto', { time: formatDuration(secs) }) : '';
+      durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : known ? 'cue.durationRowAuto' : 'group.durationRow', { time: formatDuration(secs) }) : '';
     }
     function refresh() {
       if (!row) return;
@@ -534,7 +815,7 @@ export function mount(el, ctx) {
       if (flags) row.dataset.flags = flags;
       else delete row.dataset.flags;
       row.title = tooltip();
-      rowLabel(row, idx() + 1);
+      rowLabel(row, numberOf(c));
       shown = null; // its own duration may have changed
       showRun();
     }
@@ -551,63 +832,68 @@ export function mount(el, ctx) {
         onkeydown: (e) => {
           if (e.target.closest?.('.rd-act')) return; // the row's buttons keep their own keys
           if (e.key === 'Enter') fire(c);
-          else if (e.altKey && e.key === 'ArrowUp') move(at(), at() - 1);
-          else if (e.altKey && e.key === 'ArrowDown') move(at(), at() + 1);
-          else if (e.key === 'Delete' || e.key === 'Backspace') removeAt(at());
+          else if (e.altKey && e.key === 'ArrowUp') step(c, -1);
+          else if (e.altKey && e.key === 'ArrowDown') step(c, 1);
+          else if (e.key === 'Delete' || e.key === 'Backspace') subcues(c).length ? ctx.toast?.(t('group.removeHint'), 'info') : removeCue(c);
           else if (e.key === 'ArrowDown') selectAt(at() + 1);
-          else if (e.key === 'ArrowUp') selectAt(at() - 1);
+          else if (e.key === 'ArrowUp') selectAt(at() - 1, -1);
+          else if (e.key === 'ArrowLeft' && c.parent) selectAt(items().indexOf(groupIn(c)));
+          else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && group) fold(c.id, e.key === 'ArrowLeft');
           else return;
           e.preventDefault();
         },
         ondragstart: (e) => {
           if (row.querySelector('input')) return e.preventDefault(); // renaming: a drag selects text
-          dragFrom = at();
+          flushRows();
+          dragged = c;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', c.id);
           e.currentTarget.classList.add('dragging');
         },
         ondragend: (e) => {
           e.currentTarget.classList.remove('dragging');
-          el.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
-          dragFrom = -1;
+          el.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((x) => x.classList.remove(...MARKS));
+          dragged = null;
         },
         ondragover: (e) => {
-          const drop = dragFrom < 0 && hasCueDrop(e); // a cue dragged in from another panel
-          if (dragFrom < 0 && !drop) return;
+          const drop = !dragged && (hasCueDrop(e) || hasFiles(e)); // a cue from another panel, or files from the computer
+          if (!dragged && !drop) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = drop ? 'copy' : 'move'; // must match effectAllowed, or the drop is refused
-          const after = afterOf(e);
-          e.currentTarget.classList.toggle('drop-after', after);
-          e.currentTarget.classList.toggle('drop-before', !after);
+          const { mark } = dropAt(e);
+          for (const x of MARKS) e.currentTarget.classList.toggle(x, x === `drop-${mark}`);
         },
-        ondragleave: (e) => e.currentTarget.classList.remove('drop-before', 'drop-after'),
+        ondragleave: (e) => e.currentTarget.classList.remove(...MARKS),
         ondrop: (e) => {
-          const drop = dragFrom < 0 && hasCueDrop(e);
-          if (dragFrom < 0 && !drop) return;
+          const drop = !dragged && (hasCueDrop(e) || hasFiles(e));
+          if (!dragged && !drop) return;
           e.preventDefault();
-          const i = at();
-          let to = afterOf(e) ? i + 1 : i;
-          if (drop) return dropCue(e, to); // a cue from another panel lands where it dropped
-          if (dragFrom < to) to -= 1; // dropping below the last row now works as well
-          move(dragFrom, to);
+          e.currentTarget.classList.remove(...MARKS);
+          flushRows();
+          const { mark, ...to } = dropAt(e);
+          if (drop) dropCue(e, to); // it lands where it dropped
+          else moveTo(dragged, to);
         },
       },
       fill,
       countdownBar(c),
-      span({ class: 'rd-n' }, String(i0 + 1)),
-      span({ class: 'rd-ico' }, ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
+      span({ class: 'rd-n' }, numberOf(c)),
+      group ? foldBtn() : span({ class: 'rd-ico' }, pictureOf(c) ? mediaThumb(media, { size: 12 }) : ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
       // One line: its name, where it goes, its length. What the content is, the icon says; the tooltip says it all.
       div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), target ? span({ class: 'rd-to' }, target) : null, durFlag, runFlag),
       div(
         { class: 'rd-flags' },
         problem ? span({ class: 'rd-warn', role: 'img', 'aria-label': problem, title: problem }, ctx.ui.iconEl('warning', { size: 11 })) : null,
         planFlag,
+        group ? loopFlag : null,
         followFlag,
       ),
       div(
         { class: 'rd-acts', ondblclick: (e) => e.stopPropagation() },
+        addBtn || null,
+        ...steers,
         stopBtn,
-        ctx.ui.IconBtn({ class: 'rd-act fire', icon: 'play', title: t('cue.fire'), onClick: (e) => (e.stopPropagation(), fire(c)) }),
+        mainBtn,
       ),
     );
     contextMenu(row, menuItems);
@@ -626,7 +912,11 @@ export function mount(el, ctx) {
 
   /** The list's own last row: adding a cue is a list action, so the button lives after the cues. */
   const AddCueRow = () =>
-    button({ class: 'rd-add', title: t('cue.newTitle'), onclick: addCue }, ctx.ui.iconEl('plus', { size: 12 }), span({ class: 'rd-add-label' }, t('cue.new')));
+    div(
+      { class: 'rd-adds' },
+      button({ class: 'rd-add', title: t('cue.newTitle'), onclick: () => addCue() }, ctx.ui.iconEl('plus', { size: 12 }), span({ class: 'rd-add-label' }, t('cue.new'))),
+      button({ class: 'rd-add', title: t('group.newTitle'), 'aria-haspopup': 'menu', onclick: addGroup }, ctx.ui.iconEl('library', { size: 12 }), span({ class: 'rd-add-label' }, t('group.new'))),
+    );
 
   van.add(
     el,
@@ -639,15 +929,15 @@ export function mount(el, ctx) {
           class: 'rd-scroll',
           // A cue dropped between rows or on the Add row / empty list appends to the end; so does a row dragged there.
           ondragover: (e) => {
-            if (e.target.closest?.('.rd-cue') || (dragFrom < 0 && !hasCueDrop(e))) return;
+            if (e.target.closest?.('.rd-cue') || (!dragged && !hasCueDrop(e) && !hasFiles(e))) return;
             e.preventDefault();
-            e.dataTransfer.dropEffect = dragFrom >= 0 ? 'move' : 'copy';
+            e.dataTransfer.dropEffect = dragged ? 'move' : 'copy';
           },
           ondrop: (e) => {
-            if (e.target.closest?.('.rd-cue') || (dragFrom < 0 && !hasCueDrop(e))) return;
+            if (e.target.closest?.('.rd-cue') || (!dragged && !hasCueDrop(e) && !hasFiles(e))) return;
             e.preventDefault();
-            if (dragFrom >= 0) move(dragFrom, items().length - 1);
-            else dropCue(e, -1);
+            if (dragged) moveTo(dragged, {});
+            else dropCue(e, {});
           },
         },
         () => {
@@ -657,7 +947,7 @@ export function mount(el, ctx) {
           if (!active()) return ctx.ui.Empty(t('rundown.pick'));
           return div(
             { class: 'rd-list' },
-            items().length ? div({ class: 'rd-rows' }, items().map((c, i) => Row(c, i))) : ctx.ui.Empty(t('rundown.empty')),
+            items().length ? div({ class: 'rd-rows' }, items().map((c) => Row(c))) : ctx.ui.Empty(t('rundown.empty')),
             AddCueRow(),
           );
         },
@@ -778,7 +1068,7 @@ export function mount(el, ctx) {
     const show = res.show.map((p) => ({ icon: 'warning', label: problemText(p, p.extension), title: p.message ?? '' }));
     const cues = [...next].map(([id, { texts }]) => {
       const cue = items().find((c) => c.id === id);
-      return { icon: 'warning', label: `${items().indexOf(cue) + 1}. ${cueName(cue)}: ${texts.join(' · ')}`, title: texts.join('\n'), onClick: () => selection.set({ cueId: id }) };
+      return { icon: 'warning', label: `${numberOf(cue)}. ${cueName(cue)}: ${texts.join(' · ')}`, title: texts.join('\n'), onClick: () => selection.set({ cueId: id }) };
     });
     if (!show.length && !cues.length) return ctx.toast?.(t('check.ok', { n: res.checked }), 'info');
     openMenu(checkBtn.el, [...(show.length ? [{ group: t('check.show') }, ...show] : []), ...(cues.length ? [{ group: t('check.cues') }, ...cues] : [])], { fromKeyboard: kb });

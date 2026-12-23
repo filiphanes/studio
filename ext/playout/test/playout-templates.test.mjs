@@ -129,7 +129,7 @@ test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine bro
   assert.match(rtsp.pipeline, /^rtspsrc location="rtsp:\/\/10\.0\.0\.2\/live" latency=200 protocols="?tcp"? name="?src"?/);
   assert.match(rtsp.pipeline, /src\. ! decodebin name=dv src\. ! decodebin name=da/);
   const page = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, MAC, [], OPTS)[0].value;
-  assert.equal(page.pipeline, 'pagesrc url="http://127.0.0.1:8080/ograf/r/main/output.html" width=1920 height=1080 framerate="50/1"');
+  assert.equal(page.pipeline, 'pagesrc url="http://127.0.0.1:8080/ograf/r/main/output.html" width=1920 height=1080 framerate="60/1"');
   assert.equal(page.has_audio, true);
   // An engine that advertises its agent (gst/<node>/status#httpUrl) loads a relative page from it, on its own machine.
   const remote = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, { ...MAC, httpUrl: 'http://127.0.0.1:8100' }, [], OPTS)[0].value;
@@ -142,7 +142,7 @@ test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine bro
 test('a color input is a live solid source with no sound', () => {
   const spec = inputProducer('red', { kind: 'color', color: '#ff0000' }, MAC, [], OPTS)[0].value;
   assert.match(spec.pipeline, /videotestsrc .*foreground-color=4294901760/);
-  assert.match(spec.pipeline, /video\/x-raw,format=RGBA,width=320,height=180,framerate=50\/1 ! queue name=out/);
+  assert.match(spec.pipeline, /video\/x-raw,format=RGBA,width=320,height=180,framerate=60\/1 ! queue name=out/);
   assert.equal(spec.has_audio, false);
 });
 
@@ -272,7 +272,7 @@ test('rtmp, rtsp serve/push, ndi and decklink outputs keep their old element pro
   assert.match(ndi.kind.pipeline, /ndisinkcombiner name=comb\.video/);
   assert.match(ndi.kind.pipeline, /ndisink ndi-name="PROGRAM" async=false/);
   const deck = consumerSpec('main', 'sdi', output('decklink', { deviceNumber: 0, stream: 'video' }), { ...MAC, elements: { ...MAC.elements, decklinkvideosink: true, decklinkaudiosink: true } }, { devices: [] }).value;
-  assert.match(deck.kind.pipeline, /^videoconvert n-threads=2 name=in_v ! video\/x-raw.* ! decklinkvideosink device-number=0 mode="?1080p25"?/);
+  assert.match(deck.kind.pipeline, /^videoconvert n-threads=2 name=in_v ! video\/x-raw.* ! decklinkvideosink device-number=0 mode="?1080p30"?/);
 });
 
 

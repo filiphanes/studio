@@ -210,7 +210,7 @@ export function mount(container, ctx) {
     const id = freeId(name, records.keys(), 'channel');
     if (!id) return void ctx.toast(t('channel.writeError'), 'warn');
     const key = `channel/playout/${id}`;
-    const base = recordDefaults(key, { order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
+    const base = recordDefaults(key, { order: 0, width: 1920, height: 1080, frameRate: 60, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
     write(key, { ...base, name, order: nextOrder(records.values()), ...preset }).then((ok) => ok && selectChannel(id));
   }
 

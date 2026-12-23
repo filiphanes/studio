@@ -18,7 +18,7 @@ it needs `gst` enabled too for anything to reach the screen.
 
 - **Channel** `channel/playout/<c>`: one mixed output with its format (`width`, `height`, `frameRate`,
   `sampleRate`, `audioChannels`), `background` and `tally`. Managed with `ctx.channels`; deleting one purges
-  `playout/<c>/**`. `main` (Program, 1920×1080, 50 fps, 48 kHz stereo, tally) is seeded from `config.channels`.
+  `playout/<c>/**`. `main` (Program, 1920×1080, 60 fps, 48 kHz stereo, tally) is seeded from `config.channels`.
   The `channels` panel adds one at a common format and removes one with a press-and-hold; a click selects the
   record for the Inspector, which edits its whole schema form (name, order, format, background, tally), and a
   double-click edits the writable cell in place (name, format numbers, sample rate, audio channels, tally). The
@@ -254,8 +254,9 @@ router as the OGraf Server API): `POST /playout/whep/<target>` takes an SDP offe
 answer and a `location`; `DELETE /playout/whep/session/<id>` releases it. The targets are the channel
 (`<c>`, its id or its display name case-insensitively — so `view.html?channel=main` finds the channel named
 Main), a layer's picture (`<c>/<n>`, the machine's front side), its back side (`<c>/<n>/next`) and an
-input (`input/<i>`). A target ensures `gst/consumer/wr=<target>` — intersrc → videoconvert → H.264
-(x264enc when installed, the platform table's encoder otherwise) → h264parse → constrained-baseline caps →
+input (`input/<i>`). A target ensures `gst/consumer/wr=<target>` — intersrc → conversion → H.264
+(on macOS VideoToolbox, `vtenc_h264_hw`, fed NV12 converted on the GPU; elsewhere x264enc when installed, the platform
+table's encoder otherwise, after `videoconvert`) → h264parse → baseline caps (constrained-baseline but for VideoToolbox) →
 rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta` — waits for the engine's consumer status, then calls
 `gst/@webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last
 session closes, and a stale `wr` graph of a previous run is swept at startup. The derive step does not
@@ -547,7 +548,7 @@ setting and ignores it. A keyer takes its alpha from the pixel format, so for fi
 **Graphs.** `decklinkvideosrc` is always created, also for `audio` only, where its output is drained to a
 `fakesink`: the plugin refuses `decklinkaudiosrc` without a video source on the same device. `stream: video`
 has no audio source. An output always creates `decklinkvideosink`; `audio` only feeds it live black
-1920×1080 UYVY 25p in `1080p25`/`8bit-yuv` so the pipeline reaches PLAYING, while the audio path
+1920×1080 UYVY 30p in `1080p30`/`8bit-yuv` so the pipeline reaches PLAYING, while the audio path
 (`audioconvert` → `audioresample` → capsfilter S16LE 48 kHz with `audioChannels` channels) runs into
 `decklinkaudiosink`. `video` skips the audio sink. Video is never encoded: `intersrc ch=<c>=v` →
 `videoconvert` → capsfilter (the mode's pixel format, frame rate and interlace) → the video sink. Nothing
@@ -556,7 +557,7 @@ is a graph error, never a silent conversion.
 
 **Status.** A DeckLink input/output status carries `device` and `mode` in addition to `state`, `since` and
 `error`, so an operator sees which card and mode the graph runs on. An audio-only output reports the filler
-mode `1080p25` it actually runs.
+mode `1080p30` it actually runs.
 
 **Unavailable.** When the needed factories are not in `gst/status` field `elements`, the builder refuses the graph with
 `GraphError` code `unavailable`, the status becomes `unavailable` with `code: "decklink-runtime"`, and
@@ -698,7 +699,7 @@ this section is the operator's view.
   and rustup; Windows the GStreamer MSVC runtime + devel MSI, `PKG_CONFIG_PATH=%GSTREAMER_1_0_ROOT_MSVC_X86_64%lib\pkgconfig`
   and the MSVC rustup toolchain. Build the engine with `make -C ext/gst/engine` (Rust 1.92+; it links Strom's
   `stromdsp-*` DSP elements statically, see [ext/gst/README.md](../gst/README.md)).
-- **Channels and layers:** `channel/playout/<c>` (the seeded `main` is 1920×1080@50, 48 kHz stereo, tally), and
+- **Channels and layers:** `channel/playout/<c>` (the seeded `main` is 1920×1080@60, 48 kHz stereo, tally), and
   `playout/<c>/layer/<n>/*` for layers by z-order. A layer plays a **producer** — a colour, a media file (under
   `files/`, named to the engine as `studio-file:<ns>/<path>`, which the engine mirrors from the agents), a browser page, a live input, a media-channel `live` transport, another channel or layer, or a range
   of layers (`route`, video only) — plus `next` preloaded behind it. Writing `producer` is a take: it cuts or runs

@@ -72,6 +72,9 @@ test('playlist M3U: relative paths, lengths and the timeline walk', () => {
     { loop: seq.loop, transition: seq.transition, items: seq.items.map((i) => [i.url, i.hold, i.follow, i.transition, i.transitionDuration]) },
     { loop: true, transition: 'dip', items: [['/files/rundown/a.jpg', false, null, 'slide', 400], ['/files/rundown/b.mp4', false, 2.5, null, null], ['/files/rundown/c.png', true, null, null, null]] },
   );
+  // The pictures of a group come in as the group says, unless one says otherwise.
+  const grouped = sequenceOf({ items: [{ id: 'g', group: 'playlist', transition: 'zoom', transitionDuration: 300 }, { parent: 'g', media: 'a.jpg' }, { parent: 'g', media: 'b.jpg', transition: 'cut' }, { media: 'c.jpg' }] });
+  assert.deepEqual(grouped.items.map((i) => [i.transition, i.transitionDuration]), [['zoom', 300], ['cut', 300], [null, null]]);
   const sd = itemDurations(seq.items);
   assert.deepEqual(sd, [3, 2.5, Infinity]);
   assert.deepEqual(positionAt(sd, { index: 0, at: 0 }, 60_000, { loop: true }), { index: 2, offset: 54.5, start: 5500, end: null, ended: false }, 'held, not wrapped');
