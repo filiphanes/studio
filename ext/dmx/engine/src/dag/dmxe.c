@@ -998,24 +998,15 @@ static void core_init_curves(core_t *c)
     const float denom = (float)(DMXE_CURVE_N - 1);
     for (unsigned i = 0; i < DMXE_CURVE_N; ++i) {
         float t = (float)i / denom;
-        luts[0][i] = t;
-        luts[1][i] = t * t * (3.0f - 2.0f * t);
-        luts[2][i] = 0.5f - 0.5f * dmxe_cosf(6.283185307179586f * t);
-        luts[3][i] = 1.0f - fabsf(2.0f * t - 1.0f);
-        luts[4][i] = t;
-        luts[5][i] = (t < 0.5f) ? 0.0f : 1.0f;
-        /* todo/06 forms — pure f32 arithmetic (parity with ts/dag), only
-           curve 6 touches libm and only here at LUT-init time. */
-        luts[6][i] = 0.5f + 0.5f * dmxe_cosf(6.283185307179586f * t);
-        luts[7][i] = 1.0f - t;
-        {
-            float t2 = t * t;
-            luts[8][i] = t2 * t * (t2 * (6.0f * t - 15.0f) + 10.0f);
-        }
-        {
-            float s = 2.0f * t - 1.0f;
-            luts[9][i] = 1.0f - s * s;
-        }
+        float s = 2.0f * t - 1.0f;
+        luts[DMXE_CURVE_RAMP][i] = t;
+        luts[DMXE_CURVE_SMOOTH][i] = t * t * (3.0f - 2.0f * t);
+        luts[DMXE_CURVE_SINE][i] = 0.5f - 0.5f * dmxe_cosf(6.283185307179586f * t);
+        luts[DMXE_CURVE_TRIANGLE][i] = 1.0f - fabsf(s);
+        luts[DMXE_CURVE_SQUARE][i] = (t < 0.5f) ? 0.0f : 1.0f;
+        luts[DMXE_CURVE_COSINE][i] = 0.5f + 0.5f * dmxe_cosf(6.283185307179586f * t);
+        luts[DMXE_CURVE_RAMP_DOWN][i] = 1.0f - t;
+        luts[DMXE_CURVE_BOUNCE][i] = 1.0f - s * s;
     }
 }
 

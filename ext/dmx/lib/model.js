@@ -30,7 +30,7 @@ export const ENUMS = {
   mode: { normal: 0, chaser: 1, solo: 2, override: 3 },
   tracking: { none: 0, cuelist: 1, call: 2 },
   target: { fixture: 0, group: 1 },
-  curve: { linear: 0, smooth: 1, sine: 2, triangle: 3, ramp: 4, square: 5, cosine: 6, 'ramp-down': 7, ease: 8, bounce: 9, random: 10, noise: 11, 'square-pwm': 12 },
+  curve: { ramp: 0, smooth: 1, sine: 2, triangle: 3, square: 4, cosine: 5, 'ramp-down': 6, bounce: 7, random: 8, noise: 9, 'square-pwm': 10 },
   effectMode: { relative: 0, absolute: 1, attracted: 2, scale: 3 },
   direction: { forward: 0, backward: 1, bounce: 2 },
 };

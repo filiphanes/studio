@@ -104,7 +104,6 @@ int effdir_parse(const char *s, dmx_eff_dir_t *out)
 const char *curve_str(uint8_t c)
 {
     switch (c) {
-    case DMXE_CURVE_LINEAR:    return "linear";
     case DMXE_CURVE_SMOOTH:    return "smooth";
     case DMXE_CURVE_SINE:      return "sine";
     case DMXE_CURVE_TRIANGLE:  return "triangle";
@@ -112,7 +111,6 @@ const char *curve_str(uint8_t c)
     case DMXE_CURVE_SQUARE:    return "square";
     case DMXE_CURVE_COSINE:    return "cosine";
     case DMXE_CURVE_RAMP_DOWN: return "ramp-down";
-    case DMXE_CURVE_EASE:      return "ease";
     case DMXE_CURVE_BOUNCE:    return "bounce";
     case DMXE_CURVE_RANDOM:    return "random";
     case DMXE_CURVE_NOISE:     return "noise";
@@ -122,15 +120,13 @@ const char *curve_str(uint8_t c)
 }
 int curve_parse(const char *s, uint8_t *out)
 {
-    if      (!strcmp(s, "linear"))   *out = DMXE_CURVE_LINEAR;
-    else if (!strcmp(s, "smooth"))   *out = DMXE_CURVE_SMOOTH;
+    if      (!strcmp(s, "smooth"))   *out = DMXE_CURVE_SMOOTH;
     else if (!strcmp(s, "sine"))     *out = DMXE_CURVE_SINE;
     else if (!strcmp(s, "triangle")) *out = DMXE_CURVE_TRIANGLE;
     else if (!strcmp(s, "ramp"))     *out = DMXE_CURVE_RAMP;
     else if (!strcmp(s, "square"))   *out = DMXE_CURVE_SQUARE;
     else if (!strcmp(s, "cosine"))   *out = DMXE_CURVE_COSINE;
     else if (!strcmp(s, "ramp-down")) *out = DMXE_CURVE_RAMP_DOWN;
-    else if (!strcmp(s, "ease"))     *out = DMXE_CURVE_EASE;
     else if (!strcmp(s, "bounce"))   *out = DMXE_CURVE_BOUNCE;
     else if (!strcmp(s, "random"))   *out = DMXE_CURVE_RANDOM;
     else if (!strcmp(s, "noise"))    *out = DMXE_CURVE_NOISE;

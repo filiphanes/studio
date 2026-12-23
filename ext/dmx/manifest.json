@@ -807,7 +807,6 @@
               "curve": {
                 "type": "string",
                 "enum": [
-                  "linear",
                   "smooth",
                   "sine",
                   "triangle",
@@ -815,7 +814,6 @@
                   "square",
                   "cosine",
                   "ramp-down",
-                  "ease",
                   "bounce",
                   "random",
                   "noise",

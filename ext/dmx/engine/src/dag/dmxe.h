@@ -62,10 +62,11 @@ typedef uint32_t dmxe_buf_t;
  * interpolation; the rest are computed. All are pure functions of the phase and
  * the seed, so C and wasm give the same samples.
  *
+ *   ramp       t                            (rising sawtooth)
+ *   smooth     smoothstep t²(3-2t)          (S-curve)
  *   sine       0.5 - 0.5*cos(2πt)          (starts low)
  *   cosine     0.5 + 0.5*cos(2πt)          (starts high)
  *   ramp_down  1 - t                        (falling sawtooth)
- *   ease       smootherstep t³(6t²-15t+10)  (S-curve ease-in-out)
  *   bounce     1 - (2t-1)²                  (parabolic arc)
  *   random     8 seeded levels per cycle, in steps
  *   noise      4 seeded levels per cycle, smoothstep between them
@@ -74,21 +75,19 @@ typedef uint32_t dmxe_buf_t;
  * Every place in the wave draws its own random and noise levels, and they go
  * on from cycle to cycle. The static curve op takes the table forms only. */
 enum {
-    DMXE_CURVE_LINEAR   = 0,
+    DMXE_CURVE_RAMP     = 0,
     DMXE_CURVE_SMOOTH   = 1,
     DMXE_CURVE_SINE     = 2,
     DMXE_CURVE_TRIANGLE = 3,
-    DMXE_CURVE_RAMP     = 4,
-    DMXE_CURVE_SQUARE   = 5,
-    DMXE_CURVE_COSINE   = 6,
-    DMXE_CURVE_RAMP_DOWN = 7,
-    DMXE_CURVE_EASE     = 8,
-    DMXE_CURVE_BOUNCE   = 9,
-    DMXE_N_CURVES       = 10,   /* LUT-backed forms (curve storage)  */
-    DMXE_CURVE_RANDOM   = 10,   /* procedural: seeded random steps   */
-    DMXE_CURVE_NOISE    = 11,   /* procedural: seeded smooth noise   */
-    DMXE_CURVE_SQUARE_PWM = 12, /* procedural: PWM duty-cycle square */
-    DMXE_N_FORMS        = 13    /* all valid form ids                */
+    DMXE_CURVE_SQUARE   = 4,
+    DMXE_CURVE_COSINE   = 5,
+    DMXE_CURVE_RAMP_DOWN = 6,
+    DMXE_CURVE_BOUNCE   = 7,
+    DMXE_N_CURVES       = 8,    /* LUT-backed forms (curve storage)  */
+    DMXE_CURVE_RANDOM   = 8,    /* procedural: seeded random steps   */
+    DMXE_CURVE_NOISE    = 9,    /* procedural: seeded smooth noise   */
+    DMXE_CURVE_SQUARE_PWM = 10, /* procedural: PWM duty-cycle square */
+    DMXE_N_FORMS        = 11    /* all valid form ids                */
 };
 
 /* Cuelist capacity of the engine core (one cuelist = one crossfade;
@@ -236,7 +235,7 @@ void dmxe_cuelist_set_fade(dmxe_engine_t *e, uint32_t id, uint32_t fade_us);
 
 /* ── Curves ──────────────────────────────────────────────────────── */
 
-/* Replace one of the ten 1024-entry curve LUTs (id < DMXE_N_CURVES).
+/* Replace one of the eight 1024-entry curve LUTs (id < DMXE_N_CURVES).
    Takes effect on the next tick; no recompile needed. */
 void dmxe_curve_set(dmxe_engine_t *e, uint8_t curve_id, const float *lut1024);
 

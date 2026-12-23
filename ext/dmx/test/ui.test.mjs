@@ -158,6 +158,35 @@ test('an effect joins where the host has it, whenever the page opens and whateve
   assert.ok(host.wire(1).every((v) => v === 0), 'a stopped effect leaves nothing behind');
 });
 
+test('every curve has its own shape, and the numbers in model.js are the engine\'s', async () => {
+  // At 1/8, 3/8, 5/8 and 7/8 of the cycle: between the edges of the square and the pulse.
+  const shapes = {
+    ramp: [0.125, 0.375, 0.625, 0.875],
+    smooth: [0.043, 0.316, 0.684, 0.957],
+    sine: [0.146, 0.854, 0.854, 0.146],
+    triangle: [0.25, 0.75, 0.75, 0.25],
+    square: [0, 0, 1, 1],
+    cosine: [0.854, 0.146, 0.146, 0.854],
+    'ramp-down': [0.875, 0.625, 0.375, 0.125],
+    bounce: [0.4375, 0.9375, 0.9375, 0.4375],
+    'square-pwm': [1, 1, 0, 0],
+  };
+  const seeded = ['random', 'noise'];
+  const curves = readJson('manifest.json').properties['dmx/effect/*'].properties.rows.items.properties.curve.enum;
+  assert.deepEqual([...curves].sort(), [...Object.keys(shapes), ...seeded].sort());
+  const show = demoShow();
+  applyChange(show, 'dmx/effect/1', { name: 'x', master: 0, speedHz: 1, rows: curves.map((curve) => ({ ...rowDefaults, group: 1, channelType: 2, curve })) });
+  const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
+  assert.ok(m.build(toMirrorManifest(show)), m.readError());
+  const forms = curves.map((_, i) => [...m.effectLook(1, i).form]);
+  assert.equal(new Set(forms.map(String)).size, curves.length, 'no two curves are the same');
+  for (const [i, curve] of curves.entries()) {
+    const at = [0.125, 0.375, 0.625, 0.875].map((t) => forms[i][Math.round(t * (forms[i].length - 1))]);
+    if (shapes[curve]) assert.ok(at.every((v, k) => Math.abs(v - shapes[curve][k]) < 0.01), `${curve}: ${at}`);
+    assert.ok(forms[i].every((v) => v >= 0 && v <= 1), `${curve} stays between 0 and 1`);
+  }
+});
+
 test('a cue stores the programmer and the effects the operator runs, and the engine runs the effects of the cue', async () => {
   const show = demoShow();
   const cue = (effects) => ({ name: 'x', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [], ...(effects ? { effects } : {}) });

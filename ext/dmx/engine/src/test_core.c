@@ -162,7 +162,7 @@ static void test_groups(void)
 }
 
 /* ── effects ── */
-static const dmx_effect_row_t ROW = { .group_id = 1, .channel_type = 1, .curve_id = DMXE_CURVE_LINEAR, .size = 1.0f,
+static const dmx_effect_row_t ROW = { .group_id = 1, .channel_type = 1, .curve_id = DMXE_CURVE_RAMP, .size = 1.0f,
                                       .rate = 1.0f, .buddying = 1, .wings = 1, .width = 0.5f };
 
 /* A show of n fixtures, one channel each at slots 1.., all in group 1, with effect 1 of one row. */

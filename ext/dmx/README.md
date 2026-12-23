@@ -53,7 +53,7 @@ Enums are lowercase strings:
 - `target`: `fixture` `group`
 - `res`: `8bit` `16bit`
 - `protocol`: `artnet` `sacn` `both`
-- `curve`: `linear` `smooth` `sine` `triangle` `ramp` `square` `cosine` `ramp-down` `ease` `bounce` `random` `noise` `square-pwm`
+- `curve`: `smooth` `sine` `triangle` `ramp` `square` `cosine` `ramp-down` `bounce` `random` `noise` `square-pwm`
 - `mode` (effect row): `relative` `absolute` `attracted` `scale`
 - `direction`: `forward` `backward` `bounce`
 
