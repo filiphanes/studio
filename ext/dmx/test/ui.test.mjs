@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { applyChange, createShow, cueContent, cueKey, effectsByHand, get, list, mergeCue, nextId, parseKey, programmerPreset, programmerValues, resolveGroup, resolveLines, resolveParts, structuralKey, toMirrorManifest, universesOf } from '../lib/model.js';
+import { ENUMS, applyChange, createShow, cueContent, cueKey, effectsByHand, get, list, mergeCue, nextId, parseKey, programmerPreset, programmerValues, resolveGroup, resolveLines, resolveParts, structuralKey, toMirrorManifest, universesOf } from '../lib/model.js';
 import { addressText, duplicateFixture, footprintOf, incrementName, nextFreeAddress, occupiedRanges, overlaps, parseAddress } from '../lib/patch-math.js';
 import { editLevel, formatLevel, LEVEL_RANGES, levelRange, levelStep, parseLevel } from '../lib/levels.js';
 import { currentOf, nextCueId, prevCueId } from '../lib/sequencer.js';
@@ -15,16 +15,16 @@ import { addChannel, addFixture, replaceChannel, replaceFixture, setValues, shee
 import { pickView, refKinds, swipeIds } from '../lib/views.js';
 import { CODES, executeCommand, KIND_WORDS, parseCommand, suggest } from '../lib/command.js';
 import { linesOf, pack, runsText, selectionCommand, selectionText, unpack } from '../lib/selection.js';
-import { cutOf, lightsOf } from '../lib/pixels.js';
+import { PIXELS_MAX, cellsFor, cutOf } from '../lib/pixels.js';
 import { WasmMirror } from '../lib/mirror.js';
 import { tapTempo } from '../lib/tap.js';
-import { EFFECTS, effectOf } from '../lib/effects.js';
+import { EFFECTS, effectOf, partOf } from '../lib/effects.js';
 import { FOLLOWED, followTarget, parseFollow } from '../lib/follow.js';
 import { colorIndex, colorRule } from '../lib/render.js';
 import { SETS, goboUrl, symbolOf } from '../lib/icons.js';
-import { cueColors, cueThumb, cueWire, effectSpec, mixLight, presetThumb, typeImage } from '../lib/thumbs.js';
+import { colorsSpec, cueColors, cueThumb, cueWire, drawColors, drawWaves, effectSpec, effectThumb, mixLight, presetThumb, typeImage } from '../lib/thumbs.js';
 import { CHANNEL_TYPES, FAMILIES, FIXTURE_TYPES, mergeLibrary } from '../lib/library.js';
-import { coerce, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
+import { coerce, emptyValue, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (f) => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
@@ -223,15 +223,18 @@ test('every curve has its own shape, and the numbers in model.js are the engine\
   }
 });
 
-test('the browser shows an effect of pixels like the host, and compiles again only for another map', async () => {
+/** Rows that show the colors of an effect on its areas, or on a group. */
+const colorRows = (more = {}) => ['red', 'green', 'blue'].map((color, i) => ({ ...rowDefaults, group: 0, channelType: 2 + i, color, curve: 'ramp-down', direction: 'still', offset: 1, mode: 'absolute', curveOrigin: 0, ...more }));
+
+test('the browser shows the colors of a picture like the host, and compiles again only for another map', async () => {
   const show = demoShow();
   const [fixture] = [...show.rec.fixture].find(([, f]) => (show.rec['fixture-type'].get(f.fixtureType)?.channels ?? []).some((c) => c.channelType === 2));
   const area = { fixture, x: 0, y: 0, width: 0.5, height: 1, columns: 2, rows: 1, reverse: false };
-  const effect = (more, own) => ({ name: 'px', master: 0, speedHz: 1, rows: [], pixels: { source: 'main', frameRate: 30, gamma: 1, red: 2, green: 3, blue: 4, areas: [{ ...area, ...own }], ...more } });
+  const effect = (more, own, row) => ({ name: 'px', master: 0, speedHz: 1, rows: colorRows(row), colors: { source: 'main', frameRate: 30, gamma: 1, areas: [{ ...area, ...own }], ...more } });
   const keyOf = (e) => (applyChange(show, 'dmx/effect/9', e), structuralKey(toMirrorManifest(show)));
   const key = keyOf(effect());
   assert.equal(keyOf(effect({ source: 'input/cam', frameRate: 10 }, { x: 0.3, width: 0.1 })), key, 'where the areas are is not the engine’s');
-  for (const other of [effect({}, { reverse: true }), effect({}, { columns: 3 }), effect({ gamma: 2.2 }), effect({ red: 3 }), effect({}, { fixture: undefined, group: 1 })]) assert.notEqual(keyOf(other), key);
+  for (const other of [effect({}, { reverse: true }), effect({}, { columns: 3 }), effect({ gamma: 2.2 }), effect({ tones: 2 }), effect({ steps: 'smooth' }), effect({ source: '' }), effect({ list: ['#ffffff'] }), effect({}, {}, { whole: true }), effect({}, {}, { repeat: 2 }), effect({}, {}, { color: 'level' }), effect({}, { fixture: undefined, group: 1 })]) assert.notEqual(keyOf(other), key);
   keyOf(effect());
   const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
   assert.ok(m.build(toMirrorManifest(show)), m.readError());
@@ -239,26 +242,77 @@ test('the browser shows an effect of pixels like the host, and compiles again on
   const slots = [2, 3, 4].map((ct) => address - 1 + show.rec['fixture-type'].get(fixtureType).channels.find((c) => c.channelType === ct).dmxChannel - 1);
   const lit = () => (m.tick(25_000), slots.map((s) => m.wire(universe)[s]));
   const before = lit();
-  m.effectPixels(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
+  m.effectFrame(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
   assert.deepEqual(lit(), before, 'stopped');
   m.effectLevel(9, 1);
-  m.effectPixels(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
+  m.effectFrame(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
   assert.deepEqual(lit(), [40, 50, 60]);
-  m.effectPixels(9, new Uint8Array(900)); // another map's: more than the buffer held, and not taken
+  m.effectFrame(9, new Uint8Array(900)); // another map's: not taken
   assert.deepEqual(lit(), [40, 50, 60]);
 
   // the panel counts the cells of open areas as the engine does, whatever the groups hold
-  const types = { red: 2, green: 3, blue: 4 };
   applyChange(show, 'dmx/group/90', { name: 'All', lines: [{ plus: true, target: 'fixture', from: 1, thru: true, to: 500 }] });
   const groups = [...show.rec.group.keys()];
   const open = [[0, 1], [1, 0], [3, 0], [0, 4], [0, 0]].flatMap(([columns, rows]) => groups.map((group) => ({ ...area, fixture: undefined, group, columns, rows })));
-  const left = 4096 - cutOf(open, (a) => lightsOf(show, a, types)).reduce((n, a) => n + a.columns * a.rows, 0);
-  open.push({ ...area, columns: left - 3 }, { ...area, fixture: undefined, group: 90, columns: 0 }); // no room for all of the last one
-  keyOf(effect({ areas: open }));
-  assert.ok(m.build(toMirrorManifest(show)), m.readError());
-  const cut = cutOf(open, (a) => lightsOf(show, a, types)).map((a) => a.columns * a.rows);
-  assert.deepEqual(open.map((_, k) => m.m.wasm_effect_cells(9, k)), cut);
+  const fits = (row) => {
+    const map = effect({ areas: open }, {}, row);
+    const counts = (areas) => cutOf(areas, (a) => cellsFor(show, map, a)).map((a) => a.columns * a.rows);
+    const left = PIXELS_MAX - counts(open).reduce((n, cells) => n + cells, 0);
+    const areas = [...open, { ...area, columns: left - 3 }, { ...area, fixture: undefined, group: 90, columns: 0 }]; // no room for all of the last one
+    keyOf({ ...map, colors: { ...map.colors, areas } });
+    assert.ok(m.build(toMirrorManifest(show)), m.readError());
+    assert.deepEqual(areas.map((_, k) => m.m.wasm_effect_cells(9, k)), counts(areas), JSON.stringify(row));
+    return counts(areas);
+  };
+  const cut = fits({});
   assert.ok(new Set(cut).size > 3 && cut.at(-1) === 3 && cut.at(-1) < cut[groups.length - 1], String(cut));
+  assert.ok(Math.max(...fits({ buddying: 2, wings: 2 }).slice(0, open.length)) < Math.max(...cut.slice(0, open.length)), 'lights that share a place share a cell');
+  assert.ok(fits({ repeat: 2 }).slice(0, open.length).every((n) => n <= 4));
+  fits({ whole: true });
+});
+
+test('the browser and the engine name the settings of an effect alike', async () => {
+  const { rows, colors } = readJson('manifest.json').properties['dmx/effect/*'].properties;
+  const c = (file) => fs.readFileSync(path.join(DIR, 'engine', file), 'utf8');
+  const names = (file, from, prefix) => [...c(file).match(new RegExp(`${from}[^}]*`))[0].matchAll(new RegExp(`^\\s*${prefix}(\\w+)`, 'gm'))].map((m) => m[1].toLowerCase());
+  const { direction, color } = rows.items.properties;
+  const { steps, tones } = colors.properties;
+  for (const [name, manifest] of Object.entries({ direction, color, steps })) assert.deepEqual(Object.entries(ENUMS[name]), manifest.enum.map((v, i) => [v, i]), name);
+  assert.deepEqual(names('src/dmx_show.h', 'DMX_EFF_FORWARD', 'DMX_EFF_'), direction.enum);
+  assert.deepEqual(names('src/dmx_show.h', 'DMX_EFF_NO_COLOR', 'DMX_EFF_').map((n) => (n === 'no_color' ? 'none' : n)), color.enum);
+  assert.deepEqual(names('src/dag/dmxe.h', 'DMXE_COLORS_EVEN', 'DMXE_COLORS_'), steps.enum);
+  assert.deepEqual([...c('host/records.c').match(/steps_of[\s\S]*?\{ (".*?) \};/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]), steps.enum);
+  assert.deepEqual([Number(c('src/dmx_show.h').match(/DMX_TONES_MAX (\d+)/)[1]), Number(c('src/dmx_show.h').match(/DMX_COLORS_MAX (\d+)/)[1])], [tones.maximum, PIXELS_MAX]);
+});
+
+test('the lights of a group go through the colors in the steps that the settings say', async () => {
+  const show = demoShow();
+  const lit = [...show.rec.fixture].filter(([, f]) => (show.rec['fixture-type'].get(f.fixtureType)?.channels ?? []).some((ch) => ch.channelType === 2)).slice(0, 4);
+  assert.equal(lit.length, 4);
+  applyChange(show, 'dmx/group/90', { name: 'Four', lines: lit.map(([id]) => ({ plus: true, target: 'fixture', from: id, thru: false, to: id })) });
+  const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
+  const reds = (colors, row = {}, frame = null) => {
+    applyChange(show, 'dmx/effect/9', { name: 'pal', speedHz: 1, rows: colorRows({ whole: true, ...row }), colors: { source: '', list: [], gamma: 1, tones: 0, steps: 'even', areas: [], ...colors } });
+    assert.ok(m.build(toMirrorManifest(show)), m.readError());
+    m.effectLevel(9, 1);
+    if (frame) m.effectFrame(9, frame);
+    m.tick(25_000);
+    return lit.map(([, f]) => m.wire(f.universe)[f.address - 1 + show.rec['fixture-type'].get(f.fixtureType).channels.find((ch) => ch.channelType === 2).dmxChannel - 1]);
+  };
+  const [one, two] = [[100, 0, 0], [200, 0, 0]];
+  const list = ['#640000', '#c80000'];
+  const area = { group: 90, x: 0, y: 0, width: 1, height: 1, columns: 0, rows: 1, reverse: false };
+  // the same from a list on the group itself, from a list on an area of it, and from the palette of a picture
+  const ways = [[{ list }, { group: 90 }], [{ list, areas: [area] }], [{ source: 'main', tones: 2, areas: [area] }, {}, Uint8Array.of(...one, 127, ...two, 128)]];
+  for (const [colors, row, frame] of ways) {
+    const get = (steps, more) => reds({ ...colors, steps }, { ...row, ...more }, frame);
+    assert.deepEqual([get('even'), get('even', { repeat: 2 }), get('even', { wings: 2 }), get('even', { phase: 0.5 })], [[100, 100, 200, 200], [100, 200, 100, 200], [100, 200, 200, 100], [200, 200, 100, 100]]);
+    const smooth = get('smooth');
+    assert.ok(smooth.every((v, i) => v >= 100 && v <= 200 && (!i || v > smooth[i - 1])), String(smooth));
+    assert.deepEqual(get('even', { shuffle: true }).toSorted((a, b) => a - b), [100, 100, 200, 200]);
+  }
+  const palette = (steps, row) => reds({ source: 'main', tones: 2, steps, areas: [area] }, row, Uint8Array.of(...one, 190, ...two, 65));
+  assert.deepEqual([palette('share'), palette('even'), palette('share', { shuffle: true }).toSorted((a, b) => a - b)], [[100, 100, 100, 200], [100, 100, 200, 200], [100, 100, 100, 200]]);
 });
 
 test('the fields that follow are those of the engine, in the range of the record, and the browser shows them alike', async () => {
@@ -350,18 +404,22 @@ test('every ready-made effect moves the fixtures it is offered for, and only the
   applyChange(show, 'dmx/group/1', { name: 'Some', lines: [{ plus: true, target: 'fixture', from: 1, thru: true, to: 4 }] });
   for (const id of [2, 3]) applyChange(show, `dmx/programmer/${id}/0/2`, 1); // both red
 
-  const offered = (ids) => EFFECTS.filter((kind) => effectOf(show, kind, ids, { group: 1, row: rowDefaults }));
-  assert.deepEqual(offered([1]), ['pulse', 'wave', 'chase', 'strobe', 'twinkle']);
-  assert.deepEqual(offered([2, 3]), ['pulse', 'wave', 'chase', 'strobe', 'twinkle', 'rainbow']);
-  assert.deepEqual(offered([1, 4]), ['pulse', 'wave', 'chase', 'strobe', 'twinkle', 'circle', 'sweep']);
-  assert.deepEqual(offered([]), []);
-
   const props = readJson('manifest.json').properties['dmx/effect/*'];
+  const made = (kind, ids) => effectOf(show, kind, ids, { group: 1, row: rowDefaults, colors: emptyValue(props.properties.colors) });
+  const offered = (ids) => EFFECTS.map((kinds) => kinds.filter((kind) => made(kind, ids)));
+  const [levels, colors, positions] = EFFECTS;
+  assert.deepEqual([levels, colors, positions], [['pulse', 'wave', 'chase', 'strobe', 'twinkle'], ['rainbow', 'fire', 'comet', 'aurora', 'police', 'confetti'], ['circle', 'sweep']]);
+  assert.deepEqual(offered([1]), [levels, [], []]);
+  assert.deepEqual(offered([2, 3]), [levels, colors, []]);
+  assert.deepEqual(offered([1, 4]), [levels, [], positions]);
+  assert.deepEqual(offered([]), [[], [], []]);
+  assert.deepEqual(types.map(partOf), ['level', 'red', 'green', 'blue', 'white', 'white', 'white', 'level', 'level']);
+
   const slots = { 1: [1], 2: [2, 3, 4], 3: [5, 6, 7, 8, 9, 10], 4: [11, 12, 13] };
-  for (const [ids, kinds] of [[[1, 2, 3], ['pulse', 'wave', 'chase', 'strobe', 'twinkle']], [[2, 3], ['rainbow']], [[4], ['circle', 'sweep']]]) {
+  for (const [ids, kinds] of [[[1, 2, 3], levels], [[2, 3], colors], [[4], positions]]) {
     applyChange(show, 'dmx/group/1', { name: 'Some', lines: ids.map((from) => ({ plus: true, target: 'fixture', from, thru: false, to: from })) });
     for (const kind of kinds) {
-      const effect = { name: kind, ...effectOf(show, kind, ids, { group: 1, row: rowDefaults }) };
+      const effect = { name: kind, ...made(kind, ids) };
       assert.deepEqual(coerce(effect, props), { value: effect, errors: [] }, `${kind} is a whole, valid record`);
       applyChange(show, 'dmx/effect/1', effect);
       assert.ok(mirror.build(toMirrorManifest(show)), mirror.readError());
@@ -385,6 +443,42 @@ test('every ready-made effect moves the fixtures it is offered for, and only the
       assert.deepEqual([...mirror.wire(1)], before, `${kind} stopped`);
     }
   }
+});
+
+test('an effect looks like its colors in a tile, and like its curves over them in the Inspector', () => {
+  const show = createShow();
+  applyChange(show, 'dmx/channel-type/2', { name: 'Red' });
+  const look = () => ({ form: Float32Array.of(0, 0.5, 1, 0.5, 0), phases: [0.25] });
+  const row = { group: 1, channelType: 2, mode: 'absolute', size: 0.5, curveOrigin: 0, phase: 0 };
+  const list = { source: '', list: ['#ff0000', '#00ff00', '#0000ff'], steps: 'even' };
+  const plain = effectThumb(show, { rows: [{ ...row, color: 'none' }], colors: list }, look);
+  assert.deepEqual([plain.kind, plain.waves[0].line, 'ground' in plain], ['waves', [0, 0.25, 0.5, 0.25], false], 'colors that no channel shows are not in it');
+  const colored = { rows: [{ ...row, color: 'red' }], colors: list };
+  assert.deepEqual(effectThumb(show, colored, look), { kind: 'colors', bands: [[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1]] });
+  assert.equal(effectThumb(show, { ...colored, colors: { ...list, list: [] } }, look).kind, 'waves', 'without a color it is the curve');
+  assert.deepEqual(effectThumb(show, { ...colored, colors: { source: 'main', tones: 0, areas: [{ x: 0, y: 0, width: 1, height: 0.5 }] } }, look), { kind: 'areas', boxes: [[0, 0, 1, 0.5]] });
+
+  // The palette of a picture is what the last frame says, by its shares only when the lights are.
+  const frame = Uint8Array.of(255, 0, 0, 200, 0, 255, 0, 55);
+  assert.equal(colorsSpec({ source: 'main', tones: 2, steps: 'share' }), null, 'nothing yet');
+  assert.deepEqual(colorsSpec({ source: 'main', tones: 2, steps: 'share' }, frame).bands, [[1, 0, 0, 200], [0, 1, 0, 55]]);
+  assert.deepEqual(colorsSpec({ source: 'main', tones: 2, steps: 'smooth' }, frame), { kind: 'colors', bands: [[1, 0, 0, 1], [0, 1, 0, 1]], blend: 'smooth' });
+
+  // What is drawn: the first color at the bottom, where the curve is at 0, and the whole curve, whatever the size.
+  const fills = [];
+  const stops = [];
+  const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {}, fillRect(...box) { fills.push([this.fillStyle, ...box]); }, createLinearGradient: (...line) => ({ line, addColorStop: (at, css) => stops.push([at, css]) }) };
+  const spec = effectSpec(show, colored, look, { dots: true, ground: colorsSpec(list) });
+  assert.deepEqual(spec.waves[0].line, [0, 0.5, 1, 0.5]);
+  drawWaves(ctx, 100, 60, spec);
+  const strips = fills.slice(1).sort((a, b) => a[2] - b[2]);
+  assert.deepEqual(strips.map(([css]) => css), ['rgb(0,0,255)', 'rgb(0,255,0)', 'rgb(255,0,0)']);
+  assert.ok(strips[0][2] === 0 && strips.every(([, x, y, w, h], i) => !x && w === 100 && Math.abs(y + h - (strips[i + 1]?.[2] ?? 60)) < 1e-6), String(strips));
+  fills.length = 0;
+  drawColors(ctx, 90, 10, colorsSpec(list));
+  assert.deepEqual(fills.slice(1), [['rgb(255,0,0)', 0, 0, 30, 10], ['rgb(0,255,0)', 30, 0, 30, 10], ['rgb(0,0,255)', 60, 0, 30, 10]]);
+  drawColors(ctx, 90, 10, colorsSpec({ ...list, steps: 'ring' }));
+  assert.deepEqual(stops.map(([at, css]) => [Math.round(at * 100), css]), [[0, 'rgb(255,0,0)'], [33, 'rgb(0,255,0)'], [67, 'rgb(0,0,255)'], [100, 'rgb(255,0,0)']], 'round and round');
 });
 
 test('a group selects the same parts in the engine and in the model', async () => {

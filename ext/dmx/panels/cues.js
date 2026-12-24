@@ -1,46 +1,58 @@
 /**
- * Cues: the cue sheet of one cuelist, or the sheet of all cuelists (chosen in the header, remembered per panel).
+ * Cues: all cuelists under each other, every one with a header of its own; the pane header stays empty.
  *
- * Cue sheet: one row per cue (`dmx/cue/<cuelist>/<cue>`), the live cue with the red bar and the next one with the
- * green bar; name and times edit in place. A row's GO takes that cue; ＋ stores the programmer and the effects the
- * operator runs as a new cue after the last one, a row's Update merges them into it, delete holds. The header carries the cuelist's
- * BACK / GO / OFF (the backend's commands, or an absolute take with no backend).
- * Cue grid: the same sheet as tiles for whoever only runs the show (a toggle in the header, `view` in the panel's state).
- * A tile takes its cue; it shows the cue's own image, else the colors the cue makes, or with the header's other toggle a
- * picture of the stage in it (lib/stage-pictures.js). The header keeps its buttons; editing stays with the table and the Inspector.
- * Cuelist sheet: the cuelists' settings in place, their level as a knob, current cue and GO / OFF per row;
- * double-click opens a cuelist's cue sheet. Clicking a row selects it for the Inspector.
+ * A cuelist's header: the button that folds its cues away, its name, where it is, its look (table, pictures of the stage), BACK / GO / OFF (the backend's
+ * commands, or an absolute take with no backend) and ＋, which stores the programmer and the effects the operator runs
+ * as a new cue after the last one. A click on the name selects the cuelist: the Inspector has its settings and level, and
+ * Space and ← are for it. So they are for the cuelist that was used last. Its context menu deletes it (hold).
+ * Both looks show a cue by its own image, else the colors the cue makes, or a picture of the stage in it
+ * (lib/stage-pictures.js).
+ * Tiles: a tile takes its cue; its name and number stand on the picture. The live tile has a red frame and the next one a green frame.
+ * Table: one row per cue (`dmx/cue/<cuelist>/<cue>`), the live cue with the red bar and the next one with the green bar;
+ * name and times edit in place. A row's GO takes that cue, Update merges the programmer into it, delete holds. The
+ * tables have their columns in common.
+ * The panel's state: `cuelist` (the selected one), `tables`, `stage` and `folded` (the cuelists that show so), `cueCols`.
  */
 export const icon = 'cue'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'sequence';
 import { useShow } from '../lib/store.js';
 import { cueContent, cueKey, cuesOf, fmtCue, list, mergeCue, nextId, recordKey } from '../lib/model.js';
 import { currentOf, nextCueId } from '../lib/sequencer.js';
-import { areasSpec, cueThumb, effectSpec } from '../lib/thumbs.js';
-import { createTiles, idColumn, pickView, showTable, thumbColumn } from '../lib/objects.js';
+import { cueThumb, effectThumb } from '../lib/thumbs.js';
+import { createTiles, idColumn, showTable } from '../lib/objects.js';
 import { openPictures } from '../lib/pictures.js';
 import { stagePictures } from '../lib/stage-pictures.js';
-import { dmxSelection, injectStyles, kindTitle, label, newCue, newRecord, patchRecord, playback, putRecord, setOptions } from '../lib/ui.js';
-
-const ALL = 'all';
+import { dmxSelection, injectStyles, kindTitle, label, newCue, newRecord, patchRecord, playback, putRecord } from '../lib/ui.js';
 
 const CSS = `
-.sc-tiles.dmx-cue-grid { grid-template-columns:repeat(5, minmax(0, 1fr)); }
-.dmx-cue-grid .sc-tile { display:grid; grid-template:minmax(0, 1fr) auto / auto minmax(0, 1fr); align-items:center; aspect-ratio:4 / 3; padding:0; background:var(--bg-deep); font-size:15px; text-align:left; }
-.dmx-cue-grid .sc-tile > .sc-tile-thumb { position:static; grid-area:1 / 1 / 2 / 3; width:100%; height:100%; min-height:0; opacity:1; }
+.dmx-cl-h { position:sticky; top:0; z-index:5; display:flex; align-items:stretch; gap:1px; min-height:24px; background:var(--header); }
+.dmx-cl-h.is-live::before { content:''; position:absolute; z-index:1; inset:0 auto 0 0; width:3px; background:var(--tally); pointer-events:none; }
+.dmx-cl-h.is-sel { background:var(--select); }
+.dmx-cl-h > * { flex:none; }
+.dmx-cl-h > [hidden] { display:none; }
+.dmx-cl-h > .sc-btn { height:auto; }
+.dmx-cl-name { all:unset; box-sizing:border-box; flex:1; min-width:0; padding:0 8px; font:600 12px/24px var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+.dmx-cl-name:hover { background:color-mix(in srgb, var(--text) 8%, transparent); }
+.dmx-cl-name:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.dmx-cl-pos { align-self:center; padding:0 8px; font:12px var(--mono); font-variant-numeric:tabular-nums; color:var(--text-dim); }
+.dmx-cl-body { overflow-x:auto; }
+.dmx-cl-add { width:100%; }
+.sc-tiles.dmx-cue-grid { grid-template-columns:repeat(8, minmax(0, 1fr)); }
+.dmx-cue-grid .sc-tile { justify-content:flex-end; align-items:stretch; aspect-ratio:1; min-height:0; padding:0; background:var(--bg-deep); text-align:left; }
+.dmx-cue-grid .sc-tile > .sc-tile-thumb { inset:0; width:100%; height:100%; opacity:1; }
 .dmx-cue-grid img.sc-tile-thumb { object-fit:cover; }
-.dmx-cue-grid svg.sc-tile-thumb { box-sizing:border-box; padding:20px; }
-.dmx-cue-grid :is(.sc-tile-num, .sc-tile-label) { position:static; grid-row:2; align-self:stretch; display:flex; align-items:center; min-height:34px; padding:0 8px; background:var(--panel-2); text-shadow:none; }
-.dmx-cue-grid .sc-tile-num { padding-right:0; font-size:13px; color:var(--text-dim); }
-.dmx-cue-grid .sc-tile-label { display:block; line-height:34px; white-space:nowrap; text-overflow:ellipsis; }
-.dmx-cue-grid .sc-tile:hover :is(.sc-tile-num, .sc-tile-label) { background:color-mix(in srgb, var(--text) 12%, var(--panel-2)); }
+.dmx-cue-grid svg.sc-tile-thumb { box-sizing:border-box; padding:8%; }
+.dmx-cue-grid .sc-tile:hover > .sc-tile-thumb { filter:brightness(1.2); }
+.dmx-cue-grid :is(.sc-tile-num, .sc-tile-label) { color:#fff; text-shadow:0 0 2px #000, 0 0 2px #000, 0 1px 4px #000; }
+.dmx-cue-grid .sc-tile-num { top:4px; right:5px; font-size:12px; }
+.dmx-cue-grid .sc-tile-label { margin:0 5px 4px; }
 .dmx-cue-grid .sc-tile:is(.is-live, .is-next, .is-sel)::before { inset:0; width:auto; background:none; border:2px solid var(--accent); box-shadow:inset 0 0 0 1px var(--bg-deep); }
 .dmx-cue-grid .sc-tile.is-next::before { border-color:color-mix(in srgb, var(--ok) 65%, transparent); }
 .dmx-cue-grid .sc-tile.is-live::before { border-color:var(--tally); }
 `;
 
 export function mount(el, ctx) {
-  const { h, Banner, Empty } = ctx.ui;
+  const { h, Banner, Btn, Empty, IconBtn } = ctx.ui;
   const t = ctx.t;
   injectStyles(ctx);
   const show = useShow(ctx);
@@ -48,64 +60,38 @@ export function mount(el, ctx) {
   const sel = dmxSelection(ctx, show);
   const pb = playback(ctx, show);
 
-  let sheet = ctx.state.get().sheet ?? null; // ALL or a cuelist id
-  const cuelist = () => {
-    if (sheet === ALL) return null;
-    const id = Number(sheet);
-    return model.rec.cuelist.has(id) ? id : (list(model, 'cuelist')[0]?.id ?? null);
+  // ── the selected cuelist: the one that was picked or used last ──
+  let chosen = ctx.state.get().cuelist ?? null;
+  const cuelist = () => (model.rec.cuelist.has(chosen) ? chosen : (list(model, 'cuelist')[0]?.id ?? null));
+  const choose = (cl) => {
+    if (cl === chosen || !model.rec.cuelist.has(cl)) return;
+    ctx.state.set({ cuelist: (chosen = cl) });
+    render();
   };
-  const open = (s) => {
-    sheet = s;
-    ctx.state.set({ sheet });
-    render(true);
-  };
-
-  // ── header: sheet · readout · table or grid · pictures of the stage · spacer · back · GO · off · add ──
-  const picker = ctx.header.addSelect({ title: t('cues.sheet'), onChange: (v) => open(v === ALL ? ALL : Number(v)) });
-  const readout = ctx.header.addText('', { mono: true, title: t('playback.position') });
-  let view = pickView(ctx.state.get().view, undefined, 'table');
-  const viewToggle = ctx.header.addToggle({
-    icon: 'list',
-    title: t('objects.table'),
-    value: view === 'table',
-    onChange: (on) => {
-      view = on ? 'table' : 'tiles';
-      ctx.state.set({ view });
-      render();
-    },
-  });
-  const stageToggle = ctx.header.addToggle({
-    icon: 'stage',
-    title: t('cues.stage'),
-    value: ctx.state.get().pictures === 'stage',
-    onChange: (on) => {
-      ctx.state.set({ pictures: on ? 'stage' : null });
-      render();
-    },
-  });
-  ctx.header.addSpacer();
-  const backBtn = ctx.header.addButton({ icon: 'chevronLeft', pin: true, title: t('playback.back'), onClick: () => cuelist() != null && pb.back(cuelist()) });
-  const goBtn = ctx.header.addButton({ label: 'GO', title: t('playback.go'), variant: 'go', onClick: () => cuelist() != null && pb.go(cuelist()) });
-  const offBtn = ctx.header.addButton({ icon: 'stop', pin: true, title: t('playback.off'), onClick: () => cuelist() != null && pb.off(cuelist()) });
-  const addBtn = ctx.header.addButton({ icon: 'plus', title: t('cues.store'), onClick: () => add() });
   ctx.commands.context(() => (cuelist() != null ? { cuelist: cuelist() } : undefined));
 
+  // ── the look of each cuelist ──
+  const looksSo = (key, cl) => (ctx.state.get()[key] ?? []).includes(cl);
+  const setLook = (key, cl, on) => {
+    const others = (ctx.state.get()[key] ?? []).filter((id) => id !== cl && model.rec.cuelist.has(id));
+    ctx.state.set({ [key]: on ? [...others, cl] : others });
+    render();
+  };
+
   const banner = Banner({ level: 'warn', hidden: true }, t('common.outputDown'));
-  const host = h('div', { class: 'dmx-body' });
-  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), banner, host));
+  const none = Empty(t('cues.none'));
+  const host = h('div', {});
+  const addBtn = Btn({ class: 'dmx-cl-add', icon: 'plus', title: t('cues.addCuelist'), onClick: addCuelist });
+  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), banner, h('div', { class: 'sc-scroll dmx-cues' }, none, host, addBtn)));
 
   // ── actions ──
-  function add() {
-    // The sheet shown, not the one chosen: a show without a cuelist shows the sheet of all cuelists, and stays on it.
-    if (tableFor === ALL) {
-      const id = nextId(model, 'cuelist');
-      if (sheet !== ALL) open(ALL);
-      putRecord(ctx, recordKey('cuelist', id), newRecord(model, 'cuelist', id, t));
-      return sel.pick('cuelist', id);
-    }
-    const cl = tableFor;
-    const last = cuesOf(model, cl).at(-1)?.id ?? 0;
-    const id = Math.floor(last) + 1;
+  function addCuelist() {
+    const id = nextId(model, 'cuelist');
+    putRecord(ctx, recordKey('cuelist', id), newRecord(model, 'cuelist', id, t));
+    sel.pick('cuelist', id);
+  }
+  function store(cl) {
+    const id = Math.floor(cuesOf(model, cl).at(-1)?.id ?? 0) + 1;
     putRecord(ctx, cueKey(cl, id), newCue(model, cl, cueContent(model) ?? { values: [], effects: [] }));
     sel.pick('cue', id, { cuelist: cl });
   }
@@ -119,7 +105,7 @@ export function mount(el, ctx) {
     ctx.kv.write(recordKey('cuelist', id), undefined);
   }
 
-  // ── the grid ──
+  // ── what a cue looks like ──
   let stage = null; // the pictures of the stage, while they show
   function stopStage() {
     stage?.dispose();
@@ -136,28 +122,33 @@ export function mount(el, ctx) {
     if (!looks.has(cue.values)) looks.set(cue.values, cueThumb(model, cue));
     return looks.get(cue.values);
   }
-  /** What a tile shows: the cue's image, the stage or its colors; a cue of effects alone looks like its first effect. */
+  /** The picture of a cue: the cue's image, the stage or its colors; a cue of effects alone looks like its first effect. */
   function pictureOf(cl, cue) {
     if (cue.image) return { image: cue.image };
     const thumb = lookOf(cue);
     const effect = cue.effects?.length ? model.rec.effect.get(cue.effects[0].effect) : null;
-    if (!thumb && effect) return { image: effect.image, thumb: effectSpec(model, effect, (row) => show.effectLook(cue.effects[0].effect, row)) ?? areasSpec(effect.pixels) };
-    return { image: (thumb && stage?.of(`${cl}/${cue.id}`, cue)) || '', thumb };
+    if (!thumb && effect) return { image: effect.image, thumb: effectThumb(model, effect, (row) => show.effectLook(cue.effects[0].effect, row)) };
+    return { image: (thumb && looksSo('stage', cl) && stage?.of(`${cl}/${cue.id}`, cue)) || '', thumb };
   }
+
+  // ── the grid ──
   function cueGrid(cl) {
     const cueOf = (id) => cuesOf(model, cl).find((c) => c.id === id);
     const tiles = createTiles(ctx, {
       className: 'dmx-cue-grid',
-      size: { w: 320, h: 200 },
-      onClick: ({ id }) => id !== currentOf(model, cl) && pb.take(cl, id),
+      size: { w: 240, h: 240 },
+      onClick: ({ id }) => {
+        choose(cl);
+        if (id !== currentOf(model, cl)) pb.take(cl, id);
+      },
       menu: ({ id }) => [
         { icon: 'edit', label: t('objects.edit'), onClick: () => sel.pick('cue', id, { cuelist: cl }) },
         { icon: 'image', label: t('image.pick'), onClick: () => openPictures(ctx, tiles.el.querySelector(`[data-id="${id}"]`), { value: cueOf(id)?.image ?? '', set: 'preset', onPick: (image) => patchRecord(ctx, cueKey(cl, id), { image }) }) },
       ],
     });
-    const empty = h('div', {}, Empty(t('cues.empty')));
+    const empty = Empty(t('cues.empty'));
     return {
-      el: h('div', { class: 'sc-scroll' }, empty, tiles.el),
+      el: h('div', {}, empty, tiles.el),
       setRows(cues) {
         empty.hidden = cues.length > 0;
         const [live, next] = [currentOf(model, cl), nextCueId(model, cl)];
@@ -172,17 +163,26 @@ export function mount(el, ctx) {
     };
   }
 
-  // ── what is shown: the grid of a cuelist, or a table (built on switch: lib/objects.js showTable) ──
-  let table = null;
-  let tableFor = null;
-  let shown = '';
+  // ── the cuelists ──
+  const parts = new Map(); // cuelist → its header, and the view under it (`table`: which one)
+
+  /** The panel's state for the table of a cuelist: the columns changed in it are those of the other tables too. */
+  const columnsOf = (cl) => ({
+    get: ctx.state.get,
+    set(patch) {
+      ctx.state.set(patch);
+      for (const [id, p] of parts) if (id !== cl && p.table) p.view = null;
+      render();
+    },
+  });
 
   function cueTable(cl) {
     const effects = (r) => (r.effects ?? []).map((e) => model.rec.effect.get(e.effect)?.name || `#${e.effect}`).join(', ');
     return showTable(ctx, model, {
       kind: 'cue',
       keyOf: (r) => cueKey(cl, r.id),
-      before: [{ ...idColumn((r) => fmtCue(r.id)), width: '48px' }, thumbColumn(t('objects.look'), (r) => cueThumb(model, r))],
+      before: [{ ...idColumn((r) => fmtCue(r.id)), width: '48px' }],
+      look: (r) => pictureOf(cl, r),
       fields: ['name', 'effects', 'fadeSec', 'delaySec', 'autoFollowSec', 'timeSec', 'values'],
       cells: { name: { cell: (r) => r.name || t('cues.unnamed') }, effects: { value: effects, cell: effects, version: effects, edit: null, width: 'minmax(64px, 1fr)', align: 'left', mono: false } },
       label: t('panels.cues'),
@@ -190,8 +190,9 @@ export function mount(el, ctx) {
       rowSelected: (r) => sel.isPicked('cue', r.id, cl),
       rowClass: (r) => (r.id === currentOf(model, cl) ? 'is-live' : r.id === nextCueId(model, cl) ? 'is-next' : ''),
       onRowClick: (r) => sel.pick('cue', r.id, { cuelist: cl }),
+      fill: false,
+      state: columnsOf(cl),
       store: 'cueCols',
-      hidden: ['image'],
       sort: { column: 'id', dir: 1 },
       actions: {
         cell: (r) => [
@@ -203,95 +204,99 @@ export function mount(el, ctx) {
     });
   }
 
-  function cuelistTable() {
-    return showTable(ctx, model, {
-      kind: 'cuelist',
-      fields: ['name', 'mode', 'tracking', 'fadeSec', 'offFadeSec'],
-      cells: {
-        name: { cell: (r) => h('span', { title: t('cues.openHint') }, r.name || String(r.id)) },
-        // The cue the engine is at: a step of its own (auto follow, timecode) is not written to the key.
-        current: {
-          width: 'minmax(64px, .8fr)',
-          sortable: true,
-          value: (r) => currentOf(model, r.id),
-          cell: (r) => {
-            const cur = currentOf(model, r.id);
-            const cue = cur ? cuesOf(model, r.id).find((c) => c.id === cur) : null;
-            return cue ? `${fmtCue(cue.id)} ${cue.name ?? ''}` : '—';
-          },
-          version: (r) => currentOf(model, r.id),
-          edit: null,
-        },
-      },
-      label: t('cues.cuelists'),
-      empty: t('cues.none'),
-      rowSelected: (r) => sel.isPicked('cuelist', r.id),
-      rowAttrs: (r) => ({ 'data-cuelist': r.id }),
-      rowClass: (r) => (currentOf(model, r.id) ? 'is-live' : ''),
-      onRowClick: (r) => sel.pick('cuelist', r.id),
-      store: 'cuelistCols',
-      hidden: ['tcEnabled', 'tcOffset'],
-      actions: {
-        cell: (r) => [
-          { icon: 'list', title: t('cues.open'), onClick: () => open(r.id) },
-          { icon: 'play', title: t('playback.go'), onClick: () => pb.go(r.id) },
-          { icon: 'stop', title: t('playback.off'), onClick: () => pb.off(r.id) },
-          { icon: 'trash', title: t('cues.deleteCuelist'), danger: true, hold: true, onClick: () => removeCuelist(r.id) },
-        ],
-      },
-    });
+  function cuelistPart(cl) {
+    /** A button of the header: what it does is for this cuelist, which is the selected one from then on. */
+    const act = (fn) => () => {
+      choose(cl);
+      fn(cl);
+    };
+    const foldBtn = IconBtn({ icon: 'chevronDown', title: t('cues.fold'), onClick: () => setLook('folded', cl, !looksSo('folded', cl)) });
+    const name = h('button', { type: 'button', class: 'dmx-cl-name', onclick: () => sel.pick('cuelist', cl) });
+    const position = h('span', { class: 'dmx-cl-pos', title: t('playback.position') });
+    const tableBtn = IconBtn({ icon: 'list', title: t('objects.table'), onClick: () => setLook('tables', cl, !looksSo('tables', cl)) });
+    const stageBtn = IconBtn({ icon: 'stage', title: t('cues.stage'), onClick: () => setLook('stage', cl, !looksSo('stage', cl)) });
+    const goBtn = Btn({ label: 'GO', class: 'sc-btn-primary', onClick: act(pb.go) });
+    const head = h(
+      'div',
+      { class: 'dmx-cl-h' },
+      foldBtn,
+      name,
+      position,
+      tableBtn,
+      stageBtn,
+      IconBtn({ icon: 'chevronLeft', title: t('playback.back'), onClick: act(pb.back) }),
+      goBtn,
+      IconBtn({ icon: 'stop', title: t('playback.off'), onClick: act(pb.off) }),
+      IconBtn({ icon: 'plus', title: t('cues.store'), onClick: () => store(cl) }),
+    );
+    ctx.ui.contextMenu(head, () => [{ icon: 'trash', label: t('cues.deleteCuelist'), hold: true, onClick: () => removeCuelist(cl) }]);
+    const body = h('div', { class: 'dmx-cl-body' });
+    const part = { el: h('section', { 'data-cuelist': cl }, head, body), view: null, table: false };
+    const press = (btn, on) => {
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    };
+    part.update = () => {
+      const [table, folded] = [looksSo('tables', cl), looksSo('folded', cl)];
+      if (!folded && (!part.view || part.table !== table)) {
+        part.table = table;
+        part.view = table ? cueTable(cl) : cueGrid(cl);
+        body.replaceChildren(part.view.el);
+      }
+      const cues = cuesOf(model, cl);
+      if (!folded) part.view.setRows(cues);
+      const [cur, next, selected] = [currentOf(model, cl), nextCueId(model, cl), cl === cuelist()];
+      head.classList.toggle('is-live', cur > 0);
+      head.classList.toggle('is-sel', selected);
+      name.textContent = name.title = label(model, 'cuelist', cl);
+      name.setAttribute('aria-pressed', String(selected));
+      position.textContent = cues.length ? `${cues.findIndex((c) => c.id === cur) + 1 || '—'}/${cues.length}` : '';
+      if (body.hidden !== folded || !foldBtn.hasAttribute('aria-expanded')) {
+        body.hidden = folded;
+        foldBtn.firstChild.replaceChildren(ctx.ui.iconEl(folded ? 'chevronRight' : 'chevronDown', { size: 13 }));
+        foldBtn.title = t(folded ? 'cues.unfold' : 'cues.fold');
+        foldBtn.setAttribute('aria-label', foldBtn.title);
+        foldBtn.setAttribute('aria-expanded', String(!folded));
+      }
+      press(tableBtn, table);
+      press(stageBtn, looksSo('stage', cl));
+      tableBtn.hidden = stageBtn.hidden = folded;
+      const go = next != null ? t('playback.goTo', { cue: fmtCue(next), name: cues.find((c) => c.id === next)?.name ?? '' }) : t('playback.go');
+      goBtn.title = selected ? ctx.commands.titleFor(go, 'dmx.go') : go;
+      goBtn.setAttribute('aria-label', go);
+    };
+    return part;
   }
 
-  host.addEventListener('dblclick', (e) => {
-    if (tableFor !== ALL) return;
-    const id = Number(e.target.closest?.('[data-cuelist]')?.dataset.cuelist);
-    if (Number.isFinite(id) && model.rec.cuelist.has(id)) open(id);
-  });
-
-  function render(force = false) {
-    const cls = list(model, 'cuelist');
-    setOptions(picker, [{ value: ALL, label: t('cues.cuelists') }, ...cls.map((c) => ({ value: String(c.id), label: label(model, 'cuelist', c.id) }))]);
-    const cl = cuelist();
-    picker.value = sheet === ALL ? ALL : cl != null ? String(cl) : ALL;
-    const want = sheet === ALL || cl == null ? ALL : cl;
-    const cues = want === ALL ? [] : cuesOf(model, want);
-    const grid = view === 'tiles' && want !== ALL;
-    if (force || shown !== `${want} ${grid}`) {
-      shown = `${want} ${grid}`;
-      tableFor = want;
-      table = want === ALL ? cuelistTable() : grid ? cueGrid(want) : cueTable(want);
-      host.replaceChildren(table.el);
+  function render() {
+    const ids = list(model, 'cuelist').map((c) => c.id);
+    if (ids.some((cl) => looksSo('stage', cl) && !looksSo('folded', cl))) stage ??= stagePictures(ctx, show, { onPicture: render, onError });
+    else stopStage();
+    for (const id of parts.keys()) if (!ids.includes(id)) parts.delete(id);
+    for (const id of ids) {
+      if (!parts.has(id)) parts.set(id, cuelistPart(id));
+      parts.get(id).update();
     }
-    if (!grid || !stageToggle.value) stopStage();
-    else stage ??= stagePictures(ctx, show, { onPicture: () => render(), onError });
-    viewToggle.el.hidden = want === ALL;
-    stageToggle.el.hidden = !grid;
+    const els = ids.map((id) => parts.get(id).el);
+    if (els.length !== host.children.length || els.some((x, i) => host.children[i] !== x)) host.replaceChildren(...els);
+    none.hidden = ids.length > 0;
     banner.hidden = ctx.backend.online;
-    for (const b of [backBtn, goBtn, offBtn]) b.el.hidden = want === ALL;
-    addBtn.setTitle(want === ALL ? t('cues.addCuelist') : t('cues.store'));
-    if (want === ALL) {
-      table.setRows(cls);
-      readout.set('');
-      return;
-    }
-    table.setRows(cues);
-    const cur = currentOf(model, want);
-    const idx = cues.findIndex((c) => c.id === cur) + 1;
-    readout.set(cues.length ? `${idx || '—'}/${cues.length}` : '');
-    const next = nextCueId(model, want);
-    goBtn.setTitle(ctx.commands.titleFor(next != null ? t('playback.goTo', { cue: fmtCue(next), name: cues.find((c) => c.id === next)?.name ?? '' }) : t('playback.go'), 'dmx.go'));
   }
 
   function onError(err) {
     console.warn('dmx cues: pictures of the stage:', err);
     ctx.toast(t('stage.noWebgl'), 'warn');
-    stageToggle.value = false;
+    ctx.state.set({ stage: [] });
     render();
   }
 
   // The programmer moves at fader speed and shows nowhere here.
   show.on((change) => (change.all || change.structural || [...change.kinds].some((k) => k !== 'programmer')) && render());
-  sel.on(() => render());
-  ctx.backend.onChange(() => render());
-  render(true);
+  sel.on((cur) => {
+    const cl = cur.kind === 'dmx.cuelist' ? cur.id : cur.kind === 'dmx.cue' ? cur.cuelist : null;
+    if (cl != null && cl !== chosen) ctx.state.set({ cuelist: (chosen = cl) });
+    render();
+  });
+  ctx.backend.onChange(render);
+  render();
 }

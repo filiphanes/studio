@@ -1,7 +1,8 @@
 /**
  * Pixels: fixtures as pixels of a picture. The picture of a channel or an input (`dmx.picture`, contributed by ext/playout)
- * with the areas of one map over it: an effect with `pixels`. A box is what a fixture or a whole group sees, cut into its
- * cells, and the dot in a cell is its color as the lights get it, while the map runs.
+ * with the areas of one map over it: an effect whose colors come from a picture. A box is what a fixture or a whole group
+ * sees, cut into its cells, and the dot in a cell is its color as the lights get it, while the map runs. A box of a palette
+ * (`tones`) has its tones in a strip instead, each as wide as its share of the box.
  *
  * Selected fixtures that are not in the map yet are placed one after another, a selected group at once: a click takes the
  * pixel under it, a drag the average of an area. ＋ spreads the selection, a group or one fixture across the picture. Boxes
@@ -14,7 +15,7 @@ export const role = 'operate';
 import { contributions, onExtensionsChange } from '@studio/extensions';
 import { useShow } from '../lib/store.js';
 import { list, nameOf, nextId, recordKey } from '../lib/model.js';
-import { PIXELS_MAX, areaAt, boundsOf, countOf, cutOf, fixturesOf, freeFor, hit, lightsOf, move, newMap, resize, startsOf, stretch, takenBy, typesOf, within, withTargets } from '../lib/pixels.js';
+import { PIXELS_MAX, areaAt, areasOf, boundsOf, cellsFor, countOf, cutOf, fixturesOf, frameOf, freeFor, hit, isMap, move, newMap, resize, stretch, takenBy, within, withTargets } from '../lib/pixels.js';
 import { dmxSelection, injectStyles, label, patchRecord, pickAreas, pixelItems, pixelTargets, putRecord, setOptions, targetLabel } from '../lib/ui.js';
 
 const CSS = `
@@ -51,10 +52,10 @@ export function mount(el, ctx) {
   let gone = false;
   const tellSource = new Set();
 
-  const areas = () => draft?.areas ?? map?.pixels.areas ?? [];
+  const areas = () => draft?.areas ?? areasOf(map);
   /** The map as it is on the screen. */
-  const shown = () => map && { ...map.pixels, areas: areas() };
-  const maps = () => list(model, 'effect').filter((e) => e.pixels);
+  const shown = () => map && { ...map, colors: { ...map.colors, areas: areas() } };
+  const maps = () => list(model, 'effect').filter(isMap);
   const running = () => !!map && (model.live.effectLevel.get(map.id) ?? 0) > 0;
   /** The selected fixtures with a color that the map does not have yet, or their group: the next click or drag places the first. */
   const waiting = () => {
@@ -63,16 +64,16 @@ export function mount(el, ctx) {
     const inside = free[0]?.group ? fixturesOf(model, free[0]).map((fixture) => ({ fixture })) : null;
     return inside && !freeFor(model, shown(), inside).length ? [] : free;
   };
-  const counted = new Map(); // what lightsOf says, until the next render
-  const lights = (a) => {
+  const counted = new Map(); // what cellsFor says, until the next render
+  const cells = (a) => {
     const key = a.group ? `group ${a.group}` : a.fixture;
-    if (!counted.has(key)) counted.set(key, lightsOf(model, a, map.pixels));
+    if (!counted.has(key)) counted.set(key, cellsFor(model, shown(), a));
     return counted.get(key);
   };
 
   // ── header: map · source · spacer · start · ＋ ──
   const mapSelect = ctx.header.addSelect({ title: t('pixels.map'), onChange: (id) => pick([], Number(id)) });
-  const sourceSelect = ctx.header.addSelect({ title: t('schemas.pixels.source'), onChange: (source) => write({ source }) });
+  const sourceSelect = ctx.header.addSelect({ title: t('schemas.colors.source'), onChange: (source) => write({ source }) });
   ctx.header.addSpacer();
   const run = ctx.header.addButton({ icon: 'play', title: t('effects.start'), onClick: () => map && ctx.kv.write(`dmx/effect/${map.id}/level`, running() ? 0 : 1, { latest: true }) });
   ctx.header.addButton({ icon: 'plus', title: t('pixels.add'), onClick: (e, b) => addMenu(b.el, e) });
@@ -120,25 +121,25 @@ export function mount(el, ctx) {
   ctx.addDisposer(() => view?.dispose());
 
   function follow() {
-    const next = map?.pixels.source ?? null;
+    const next = map?.colors.source || null;
     if (next === shownSource) return;
     shownSource = next;
     for (const fn of tellSource) fn(next);
   }
 
   // ── writes ──
-  const write = (patch) => map && patchRecord(ctx, recordKey('effect', map.id), { pixels: { ...map.pixels, ...patch } });
+  const write = (patch, rows = null) => map && patchRecord(ctx, recordKey('effect', map.id), { ...(rows ? { rows } : {}), colors: { ...map.colors, ...patch } });
 
-  /** The areas as they are now go to the record; they stay on screen until it has them, or refused them. */
-  async function commit(next = areas(), more = {}) {
-    if (countOf(next) > PIXELS_MAX) {
+  /** The areas as they are now go to the record, with other `rows` when they need them; they stay on screen until it has them, or refused them. */
+  async function commit(next = areas(), rows = null) {
+    if (countOf(next, map?.colors.tones) > PIXELS_MAX) {
       draft = null;
       ctx.toast(t('pixels.tooMany', { n: PIXELS_MAX }), 'warn');
       return render();
     }
     const mine = (draft = { areas: next, key: JSON.stringify(next) });
     render();
-    const ok = await write({ ...more, areas: next });
+    const ok = await write({ areas: next }, rows);
     if (!ok) settle(mine);
     else setTimeout(settle, 500, mine);
   }
@@ -157,9 +158,9 @@ export function mount(el, ctx) {
 
   /** A new map with these targets across the picture, or an empty one. */
   function create(targets = []) {
-    const effect = newMap(model, targets.length ? targets : list(model, 'fixture').map((f) => ({ fixture: f.id })), map?.pixels.source ?? sources[0]?.value);
+    const effect = newMap(model, targets.length ? targets : list(model, 'fixture').map((f) => ({ fixture: f.id })), { source: map?.colors.source || sources[0]?.value || 'main' });
     if (!effect) return ctx.toast(t('pixels.noColors'), 'warn');
-    if (!targets.length) effect.pixels.areas = [];
+    if (!targets.length) effect.colors.areas = [];
     const id = nextId(model, 'effect');
     ctx.state.set({ effect: id });
     putRecord(ctx, recordKey('effect', id), { name: `${t('panels.pixels')} ${id}`, ...effect });
@@ -168,7 +169,7 @@ export function mount(el, ctx) {
 
   function add(targets) {
     const { map: next, at } = withTargets(model, shown(), targets);
-    commit(next.areas, { red: next.red, green: next.green, blue: next.blue });
+    commit(areasOf(next), next.rows === map.rows ? null : next.rows);
     pick(at);
   }
 
@@ -188,14 +189,14 @@ export function mount(el, ctx) {
   // ── selection: areas here, their fixtures in the other panels ──
   function pick(numbers, id = map?.id) {
     if (id == null) return;
-    const own = model.rec.effect.get(id)?.pixels?.areas ?? [];
+    const own = areasOf(model.rec.effect.get(id));
     const now = id === map?.id ? areas() : own;
     picked = new Set(numbers);
     pickAreas(ctx, show, id, now, [...picked]);
   }
   function readSelection() {
     const cur = sel.current();
-    if (cur.kind === 'dmx.effect' && cur.id !== map?.id && model.rec.effect.get(cur.id)?.pixels) ctx.state.set({ effect: cur.id });
+    if (cur.kind === 'dmx.effect' && cur.id !== map?.id && isMap(model.rec.effect.get(cur.id))) ctx.state.set({ effect: cur.id });
     render();
   }
   function readPicked() {
@@ -239,11 +240,12 @@ export function mount(el, ctx) {
       g.strokeStyle = style;
       g.stroke();
     };
-    const now = cutOf(areas(), lights);
-    const starts = startsOf(now);
-    rgb = show.pixels(map.id);
-    const lit = rgb?.length === 3 * countOf(now) ? rgb : null; // a frame of the areas before the change has other cells
-    const paint = (cell) => (lit ? `rgb(${lit[3 * cell]},${lit[3 * cell + 1]},${lit[3 * cell + 2]})` : null);
+    const now = cutOf(areas(), cells);
+    const { tones } = map.colors;
+    const { starts, length } = frameOf(now, tones);
+    rgb = show.colors(map.id);
+    const lit = rgb?.length === length ? rgb : null; // a frame of the areas before the change has other cells
+    const paint = (at) => (lit ? `rgb(${lit[at]},${lit[at + 1]},${lit[at + 2]})` : null);
     now.forEach((a, i) => {
       const [x, y, bw, bh] = box(a);
       const style = picked.has(i) ? color.on : 'white';
@@ -256,10 +258,22 @@ export function mount(el, ctx) {
       const [cw, ch] = [bw / a.columns, bh / a.rows];
       line(() => {
         g.rect(x, y, bw, bh);
-        if (cw >= 5) for (let c = 1; c < a.columns; c++) g.moveTo(x + c * cw, y), g.lineTo(x + c * cw, y + bh);
-        if (ch >= 5) for (let r = 1; r < a.rows; r++) g.moveTo(x, y + r * ch), g.lineTo(x + bw, y + r * ch);
+        if (cw >= 5 && !tones) for (let c = 1; c < a.columns; c++) g.moveTo(x + c * cw, y), g.lineTo(x + c * cw, y + bh);
+        if (ch >= 5 && !tones) for (let r = 1; r < a.rows; r++) g.moveTo(x, y + r * ch), g.lineTo(x + bw, y + r * ch);
       }, style);
-      const r = Math.min(8, cw * 0.3, ch * 0.3);
+      if (lit && tones) {
+        const shares = Array.from({ length: tones }, (_, k) => lit[starts[i] + 4 * k + 3]);
+        const all = shares.reduce((n, share) => n + share, 0) || 1;
+        const strip = Math.min(18, bh / 3);
+        let left = x + 1;
+        shares.forEach((share, k) => {
+          const wide = ((bw - 2) * share) / all;
+          g.fillStyle = paint(starts[i] + 4 * k);
+          g.fillRect(left, y + bh - 1 - strip, wide, strip);
+          left += wide;
+        });
+      }
+      const r = tones ? 0 : Math.min(8, cw * 0.3, ch * 0.3);
       if (lit && r >= 0.5) {
         for (let k = 0; k < a.columns * a.rows; k++) {
           const [cx, cy] = [x + ((k % a.columns) + 0.5) * cw, y + (Math.floor(k / a.columns) + 0.5) * ch];
@@ -270,7 +284,7 @@ export function mount(el, ctx) {
             g.strokeStyle = 'rgba(0,0,0,.55)';
             g.stroke();
           }
-          g.fillStyle = paint(starts[i] + k);
+          g.fillStyle = paint(starts[i] + 3 * k);
           g.fill();
         }
       }
@@ -313,13 +327,13 @@ export function mount(el, ctx) {
   function say() {
     const next = waiting()[0];
     const [one] = picked;
-    const a = one == null ? null : cutOf(areas(), lights)[one];
+    const a = one == null ? null : cutOf(areas(), cells)[one];
     if (next) readout.textContent = t('pixels.place', { fixture: targetLabel(model, next) });
     else if (picked.size > 1) readout.textContent = t('pixels.picked', { n: picked.size });
     else if (!a) readout.textContent = '';
     else {
       const name = a.group ? `${t('schemas.group')} ${a.group} ${nameOf(model, 'group', a.group)}` : `${a.fixture} ${nameOf(model, 'fixture', a.fixture)}`;
-      readout.textContent = `${name} · ${a.width || a.height ? `${a.columns} × ${a.rows}` : t('pixels.pixel')}`;
+      readout.textContent = `${name} · ${map.colors.tones ? t('pixels.tones', { n: map.colors.tones }) : a.width || a.height ? `${a.columns} × ${a.rows}` : t('pixels.pixel')}`;
     }
   }
 
@@ -382,10 +396,12 @@ export function mount(el, ctx) {
     drag = null;
     if (d.kind === 'place') {
       const [to] = waiting();
-      const types = to && typesOf(model, shown(), [to]);
       const inside = d.from.every((v) => v >= 0 && v <= 1);
-      const gone = new Set(to ? takenBy(model, d.base, to) : []);
-      if (types && (d.moved || inside)) commit([...d.base.filter((_, i) => !gone.has(i)), areaAt(to, d.from, d.moved ? d.to : d.from, ratio)], types);
+      if (to && (d.moved || inside)) {
+        const gone = new Set(takenBy(model, d.base, to));
+        const { rows } = withTargets(model, shown(), [to]).map;
+        commit([...d.base.filter((_, i) => !gone.has(i)), areaAt(to, d.from, d.moved ? d.to : d.from, ratio)], rows === map.rows ? null : rows);
+      }
     } else if (d.kind === 'marquee') pick([...new Set([...d.keep, ...(d.moved ? within(d.base, d.from, d.to) : [])])]);
     else if (d.moved) commit();
     else if (d.kind === 'move' && d.was && !adds(e)) pick([d.over]);
@@ -433,16 +449,13 @@ export function mount(el, ctx) {
       if (over >= 0 && !picked.has(over)) pick([over]);
     }
     if (!picked.size) return [];
-    const chosen = cutOf(areas(), lights).filter((_, i) => picked.has(i));
+    const chosen = cutOf(areas(), cells).filter((_, i) => picked.has(i));
     const every = (test) => chosen.every(test);
     /** 0 columns or rows: a cell for each color. */
-    const shape = (key, columns, rows) => ({ label: t(`pixels.${key}`), active: every((a) => a.columns === (columns || lights(a) || 1) && a.rows === (rows || lights(a) || 1)), onClick: () => set(() => ({ columns, rows })) });
+    const shape = (key, columns, rows) => ({ label: t(`pixels.${key}`), active: every((a) => a.columns === (columns || cells(a) || 1) && a.rows === (rows || cells(a) || 1)), onClick: () => set(() => ({ columns, rows })) });
     return [
-      { group: t('pixels.cells') },
-      shape('single', 1, 1),
-      ...(chosen.some((a) => lights(a) > 1) ? [shape('row', 0, 1), shape('down', 1, 0)] : []),
-      '-',
-      { label: t('schemas.pixels.reverse'), title: t('schemas.pixels.reverse.description'), active: every((a) => a.reverse), onClick: () => set(() => ({ reverse: !every((a) => a.reverse) })) },
+      ...(map.colors.tones ? [] : [{ group: t('pixels.cells') }, shape('single', 1, 1), ...(chosen.some((a) => cells(a) > 1) ? [shape('row', 0, 1), shape('down', 1, 0)] : []), '-']),
+      { label: t('schemas.colors.reverse'), title: t('schemas.colors.reverse.description'), active: every((a) => a.reverse), onClick: () => set(() => ({ reverse: !every((a) => a.reverse) })) },
       { icon: 'trash', label: t('pixels.remove'), hint: 'Del', hold: true, onClick: remove },
     ];
   });
@@ -453,8 +466,8 @@ export function mount(el, ctx) {
     setOptions(mapSelect, all.map((e) => ({ value: String(e.id), label: label(model, 'effect', e.id) })));
     mapSelect.el.hidden = all.length < 2;
     if (map) mapSelect.value = String(map.id);
-    const source = map?.pixels.source;
-    setOptions(sourceSelect, source == null || sources.some((s) => s.value === source) ? sources : [{ value: source, label: `${source} ?` }, ...sources]);
+    const source = map?.colors.source;
+    setOptions(sourceSelect, source == null || sources.some((s) => s.value === source) ? sources : [{ value: source, label: source ? `${source} ?` : t('schemas.colors.source.typed') }, ...sources]);
     sourceSelect.el.hidden = !map;
     if (map) sourceSelect.value = source;
     run.setDisabled(!map);
@@ -467,7 +480,7 @@ export function mount(el, ctx) {
     const all = maps();
     const id = ctx.state.get().effect;
     map = all.find((e) => e.id === id) ?? all[0] ?? null;
-    if (draft?.key && draft.key === JSON.stringify(map?.pixels.areas)) draft = null;
+    if (draft?.key && draft.key === JSON.stringify(areasOf(map))) draft = null;
     counted.clear();
     none.hidden = !!map;
     if (!drag) readPicked();
@@ -486,7 +499,7 @@ export function mount(el, ctx) {
     if (draft && !draft.key && !drag) write({ areas: draft.areas }); // the last step of the arrow keys
   });
   show.onFrame(() => {
-    if (map && show.pixels(map.id) !== rgb) draw();
+    if (map && show.colors(map.id) !== rgb) draw();
   });
   show.on((c) => {
     if (c.all || c.structural || ['effect', 'group', 'fixture', 'fixture-type', 'channel-type'].some((k) => c.kinds.has(k))) render();

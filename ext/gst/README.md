@@ -178,8 +178,14 @@ down (replaced, removed, failed, idled) therefore hands its pipeline to a retire
 an SRT sink, caller or listener, needs about a second for that (measured with `gst-launch-1.0` on GStreamer
 1.28.9). A new build of the **same key** waits for its old pipeline (`Input::Retired`), because it reuses the
 old one's inter names (`intersink` refuses a second active producer of one name), ports and devices; other
-keys are not held up. Only the shutdown stops pipelines inline. An input that holds the queue for 40 ms or
+keys are not held up. It waits 5 s at most: a pipeline that hangs in its plugin (`vtenc_h264_hw` can lock itself out when it
+is closed with pictures on their way) is left behind with its thread, logged as `a pipeline does not stop`. Only the shutdown stops pipelines inline. An input that holds the queue for 40 ms or
 more (two frames at 50p) is logged as `an input held the engine queue`, with what it was.
+
+**A branch comes off without the mixer's help.** Its pad is blocked, unlinked and stopped before
+the block is lifted, so a late picture is no error of the Channel. A branch that waits for room in a mixer that stands still is flushed after 1 s.
+Both mixers start at the present: the pipelines share the base time of the engine's start, and from running time 0 a Channel
+made hours later would first mix all those hours, with its inputs full.
 
 **When a Producer is replaced,** a Channel that reads it re-plugs the branches of that producer: a branch left waiting at the
 old producer's hold or EOS is not reliably re-attached to the new `intersink`, which would freeze the channel after a media
@@ -286,16 +292,25 @@ A Sampler turns a picture into colors, for lights that follow it ([ext/dmx](../d
   "source": "ch=main",                         // ch=<channel> or prod=<producer>, without the =v
   "frames": "dmx/effect/1/@rgb",               // the bus key the colors go out on
   "rate": 30,                                  // the most frames a second
+  "fade": 0,                                   // seconds a color takes to become the next one
   "areas": [{ "x": 0, "y": 0.4, "width": 0.5, "height": 0.2, "columns": 8, "rows": 1 }]   // fractions of the picture
 }
 ```
 
 - **A frame** is R, G and B as a byte each for every cell, area after area, row by row, with no header. At most 4096 cells.
+- **`colors`** in an area, 1 to 16, asks for its palette instead of its cells: that many of its most common tones, four bytes
+  each (R, G, B and the share of the area, 255 being all of it). `columns` and `rows` do not matter then.
 - **It reads the picture where it is.** Nothing is copied, scaled or converted, and a frame that is not due is dropped
   unread. A cell is the average of a grid of its pixels, 16 to 1024 of them and about 65 000 in a frame, so 4K costs what
   720p does. A cell of one pixel or less is the pixel it lies on.
 - **Only what changed is sent,** and the last frame again once a second for a reader that has just come.
-- **Areas, `rate` and `frames` change while it runs.** Another `source` starts it again.
+- **Areas, `rate`, `fade` and `frames` change while it runs.** Another `source` starts it again.
+
+A palette (`sampler/palette.rs`) counts up to 4096 pixels of its area in boxes of similar colors and groups those by k-medians in
+Oklab, where a distance is what an eye sees. The groups go on from the frame before, so a tone keeps its place in the list, and a new
+scene sorts them again by share. What is nearly black does not count, unless there is nothing else. Where there are fewer tones than
+`colors`, the most common ones come again with a share of 0. 8 tones take about 0.5 ms a frame (`cargo test --release palette_cost --
+--ignored --nocapture` measures it).
 
 `cargo test sampler` reads test pictures of every format the mixer and the sources deliver.
 

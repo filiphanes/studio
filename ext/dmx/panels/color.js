@@ -3,6 +3,7 @@
  * fixtures (`dmx/programmer/<fixture>/<sub>/<channelType>`, fast parameters). Channel types are matched by name
  * (lib/render.js colorRule), so any patched RGB fixture works. Beside the palette there are the common stage colors, and
  * the color presets of the show (presets with RGB values) recall like the Presets panel does.
+ * Nothing is in the header, so docked tabs show none.
  */
 export const icon = 'circle'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -11,7 +12,6 @@ import { useShow } from '../lib/store.js';
 import { get, list, progKey } from '../lib/model.js';
 import { recallPreset } from '../lib/command.js';
 import { colorRule } from '../lib/render.js';
-import { selectionText } from '../lib/selection.js';
 import { ctNames, presetThumb } from '../lib/thumbs.js';
 import { createTiles } from '../lib/objects.js';
 import { commandApi, dmxSelection, injectStyles } from '../lib/ui.js';
@@ -37,9 +37,6 @@ export function mount(el, ctx) {
   const model = show.model;
   const sel = dmxSelection(ctx, show);
   const api = commandApi(ctx, show, sel);
-
-  // ── header: the parts, when only some are selected ──
-  const partsText = ctx.header.addText('', { title: t('color.parts') });
 
   /** The color slots of the selected fixtures: [{ fixture, sub, ct, c: 'r'|'g'|'b' }]. */
   const slots = () => {
@@ -88,15 +85,8 @@ export function mount(el, ctx) {
     if (Object.values(rgb).some((v) => v != null)) picker.set({ r, g, b });
   };
 
-  const render = () => {
-    partsText.set(Object.keys(sel.parts()).length ? selectionText(sel.fixtures(), sel.parts()) : '');
-    renderPresets();
-  };
-  show.on(render);
-  sel.on(() => {
-    render();
-    syncFromProgrammer();
-  });
-  render();
+  show.on(renderPresets);
+  sel.on(syncFromProgrammer);
+  renderPresets();
   show.ready.then(syncFromProgrammer);
 }

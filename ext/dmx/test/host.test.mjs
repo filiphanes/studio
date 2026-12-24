@@ -443,14 +443,15 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.delete('dmx/group/6');
   });
 
-  await t.test('an effect shows frames of pixels while it runs', async () => {
+  await t.test('an effect shows frames of colors while it runs', async () => {
     const area = { fixture: 2, x: 0.1, y: 0.1, width: 0.2, height: 0.2, columns: 1, rows: 1, reverse: false };
-    const pixels = { source: 'input/cam', frameRate: 30, gamma: 1, red: 2, green: 3, blue: 4, areas: [area] };
+    const colors = { source: 'input/cam', frameRate: 30, gamma: 1, areas: [area] };
+    const rows = ['red', 'green', 'blue'].map((color, i) => ({ group: 0, channelType: 2 + i, color, curve: 'ramp-down', width: 0.5, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0, rate: 1, phase: 0, offset: 1, direction: 'still', buddying: 1, wings: 1, swing: 0 }));
     const send = (...rgb) => bus.publish('dmx/effect/7/@rgb', Uint8Array.from(rgb), { qos: 'stream' });
     const lit = () => [slot(10), slot(11), slot(12)].join(' ');
     const shows = (want, what) => until(() => lit() === want, { what: `${what}: ${want} (${lit()})` });
-    await assert.rejects(bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows: [], pixels: { ...pixels, areas: [{ ...area, columns: 100, rows: 100 }] } }), (err) => err.code === 'invalid' && /10000 pixels/.test(err.message));
-    await bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows: [], pixels });
+    await assert.rejects(bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows, colors: { ...colors, areas: [{ ...area, columns: 100, rows: 100 }] } }), (err) => err.code === 'invalid' && /10000 cells/.test(err.message));
+    await bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows, colors });
     await until(() => kv.get('dmx/status')?.compiled, { what: 'compiled' });
     send(1, 2, 3);
     await wait(150);
@@ -462,38 +463,64 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     send(0, 0); // not a frame of it
     send(10, 20, 30);
     await shows('10 20 30', 'the next one');
-    // Where an area is, how it is cut and turned and the gamma compile nothing: a small player follows a drag over wifi.
+    // Where an area is, how it is cut and turned, and every setting of a step compile nothing: a small player follows a drag over wifi.
     // A compile waits 50 ms, longer than a frame: the status says each one.
     let compiles = 0;
     const count = bus.kv.watch('dmx/status', (_key, status) => (compiles += status?.compiled === false));
     await count.ready;
     compiles = 0;
-    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, x: 0.5 }] } }, { merge: true });
-    for (let columns = 40; columns >= 2; columns--) await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, columns, reverse: columns % 2 > 0 }] } }, { merge: true });
+    await bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [{ ...area, x: 0.5 }] } }, { merge: true });
+    for (let columns = 40; columns >= 2; columns--) await bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [{ ...area, columns, reverse: columns % 2 > 0 }] } }, { merge: true });
     await wait(400);
     assert.equal(lit(), '10 20 30', 'the last frame stays until one of the new cut');
     send(0, 0, 0, 50, 60, 70);
     await shows('50 60 70', 'the middle cell');
-    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, gamma: 2, areas: [{ ...area, columns: 2, reverse: true }] } }, { merge: true });
+    await bus.kv.put('dmx/effect/7', { colors: { ...colors, gamma: 2, areas: [{ ...area, columns: 2, reverse: true }] } }, { merge: true });
     await wait(100);
-    send(255, 0, 255, 0, 0, 0);
-    await shows('255 0 255', 'turned');
-    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, columns: 2 }] } }, { merge: true });
+    send(0, 0, 0, 255, 0, 128);
+    await shows('255 0 64', 'the gamma');
+    await bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [{ ...area, columns: 2 }] } }, { merge: true });
     await wait(400);
     assert.equal(compiles, 0, 'nothing was compiled');
     send(0, 0, 0, 50, 60, 70);
     await shows('50 60 70', 'as before');
     await bus.kv.put('dmx/effect/7/level', 0.5);
     await shows('25 30 35', 'half of it');
+    // A palette: tones with their shares, for as many lights as there are. Neither it nor how the lights are placed in it compiles anything.
+    compiles = 0;
+    const palette = { ...colors, tones: 2, steps: 'share', fade: 1, areas: [{ ...area, columns: 0 }] };
+    await bus.kv.put('dmx/effect/7/level', 1);
+    await bus.kv.put('dmx/effect/7', { colors: palette }, { merge: true });
+    await wait(400);
+    send(1, 2, 3); // of the cells before
+    send(80, 0, 0, 100, 0, 90, 0, 155);
+    await shows('0 90 0', 'the tone that has the most');
+    await bus.kv.put('dmx/effect/7', { rows: rows.map((r) => ({ ...r, phase: 0.5 })), colors: { ...palette, steps: 'smooth' } }, { merge: true });
+    await wait(100);
+    send(80, 0, 0, 100, 0, 90, 0, 155);
+    await shows('40 45 0', 'half way from one to the other');
+    await bus.kv.put('dmx/effect/7', { rows: rows.map((r) => ({ ...r, wings: 2, buddying: 3, repeat: 4, shuffle: true, whole: true })), colors: { ...palette, steps: 'even' } }, { merge: true });
+    await wait(100);
+    send(80, 0, 0, 100, 0, 90, 0, 155);
+    await shows('80 0 0', 'the first one');
+    assert.equal(compiles, 0, 'nothing was compiled for a palette, nor for a place or a time');
+    await assert.rejects(bus.kv.put('dmx/effect/7', { colors: { ...palette, tones: 17 } }, { merge: true }), (err) => err.code === 'invalid');
+    await assert.rejects(bus.kv.put('dmx/effect/7', { colors: { ...palette, steps: 'spiral' } }, { merge: true }), (err) => err.code === 'invalid');
+    await assert.rejects(bus.kv.put('dmx/effect/7', { colors: { ...palette, list: ['red'] } }, { merge: true }), (err) => err.code === 'invalid');
+    // Colors of its own need no frames and no engine that sends them.
+    await bus.kv.put('dmx/effect/7', { rows, colors: { source: '', list: ['#0a141e'], tones: 0, steps: 'even', areas: [area] } }, { merge: true });
+    await shows('10 20 30', 'the color typed');
+    assert.equal(compiles, 0, 'not for a list either');
+    colors.tones = 0; // cells again: the writes below are merged into the record
     // An area of a group: the engine counts its fixtures, says how many cells that makes, and follows the group.
-    await assert.rejects(bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, fixture: undefined }] } }, { merge: true }), (err) => err.code === 'invalid' && /area 1/.test(err.message));
+    await assert.rejects(bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [{ ...area, fixture: undefined }] } }, { merge: true }), (err) => err.code === 'invalid' && /area 1/.test(err.message));
     const line = (id) => ({ plus: true, target: 'fixture', from: id, thru: false, to: id });
     const cells = (want, what) => until(() => kv.get('dmx/effect/7/live')?.cells?.join() === want, { what: `${what}: ${want} (${JSON.stringify(kv.get('dmx/effect/7/live'))})` });
     await bus.kv.put('dmx/fixture/7', { name: 'Spot 2', fixtureType: 2, universe: 1, address: 200 });
     await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(7)] });
     await bus.kv.put('dmx/effect/7/level', 1);
     const { fixture: _, ...open } = { ...area, group: 7, columns: 0 };
-    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [open] } }, { merge: true });
+    await bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [open] } }, { merge: true });
     await cells('1', 'the group');
     await until(() => slot(10) === 0, { what: 'the fixture that is not in it' });
     await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(7), line(2)] });
@@ -512,6 +539,10 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await cells('2', 'every second part');
     await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(77)] });
     await cells('4', 'all of it');
+    const bar = (want, what) => until(() => (send(1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0), [300, 303, 306, 309].map(slot).join(' ') === want), { interval: 60, what: `${what}: ${want}` });
+    await bar('1 2 3 4', 'a cell for each part');
+    await bus.kv.put('dmx/effect/7', { colors: { ...colors, areas: [{ ...open, reverse: true }] } }, { merge: true });
+    await bar('4 3 2 1', 'turned');
     await assert.rejects(bus.kv.put('dmx/group/7', { name: 'Wall', lines: [{ ...line(77), every: 0 }] }), (err) => err.code === 'invalid');
     await bus.kv.put('dmx/effect/7/level', 0);
     await shows('0 0 0', 'stopped again');

@@ -6,7 +6,7 @@
  *   const m = await new WasmMirror().init(url)   or   await new WasmMirror().load(bytes)   (Node tests)
  *   m.build(manifest) → compiled?   m.readError()
  *   live: grandMaster(v) groupMaster(id, v) cuelistLevel(id, v) cuelistGoto(id, cue) cuelistSnap(id, cue)
- *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) effectPixels(id, rgb) bpm(v)
+ *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) effectFrame(id, colors) bpm(v)
  *         effectFollow({ effect, field, group, channelType }, v)
  *         programmerSet(f, s, ct, v) programmerRelease(f, s, ct) programmerClear()
  *   m.tick(deltaUs)   m.wire(universe) → Uint8Array(512) view (consume before the next wire() call)
@@ -60,11 +60,11 @@ export class WasmMirror {
   }
 
   #withStr(s, fn) {
-    const bytes = new TextEncoder().encode(String(s ?? ''));
-    const p = this.m.wasm_alloc(bytes.length + 1);
-    const mem = new Uint8Array(this.m.memory.buffer, p, bytes.length + 1);
-    mem.set(bytes);
-    mem[bytes.length] = 0;
+    return this.#withBytes(new TextEncoder().encode(`${s ?? ''}\0`), fn);
+  }
+  #withBytes(bytes, fn) {
+    const p = this.m.wasm_alloc(bytes.length);
+    new Uint8Array(this.m.memory.buffer, p, bytes.length).set(bytes);
     try {
       return fn(p);
     } finally {
@@ -106,11 +106,12 @@ export class WasmMirror {
     for (const e of manifest.effects) {
       this.#withStr(e.name, (n) => m.wasm_add_effect(e.id, n, e.speedHz, e.tempo, e.level));
       for (const r of e.rows) {
-        m.wasm_effect_add_row(e.id, r.group, r.channelType, r.curve, r.mode, r.direction, r.size, r.curveOrigin, r.rate, r.phase, r.offset, r.buddying, r.wings, r.swing, r.seed, r.width);
+        m.wasm_effect_add_row(e.id, r.group, r.channelType, r.offset, r.buddying, r.wings, r.repeat, r.shuffle, r.whole, r.rate, r.phase, r.direction, r.swing, r.curve, r.width, r.seed, r.color, r.mode, r.size, r.curveOrigin);
       }
-      if (e.pixels) {
-        m.wasm_effect_set_pixels(e.id, ...e.pixels.types, e.pixels.gamma);
-        for (const a of e.pixels.areas) m.wasm_effect_add_area(e.id, a.target, a.id, a.columns, a.rows, a.reverse);
+      if (e.colors) {
+        const { list, framed, tones, steps, gamma, areas } = e.colors;
+        this.#withBytes(Uint8Array.from([...list.flat(), 0]), (rgb) => m.wasm_effect_set_colors(e.id, rgb, list.length, framed, tones, steps, gamma));
+        for (const a of areas) m.wasm_effect_add_area(e.id, a.target, a.id, a.columns, a.rows, a.reverse);
       }
     }
     this.built = m.wasm_show_compile() === 1;
@@ -146,16 +147,9 @@ export class WasmMirror {
   effectSeek(id, cycles) {
     this.#live((m) => m.wasm_effect_seek(id, cycles));
   }
-  /** The next frame of an effect's pixels, the bytes of `dmx/effect/<id>/@rgb`. */
-  effectPixels(id, rgb) {
-    this.#live((m) => {
-      if (rgb.length > (this._rgb?.size ?? 0)) {
-        if (this._rgb) m.wasm_free(this._rgb.at);
-        this._rgb = { at: m.wasm_alloc(rgb.length), size: rgb.length };
-      }
-      new Uint8Array(m.memory.buffer, this._rgb.at, rgb.length).set(rgb);
-      m.wasm_effect_pixels(id, this._rgb.at, rgb.length);
-    });
+  /** The next frame of an effect's colors, the bytes of `dmx/effect/<id>/@rgb`. */
+  effectFrame(id, colors) {
+    this.#live((m) => this.#withBytes(colors, (at) => m.wasm_effect_frame(id, at, colors.length)));
   }
   /** The value a field of an effect follows (follow.js parseFollow); null gives the show's own back. */
   effectFollow({ effect, field, group, channelType }, v) {

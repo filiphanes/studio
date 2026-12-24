@@ -439,17 +439,23 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             struct_dirty(ctx);
         }
         dmx_effect_row_t *r = &e->rows[L->slot];
-        const struct { const char *leaf; float *at; } live[] = {
-            { "size", &r->size }, { "origin", &r->origin }, { "rate", &r->rate }, { "phase", &r->phase },
-            { "offset", &r->offset }, { "swing", &r->swing }, { "seed", &r->seed }, { "width", &r->width },
+        const dmx_effect_row_t was = *r;
+        const struct { const char *leaf; float *at; } numbers[] = {
+            { "offset", &r->offset }, { "rate", &r->rate }, { "phase", &r->phase }, { "swing", &r->swing },
+            { "width", &r->width }, { "seed", &r->seed }, { "size", &r->size }, { "origin", &r->origin },
         };
-        for (size_t i = 0; i < sizeof live / sizeof *live; i++) {
-            if (strcmp(L->leaf, live[i].leaf)) continue;
-            if (farg(a, live[i].at) < 0) return -1;
-            dmx_show_apply_effects(ctx->engine);
-            return 0;                       /* live: no recompile */
-        }
-        if (!strcmp(L->leaf, "channel_type")) {
+        const struct { const char *leaf; int *at; } counts[] = { { "buddying", &r->buddying }, { "wings", &r->wings }, { "repeat", &r->repeat } };
+        const struct { const char *leaf; int *at; } flags[] = { { "shuffle", &r->shuffle }, { "whole", &r->whole } };
+        int known = 0;
+        for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++)
+            if (!strcmp(L->leaf, numbers[i].leaf)) { if (farg(a, numbers[i].at) < 0) return -1; known = 1; }
+        for (size_t i = 0; i < sizeof counts / sizeof *counts; i++)
+            if (!strcmp(L->leaf, counts[i].leaf)) { if (!is_i(a)) return -1; *counts[i].at = (int)a->i; known = 1; }
+        for (size_t i = 0; i < sizeof flags / sizeof *flags; i++)
+            if (!strcmp(L->leaf, flags[i].leaf)) { if (!need_TF(a)) return -1; *flags[i].at = is_T(a) ? 1 : 0; known = 1; }
+        if (known) {
+            /* a number or a switch, taken over above */
+        } else if (!strcmp(L->leaf, "channel_type")) {
             if (!is_i(a)) return -1;
             if (find_chtype(S, (dmx_id_t)a->i) < 0) { snprintf(err, errcap, "unknown channel type %lld", a->i); return -1; }
             r->channel_type = (dmx_id_t)a->i;
@@ -459,17 +465,14 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             if (!is_s(a) || effmode_parse(a->s, &r->mode) < 0) return -1;
         } else if (!strcmp(L->leaf, "direction")) {
             if (!is_s(a) || effdir_parse(a->s, &r->direction) < 0) return -1;
+        } else if (!strcmp(L->leaf, "color")) {
+            if (!is_s(a) || effcolor_parse(a->s, &r->color) < 0) return -1;
         } else if (!strcmp(L->leaf, "group")) {
             if (!is_i(a)) return -1;
             r->group_id = (dmx_id_t)a->i;
-        } else if (!strcmp(L->leaf, "buddying")) {
-            if (!is_i(a)) return -1;
-            r->buddying = (int)a->i;
-        } else if (!strcmp(L->leaf, "wings")) {
-            if (!is_i(a)) return -1;
-            r->wings = (int)a->i;
         } else { snprintf(err, errcap, "unknown leaf"); return -1; }
-        struct_dirty(ctx);
+        if (dmx_show_row_live(&was, r)) dmx_show_apply_effect(ctx->engine, (dmx_id_t)L->id);
+        else struct_dirty(ctx);
         return 0;
     }
 

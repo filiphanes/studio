@@ -39,20 +39,22 @@ function fakeKv() {
 }
 
 const area = { fixture: 2, x: 0.25, y: 0, width: 0.5, height: 1, columns: 8, rows: 1, reverse: false };
-const effect = (pixels) => ({ name: 'Wall', master: 0, speedHz: 1, rows: [], ...(pixels ? { pixels: { source: 'main', frameRate: 25, gamma: 1, red: 2, green: 3, blue: 4, areas: [area], ...pixels } } : {}) });
+const effect = (colors) => ({ name: 'Wall', master: 0, speedHz: 1, rows: [], ...(colors ? { colors: { source: 'main', frameRate: 25, gamma: 1, tones: 0, areas: [area], ...colors } } : {}) });
 
 test('what an extension asks for becomes a sampler of a channel or an input', () => {
   const [entry, ...more] = entriesOf('dmx', DMX);
   assert.equal(more.length, 0);
-  assert.deepEqual(samplerOf(entry, '3', effect({}).pixels), {
+  assert.deepEqual(samplerOf(entry, '3', effect({}).colors), {
     id: 'px=dmx=effect=3',
     target: { kind: 'channel', channel: 'main', path: 'main' },
     spec: { id: 'px=dmx=effect=3', owner: 'playout', source: 'ch=main', frames: 'dmx/effect/3/@rgb', rate: 25, areas: [{ x: 0.25, y: 0, width: 0.5, height: 1, columns: 8, rows: 1 }] },
   });
-  assert.equal(samplerOf(entry, '3', effect({ source: 'input/cam1' }).pixels).spec.source, 'prod=in=cam1');
-  for (const none of [undefined, effect({ areas: [] }).pixels, effect({ source: '' }).pixels, effect({ source: 'main/2' }).pixels, effect({ source: 'a b' }).pixels]) assert.equal(samplerOf(entry, '3', none), null);
-  assert.equal(samplerOf(entry, '3', effect({ frameRate: 500 }).pixels).spec.rate, 60);
-  const open = effect({ areas: [[0, 1], [1, 0], [3, 0], [0, 2], [0, 0], [8, 1], [0, 1]].map(([columns, rows]) => ({ ...area, columns, rows })) }).pixels;
+  assert.equal(samplerOf(entry, '3', effect({ source: 'input/cam1' }).colors).spec.source, 'prod=in=cam1');
+  for (const none of [undefined, effect({ areas: [] }).colors, effect({ source: '' }).colors, effect({ source: 'main/2' }).colors, effect({ source: 'a b' }).colors]) assert.equal(samplerOf(entry, '3', none), null);
+  assert.equal(samplerOf(entry, '3', effect({ frameRate: 500 }).colors).spec.rate, 60);
+  const palette = samplerOf(entry, '3', effect({ tones: 5, fade: 1.5 }).colors).spec;
+  assert.deepEqual([palette.fade, palette.areas], [1.5, [{ x: 0.25, y: 0, width: 0.5, height: 1, colors: 5 }]], 'the most common tones, not cells');
+  const open = effect({ areas: [[0, 1], [1, 0], [3, 0], [0, 2], [0, 0], [8, 1], [0, 1]].map(([columns, rows]) => ({ ...area, columns, rows })) }).colors;
   const cut = samplerOf(entry, '3', open, [10, 5, 6, 8, 7, 8]).spec.areas.map((a) => [a.columns, a.rows]);
   assert.deepEqual(cut, [[10, 1], [1, 5], [3, 2], [4, 2], [7, 1], [8, 1], [1, 1]], 'cells that the extension counts');
 
@@ -101,7 +103,7 @@ test('derive writes the sampler of a channel or an input that is there, and remo
     ['channel/playout/main', { value: { name: 'Main', width: 1280, height: 720, fps: 25 } }],
     ['playout/input/cam1', { value: { name: 'Cam 1', kind: 'stream', uri: 'srt://127.0.0.1:9001', mode: 'caller' } }],
   ]);
-  const samplers = ['main', 'input/cam1', 'nowhere', 'input/gone'].map((source, i) => samplerOf(entry, String(i + 1), effect({ source }).pixels));
+  const samplers = ['main', 'input/cam1', 'nowhere', 'input/gone'].map((source, i) => samplerOf(entry, String(i + 1), effect({ source }).colors));
   const { entries } = desiredKeys(snapshot, { activeInputs: ['cam1'], samplers });
   const own = [...entries.keys()].filter((k) => k.startsWith('gst/sampler/'));
   assert.deepEqual(own, ['gst/sampler/px=dmx=effect=1', 'gst/sampler/px=dmx=effect=2']);

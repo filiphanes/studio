@@ -5,7 +5,7 @@
  *
  *   dmx/effect/<id>/@follow/speedHz                          the speed
  *   dmx/effect/<id>/@follow/size                             the size of all its channels
- *   dmx/effect/<id>/@follow/size/<group>/<channel type>      of one of them, which wins over all
+ *   dmx/effect/<id>/@follow/size/<group>/<channel type>      of one of them, which wins over all (group 0: on its areas)
  *
  * The engine has the same list (FOLLOW in engine/src/dmx_show.c).
  */
@@ -18,7 +18,7 @@ export const FOLLOWED = { effect: ['speedHz'], row: ['size', 'curveOrigin', 'rat
 export const FOLLOWED_KEYS = 'dmx/effect/*/@follow/**';
 
 /** What a link writes to drive a field of an effect: of all its rows, or of `row`. */
-export const followTarget = (effect, field, row = null) => followKey(`dmx/effect/${effect}`, row ? `${field}/${row.group}/${row.channelType}` : field);
+export const followTarget = (effect, field, row = null) => followKey(`dmx/effect/${effect}`, row ? `${field}/${row.group ?? 0}/${row.channelType}` : field);
 
 /** `{ effect, field, group, channelType }` of such a key (0 and 0: every row), or null. */
 export function parseFollow(key) {

@@ -99,12 +99,10 @@ typedef enum {
     OP_QUANTIZE_16,
     OP_QUANTIZE_24,
     OP_QUANTIZE_8,
-    /* one row of an effect over a selection, in place */
+    /* one row of an effect over a selection, in place; arg.u32: its colors in
+       core_t.colors, counted from 1, or 0 */
     OP_EFFECT,
-    /* a selection towards a level of its own each, in place */
-    OP_MIX,
     /* ── Fused opcodes: single-pass kernels for popular chains ── */
-    OP_CUELIST_MAX,     /* cuelist crossfade + max (HTP blend) */
     OP_SCALE_Q8,        /* scale + quantize8 (grand master + wire path) */
     /* programmer LTP override: dst[i] = val[i] where cov[i] != 0
        (in-place, topmost priority — mirrors the TS engine's coverage
@@ -181,6 +179,9 @@ typedef struct {
     uint64_t time_us;
 
     clist_t cuelists[DMXE_MAX_CLISTS];
+
+    const dmxe_colors_t **colors;   /* of the effects (dmxe_node_effect), the caller's */
+    uint32_t              n_colors;
 
 #ifdef DMXE_FREERTOS
     portMUX_TYPE lock;
@@ -327,22 +328,28 @@ __attribute__((always_inline))
 static inline void k_limit(float *__restrict dst, dmxe_slot_t n, const float *__restrict src, float mn, float mx)
 { float r = mx - mn; for (dmxe_slot_t k = 0; k < n; k++) { float v = mn + src[k] * r; dst[k] = fminf(fmaxf(v, mn), mx); } }
 
-static inline void k_cuelist(float *__restrict dst,
-                              dmxe_slot_t n,
-                              const float *__restrict to_vals,
-                              const float *__restrict from_vals,
-                              uint8_t cl_id,
-                              const clist_t *cuelists)
+/* A cuelist over what is under it (dmxe_node_cuelist): v and a are its value times its amount, and its amount. */
+static inline void k_cuelist(float *__restrict dst, dmxe_slot_t n,
+                             const float *__restrict to, uint32_t stride,
+                             uint8_t mix, float level, const clist_t *cl)
 {
-    if (cl_id >= DMXE_MAX_CLISTS) return;
+    if (!cl->playing || !(level > 0.0f)) return;
 
-    const clist_t *cl = &cuelists[cl_id];
-    if (!cl->playing) return;
-
-    float t = dmxe_clamp01f(cl->fade_progress);
-    for (dmxe_slot_t k = 0; k < n; k++) {
-        dst[k] = from_vals[k] + (to_vals[k] - from_vals[k]) * t;
-    }
+    const float t = dmxe_clamp01f(cl->fade_progress);
+    const float *__restrict to_a = to + stride;
+    const float *__restrict from = to + 2u * stride;
+    const float *__restrict from_a = to + 3u * stride;
+#define LERP(x, y) ((x)[k] + ((y)[k] - (x)[k]) * t)
+#define MIX(V, A) switch (mix) {                                                                                    \
+    case DMXE_MIX_MAX:  for (dmxe_slot_t k = 0; k < n; k++) { float v = (V) * level; if (v > dst[k]) dst[k] = v; } break; \
+    case DMXE_MIX_OVER: for (dmxe_slot_t k = 0; k < n; k++) dst[k] = dst[k] * (1.0f - (A) * level) + (V) * level; break;  \
+    case DMXE_MIX_MIN:  for (dmxe_slot_t k = 0; k < n; k++) { float v = 1.0f - ((A) - (V)) * level; if (v < dst[k]) dst[k] = v; } break; \
+    case DMXE_MIX_MULT: for (dmxe_slot_t k = 0; k < n; k++) dst[k] *= 1.0f - ((A) - (V)) * level; break;                   \
+    default: break; }
+    if (t >= 1.0f) { MIX(to[k], to_a[k]) }          /* held: half of the memory is not read */
+    else           { MIX(LERP(from, to), LERP(from_a, to_a)) }
+#undef MIX
+#undef LERP
 }
 
 /* Programmer LTP override (topmost priority, after effects): replace
@@ -359,29 +366,6 @@ static inline void k_prog_override(float *__restrict dst, dmxe_slot_t n,
 }
 
 /* ── Fused kernels: single-pass versions of popular chains ─────────── */
-
-static inline void k_cuelist_max(float *__restrict dst, dmxe_slot_t n,
-                                 const float *__restrict to_vals,
-                                 const float *__restrict from_vals,
-                                 uint8_t cl_id,
-                                 const clist_t *cuelists)
-{
-    if (cl_id >= DMXE_MAX_CLISTS) return;
-
-    const clist_t *cl = &cuelists[cl_id];
-    if (!cl->playing) return;
-
-    float t = dmxe_clamp01f(cl->fade_progress);
-    if (t >= 1.0f) {
-        for (dmxe_slot_t k = 0; k < n; k++)
-            if (to_vals[k] > dst[k]) dst[k] = to_vals[k];
-        return;
-    }
-    for (dmxe_slot_t k = 0; k < n; k++) {
-        float v = from_vals[k] + (to_vals[k] - from_vals[k]) * t;
-        if (v > dst[k]) dst[k] = v;
-    }
-}
 
 /* grand master straight to the wire: existing quantize semantics (rintf). */
 static inline void k_scale_q8(float *__restrict dst, dmxe_slot_t n,
@@ -459,16 +443,56 @@ static inline float dmxe_form(const float *curves, uint8_t id, float t, int32_t 
     return lut[i] + (lut[i + 1] - lut[i]) * (x - (float)i);
 }
 
+/* The level of one color for a channel that takes `of` it (DMXE_COLOR_*). */
+static inline float dmxe_color_level(const dmxe_colors_t *l, uint32_t i, int of)
+{
+    const uint8_t *c = &l->cells[i * l->size];
+    uint8_t v = of <= DMXE_COLOR_BLUE ? c[of] : c[0];
+    for (int k = 1; k < 3 && of > DMXE_COLOR_BLUE; k++) if (of == DMXE_COLOR_WHITE ? c[k] < v : c[k] > v) v = c[k];
+    return l->levels[v];
+}
+
+/* The same where a form at c (0..1) is among the colors of a part. Below 0 when it has none. */
+static inline float dmxe_color_at(const dmxe_colors_t *l, uint32_t part, float c, int of)
+{
+    const uint32_t first = l->parts[part].first, n = l->parts[part].count;
+    if (!n) return -1.0f;
+    c += 5e-7f;                                     /* on the edge of two: the second, however c was rounded */
+    if (l->steps >= DMXE_COLORS_SMOOTH) {
+        const int ring = l->steps == DMXE_COLORS_RING;
+        float x = c * (float)(ring ? n : n - 1u);
+        uint32_t i = (uint32_t)x, j = i + 1u;
+        x -= (float)i;
+        if (ring) { i %= n; j %= n; }
+        else if (j >= n) i = j = n - 1u;
+        const float a = dmxe_color_level(l, first + i, of);
+        return a + (dmxe_color_level(l, first + j, of) - a) * x;
+    }
+    uint32_t i = 0;
+    if (l->steps == DMXE_COLORS_SHARE && l->upto) {
+        const uint32_t *upto = &l->upto[first], before = first ? l->upto[first - 1u] : 0u;
+        const float at = c * (float)(upto[n - 1u] - before);
+        uint32_t hi = upto[n - 1u] > before ? n - 1u : 0u;      /* no shares at all: the first */
+        while (i < hi) {
+            const uint32_t mid = (i + hi) / 2u;
+            if (at < (float)(upto[mid] - before)) hi = mid; else i = mid + 1u;
+        }
+    } else i = (uint32_t)(c * (float)n);
+    return dmxe_color_level(l, first + (i < n ? i : n - 1u), of);
+}
+
 /* One row of an effect (dmxe_node_effect): `sel` holds n indices into dst,
-   then n places in the wave. */
+   then n places in the wave, then with colors the n parts of them. */
 static inline void k_effect(float *__restrict dst, dmxe_slot_t n,
                             const float *__restrict sel, const float *__restrict p,
-                            const float *curves, uint8_t curve_id)
+                            const float *curves, const dmxe_colors_t *colors)
 {
     const float m0 = p[DMXE_FX_MUL], m1 = p[DMXE_FX_MUL_C], a0 = p[DMXE_FX_ADD], a1 = p[DMXE_FX_ADD_C];
     if (m0 == 1.0f && m1 == 0.0f && a0 == 0.0f && a1 == 0.0f) return;   /* stopped */
-    const float *place = sel + n;
+    const float *place = sel + n, *part = place + n;
     const uint32_t seed = dmxe_seed_bits(p[DMXE_FX_SEED]);
+    const uint8_t curve_id = (uint8_t)p[DMXE_FX_CURVE];
+    const int of = (int)p[DMXE_FX_COLOR];
     for (dmxe_slot_t k = 0; k < n; k++) {
         float t = p[DMXE_FX_PHASE] - p[DMXE_FX_SPREAD] * place[k], whole = floorf(t);
         t -= whole;
@@ -477,20 +501,9 @@ static inline void k_effect(float *__restrict dst, dmxe_slot_t n,
         if (curve_id >= DMXE_N_CURVES) own = dmxe_hash_u32((uint32_t)(place[k] * 65536.0f));
         float c = dmxe_form(curves, curve_id, t, (int32_t)(p[DMXE_FX_TURN] + whole),
                             p[DMXE_FX_SWING], p[DMXE_FX_WIDTH], seed ^ own);
+        if (colors && (c = dmxe_color_at(colors, (uint32_t)part[k], c, of)) < 0.0f) continue;
         float *v = &dst[(dmxe_slot_t)sel[k]];
         *v = dmxe_clamp01f(*v * (m0 + m1 * c) + a0 + a1 * c);
-    }
-}
-
-/* A selection towards given levels (dmxe_node_mix): `sel` holds n indices into
-   dst, then n levels. */
-static inline void k_mix(float *__restrict dst, dmxe_slot_t n, const float *__restrict sel, float level)
-{
-    if (level <= 0.0f) return;
-    const float *to = sel + n;
-    for (dmxe_slot_t k = 0; k < n; k++) {
-        float *v = &dst[(dmxe_slot_t)sel[k]];
-        *v += (to[k] - *v) * level;
     }
 }
 
@@ -592,11 +605,8 @@ static int buf_span_of(const dmxe_engine_t *e, dmxe_slot_t slot,
     return 1;
 }
 
-/* An op that changes the slots a selection names, in place. */
-static inline int in_place_sel(const op_t *o) { return o->opcode == OP_EFFECT || o->opcode == OP_MIX; }
-
 /* The ranges an op actually reads/writes. Most ops use [ptr, ptr+count)
-   for every operand. Gather/scatter/effect/mix index through a base buffer:
+   for every operand. Gather/scatter/effect index through a base buffer:
    the base is a whole universe buffer, not just `count` slots, so the
    dependency unit is the entire allocated buffer (op->count is only the
    selection width). This keeps a scatter to channel 400 ordered after an
@@ -613,12 +623,13 @@ static uint32_t op_read_ranges(const dmxe_engine_t *e, const op_t *o,
             dmxe_slot_t bs; uint32_t bc;
             if (buf_span_of(e, o->in1, &bs, &bc)) { r[n].start = bs; r[n].count = bc; }
         }
-        if (in_place_sel(o)) r[n].count = 2u * o->count;   /* indices, then places or levels */
+        if (o->opcode == OP_EFFECT) r[n].count = (o->arg.u32 ? 3u : 2u) * o->count;   /* indices, places and parts */
+        if (o->opcode == OP_CUELIST) r[n].count = 3u * o->arg.u32 + o->count;
         n++;
     }
     if (o->in2 != DMXE_IDX_NONE) {
         r[n].start = o->in2;
-        r[n].count = o->opcode == OP_EFFECT ? (dmxe_slot_t)DMXE_FX_PARAMS : o->opcode == OP_MIX ? 1u : o->count;
+        r[n].count = o->opcode == OP_EFFECT ? (dmxe_slot_t)DMXE_FX_PARAMS : o->opcode == OP_CUELIST ? 1u : o->count;
         n++;
     }
     return n;
@@ -630,7 +641,7 @@ static uint32_t op_write_ranges(const dmxe_engine_t *e, const op_t *o,
     if (o->opcode == OP_END || o->count == 0) return 0;
     r[0].start = o->out;
     r[0].count = o->count;
-    if (o->opcode == OP_SCATTER || in_place_sel(o)) {
+    if (o->opcode == OP_SCATTER || o->opcode == OP_EFFECT) {
         dmxe_slot_t bs; uint32_t bc;
         if (buf_span_of(e, o->out, &bs, &bc)) { r[0].start = bs; r[0].count = bc; }
     }
@@ -925,6 +936,14 @@ static uint32_t fuse_adjacent(op_t *ops, uint32_t n)
                 }
             }
         }
+        /* the same cuelist and mix: in2 is its level, one for all */
+        if (opcode == OP_CUELIST) {
+            op_t *w = &ops[write];
+            for (const op_t *o; read + fused < n && (o = &ops[read + fused])->opcode == OP_CUELIST &&
+                 o->in1 == w->in1 + w->count && o->out == w->out + w->count && o->in2 == w->in2 &&
+                 o->curve_id == w->curve_id && o->flags == w->flags && o->arg.u32 == w->arg.u32; fused++)
+                w->count += o->count;
+        }
 
         write++;
         read += fused;
@@ -974,14 +993,11 @@ static void NAME(core_t *c, uint64_t delta_us, float *arena)                  \
             case OP_QUANTIZE_8:  k_q8(     dst, op->count, a); break;            \
             case OP_QUANTIZE_16: k_q16(    dst, op->count, a); break;            \
             case OP_QUANTIZE_24: k_q24(    dst, op->count, a); break;            \
-            case OP_CUELIST:     k_cuelist(dst, op->count, a, b,                  \
-                                             op->curve_id, c->cuelists); break;  \
+            case OP_CUELIST:     k_cuelist(dst, op->count, a, op->arg.u32, op->flags, \
+                                           b[0], &c->cuelists[op->curve_id]); break; \
             case OP_PROG_OVERRIDE: k_prog_override(dst, op->count, a, b); break; \
-            case OP_EFFECT: k_effect(dst, op->count, a, b, curves, op->curve_id); break;\
-            case OP_MIX:         k_mix(    dst, op->count, a, b[0]); break;       \
-            case OP_CUELIST_MAX: k_cuelist_max(dst, op->count, a, b,            \
-                                                 op->curve_id, c->cuelists);    \
-                break;                                                         \
+            case OP_EFFECT:      k_effect( dst, op->count, a, b, curves,          \
+                                           op->arg.u32 ? c->colors[op->arg.u32 - 1u] : NULL); break; \
             case OP_SCALE_Q8:  k_scale_q8(dst, op->count, a, b[0]); break;     \
             default:                                                            \
                 break;                                                         \
@@ -1051,9 +1067,13 @@ int core_load(core_t *c, const dmxe_engine_t *e, op_t *prog, uint32_t len)
             uint32_t bend = (uint32_t)bs + bc;
             if (bend > end) end = bend;
         }
-        if ((o->opcode == OP_SCATTER || in_place_sel(o)) &&
+        if ((o->opcode == OP_SCATTER || o->opcode == OP_EFFECT) &&
             buf_span_of(e, o->out, &bs, &bc)) {
             uint32_t bend = (uint32_t)bs + bc;
+            if (bend > end) end = bend;
+        }
+        if (o->opcode == OP_CUELIST) {               /* its kernel indexes past in1 */
+            uint32_t bend = (uint32_t)o->in1 + 3u * o->arg.u32 + o->count;
             if (bend > end) end = bend;
         }
         if (end > max_idx) max_idx = end;
@@ -1219,6 +1239,7 @@ void dmxe_engine_destroy(dmxe_engine_t *e)
     if (!e) return;
     if (e->staging_borrowed) free(e->staging);
     if (e->core.owns_program && e->core.program) free(e->core.program);
+    free(e->core.colors);
     free(e->bufs);
     free(e->ops);
     dmxe_free(e->arena);
@@ -1490,15 +1511,17 @@ int dmxe_node_rgb_to_rgbw(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint
     return emit(e, &op);
 }
 
-int dmxe_node_cuelist(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from, dmxe_buf_t to, uint32_t count, uint8_t cl_id)
+int dmxe_node_cuelist(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t planes, uint32_t stride, dmxe_buf_t level,
+                      uint32_t count, uint8_t cl_id, dmxe_mix_t mix)
 {
     if (!e) return -1;
     if (cl_id >= DMXE_MAX_CLISTS) return fail_soft(e, "bad cuelist id");
-    if (bad_span(e, dst, count) || bad_span(e, from, count) || bad_span(e, to, count))
+    if (bad_span(e, dst, count) || bad_span(e, planes, 3u * stride + count) || bad_span(e, level, 1))
         return fail_soft(e, "buffer out of range");
-    /* operand order: in1 = to_vals, in2 = from_vals, curve_id = cl id. */
-    op_t op = mkop(OP_CUELIST, dst, to, from, count);
+    op_t op = mkop(OP_CUELIST, dst, planes, level, count);
     op.curve_id = cl_id;
+    op.flags = (uint8_t)mix;
+    op.arg.u32 = stride;
     return emit(e, &op);
 }
 
@@ -1514,23 +1537,21 @@ int dmxe_node_quantize_24(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint
 /* ── Fused node builders ──────────────────────────────────────────── */
 
 int dmxe_node_effect(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
-                     uint32_t count, uint8_t curve_id, dmxe_buf_t params)
+                     uint32_t count, dmxe_buf_t params, const dmxe_colors_t *colors)
 {
     if (!e) return -1;
-    if (curve_id >= DMXE_N_FORMS) return fail_soft(e, "bad curve id");
-    if (bad_span(e, dst_base, 0) || bad_span(e, sel, 2u * count) || bad_span(e, params, DMXE_FX_PARAMS))
+    if (bad_span(e, dst_base, 0) || bad_span(e, sel, (colors ? 3u : 2u) * count) || bad_span(e, params, DMXE_FX_PARAMS))
         return fail_soft(e, "buffer out of range");
     op_t op = mkop(OP_EFFECT, dst_base, sel, params, count);
-    op.curve_id = curve_id;
-    return emit(e, &op);
-}
-
-int dmxe_node_mix(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel, uint32_t count, dmxe_buf_t level)
-{
-    if (!e) return -1;
-    if (bad_span(e, dst_base, 0) || bad_span(e, sel, 2u * count) || bad_span(e, level, 1))
-        return fail_soft(e, "buffer out of range");
-    op_t op = mkop(OP_MIX, dst_base, sel, level, count);
+    core_t *c = &e->core;
+    for (uint32_t i = 0; i < c->n_colors && !op.arg.u32; i++) if (c->colors[i] == colors) op.arg.u32 = i + 1u;
+    if (colors && !op.arg.u32) {
+        const dmxe_colors_t **p = (const dmxe_colors_t **)realloc(c->colors, (c->n_colors + 1u) * sizeof *p);
+        if (!p) return fail_sticky(e, "colors out of memory");
+        c->colors = p;
+        p[c->n_colors++] = colors;
+        op.arg.u32 = c->n_colors;
+    }
     return emit(e, &op);
 }
 
@@ -1541,18 +1562,6 @@ float dmxe_form_at(const dmxe_engine_t *e, uint8_t curve_id, float t,
     if (!(t > 0.0f)) t = 0.0f;
     return dmxe_form(e->core.curves, curve_id, t < 1.0f ? t : 0.99999994f, 0, swing, width,
                      dmxe_seed_bits(seed) ^ dmxe_hash_u32(0));
-}
-
-int dmxe_node_cuelist_max(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from,
-                          dmxe_buf_t to, uint32_t count, uint8_t cl_id)
-{
-    if (!e) return -1;
-    if (cl_id >= DMXE_MAX_CLISTS) return fail_soft(e, "bad cuelist id");
-    if (bad_span(e, dst, count) || bad_span(e, from, count) || bad_span(e, to, count))
-        return fail_soft(e, "buffer out of range");
-    op_t op = mkop(OP_CUELIST_MAX, dst, to, from, count);
-    op.curve_id = cl_id;
-    return emit(e, &op);
 }
 
 int dmxe_node_prog_override(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t cov,
@@ -1580,7 +1589,6 @@ int dmxe_node_scale_quantize_8(dmxe_engine_t *e, dmxe_buf_t wire, dmxe_buf_t src
 /* ── Chain fusion ────────────────────────────────────────────────────
    Rewrites popular chains into the fused opcodes of the core:
 
-     cuelist(scr,to,from,cl) + max(dst,dst,scr)    → OP_CUELIST_MAX
      scale(x,src,gm) + quantize8(wire,x)           → OP_SCALE_Q8
 
    Runs on the DAG-sorted program (dependency level order), so the fused
@@ -1611,123 +1619,10 @@ static int op_writes(const op_t *o, dmxe_slot_t start, dmxe_slot_t count)
     return o->out < start + count && start < o->out + o->count;
 }
 
-/* Exact fallback used when the span/refcount tables are unavailable. */
-static int scratch_private_scan(const op_t *ops, uint32_t n,
-                                dmxe_slot_t start, dmxe_slot_t count,
-                                const uint32_t *skip, uint32_t nskip)
-{
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t j;
-        for (j = 0; j < nskip; j++) if (skip[j] == i) break;
-        if (j < nskip) continue;
-        if (op_reads(&ops[i], start, count) || op_writes(&ops[i], start, count))
-            return 0;
-    }
-    return 1;
-}
-
-/* ── Per-buffer touch refcounts (scratch privacy) ─────────────────── */
-
-/* Increment counts[bi] once for every buffer the range touches. */
-static void count_range_buffers(const dmxe_engine_t *e, dmxe_range_t r,
-                                uint32_t *counts)
-{
-    uint32_t end = range_end_clamped(e, r);
-    if (r.start >= end) return;
-    int bi = buf_index_of_slot(e, r.start);
-    if (bi < 0) return;
-    for (; bi < (int)e->n_bufs; bi++) {
-        uint64_t bstart = e->bufs[bi].start;
-        uint64_t bend   = bstart + e->bufs[bi].size;
-        if (bstart >= end) break;
-        if (bend <= r.start) continue;
-        counts[bi]++;
-    }
-}
-
-static int build_touch_counts(const dmxe_engine_t *e, const op_t *ops,
-                              uint32_t n, uint32_t **rc_out, uint32_t **wc_out)
-{
-    if (!e || !e->bufs_ok || e->n_bufs == 0) return 0;
-    uint32_t *rc = (uint32_t *)calloc(e->n_bufs, sizeof(*rc));
-    uint32_t *wc = (uint32_t *)calloc(e->n_bufs, sizeof(*wc));
-    if (!rc || !wc) { free(rc); free(wc); return 0; }
-
-    for (uint32_t i = 0; i < n; i++) {
-        dmxe_range_t r[2];
-        uint32_t nr = op_read_ranges(e, &ops[i], r);
-        for (uint32_t k = 0; k < nr; k++) count_range_buffers(e, r[k], rc);
-        uint32_t nw = op_write_ranges(e, &ops[i], r);
-        for (uint32_t k = 0; k < nw; k++) count_range_buffers(e, r[k], wc);
-    }
-    *rc_out = rc;
-    *wc_out = wc;
-    return 1;
-}
-
-static int range_touches_buffer(const dmxe_engine_t *e, dmxe_range_t r, int bi)
-{
-    uint32_t end = range_end_clamped(e, r);
-    if (r.start >= end) return 0;
-    uint64_t bstart = e->bufs[bi].start;
-    uint64_t bend   = bstart + e->bufs[bi].size;
-    return (uint64_t)r.start < bend && bstart < end;
-}
-
-/* Add the skipped ops' touches on buffer bi to *sr / *sw. */
-static void count_skip_buffer(const dmxe_engine_t *e, const op_t *ops,
-                              const uint32_t *skip, uint32_t nskip, int bi,
-                              uint32_t *sr, uint32_t *sw)
-{
-    for (uint32_t j = 0; j < nskip; j++) {
-        const op_t *o = &ops[skip[j]];
-        dmxe_range_t r[2];
-        uint32_t nr = op_read_ranges(e, o, r);
-        for (uint32_t k = 0; k < nr; k++)
-            if (range_touches_buffer(e, r[k], bi)) (*sr)++;
-        uint32_t nw = op_write_ranges(e, o, r);
-        for (uint32_t k = 0; k < nw; k++)
-            if (range_touches_buffer(e, r[k], bi)) (*sw)++;
-    }
-}
-
-/* True when no op other than the `skip` indices touches
-   [start, start+count). Buffer-level refcounts make this O(1) for the
-   common case where the scratch buffer is dedicated to the chain; when
-   a buffer is shared by disjoint subranges the check is conservative
-   (it may decline a fusion, never accept an unsafe one). */
-static int scratch_private_buf(const dmxe_engine_t *e, const op_t *ops,
-                               uint32_t n, dmxe_slot_t start,
-                               dmxe_slot_t count, const uint32_t *skip,
-                               uint32_t nskip, const uint32_t *rc,
-                               const uint32_t *wc)
-{
-    if (count == 0) return 1;
-    uint64_t end64 = (uint64_t)start + count;
-    uint32_t end = (end64 > e->arena_used) ? e->arena_used : (uint32_t)end64;
-    if (start >= end) return 1;
-
-    int bi = buf_index_of_slot(e, start);
-    if (bi < 0) return scratch_private_scan(ops, n, start, count, skip, nskip);
-
-    for (; bi < (int)e->n_bufs; bi++) {
-        uint64_t bstart = e->bufs[bi].start;
-        uint64_t bend   = bstart + e->bufs[bi].size;
-        if (bstart >= end) break;
-        if (bend <= start) continue;
-
-        uint32_t sr = 0, sw = 0;
-        count_skip_buffer(e, ops, skip, nskip, bi, &sr, &sw);
-        if (rc[bi] != sr || wc[bi] != sw) return 0;
-    }
-    return 1;
-}
-
 /* ── Producer table (O(1) chain-producer lookups) ────────────────── */
 
 enum {
     PROD_NONE = 0,
-    PROD_CUELIST,
     PROD_SCALE,
 };
 
@@ -1740,7 +1635,6 @@ typedef struct {
 static uint8_t prod_role(const op_t *o)
 {
     switch (o->opcode) {
-    case OP_CUELIST: return PROD_CUELIST;
     case OP_SCALE:   return PROD_SCALE;
     default:         return PROD_NONE;
     }
@@ -1888,9 +1782,6 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
         return n;
     }
 
-    uint32_t *rc = NULL, *wc = NULL;
-    int have_counts = build_touch_counts(e, ops, n, &rc, &wc);
-
     /* Per-slot op indices for the quantize safety window. last_touch is
        the final toucher of each slot (precomputed); last_write is
        maintained while pass 2 advances. Index 0 doubles as "none",
@@ -1934,31 +1825,8 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
         if (!used[i]) {
             const op_t *o = &ops[i];
             dmxe_slot_t c = o->count;
-            int fused_here = 0;
 
-            if (o->opcode == OP_MAX) {
-                int32_t ci = prod_find(&tab, ops, used, PROD_CUELIST, o->in2, c, i);
-                if (ci >= 0) {
-                    const op_t *cl = &ops[ci];
-                    uint32_t skip[2] = { (uint32_t)ci, i };
-                    int ok = have_counts
-                        ? scratch_private_buf(e, ops, n, cl->out, c, skip, 2, rc, wc)
-                        : scratch_private_scan(ops, n, cl->out, c, skip, 2);
-                    if (ok) {
-                        op_t f;
-                        memset(&f, 0, sizeof(f));
-                        f.opcode = OP_CUELIST_MAX;
-                        f.out = o->out; f.in1 = cl->in1; f.in2 = cl->in2;
-                        f.count = c; f.curve_id = cl->curve_id;
-                        fused_ops[nfused++] = f;
-                        anchor[i] = (int32_t)(nfused - 1);
-                        used[ci] = used[i] = 1;
-                        fused_here = 1;
-                    }
-                }
-            }
-
-            if (!fused_here && o->opcode == OP_QUANTIZE_8) {
+            if (o->opcode == OP_QUANTIZE_8) {
                 int32_t si = prod_find(&tab, ops, used, PROD_SCALE, o->in1, c, i);
                 if (si >= 0) {
                     const op_t *sc = &ops[si];
@@ -2024,7 +1892,6 @@ static uint32_t fuse_chains(dmxe_engine_t *e, op_t *ops, uint32_t n)
     }
 
     prod_tab_free(&tab);
-    free(rc); free(wc);
     free(last_touch); free(touch_bmax);
     free(last_write); free(write_bmax);
     free(used); free(anchor); free(fused_ops);
@@ -2127,6 +1994,12 @@ int dmxe_cuelist_playing(dmxe_engine_t *e, uint32_t id)
 {
     if (!e || id >= DMXE_MAX_CLISTS) return 0;
     return e->core.cuelists[id].playing ? 1 : 0;
+}
+
+float dmxe_cuelist_progress(const dmxe_engine_t *e, uint32_t id)
+{
+    if (!e || id >= DMXE_MAX_CLISTS || !e->core.cuelists[id].playing) return 0.0f;
+    return dmxe_clamp01f(e->core.cuelists[id].fade_progress);
 }
 
 void dmxe_cuelist_go(dmxe_engine_t *e, uint32_t id)

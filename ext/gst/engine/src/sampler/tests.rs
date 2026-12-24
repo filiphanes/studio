@@ -9,7 +9,7 @@ fn spec(areas: Json) -> SamplerSpec {
 /// The points of a cell, as x and y.
 fn cells(areas: Json, width: u32, height: u32) -> Vec<(Vec<u32>, Vec<u32>)> {
     let mut out = Vec::new();
-    Points::new(&spec(areas), width, height).each(|xs, ys| out.push((xs.to_vec(), ys.to_vec())));
+    Points::new(&spec(areas), width, height).each(|xs, ys, _| out.push((xs.to_vec(), ys.to_vec())));
     out
 }
 
@@ -64,6 +64,8 @@ fn a_spec_is_checked() {
         json!({ "areas": [{ "x": 0, "y": 0, "columns": 0 }] }),
         json!({ "areas": [{ "x": 0, "y": 0, "columns": 65, "rows": 64 }] }),
         json!({ "areas": [{ "x": 0, "y": 0, "columns": 4_294_967_295u32, "rows": 4_294_967_295u32 }] }),
+        json!({ "areas": [{ "x": 0, "y": 0, "colors": 17 }] }),
+        json!({ "fade": -1 }),
     ] {
         assert!(!valid(bad.clone()), "{bad}");
     }
@@ -129,6 +131,47 @@ fn a_frame_like_the_last_goes_out_once_a_second_and_the_rate_is_kept() {
     assert_eq!(due, 50, "25 of 60 frames a second are read");
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert!((60..64).contains(&sent[1]), "{sent:?}");
+}
+
+#[test]
+fn a_palette_takes_its_place_in_the_frame_and_is_the_same_in_every_format() {
+    // Four of the seven bars and a grey cell on either side of them.
+    let areas = json!([{ "x": 0.02, "y": 0.2 }, { "x": 3.0 / 7.0, "y": 0.05, "width": 4.0 / 7.0, "height": 0.5, "colors": 4 }, { "x": 0.02, "y": 0.2 }]);
+    let of = |format: &str| {
+        let sample = picture(&format!("videotestsrc num-buffers=1 pattern=smpte ! video/x-raw,format=RGBA,width=1280,height=720 ! videoconvert ! video/x-raw,format={format}"));
+        State::new(spec(areas.clone())).take(&sample, Instant::now()).unwrap().unwrap()
+    };
+    for format in ["RGBA", "BGRA", "NV12", "I420"] {
+        let got = of(format);
+        assert_eq!(got.len(), 3 + 4 * 4 + 3, "{format}");
+        assert_eq!(got[..3], got[19..], "{format}: the cells around it");
+        // Green, magenta, red and blue, in any order as they are as many.
+        let mut names: Vec<_> = got[3..19].chunks(4).map(|c| c[..3].iter().map(|v| if *v > 90 { '1' } else { '0' }).collect::<String>()).collect();
+        names.sort();
+        assert_eq!(names, ["001", "010", "100", "101"], "{format}: {got:?}");
+        assert!(got[3..19].chunks(4).all(|c| c[3].abs_diff(64) <= 4), "{format}: a quarter each, {got:?}");
+    }
+}
+
+#[test]
+fn colors_fade_to_those_of_the_picture_and_go_on_when_an_area_moves() {
+    let (dark, light) = (picture("videotestsrc num-buffers=1 pattern=black ! video/x-raw,format=RGBA,width=64,height=64"), picture("videotestsrc num-buffers=1 pattern=white ! video/x-raw,format=RGBA,width=64,height=64"));
+    let faded = |x: f64| SamplerSpec { fade: 1.0, ..spec(json!([{ "x": x, "y": 0.5 }, { "x": x, "y": 0.0, "width": 0.5, "height": 1.0, "colors": 1 }])) };
+    let mut state = State::new(faded(0.5));
+    let start = Instant::now();
+    let at = |state: &mut State, sample: &gst::Sample, ms: u64| state.take(sample, start + Duration::from_millis(ms)).unwrap();
+    assert_eq!(at(&mut state, &dark, 0).unwrap(), [0, 0, 0, 0, 0, 0, 255], "the first picture at once");
+    let half = at(&mut state, &light, 250).unwrap();
+    assert!((120..150).contains(&half[0]) && half[3].abs_diff(half[0]) <= 2, "{half:?}");
+    state.change(faded(0.1));
+    let on = at(&mut state, &light, 500).unwrap();
+    assert!((190..215).contains(&on[0]), "from where it was: {on:?}");
+    for ms in (600..4000).step_by(100) {
+        at(&mut state, &light, ms);
+    }
+    assert_eq!(state.sent[..6], [255; 6], "and all the way");
+    state.change(spec(json!([{ "x": 0.5, "y": 0.5 }])));
+    assert_eq!(at(&mut state, &dark, 5000).unwrap(), [0, 0, 0], "other areas begin anew");
 }
 
 struct Run {

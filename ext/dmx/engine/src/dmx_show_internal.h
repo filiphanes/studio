@@ -164,13 +164,13 @@ typedef struct {
     int n_cues, cap_cues;
 } cuelist_t;
 
-/* The cells of a frame of pixels that a fixture or a group shows: the next columns x rows. */
+/* A part of the picture that the colors of an effect come from, and the lights that show it (dmx_show_effect_add_area). */
 typedef struct {
     int target;                 /* DMX_SEL_* */
     dmx_id_t id;
     int columns, rows;          /* 0: as many as it takes */
-    int reverse;                /* the last cell on the first subfixture */
-} pixel_area_t;
+    int reverse;                /* the last cell on the first light */
+} effect_area_t;
 
 typedef struct {
     dmx_id_t id;
@@ -180,10 +180,14 @@ typedef struct {
     float level;                /* what it starts with in a new engine */
     dmx_effect_row_t *rows;
     int n_rows, cap_rows;
-    pixel_area_t *areas;        /* what it shows of a frame of pixels */
+    uint8_t *colors;            /* RGB each, for the rows that take one (dmx_show_effect_set_colors) */
+    int n_colors, cap_colors;
+    int framed;                 /* they come in frames instead */
+    int tones;                  /* of a frame: so many of every area, with their shares; 0 = one per cell */
+    int steps;                  /* DMXE_COLORS_* */
+    float gamma;                /* level = byte ^ gamma */
+    effect_area_t *areas;
     int n_areas, cap_areas;
-    dmx_id_t pixel_types[3];    /* the red, green and blue channel type, 0 = none */
-    float gamma;                /* level = pixel ^ gamma */
 } effect_t;
 
 /* A field of an effect that follows another value: while it is here, `value` stands in for the show's. */
@@ -260,13 +264,15 @@ int find_cue    (cuelist_t *cl, float cue_id);
    The full live engine state the server needs across a recompile and
    to serve /runtime JSON: engine clock, grand master, wired group
    masters, per-cuelist active cue + level, per-effect level (and the
-   fade a cue has it in) + cycles + the levels of its last frame of pixels. Captured by
+   fade a cue has it in) + cycles + its last frame of colors. Captured by
    dmx_show_runtime_capture(), restored by dmx_show_runtime_restore().
    The programmer lives in the show storage and survives on its own. */
 typedef struct { dmx_id_t id; float cue; float level; } dmx_show_snap_cl_t;
+typedef struct { int target; dmx_id_t id; uint32_t first, count; } dmx_show_snap_area_t;
 typedef struct {
     dmx_id_t id; float level, to; double left_us, cycles; int taken;
-    chan_val_t *pixels; int n_pixels;   /* what it shows of the last frame, per channel */
+    uint8_t *colors; uint32_t n_colors, size;       /* the last frame, `size` bytes a color */
+    dmx_show_snap_area_t *areas; int n_areas;       /* and whose they are in it */
 } dmx_show_snap_eff_t;
 typedef struct { dmx_id_t group; float level; } dmx_show_snap_gm_t;
 struct dmx_show_runtime_snap {

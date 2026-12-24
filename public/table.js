@@ -160,7 +160,7 @@ export function createTable(options = {}) {
     }
   })();
 
-  /** Put saved columns in their remembered order; columns added since then follow, pinned columns last. */
+  /** Put saved columns in their remembered order; a column added since then comes after the one it is declared after, pinned columns last. */
   if (Array.isArray(saved?.order)) {
     const rank = new Map();
     for (const id of saved.order) {
@@ -168,13 +168,11 @@ export function createTable(options = {}) {
     }
     const movable = columns.filter((col) => !col.pinned);
     const pinned = columns.filter((col) => col.pinned);
-    movable.sort((a, b) => {
-      const ra = rank.get(a.id);
-      const rb = rank.get(b.id);
-      if (ra != null && rb != null) return ra - rb;
-      return ra != null ? -1 : rb != null ? 1 : 0;
+    const ordered = movable.filter((col) => rank.has(col.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    movable.forEach((col, i) => {
+      if (!rank.has(col.id)) ordered.splice(ordered.indexOf(movable[i - 1]) + 1, 0, col);
     });
-    columns = [...movable, ...pinned];
+    columns = [...ordered, ...pinned];
   }
 
   const hideable = new Set(columns.filter((col) => col.hideable).map((col) => col.id));

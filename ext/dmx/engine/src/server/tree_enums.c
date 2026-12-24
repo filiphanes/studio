@@ -90,6 +90,7 @@ const char *effdir_str(dmx_eff_dir_t d)
     case DMX_EFF_FORWARD:  return "forward";
     case DMX_EFF_BACKWARD: return "backward";
     case DMX_EFF_BOUNCE:   return "bounce";
+    case DMX_EFF_STILL:    return "still";
     }
     return "forward";
 }
@@ -98,6 +99,18 @@ int effdir_parse(const char *s, dmx_eff_dir_t *out)
     if      (!strcmp(s, "forward"))  *out = DMX_EFF_FORWARD;
     else if (!strcmp(s, "backward")) *out = DMX_EFF_BACKWARD;
     else if (!strcmp(s, "bounce"))   *out = DMX_EFF_BOUNCE;
+    else if (!strcmp(s, "still"))    *out = DMX_EFF_STILL;
+    else return -1;
+    return 0;
+}
+int effcolor_parse(const char *s, dmx_eff_color_t *out)
+{
+    if      (!strcmp(s, "none"))  *out = DMX_EFF_NO_COLOR;
+    else if (!strcmp(s, "red"))   *out = DMX_EFF_RED;
+    else if (!strcmp(s, "green")) *out = DMX_EFF_GREEN;
+    else if (!strcmp(s, "blue"))  *out = DMX_EFF_BLUE;
+    else if (!strcmp(s, "white")) *out = DMX_EFF_WHITE;
+    else if (!strcmp(s, "level")) *out = DMX_EFF_LEVEL;
     else return -1;
     return 0;
 }

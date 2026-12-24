@@ -57,7 +57,7 @@
  *   dmx_show_cuelist_go()          trigger the compiled crossfade ("go")
  *   dmx_show_cuelist_goto()        load a cue's target + trigger go
  *   dmx_show_cuelist_off()         release a cuelist back to base
- *   dmx_show_cuelist_level()       cuelist master fader (HTP/LTP master level)
+ *   dmx_show_cuelist_level()       cuelist master fader (how much of it there is)
  *   dmx_show_effect_level()         how much of an effect there is (0 = stopped)
  *   dmx_show_set_channel_type_default()  channel-type default value
  *                                  (home value — rewrites the base arena)
@@ -70,11 +70,12 @@
  * ── v0 scope note ───────────────────────────────────────────────────
  * This is the first show layer over the DAG engine. It implements the
  * common core: patching, groups, presets, cuelists with crossfades,
- * effects with phase distribution (buddying/offset), grand master and a
+ * effects (place, time, curve, colors, mix), grand master and a
  * programmer. Tracking is modelled as `none` (untracked) at the blend
- * level — each Go crossfades the touched attributes from their *current
- * live value* to the new cue's target, which is the behaviour a single
- * fader operator expects; tracked/call semantics (§BK 6.2) are deferred.
+ * level: a cuelist has the attributes its cue has a value for, and a Go
+ * crossfades to them from what the cuelist had; the others it gives back
+ * to what is under it. Tracked/call semantics (§BK 6.2) are deferred:
+ * there an attribute the cue leaves out would stay, and only -1 release it.
  * 16-bit fine channels are supported; 24-bit is not, yet.
  */
 
@@ -137,8 +138,8 @@ typedef enum {
     DMX_TRACK_CALL     = 2
 } dmx_track_t;
 
-/* What an effect row does with a channel (c = the curve now, 0..1; at effect
-   size 0 every mode leaves the channel alone). ABSOLUTE and ATTRACTED set a
+/* What an effect row does with a channel (c = the level it has for it now, 0..1;
+   at effect size 0 every mode leaves the channel alone). ABSOLUTE and ATTRACTED set a
    level, so the programmer replaces it; RELATIVE and SCALE change the level
    that is there, the programmer's too. */
 typedef enum {
@@ -152,8 +153,19 @@ typedef enum {
 typedef enum {
     DMX_EFF_FORWARD  = 0,
     DMX_EFF_BACKWARD = 1,
-    DMX_EFF_BOUNCE   = 2    /* there and back in one cycle */
+    DMX_EFF_BOUNCE   = 2,   /* there and back in one cycle */
+    DMX_EFF_STILL    = 3    /* not at all: where its phase is */
 } dmx_eff_dir_t;
+
+/* What the channel of an effect row takes of a color. */
+typedef enum {
+    DMX_EFF_NO_COLOR = 0,   /* its level is the curve itself */
+    DMX_EFF_RED      = 1,
+    DMX_EFF_GREEN    = 2,
+    DMX_EFF_BLUE     = 3,
+    DMX_EFF_WHITE    = 4,   /* the least of the three */
+    DMX_EFF_LEVEL    = 5    /* the most of the three */
+} dmx_eff_color_t;
 
 /* Preset scope (§BK 5.2). Affects how a preset applies across fixtures. */
 typedef enum {
@@ -245,7 +257,7 @@ dmx_id_t dmx_show_add_fixture(dmx_show_t *s, dmx_id_t id, const char *name,
    A Group is an ordered list of selection lines (§BK 5.1). Each line adds
    ("+") or removes ("-") a fixture range / group range to the running
    selection, a range from its first end to its other one (8 thru 1 counts
-   down). The order is what waves and pixels run along.
+   down). The order is what effects run along.
    Resolved at compile time. v0 supports fixtures, groups and thru ranges
    (no pattern/bbw/layout filters — those are additive on top later). */
 
@@ -323,48 +335,70 @@ int dmx_show_cue_add_effect(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
 
 /* ── Effects (MA3 Effect / ChamSys Shape) ──────────────────────────────
    An effect moves channels in a cycle: `speed_hz` cycles per second, or one per
-   beat of the show's tempo. Each row moves one channel type of one group along
-   a curve. The wave of a row runs over the subfixtures that the effect moves in
-   its group, in its order: they are split into blocks of `buddying` that move
-   together, and the blocks into `wings` parts, every second one mirrored. A
-   subfixture's place in its part, 0..1, times `offset` is how much of a cycle
-   it is behind the first. */
+   beat of the show's tempo. Each of its rows moves one channel type of the lights
+   of a group, in five steps that are all there is to any effect:
+
+     place   where each light is in the pattern, 0..1
+     time    how far the pattern has come, and which way it runs
+     curve   the level that it has there, 0..1
+     colors  instead of that level, what the channel takes of a color: of the
+             one that the level is at in the colors of the effect
+     mix     what the level does to the channel
+
+   A light is a part of a fixture (dmx_show_group_parts). A row counts all lights
+   in its group that rows of the effect on that group move, in the group's order,
+   so that rows for different channels run together; those that take a color and
+   those that do not count for themselves. Part 0 takes no color where other parts
+   of its fixture do: it is then the whole fixture's. */
 typedef struct {
-    dmx_id_t group_id;
+    dmx_id_t group_id;          /* 0: the lights of the effect's areas */
     dmx_id_t channel_type;
-    uint8_t  curve_id;          /* DMXE_CURVE_* */
-    dmx_eff_mode_t mode;
-    dmx_eff_dir_t  direction;
-    float    size;              /* 0..1 */
-    float    origin;            /* RELATIVE, ABSOLUTE: the level of the curve that stays put */
+    /* place: the lights in blocks, those mixed up, in parts of which every second
+       one is mirrored, and in each the first `repeat` over and over */
+    float    offset;            /* spread: how much of the cycle the lights are apart, the last from the first */
+    int      buddying, wings;   /* lights in a block, parts: >= 1 */
+    int      repeat;            /* 0: the pattern goes once over them */
+    int      shuffle;
+    int      whole;             /* a place for each fixture, not for each light */
+    /* time */
     float    rate;              /* cycles of the row per cycle of the effect */
     float    phase;             /* where in its cycle the row starts, 0..1 */
-    float    offset;            /* spread over the wave: 1 = one whole cycle */
-    int      buddying, wings;   /* >= 1 */
+    dmx_eff_dir_t direction;
     float    swing;             /* the first half of the curve in this share of the cycle, 0 = off */
-    float    seed;              /* random and noise curves, 0..1 */
+    /* curve */
+    uint8_t  curve_id;          /* DMXE_CURVE_* */
     float    width;             /* square_pwm: the share it is on, 0..1 */
+    float    seed;              /* random and noise, 0..1 */
+    /* colors */
+    dmx_eff_color_t color;
+    /* mix */
+    dmx_eff_mode_t mode;
+    float    size;              /* 0..1 */
+    float    origin;            /* RELATIVE, ABSOLUTE: the level that stays put */
 } dmx_effect_row_t;
 
 dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
                              float speed_hz, int tempo, float level);
 int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id, const dmx_effect_row_t *row);
 
-/* The most cells of a frame of pixels: what one sampler of ext/gst reads. */
-#define DMX_PIXELS_MAX 4096
-/* An effect can also show frames of pixels (dmx_show_effect_pixels) on the red,
-   green and blue channels of fixtures, below the programmer and before its rows.
-   A frame is a list of cells, 3 bytes (RGB) each. Every area takes the next
-   columns x rows of them, row by row, for a fixture or a group (`target`:
-   DMX_SEL_*), and spreads them over the subfixtures there that have a color:
-   the fixtures of a group in its order, each by number (`reverse`: from the
-   last). Subfixture 0 is left out where others of its fixture have a color.
-   0 columns, or rows, are as many as it takes to give each a cell of its own;
-   with both given, each shows the cell in the middle of its part.
-   Setting the channel types (0 = none) and gamma (level = pixel ^ gamma) removes
-   the areas there were. */
-int dmx_show_effect_set_pixels(dmx_show_t *s, dmx_id_t eff_id, dmx_id_t red, dmx_id_t green,
-                               dmx_id_t blue, float gamma);
+/* The most colors of an effect: as many cells of a picture as a sampler of ext/gst reads. */
+#define DMX_COLORS_MAX 4096
+/* The most tones that it finds in one area. */
+#define DMX_TONES_MAX 16
+/* The colors of an effect, for its rows that take one: a curve at 0 is at the first of
+   them, at 1 at the last, and goes over them in `steps` (dmxe_steps_t). They are the
+   `count` at `rgb`, 3 bytes each, or with `framed` those of the last frame since the
+   effect started (dmx_show_effect_frame). Channels stay as they are while there are none.
+   In a frame every area has colors of its own: `tones` of 4 bytes, the last being the
+   share that its picture has of the color, or with 0 tones 3 bytes for each of its cells.
+   The level of a byte is (byte / 255) ^ gamma. */
+int dmx_show_effect_set_colors(dmx_show_t *s, dmx_id_t eff_id, const uint8_t *rgb, int count,
+                               int framed, int tones, int steps, float gamma);
+/* One more area of an effect: a fixture or a group (`target`: DMX_SEL_*) whose lights the
+   rows without a group move, with the colors that a frame has for this area, or all where
+   they come in no frames. Its cells are the next columns x rows of the frame; 0 columns,
+   or rows, are as many as it takes to give each place in the pattern one. `reverse` counts
+   its lights from the last. What several areas name is of the last one. */
 int dmx_show_effect_add_area(dmx_show_t *s, dmx_id_t eff_id, int target, dmx_id_t id,
                              int columns, int rows, int reverse);
 
@@ -443,7 +477,7 @@ int   dmx_show_engine_cuelist(const dmx_show_engine_t *se, dmx_id_t cl_id,
    0, or -1 when there are no more. */
 typedef struct { dmx_id_t id; int running; float speed; double cycles; uint32_t cut; } dmx_effect_run_t;
 int   dmx_show_effect_run(const dmx_show_engine_t *se, int i, dmx_effect_run_t *out);
-/* How many cells of a frame area k of an effect takes, or -1. */
+/* How many colors of a frame area k of an effect takes, or -1. */
 int   dmx_show_effect_cells(const dmx_show_engine_t *se, dmx_id_t eff_id, int k);
 /* A row for drawing: `points` levels over one cycle of its curve into `form`,
    and the phase (0..1) of each channel it moves into `phases` (up to `cap`).
@@ -462,7 +496,7 @@ void dmx_show_cuelist_snap(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
 /* ── live-state preservation across recompiles ────────────────────────
    The compiled engine owns the live playback state (engine clock,
    grand master, group masters, active cue + fade progress, cuelist
-   levels, effect sizes, cycles and pixels). A recompile builds a fresh engine, so the
+   levels, effect sizes, cycles and colors). A recompile builds a fresh engine, so the
    server captures the runtime state before compiling and re-applies it
    afterwards — otherwise a model edit would reset the running show.
    The programmer lives in the show model and survives compile on its
@@ -479,11 +513,12 @@ void dmx_show_runtime_snap_free(dmx_show_runtime_snap_t *snap);
 void dmx_show_grand_master(dmx_show_engine_t *se, float level);   /* 0..1 */
 void dmx_show_group_master(dmx_show_engine_t *se, dmx_id_t group_id, float level); /* 0..1 per-group fader */
 
-/* Trigger the compiled crossfade of cuelist `cl_id` to its currently
- * loaded cue, fading from the *current live value* (snapshot at go time).
- * `goto` first loads `cue_id` as the target, then triggers go. `off`
- * releases the cuelist: the target becomes the base/transparent value so
- * the contribution fades back to base over `off_fade`. */
+/* Crossfades of cuelist `cl_id`, from what it has at the moment, while what
+ * is under it stays live. `goto` takes a cue over the fade of the cue, `go`
+ * the current one again (the first when it is off) over the fade of the
+ * cuelist. `off` gives all its attributes back over the off fade; from then
+ * on it changes nothing. `level` is how much of it there is: LTP mixes that
+ * far from what is under it to its value, HTP scales the value. */
 void dmx_show_cuelist_go(dmx_show_engine_t *se, dmx_id_t cl_id);
 void dmx_show_cuelist_goto(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
 void dmx_show_cuelist_off(dmx_show_engine_t *se, dmx_id_t cl_id);
@@ -500,17 +535,20 @@ void dmx_show_effect_level(dmx_show_engine_t *se, dmx_id_t eff_id, float level);
 int dmx_show_effect_taken(dmx_show_engine_t *se, int i, dmx_id_t *id, float *level);
 /* Put a running effect `cycles` from its start: where another engine has it. */
 void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles);
-/* The next frame of an effect's pixels, `len` bytes of RGB. -1 when it is not
-   taken: the effect does not run or has no areas, or the frame is for others than
-   it has. The last frame stays until the next; an effect that starts shows
-   nothing before its first one. */
-int dmx_show_effect_pixels(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t *rgb, uint32_t len);
-/* Take over the speed of an effect, and the levels of its rows, from the
-   (mutated) show: what a field follows (dmx_show_effect_follow), speed, whether it follows the tempo and the BPM, a row's size, origin, rate,
-   phase, offset, swing, seed and width, and of pixels the gamma and the columns,
-   rows and direction of the areas need no recompile. */
+/* The next frame of an effect's colors (dmx_show_effect_set_colors), `len` bytes: of its
+   areas one after another, or any number of colors when it has none. -1 when it is not
+   taken: the effect does not run or takes no frames, or the frame is for other areas than
+   it has. The last frame stays until the next. */
+int dmx_show_effect_frame(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t *colors, uint32_t len);
+/* Take over an effect from the (mutated) show, as far as that needs no recompile: its
+   speed, tempo and what its fields follow (dmx_show_effect_follow), its colors and how its
+   areas are cut and turned, and of its rows what dmx_show_row_live says. */
 void dmx_show_apply_effect(dmx_show_engine_t *se, dmx_id_t eff_id);
 void dmx_show_apply_effects(dmx_show_engine_t *se);   /* of all of them */
+/* Whether a row that was one thing can be the other without a recompile: all but its group,
+   its channel type, whether it takes a color, and a mode that changes the level there is
+   instead of setting one. */
+int dmx_show_row_live(const dmx_effect_row_t *was, const dmx_effect_row_t *now);
 
 /* Cuelist default fade / off-fade (live, no recompile): read at the next
    GO / off to set the crossfade duration. */
@@ -558,8 +596,8 @@ void dmx_show_set_bpm(dmx_show_t *s, float bpm);
    clamped to the field's range, until NAN gives it back. The fields are those
    that need no compile, called as in the record: speedHz of the effect; size,
    curveOrigin, rate, phase, offset, swing, seed and width of its rows on
-   `group_id` and `channel_type`, or of every row (both 0), which a row's own
-   value overrides. It is kept apart from the effect, so an edit of it, or an
+   `group_id` (0: on its areas) and `channel_type`, or of every row (both 0),
+   which a row's own value overrides. It is kept apart from the effect, so an edit of it, or an
    effect that comes later, changes nothing. 1 changed, 0 not, -1 no such field
    or no room. The engine shows it after dmx_show_apply_effect. */
 int dmx_show_effect_follow(dmx_show_t *s, dmx_id_t eff_id, const char *field,

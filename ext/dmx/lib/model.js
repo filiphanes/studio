@@ -34,7 +34,9 @@ export const ENUMS = {
   target: { fixture: 0, group: 1 },
   curve: { ramp: 0, smooth: 1, sine: 2, triangle: 3, square: 4, cosine: 5, 'ramp-down': 6, bounce: 7, random: 8, noise: 9, 'square-pwm': 10 },
   effectMode: { relative: 0, absolute: 1, attracted: 2, scale: 3 },
-  direction: { forward: 0, backward: 1, bounce: 2 },
+  direction: { forward: 0, backward: 1, bounce: 2, still: 3 },
+  color: { none: 0, red: 1, green: 2, blue: 3, white: 4, level: 5 },
+  steps: { even: 0, share: 1, smooth: 2, ring: 3 },
 };
 
 const enumInt = (table, v, fallback = 0) => (Object.hasOwn(table, v) ? table[v] : fallback);
@@ -293,13 +295,16 @@ export function mergeCue({ id: _id, ...rec }, { values, effects }) {
 
 // ───────────────────────── records → engine manifest ─────────────────────────
 
-/** What the engine needs of an effect's `pixels`: which fixture or group shows which cells. The frames come cut already. */
-function pixelsOf(p) {
-  if (!isObj(p) || !Array.isArray(p.areas) || !p.areas.length) return null;
+/** What the engine needs of an effect's `colors`: the list, or how its frames are, and which fixture or group has which of their cells. */
+function colorsOf(c) {
+  if (!isObj(c)) return null;
   return {
-    types: [num(p.red), num(p.green), num(p.blue)],
-    gamma: num(p.gamma, 1),
-    areas: p.areas.map((a) => ({ target: a.group ? ENUMS.target.group : ENUMS.target.fixture, id: num(a.group || a.fixture), columns: num(a.columns, 1), rows: num(a.rows, 1), reverse: bit(a.reverse) })),
+    list: (c.list ?? []).map((hex) => [1, 3, 5].map((i) => parseInt(String(hex).slice(i, i + 2), 16) || 0)),
+    framed: bit(c.source),
+    tones: num(c.tones),
+    steps: enumInt(ENUMS.steps, c.steps),
+    gamma: num(c.gamma, 1),
+    areas: (c.areas ?? []).map((a) => ({ target: a.group ? ENUMS.target.group : ENUMS.target.fixture, id: num(a.group || a.fixture), columns: num(a.columns), rows: num(a.rows, 1), reverse: bit(a.reverse) })),
   };
 }
 
@@ -365,21 +370,25 @@ export function toMirrorManifest(show) {
       rows: (Array.isArray(e.rows) ? e.rows : []).map((r) => ({
         group: num(r.group),
         channelType: num(r.channelType),
-        curve: enumInt(ENUMS.curve, r.curve, 2),
-        curveOrigin: num(r.curveOrigin, 0.5),
-        rate: num(r.rate, 1),
-        phase: num(r.phase),
-        size: num(r.size, 1),
-        mode: enumInt(ENUMS.effectMode, r.mode),
-        direction: enumInt(ENUMS.direction, r.direction),
+        offset: num(r.offset),
         buddying: num(r.buddying, 1),
         wings: num(r.wings, 1),
-        offset: num(r.offset),
+        repeat: num(r.repeat),
+        shuffle: bit(r.shuffle),
+        whole: bit(r.whole),
+        rate: num(r.rate, 1),
+        phase: num(r.phase),
+        direction: enumInt(ENUMS.direction, r.direction),
         swing: num(r.swing),
-        seed: num(r.seed),
+        curve: enumInt(ENUMS.curve, r.curve, 2),
         width: num(r.width, 0.5),
+        seed: num(r.seed),
+        color: enumInt(ENUMS.color, r.color),
+        mode: enumInt(ENUMS.effectMode, r.mode),
+        size: num(r.size, 1),
+        curveOrigin: num(r.curveOrigin, 0.5),
       })),
-      pixels: pixelsOf(e.pixels),
+      colors: colorsOf(e.colors),
     })),
   };
 }
@@ -393,7 +402,7 @@ export function structuralKey(m) {
     m.fixtures.map((f) => [f.id, f.fixtureType, f.universe, f.address]),
     m.groups.map((g) => [g.id, g.lines.map((l) => [l.plus, l.target, l.from, l.thru, l.to, l.subFrom, l.subTo, l.every])]),
     m.cuelists.map((c) => [c.id, c.mode, c.tracking, c.fadeSec, c.offFadeSec, c.cues.map((q) => [q.cueId, q.fadeSec, q.delaySec, q.autoFollowSec, q.values.map((v) => [v.fixtureId, v.subId, v.channelType, v.value]), q.effects.map((e) => [e.effect, e.level])])]),
-    m.effects.map((e) => [e.id, e.speedHz, e.tempo, e.rows.map((r) => [r.group, r.channelType, r.curve, r.curveOrigin, r.rate, r.phase, r.size, r.mode, r.direction, r.buddying, r.wings, r.offset, r.swing, r.seed, r.width]), e.pixels && [e.pixels.types, e.pixels.gamma, e.pixels.areas.map((a) => [a.target, a.id, a.columns, a.rows, a.reverse])]]),
+    m.effects.map((e) => [e.id, e.speedHz, e.tempo, e.rows.map(Object.values), e.colors]),
   ]);
 }
 

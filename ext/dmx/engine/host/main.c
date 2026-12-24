@@ -34,7 +34,7 @@
 host_t H;
 
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
-enum { EV_QUERY, EV_QF, EV_PIXELS, EV_FOLLOW, EV_WAKE, EV_HUB };
+enum { EV_QUERY, EV_QF, EV_FRAME, EV_FOLLOW, EV_WAKE, EV_HUB };
 
 typedef struct ev {
     int       type;
@@ -153,8 +153,8 @@ static ev_t *sample_ev(int type, const z_loaned_sample_t *s)
 }
 
 static void on_qf(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_QF, s)); }
-/* A frame of an effect's pixels: RGB bytes. */
-static void on_pixels(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_PIXELS, s)); }
+/* A frame of an effect's colors. */
+static void on_frame(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_FRAME, s)); }
 /* A value for a field of an effect that follows another one (follow): a number, a deletion gives the field back. */
 #define FOLLOWED "dmx/effect/*/@follow/**"
 static void on_follow(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_FOLLOW, s)); }
@@ -599,8 +599,8 @@ static void handle(ev_t *e)
         }
         break;
     }
-    case EV_PIXELS:
-        dmx_show_effect_pixels(tree_engine(H.tree), (dmx_id_t)strtoul(e->key + strlen("dmx/effect/"), NULL, 10), (const uint8_t *)e->payload, (uint32_t)e->len);
+    case EV_FRAME:
+        dmx_show_effect_frame(tree_engine(H.tree), (dmx_id_t)strtoul(e->key + strlen("dmx/effect/"), NULL, 10), (const uint8_t *)e->payload, (uint32_t)e->len);
         break;
     case EV_FOLLOW: follow(e->key, e->payload, e->del); break;
     case EV_QUERY:
@@ -730,7 +730,7 @@ int main(void)
 
     subscribe("ext/dmx/@shutdown", on_shutdown);
     subscribe("dmx/timecode/@qf", on_qf);
-    subscribe("dmx/effect/*/@rgb", on_pixels);
+    subscribe("dmx/effect/*/@rgb", on_frame);
     subscribe(FOLLOWED, on_follow);
     {
         char ck[96];

@@ -39,7 +39,7 @@ async function station(t, seed, ready) {
   const shows = (js, what) => until(() => page.eval(js), { interval: 50, what });
   await shows(`!!document.querySelector('.dmx-px canvas')`, 'the panel');
   const fetch = (key) => bus.kv.fetch(key);
-  const areas = async () => (await fetch('dmx/effect/1'))?.pixels.areas;
+  const areas = async () => (await fetch('dmx/effect/1'))?.colors.areas;
   const areasAre = (test, what) =>
     until(async () => ((a) => a && test(a) && a)(await areas()), { interval: 40, what }).catch(async (err) => {
       throw new Error(`${err.message}: ${JSON.stringify(await areas())}`);
@@ -75,6 +75,8 @@ async function station(t, seed, ready) {
   return { page, bus, hub, shows, fetch, areas, areasAre, at, mouse, drag, click, key, readout, button, header, menu, fixture, pixel };
 }
 const near = (a, b, by = 0.004) => Math.abs(a - b) <= by;
+/** The channels of a map as the panel makes them: red, green and blue of its areas. */
+const ROWS = COLORS.map((name, c) => ({ group: 0, channelType: c + 1, color: name.toLowerCase(), curve: 'ramp-down', width: 0.5, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0, rate: 1, phase: 0, offset: 1, direction: 'still', buddying: 1, wings: 1, swing: 0, repeat: 0, shuffle: false, whole: false }));
 /** The three fixtures side by side, each cut into its cells by the engine. */
 const ROW = [[1, 0, 0.1], [2, 0.1, 0.1], [3, 0.2, 0.8]].map(([fixture, x, width]) => ({ fixture, x, y: 0.4, width, height: 0.2, columns: 0, rows: 1, reverse: false }));
 
@@ -88,8 +90,9 @@ test('a map is made, placed, moved, stretched and played in the panel', { timeou
   await header('Add fixtures');
   await menu('Selected fixtures');
   await areasAre((a) => a.length === 1 && a[0].group === 1 && a[0].fixture === undefined && a[0].columns === 0 && a[0].width === 1, 'the group across the picture');
-  const map = (await fetch('dmx/effect/1')).pixels;
-  assert.deepEqual([map.source, map.red, map.green, map.blue, map.gamma], ['main', 1, 2, 3, 1]);
+  const { rows, colors: map } = await fetch('dmx/effect/1');
+  assert.deepEqual([map.source, map.gamma, map.tones], ['main', 1, 0]);
+  assert.deepEqual(rows, ROWS);
   await click(0.6, 0.5);
   await shows(`${readout} === 'Group 1 Floor · 10 × 1'`, 'a cell for each color in it');
   await page.shot('pixels-group');
@@ -98,7 +101,7 @@ test('a map is made, placed, moved, stretched and played in the panel', { timeou
   await shows(`${readout} === 'Group 1 Floor · 2 × 1'`, 'the bar left the group');
   assert.equal((await areas()).length, 1);
   await bus.kv.put('dmx/group/1', floor);
-  await bus.kv.put('dmx/effect/1', { pixels: { ...map, areas: ROW } }, { merge: true });
+  await bus.kv.put('dmx/effect/1', { colors: { ...map, areas: ROW } }, { merge: true });
   await areasAre((a) => a.length === 3, 'an area each');
   await page.shot('pixels-spread');
 
@@ -177,13 +180,13 @@ test('a map is made, placed, moved, stretched and played in the panel', { timeou
 });
 
 test('the Inspector edits every area of a map, and ＋ takes fixtures and groups', { timeout: 90_000, skip }, async (t) => {
-  const { page, bus, shows, fetch, areas, areasAre, click, readout, header, menu, button } = await station(t, {}, (b) => until(async () => (await b.kv.fetch('dmx/status').catch(() => null))?.compiled, { timeout: 30_000, what: 'the lighting engine' }));
+  const { page, bus, shows, fetch, areas, areasAre, click, readout, header, menu, button } = await station(t, { 'config/ext/playout': { enabled: true }, 'playout/input/wash': { name: 'Wash', kind: 'color', color: '#00c000' } }, (b) => until(async () => (await b.kv.fetch('dmx/status').catch(() => null))?.compiled, { timeout: 30_000, what: 'the lighting engine' }));
   const rows = `document.querySelectorAll('.dmx-insp .sf-rep-row')`;
   const row = (i) => `${rows}[${i}]`;
   const all = `document.querySelector('.dmx-insp .sf-tbl-all > .sf-tbl-row')`;
   const set = (at, field, value) => page.eval(`(() => { const i = ${at}.querySelector('[id$="-${field}"]'); i.value = ${value}; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const text = (at, field) => `${at}.querySelector('[id$="-${field}"]').closest('.sf-slider').querySelector('.sf-slider-val').textContent`;
-  const add = () => button(`document.querySelector('.dmx-insp .sf-block .sf-add')`);
+  const add = () => button(`document.querySelector('.dmx-insp .sf-rep-table').closest('.sf-block').querySelector('.sf-add')`);
 
   // one fixture is enough for a map; the menu of the Inspector is the panel's
   await header('Add fixtures');
@@ -200,8 +203,8 @@ test('the Inspector edits every area of a map, and ＋ takes fixtures and groups
   await button(`${row(0)}.querySelector('.dmx-target')`);
   await shows(`[...document.querySelectorAll('.picker-item')].some((b) => b.disabled && b.textContent.includes('Everything is already here'))`, 'its menu');
   await page.eval(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  const { pixels } = await fetch('dmx/effect/1');
-  await bus.kv.put('dmx/effect/1', { pixels: { ...pixels, areas: ROW.map((a, i) => ({ ...a, y: i ? 0.6 : 0.4 })) } }, { merge: true });
+  const { colors } = await fetch('dmx/effect/1');
+  await bus.kv.put('dmx/effect/1', { colors: { ...colors, areas: ROW.map((a, i) => ({ ...a, y: i ? 0.6 : 0.4 })) } }, { merge: true });
   await areasAre((a) => a.length === 3, 'an area each');
 
   // all areas are there, whatever is picked, and the first row sets them all
@@ -234,8 +237,9 @@ test('the Inspector edits every area of a map, and ＋ takes fixtures and groups
   await areasAre((a) => a[0].fixture === 1 && near(a[0].x, 0.5), 'the same place for another fixture');
   await set(row(1), 'columns', 4000);
   await areasAre((a) => a[1].columns === 512, 'not more than an area has');
-  await page.eval(`(() => { const i = document.querySelector('[id$="-source"]'); i.value = 'input/wash'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await until(async () => (await fetch('dmx/effect/1')).pixels.source === 'input/wash', { what: 'the picture' });
+  await shows(`[...(document.querySelector('.dmx-insp select[id$="-source"]')?.options ?? [])].some((o) => o.value === 'input/wash')`, 'the input among the sources');
+  await page.eval(`(() => { const s = document.querySelector('.dmx-insp select[id$="-source"]'); s.value = 'input/wash'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(async () => (await fetch('dmx/effect/1')).colors.source === 'input/wash', { what: 'the picture' });
   assert.equal((await areas()).length, 2);
   assert.deepEqual(page.errors(), []);
 });
@@ -255,7 +259,7 @@ test('the colors of a channel light the fixtures', { timeout: 120_000, skip: ski
       'config/ext/playout': { enabled: true },
       'dmx/interface/1': { name: 'Test', enabled: true, protocol: 'artnet', host: '127.0.0.1', port: artnet.address().port, net: 0, subnet: 0, artUniverse: 0, universe: 1 },
       'dmx/group/2': { name: 'Pars', lines: [{ plus: true, target: 'fixture', from: 1, thru: true, to: 2 }] }, // its two cells are the engine's to count
-      'dmx/effect/1': { name: 'Wall', speedHz: 1, rows: [], pixels: { source: 'main', frameRate: 30, gamma: 1, red: 1, green: 2, blue: 3, areas: [area(3, 0.1, 8), { ...area(undefined, 0.7, 0), group: 2 }] } },
+      'dmx/effect/1': { name: 'Wall', speedHz: 1, rows: ROWS, colors: { source: 'main', frameRate: 30, gamma: 1, areas: [area(3, 0.1, 8), { ...area(undefined, 0.7, 0), group: 2 }] } },
     },
     (b) => until(async () => (await b.kv.fetch(`ext/playout/${b.server.name}`).catch(() => null))?.status === 'running' && (await b.kv.fetch('dmx/status').catch(() => null))?.compiled, { timeout: 40_000, what: 'playout and the lighting engine' }),
   );

@@ -15,7 +15,7 @@ const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_B
 const demo = JSON.parse(fs.readFileSync(new URL('../demo.show.json', import.meta.url), 'utf8')).records;
 const pane = (id, panel, state = {}) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state }], activePanel: `${id}t` });
 const split = (id, direction, ratio, a, b) => ({ type: 'split', id, direction, ratio, a, b });
-const tree = split('s', 'horizontal', 0.66, split('s1', 'vertical', 0.5, split('s2', 'horizontal', 0.4, pane('p1', 'dmx/fixtures'), pane('p2', 'dmx/effects')), split('s3', 'horizontal', 0.5, pane('p3', 'dmx/output'), pane('p5', 'dmx/cues'))), pane('p4', 'shell/inspector'));
+const tree = split('s', 'horizontal', 0.66, split('s1', 'vertical', 0.5, split('s2', 'horizontal', 0.4, pane('p1', 'dmx/fixtures'), pane('p2', 'dmx/effects', { 'cols.effect': { hidden: [], order: ['id', 'name', 'group', 'tempo', 'speedHz'], widths: {}, sort: null } })), split('s3', 'horizontal', 0.5, pane('p3', 'dmx/output'), pane('p5', 'dmx/cues'))), pane('p4', 'shell/inspector'));
 
 const [INTENSITY, RED, GREEN, BLUE] = [1, 2, 3, 4];
 const channels = (...cts) => cts.map((channelType, i) => ({ channelType, subId: 0, dmxChannel: i + 1, res: '8bit', invert: false, snap: false, defaultValue: 0 }));
@@ -94,7 +94,8 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   const field = (name) => `[...document.querySelectorAll('.dmx-fx .sc-field')].find((r) => r.querySelector('.sc-field-label')?.textContent === '${name}')`;
   await sees(`!!${seg('Green')} && !!${insp(`.querySelector('.dmx-fx canvas')`)}`, 'the channels of the effect');
   await click(`[...document.querySelectorAll('.dmx-insp-btns .sc-btn')].find((b) => b.textContent.trim() === 'Start')`);
-  await until(async () => String(await moving(900)) === '2,3,4,5,6,7', { timeout: 6000, what: 'both fixtures through the colors' });
+  await bus.kv.put('dmx/effect/2', { speedHz: 1 }, { merge: true }); // all colors in a second: one channel moves at a time
+  await until(async () => String(await moving(1100)) === '2,3,4,5,6,7', { timeout: 6000, what: 'both fixtures through the colors' });
   await page.shot('effects-inspector-all');
   assert.equal(await page.eval(`!!${field('Phase')}`), false, 'the phase belongs to one channel');
   const typed = async (name, text) => {
@@ -116,8 +117,8 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await sees(`${field('Size')}.querySelector('.sf-slider-val').textContent === '50–80'`, 'the range where they differ');
   await page.shot('effects-inspector-differ');
   await bus.kv.put('dmx/effect/2', { rows: (await bus.kv.fetch('dmx/effect/2')).rows.map((r, i) => ({ ...r, curve: i ? 'sine' : 'square' })) }, { merge: true });
-  await sees(`${field('Curve')}.querySelector('select').value === '≠'`, 'curves that differ');
-  await page.eval(`(() => { const s = ${field('Curve')}.querySelector('select'); s.value = 'sine'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sees(`${field('Shape')}.querySelector('select').value === '≠'`, 'curves that differ');
+  await page.eval(`(() => { const s = ${field('Shape')}.querySelector('select'); s.value = 'sine'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await holds('dmx/effect/2', (e) => e.rows.every((r) => r.curve === 'sine') && String(e.rows.map((r) => r.size)) === '0.5,0.8,0.5', 'one curve, the sizes as they were');
 
   for (const wings of [2, 1, 2, 1, 2, 1]) await bus.kv.put('dmx/effect/2', { rows: (await bus.kv.fetch('dmx/effect/2')).rows.map((r) => ({ ...r, wings })) }, { merge: true }), await wait(90);
@@ -127,7 +128,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await click(seg('Blue'));
   await click(`document.querySelector('.dmx-fx .sf-del')`);
   await holds('dmx/effect/2', (e) => String(e.rows.map((r) => r.channelType)) === '2,3', 'blue gone');
-  await click(`[...document.querySelectorAll('.dmx-insp .sf-add')].find((b) => b.offsetWidth)`);
+  await click(`document.querySelector('.dmx-insp [title="Add a channel"]')`);
   await page.shot('effects-inspector-add');
   await click(item('White'));
   await holds('dmx/effect/2', (e) => String(e.rows.map((r) => r.channelType)) === '2,3,5', 'white added');
@@ -139,11 +140,11 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await bus.kv.put('dmx/cuelist/1', { name: 'Main', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 });
   await click(tile('Chase'));
   await sees(`${tile('Chase')}.classList.contains('is-live')`, 'the chase running');
-  await click(tool('Store the programmer and the running effects as a new cue'));
+  await click(`document.querySelector('.dmx-cl-h [title="Store the programmer and the running effects as a new cue"]')`);
   await holds('dmx/cue/1/1', (c) => JSON.stringify(c?.effects) === '[{"effect":1,"level":1}]', 'the effect in the cue');
   await click(tile('Chase')); // stopped by hand
   await holds('dmx/effect/1/level', (v) => v === 0, 'the stop');
-  await click(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.textContent.trim() === 'GO')`);
+  await click(`[...document.querySelectorAll('.dmx-cl-h button')].find((b) => b.textContent.trim() === 'GO')`);
   await holds('dmx/effect/1/level', (v) => v === 1, 'started by the cue');
   await sees(`${tile('Chase')}.classList.contains('is-live')`, 'its tile');
   await until(async () => (await moving(900)).includes(1), { timeout: 6000, what: 'the dimmer in the chase' });
@@ -157,12 +158,37 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await page.shot('cue-effects');
   await click(`document.querySelector('.dmx-insp .sf-del')`);
   await holds('dmx/effect/1/level', (v) => v === 0, 'taken out: it stops');
-  await click(tool('Off'));
+  await click(`document.querySelector('.dmx-cl-h [title="Off"]')`);
   await holds('dmx/effect/2/level', (v) => v === 0, 'off with the cuelist');
 
   // The table of the same effects.
   const effects = `document.querySelectorAll('.pane')[1]`;
   await click(`${effects}.querySelector('.tb-btn[title="Table view"]')`);
   await sees(`${effects}.querySelectorAll('.sc-tbl-body > .sc-tbl-row').length === 2`, 'the table');
+  // Its picture stands before the name, in a layout saved before there was one too; groups go by their names.
+  const titles = () => page.eval(`[...${effects}.querySelectorAll('.sc-tbl-th .sc-tbl-label')].map((e) => e.textContent)`);
+  assert.deepEqual((await titles()).slice(0, 4), ['#', 'Look', 'Name', 'Group']);
+  assert.equal((await titles()).includes('Image'), false, 'one column for the look and the image');
+  assert.equal(await page.eval(`getComputedStyle(${effects}.querySelector('.sc-tbl-th')).textTransform`), 'none');
+  const row = (n) => `${effects}.querySelectorAll('.sc-tbl-body > .sc-tbl-row')[${n - 1}]`;
+  assert.equal(await page.eval(`${row(1)}.querySelector('[data-col="group"]').textContent`), 'Fixtures 1–3');
+  assert.equal(await page.eval(`!!${row(1)}.querySelector('.dmx-look canvas')`), true);
   await page.shot('effects-table');
+  await bus.kv.put('dmx/effect/1', { image: 'icon:sunrise' }, { merge: true });
+  await sees(`!!${row(1)}.querySelector('.dmx-look svg')`, 'its image in place of the curves');
+  // The buttons of a row.
+  const act = (n, title) => `${row(n)}.querySelector('.sc-act[title="${title}"]')`;
+  await click(act(1, 'Start the effect'));
+  await holds('dmx/effect/1/level', (v) => v === 1, 'started from the row');
+  await click(act(1, 'Stop the effect'));
+  await holds('dmx/effect/1/level', (v) => v === 0, 'stopped from the row');
+  await click(act(1, 'Duplicate'));
+  await holds('dmx/effect/3', (e) => e?.rows.length === 7, 'the copy');
+  await sees(`!!${row(3)} && !!${act(3, 'Delete (hold)')}`, 'the row of the copy');
+  const [x, y] = await page.eval(`(() => { const r = ${act(3, 'Delete (hold)')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  await page.mouse('mousePressed', x, y);
+  await wait(800);
+  await page.mouse('mouseReleased', x, y, { buttons: 0 });
+  await sees(`${effects}.querySelectorAll('.sc-tbl-body > .sc-tbl-row').length === 2`, 'the copy deleted');
+  await page.shot('effects-table-image');
 });

@@ -5,16 +5,19 @@
  *
  * An extension asks for them with the contribution point `playout.sampler`:
  *
- *   "<entry>": { "address": "dmx/effect/{id}", "field": "pixels", "on": "dmx/effect/{id}/live", "frames": "dmx/effect/{id}/@rgb" }
+ *   "<entry>": { "address": "dmx/effect/{id}", "field": "colors", "on": "dmx/effect/{id}/live", "frames": "dmx/effect/{id}/@rgb" }
  *
  *   address  the records that hold what to read; `{id}` stands for one key chunk
  *   field    the field of the record with it (without one, the record itself):
- *            { source, frameRate?, areas: [{ x, y, width, height, columns, rows }] }
- *            `source` is `<channel>` or `input/<input>`, as in a WHEP address; areas are in fractions of the picture
+ *            { source, frameRate?, fade?, tones?, areas: [{ x, y, width, height, columns, rows }] }
+ *            `source` is `<channel>` or `input/<input>`, as in a WHEP address (of any other it is not the playout's); areas
+ *            are in fractions of the picture
+ *            `tones` above 0 asks for so many of the most common color tones of each area instead of its cells; `fade` is
+ *            how many seconds a color takes to become another one
  *            0 columns or rows leave the number of cells to the extension, which says it in the record `on`
  *   on       the key that says whether it is wanted now: true, a number above 0, or a record with `running: true` (and
  *            `cells`, how many each area has, where some leave it open). Without one, always
- *   frames   the key the colors go to: RGB bytes, a cell of every area after another, row by row
+ *   frames   the key the colors go to: RGB bytes, a cell of every area after another, row by row; of a tone RGB and its share
  *
  * Nothing runs for a record that is not on. An input it reads runs meanwhile, also when no layer shows it.
  */
@@ -26,6 +29,9 @@ import { parseTarget } from './whep.js';
 
 export const POINT = 'playout.sampler';
 const FRAME_RATE = 30;
+/** The most tones of a palette (ext/gst/engine/src/sampler/palette.rs COLORS_MAX) and the longest fade. */
+const TONES_MAX = 16;
+const FADE_MAX = 60;
 
 const patternOf = (address) => address.replaceAll('{id}', '*');
 const keyOf = (address, id) => address.replaceAll('{id}', id);
@@ -60,6 +66,8 @@ export function samplerOf({ extension, entry, frames }, id, wants, cells = []) {
   const target = parseTarget(wants?.source);
   if ((target?.kind !== 'channel' && target?.kind !== 'input') || !Array.isArray(wants.areas) || !wants.areas.length) return null;
   const name = samplerId(extension, entry, id);
+  const tones = Math.min(TONES_MAX, count(wants.tones ?? 0));
+  const fade = Math.min(FADE_MAX, Math.max(0, num(wants.fade, 0)));
   return {
     id: name,
     target,
@@ -69,7 +77,8 @@ export function samplerOf({ extension, entry, frames }, id, wants, cells = []) {
       source: target.kind === 'input' ? `prod=${inputProducerId(target.input)}` : `ch=${target.channel}`,
       frames: keyOf(frames, id),
       rate: Math.min(60, Math.max(1, num(wants.frameRate, FRAME_RATE))),
-      areas: wants.areas.map((a, i) => ({ x: fraction(a?.x), y: fraction(a?.y), width: fraction(a?.width), height: fraction(a?.height), ...cutOf(a, cells[i]) })),
+      ...(fade ? { fade } : {}),
+      areas: wants.areas.map((a, i) => ({ x: fraction(a?.x), y: fraction(a?.y), width: fraction(a?.width), height: fraction(a?.height), ...(tones ? { colors: tones } : cutOf(a, cells[i])) })),
     },
   };
 }

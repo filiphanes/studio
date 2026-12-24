@@ -838,6 +838,17 @@
             "unit": "fps"
           }
         },
+        "fade": {
+          "type": "number",
+          "titleKey": "schemas.sampler.fade",
+          "descriptionKey": "schemas.sampler.fade.description",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0,
+          "x-ui": {
+            "unit": "s"
+          }
+        },
         "areas": {
           "type": "array",
           "titleKey": "schemas.sampler.areas",
@@ -882,6 +893,14 @@
                 "titleKey": "schemas.sampler.rows",
                 "minimum": 1,
                 "default": 1
+              },
+              "colors": {
+                "type": "integer",
+                "titleKey": "schemas.sampler.colors",
+                "descriptionKey": "schemas.sampler.colors.description",
+                "minimum": 0,
+                "maximum": 16,
+                "default": 0
               }
             },
             "required": [

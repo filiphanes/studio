@@ -248,6 +248,7 @@ const char *effmode_str(dmx_eff_mode_t m);
 int         effmode_parse(const char *s, dmx_eff_mode_t *out);
 const char *effdir_str(dmx_eff_dir_t d);
 int         effdir_parse(const char *s, dmx_eff_dir_t *out);
+int         effcolor_parse(const char *s, dmx_eff_color_t *out);
 const char *curve_str(uint8_t c);
 int         curve_parse(const char *s, uint8_t *out);
 const char *sel_str(dmx_sel_target_t t);

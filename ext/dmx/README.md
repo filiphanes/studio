@@ -16,7 +16,7 @@ The show is **one record per object**, and its live controls are small keys of t
 
 - **`dmx/fixture/<id>`:** `position` is in metres and `rotation` in degrees, see [Stage](#stage). A **universe** is a number (`1..16`), without a record of its own; `dmx/interface/<id>` is one Art-Net or sACN route of it.
 - **`dmx/cuelist/<id>/current`** is the active cue (`0` = off). A write is a take: it crossfades to that cue. In `live`, `next` and `previous` are the cues GO and BACK take (wrapping; `null` without cues), and `startedAt` is the last take in show time (ms).
-- **`dmx/cue/<cuelist>/<cue>`:** the cue id is a decimal (`1`, `1.5`). In its `values`, `-1` releases that attribute.
+- **`dmx/cue/<cuelist>/<cue>`:** the cue id is a decimal (`1`, `1.5`). In its `values`, `-1` releases that attribute, which is the same as leaving it out (see [Cuelists over each other](#cuelists-over-each-other)).
 - **`dmx/effect/<id>/level`:** `0` is stopped, and above it the effect runs and is mixed in that far. A cue that starts or stops the effect writes it too. In `live`, `cycles` counts from the start, at the moment `at`; a browser's engine joins there.
 - **`dmx/effect/<id>/@follow/<field>`** (a plain key, not KV) is the value that a field of the effect [follows](#effects).
 - **`dmx/programmer/<fixture>/<sub>/<channelType>`:** deleting the key releases it. The programmer is not persisted.
@@ -33,49 +33,112 @@ A **preset** names no fixture: it holds one value per channel type, and a recall
 
 **The demo show** (`demo.show.json`, loaded with `dmx-files.load` `{ "name": "demo" }`, or written by the Playback panel itself when dmx-files is off) ships its two Art-Net interfaces **disabled**, so loading it on a show network never drives real fixtures.
 
-**Writes.** Clients ask with `set/dmx/<key>` requests (docs/MESH.md "Rule 1"). dmx-host validates each against the manifest schema and against the show: a fixture of a type that is missing is refused. Fixtures may share addresses; the panels only warn, and the fixture with the highest id drives the shared channels. Deleting an object deletes its live keys too, and a cuelist its cues. Structural writes (a changed patch, cue values, an effect's rows) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, sizes, rates, programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself. The output thread keeps sending frames while a request with `startAt` waits; a command's argument is checked when it runs.
+**Writes.** Clients ask with `set/dmx/<key>` requests (docs/MESH.md "Rule 1"). dmx-host validates each against the manifest schema and against the show: a fixture of a type that is missing is refused. Fixtures may share addresses; the panels only warn, and the fixture with the highest id drives the shared channels. Deleting an object deletes its live keys too, and a cuelist its cues. Structural writes (a changed patch, cue values, an effect's channels) are compiled on a debounce (`config.compileMs`, 50 ms). Live fields (levels, the [settings of an effect](#effects), programmer values, the grand master) reach the running engine at the next tick, with no recompile. The engine advances cuelists by itself (auto-follow, chasers, timecode) and writes `dmx/cuelist/<id>/current` itself. The output thread keeps sending frames while a request with `startAt` waits; a command's argument is checked when it runs.
 
 **Many programmer values at once.** `dmx/@program` with `{ values: { "<fixture>/<sub>/<channelType>": 0..1 or null } }` (null releases) → `{ count }`: a preset recalled, a color on every cell of the rig. All of it is taken or none, and one refusal says why (`invalid`, or `too-large` past 8192 values). `lib/ui.js` `programmerWriter` is the panels' side.
 
 **How much fits.** The programmer and a cue each hold every channel of a full show (16 universes × 512 = 8192 values). A list takes memory as it fills, so a small node pays only for its own show; one that runs out of memory refuses the write.
 
+## Cuelists over each other
+
+Cuelists are mixed in the order of their ids, each one over those before it and all of them over the defaults. **A cuelist has a channel only while it plays and its current cue has a value for it.** One that is off, or was never played, changes nothing.
+
+- **Amount.** A cuelist has each channel to an amount between nothing and all of it. The amount grows over the fade of a take, shrinks over the off fade, and the cuelist's level scales it. What is under the cuelist stays live all the time.
+- **What it does with the channel** is the channel type's `blend`: `ltp` goes from what is under it to the value of the cue, as far as the amount says, so a fader at half puts a light half way and one at zero gives it back. `htp` takes the higher of the two, with the value scaled by the amount. `min` takes the lower and `mult` multiplies, both with a factor that is 1 at no amount.
+- **Released channels.** A channel that the cue releases (`-1`) or leaves out goes back, over the fade of that cue, to the cuelists before it, or to its default. The engine does not track yet: a cuelist's `tracking` is kept but changes nothing. With tracking, a channel left out would stay, and only `-1` would release it.
+- **The order counts, not the time of the take:** a take in an earlier cuelist does not show on `ltp` channels that a later one has.
+
 ## Effects
 
-An effect moves channel types of groups along a curve. A row is one channel type of one group; it moves every part of the group that has the channel type (each cell of an LED bar).
+An effect moves channel types of groups. A row (a channel in the Inspector) is one channel type of one group; it moves every part of the group that has the channel type (each cell of an LED bar). Every row goes through the same five steps, and the engine knows nothing else: it has no list of effects, so a new idea is other settings and not new engine code.
 
-- **Time.** One cycle takes `1 / speedHz` seconds, or with `tempo` one beat of `dmx/bpm`. A row's `rate` multiplies it. A change of speed changes how fast it goes on, not where it is. Starting (`level` from 0) begins at the first cycle; a recompile keeps the place.
-- **Wave.** `phase` shifts a row, `offset` spreads the cycle over the group, in its order (1 = one whole wave, and no two fixtures share a place). Rows of one group share their places, so its colors and intensities move together. `buddying` moves neighbours as one, `wings` mirrors the group in that many parts, `direction` turns the wave round or sends it there and back.
-- **Mode**, with the curve's value `c`, the channel's value `v` and the row's `size`: `absolute` sets `origin + (c − origin) × size`, `attracted` pulls `v` towards `c`, `relative` adds `(c − origin) × size`, `scale` (Dimmer) multiplies: `v × (1 − size + size × c)`.
-- **Order.** Cuelists, then the [pixels](#pixels) and the absolute and attracted rows of one effect after another, then the programmer (which wins over them), then relative and Dimmer rows: they also move what is in the programmer.
+| Step | | Fields of a row |
+|---|---|---|
+| **Place** | where in the pattern each light is | `offset`, `wings`, `buddying`, `repeat`, `shuffle`, `whole` |
+| **Time** | how far the pattern has come, and which way it runs | `rate`, `phase`, `direction`, `swing` |
+| **Curve** | the level that is there, 0 to 1 | `curve`, `width`, `seed` |
+| **Colors** | what that level looks like | `color`, with the `colors` of the effect |
+| **Mix** | what it does to the channel | `mode`, `size`, `curveOrigin` |
+
+- **Place.** The lights of a group, in its order, make blocks of `buddying` neighbors. `shuffle` puts the blocks in a mixed order, always the same one, `wings` cuts them into that many parts and mirrors every second one, and `repeat` begins the pattern again after so many places. `whole` gives a fixture one place; without it every part has its own. `offset` spreads the cycle over the places (1 = one whole wave, and no two of them together). Rows of one group share their places, so what they do moves together; those that show colors count their lights apart from the others.
+- **Time.** One cycle takes `1 / speedHz` seconds, or with `tempo` one beat of `dmx/bpm`. A row's `rate` multiplies it and `phase` shifts it. `direction` turns the pattern round, sends it there and back, or keeps it `still`, where its phase puts it. A change of speed changes how fast it goes on, not where it is. Starting (`level` from 0) begins at the first cycle; a recompile keeps the place.
+- **Curve.** `random` and `noise` give every place levels of its own, and `seed` other ones. The others repeat with every cycle.
+- **Colors.** With `color` none the level goes to the channel as it is. Else the level points at a color in the list of the effect, the first one at 0 and the last one at 1, and the channel takes its part of it: `red`, `green`, `blue`, `white` (what the three have in common) or `level` (the strongest of them). See [Colors](#colors).
+- **Mix**, with the level `c`, the channel's value `v` and the row's `size`: `absolute` sets `origin + (c − origin) × size`, `attracted` pulls `v` towards `c`, `relative` adds `(c − origin) × size`, `scale` (Dimmer) multiplies: `v × (1 − size + size × c)`.
+
+What else there is to know:
+
+- **Order.** Cuelists, then the absolute and attracted rows of one effect after another, then the programmer (which wins over them), then relative and Dimmer rows: they also move what is in the programmer.
 - **In cues.** An effect named in a cue's `effects` runs while that cue is the current one of its cuelist. A take fades it in over the cue's fade and fades out the effects that only the cue before named; OFF fades them out over the cuelist's off fade. The level of the cuelist dims it, as it does the values. An effect that no current cue names is the operator's, and no cue touches it. Whoever writes last counts: an operator can stop an effect of a cue, and the next take of a cue that names it starts it again. Storing or updating a cue takes in the effects that the operator runs, along with the programmer. A restart does not start anything: every effect comes back at its `level`.
 - **Tempo.** `dmx/bpm` is one value for the show, like the grand master: the effects with `tempo` run a cycle per beat (times the `rate` of a row), so one tap changes the speed of all of them. It is tapped, turned or typed in the header of the Effects panel. Tapping sets how long a beat is, not when it falls.
-- **Following another value.** Speed, size, center, rate, phase, spread, swing, seed and width have the ⇠ menu in the Inspector: the field follows any other value of the studio, or a Logic rule that scales it. With **All** chosen the link drives every channel of the effect, else the chosen one, whose own link wins. The value goes to the engine as one small message a change on `dmx/effect/<id>/@follow/<field>`, or `…/<field>/<group>/<channelType>` for one channel, at most 44 times a second; nothing is stored, answered or compiled, so it suits a player on wifi ([docs/extensions.md](../../docs/extensions.md#followed-fields)). `speedHz` is in cycles a second and the others in the units of the record (0–1, `rate` 0.25–16), and a value outside is clamped. The speed of an effect with `tempo` follows the tempo and nothing else. When Logic or the network is away the last value stays.
-- **Ready-made ones** (`lib/effects.js`) are made for the selected group or fixtures, or for all. Those of the level move the intensity; a fixture without an intensity channel has its colors dimmed instead, so a color has to be on.
+- **Following another value.** Speed, size, center, rate, phase, spread, swing, seed and width have the ⇠ menu in the Inspector: the field follows any other value of the studio, or a Logic rule that scales it. With **All** chosen the link drives every channel of the effect, else the chosen one, whose own link wins. The value goes to the engine as one small message a change on `dmx/effect/<id>/@follow/<field>`, or `…/<field>/<group>/<channelType>` for one channel (group 0: on the areas), at most 44 times a second; nothing is stored, answered or compiled, so it suits a player on wifi ([docs/extensions.md](../../docs/extensions.md#followed-fields)). `speedHz` is in cycles a second and the others in the units of the record (0–1, `rate` 0.25–16), and a value outside is clamped. The speed of an effect with `tempo` follows the tempo and nothing else. When Logic or the network is away the last value stays.
+- **What compiles.** Settings of a step reach the running engine at the next tick, and so do the colors, their frames and where the areas are. The show compiles again for other fixtures, groups or channel types (those of the areas too), for a row more or less, for one that starts or stops showing colors, and for a `mode` on the other side of the programmer (relative and Dimmer, or absolute and attracted).
+- **Ready-made ones** (＋ in the Effects panel, `lib/effects.js`) are settings of these steps for the selected group or fixtures, or for all; adding one takes a few lines there and its name in both catalogs. Those of the level move the intensity; a fixture without an intensity channel has its colors dimmed instead, so a color has to be on.
+
+| | Place | Time | Curve | Colors |
+|---|---|---|---|---|
+| Rainbow | spread 1 | | `ramp-down` | six colors, `ring` |
+| Fire | | | `noise` | from dark red to pale yellow, `smooth` |
+| Comets | spread 1, repeat 16 | | `ramp-down` | from black over blue to white, `smooth` |
+| Police | spread 1, repeat 2 | | `ramp-down` | red and blue |
+| Confetti | spread 1 | | `random` | any |
+| Pixels | spread 1 | `still` | `ramp-down` | the cells of a video |
+| Color palette | spread 1 | `still` | `ramp-down` | the tones of a video |
+
 - **Every browser shows the same.** The panels run the engine themselves and follow `live`, which `dmx-host` writes at a start, a stop and a change of speed (once a second while the speed keeps changing), not on every frame.
 
-## Pixels
+## Colors
 
-An effect with `pixels` shows a playout channel or input on the fixtures: the picture is cut into cells, and each cell of a fixture gets the average color of one. It is started, dimmed, faded, named in cues and put into the Rundown like any effect. The Pixels panel draws the areas over the picture, the Inspector has the whole map: its picture, its settings and a table of all areas, whose first row sets them all at once (or those picked in the panel). It needs [Playout](../playout/README.md) and its engine.
+The `colors` of an effect are a list of up to 64, or with a `source` the picture of a playout channel or input. In the Inspector the switch “From the color list” makes every channel show its part of them.
+
+- **`steps`** is how one goes over into the next: `even` in steps, each as much, `share` in steps as wide as its share of the picture, `smooth` from the first to the last, `ring` the same and from the last into the first again.
+- **`tones`** above 0 takes the most common color tones of the picture, up to 16 (`DMX_TONES_MAX`), in place of its cells: a **palette**.
+- **Areas** say which lights show which part of a picture. The rows without a group are theirs, and each area has the whole pattern to itself. A typed list can be on areas too; each of them shows all of it.
+- **`gamma`** bends the levels (`level = byte ^ gamma`), the same for all three colors. **`fade`** is how long a color of a picture takes to become the next one, up to 10 s.
+- **An effect that starts** changes nothing before its first frame. When the picture stops coming, the fixtures keep its last colors.
+- **How the colors travel.** Playout reads the contribution `playout.sampler` of this manifest and has the gst engine sample the picture while `live.running` is true ([ext/gst](../gst/README.md#samplers)); a stopped effect costs nothing. The frames, three bytes a cell or four a tone, go from there straight to `dmx-host` on `dmx/effect/<id>/@rgb`, and to a browser only while it shows a panel that draws the rig or the map. Anything else may send them too, for a `source` that is no channel and no input: a frame has to be as long as the cells or tones of the areas, or without areas any number of colors.
+
+### Pixels
+
+An effect whose rows stand still over the cells of a picture shows that picture: each cell of a fixture gets the average color of one. It is started, dimmed, faded, named in cues and put into the Rundown like any effect. The Pixels panel draws the areas over the picture, the Inspector has them in a table whose first row sets them all at once (or those picked in the panel). It needs [Playout](../playout/README.md) and its engine.
 
 - **An area** belongs to one fixture or to a group and is `columns` × `rows` cells, read row by row. That of a group spreads over all fixtures the group has at the moment, in its order: a fixture that comes into the group gets its share of the picture, with nothing written to the map. ＋ takes the selected group or fixtures, any group or one fixture, in the panel and in the Inspector; a group takes the place of the areas that its fixtures had of their own.
-- **0 columns or rows** (“auto”, what a new area has along its longer side) are as many as give each color a cell of its own. The engine counts them and says how many in `live.cells`, which the sampler follows. An area without a size is the one pixel it lies on.
-- **The colors of a fixture** are its subfixtures (in a group, those the group selects) that have a red, green or blue channel, by number; subfixture 0 is left out where others have a color. With fewer or more of them than the cells of the area, each takes the cell in the middle of its part. A fixture that is in two areas shows the last one.
-- **Only red, green and blue are set.** Intensity, white and the rest stay with cues and the programmer, so a fixture with a dimmer needs it up. One map has one channel type for each of the three: fixtures whose colors are other types need a map of their own.
-- **`gamma`** bends the levels (`level = pixel ^ gamma`), the same for all three colors.
-- **At most 4096 cells** a map (`PIXELS_MAX`). Areas on auto share what the others leave of them.
-- **When the picture stops coming** the fixtures keep its last colors. An effect that starts changes nothing before its first frame.
-- **How the colors travel.** Playout reads the contribution `playout.sampler` of this manifest and has the gst engine sample the picture while `live.running` is true ([ext/gst](../gst/README.md#samplers)); a stopped map costs nothing. The frames, three bytes a cell, go from there straight to `dmx-host` on `dmx/effect/<id>/@rgb`, and to a browser only while it shows a panel that draws the rig or the map. Anything else may send them too: a frame with another number of cells than the map is ignored.
-- **What compiles.** Moving, stretching, cutting and turning areas and `gamma` do not recompile the show, and neither do frames, so a small player on wifi follows a drag. Other fixtures, groups or color channels in the map do, as does a change of the group itself.
+- **0 columns or rows** (“auto”, what a new area has along its longer side) are as many as give each place of the pattern a cell of its own: each light, or with blocks, wings or a repeat the fewer that are left. The engine counts them and says how many in `live.cells`, which the sampler follows. An area without a size is the one pixel it lies on.
+- **The colors of a fixture** are its subfixtures (in a group, those the group selects) that have a channel of the rows, by number; subfixture 0 is left out where others have a color. With fewer or more of them than the cells of the area, each takes the cell in the middle of its part. A fixture that is in two areas shows the last one.
+- **＋ makes rows for red, green and blue.** Intensity, white and the rest stay with cues and the programmer until the effect gets a row for them, so a fixture with a dimmer needs it up. Fixtures whose red is another channel type need rows of their own.
+- **At most 4096 cells** an effect (`PIXELS_MAX`), or tones of all areas. Areas on auto share what the others leave of them.
 - **Another picture.** The panel shows, and the Inspector lists, what the contribution point `dmx.picture` offers: `{ module }`, mounted under the areas with `{ follow, onSources, onAspect }` as its argument (ext/playout's `picture.js` describes them).
+
+### Color palette
+
+“Color palette” in ＋ of the Effects panel makes one for the selected group or fixtures, with 5 tones of the whole picture.
+
+- **The tones** are found by the gst engine ([ext/gst](../gst/README.md#samplers)): each is the median of a group of similar colors, with its share of the picture. Black does not count, as a light has nothing to show for it. A tone keeps its place while the picture moves, so the lights don't swap colors; a new scene starts again with the most common one first. Where the picture has fewer tones, the most common ones are repeated.
+- **Each area has a palette of its own,** of its part of the picture: two groups on the two halves of the picture get the colors of their halves.
+- **How they go along the lights** is the steps again, tone 1 being the most common:
+
+| Settings | Six lights, three tones: ⅔, ⅙ and ⅙ of the picture | |
+|---|---|---|
+| `steps: even` | 1 1 2 2 3 3 | as many lights for each |
+| `steps: share` | 1 1 1 1 2 3 | as many as its share of the picture |
+| `repeat: 3` | 1 2 3 1 2 3 | in turn |
+| `steps: share`, `shuffle` | 1 2 1 3 1 1 | as many as its share, mixed |
+| `wings: 2` | 1 2 3 3 2 1 | mirrored |
+| `steps: smooth` | 1 → 2 → 3 | each light a step from one to the next |
+
+- **It moves like any effect** with another `direction`, or sparkles with the `random` curve.
+- **It costs the same for any rig.** A frame has four bytes a tone (red, green, blue, share), and `dmx-host` spreads them: 5 tones are 20 bytes for 10 lights and for 1000.
 
 ## Cue grid
 
-The Cues panel shows a cuelist as a table to program it, or as a grid for whoever only runs the show (the list button in its header; the layout keeps the choice). A click on a tile takes its cue. The live tile has a red frame, the next one a green frame. The header has the same buttons as for the table; updating and deleting a cue are in the table's rows.
+The Cues panel has all cuelists under each other, each with a header of its own: BACK, GO, OFF, ＋ for a new cue, and how its cues show. They show as a grid for whoever runs the show, or as a table to program them (the list button); the layout keeps the choice for each cuelist. The arrow at the left of a header folds the cues of that cuelist away; its buttons stay and work. A click on a tile takes its cue. The live tile has a red frame, the next one a green frame. Updating and deleting a cue are in the table's rows, deleting a cuelist is in the menu of its header (right click, or a long press).
 
-A tile shows, first match wins:
+A click on the name of a cuelist selects it: the Inspector has its times, mode and level. Space and ← run the cuelist that was selected or used last, whose header is blue.
 
-1. The cue's own `image`: a symbol or an uploaded picture. Right-click the tile, or set it in the Inspector.
-2. A picture of the stage, while the Stage button in the header is on: the cue by itself in the 3D view of the [Stage](#stage) panel, drawn in the browser. The camera is the one saved there with **Set this view as Home**: in this layout, else in the first layout that has one. With none saved, it fits the whole rig, seen from the audience's side. Nothing is saved, so an edited cue, a moved fixture or a new Home gets new pictures.
+A tile has the name and the number of the cue on its picture. The picture, in the Look column of the table too, is the first of these that there is:
+
+1. The cue's own `image`: a symbol or an uploaded picture. Right-click the tile, double-click the picture in the table, or set it in the Inspector.
+2. A picture of the stage, while the Stage button in the cuelist's header is on: the cue by itself in the 3D view of the [Stage](#stage) panel, drawn in the browser. The camera is the one saved there with **Set this view as Home**: in this layout, else in the first layout that has one. With none saved, it fits the whole rig, seen from the audience's side. Nothing is saved, so an edited cue, a moved fixture or a new Home gets new pictures.
 3. The colors that the cue makes, side by side from the left of the stage to the right, each as wide as its share of the fixtures.
 4. For a cue of effects alone, the image or the curves of its first effect.
 
@@ -120,6 +183,6 @@ A gobo of your own is an image whose light parts are white: black and transparen
   - `commands.c`: `dmx/@program`, `dmx/@command/*`
   - `describe.c`, `description.h`: the self-description the build put in the binary (info and manifest), and `ext_file` (a file of the extension folder, when there is one)
 - Build: `make -C ext/dmx/engine` does all of it: it downloads zenoh-pico 1.10.2 (pinned sha256) into `engine/.deps/` the first time, builds (objects in `engine/.build/`) and installs `bin/<os>-<arch>/dmx-host`. `TARGET=darwin-amd64` (or `darwin-arm64`) cross-compiles the other Mac architecture (`clang -arch`, with build folders of its own under `engine/.build/` and `engine/.deps/`, as for a `MACOSX_DEPLOYMENT_TARGET` build); the release tool builds both that way, so macOS releases carry dmx-host and a show Mac needs no compiler. `make -C ext/dmx/engine test` runs the core test under AddressSanitizer; `node --test ext/dmx/test/host.test.mjs` runs the backend against `dist/studio-agent`.
-- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `follow.js` (the fields of an effect that follow another value), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection; `showTable` is the shared table of records, `@studio/record-table`, with references by name and pictures) with its pure view math in `views.js`, `pictures.js` (image fields and their picker) with the collection in `icons.js`, `ui.js` (selection, playback, the command line, references in forms, the extension's CSS), the command-line parser, the thumbnails, the patch math, `pixels.js` (the areas of a pixel map: laid out, moved, stretched, hit), `pose.js` (where a fixture hangs on the stage) and `levels.js` (a level as percent, DMX value or 0–1: shown, typed, stepped).
-- `inspect/` holds the Inspector's editors: `object.js` for every selected show object (the `shell.inspector` contribution; selection kinds are `dmx.<kind>` with `{ id, address }`), its live parameters above its form, both from the manifest, and the widgets a schema names in `x-ui.widget`: `values.js` (`dmxValues`, a cue's values as a sheet of fixtures and channel types), `effect.js` (`dmxEffect`) and `pixels.js` (`dmxPixels`). Several things edited at once (selected fixtures, the channels of an effect, the areas of a map) are the form's own feature: `several` and `x-ui.all` in `public/schema-form.js`. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }`, for example `fixtureType` → `fixture-type`, and is a select of those records, labelled by name.
+- `lib/` holds the browser modules: `store.js` (records → the show model), `mirror.js` (show.wasm), `follow.js` (the fields of an effect that follow another value), `objects.js` (the one show-object view every object panel configures: tiles or table, add, menu, selection; `showTable` is the shared table of records, `@studio/record-table`, with references by name and pictures) with its pure view math in `views.js`, `pictures.js` (image fields and their picker) with the collection in `icons.js`, `ui.js` (selection, playback, the command line, references in forms, the extension's CSS), the command-line parser, the thumbnails, the patch math, `effects.js` (the ready-made effects), `pixels.js` (the areas of an effect: laid out, moved, stretched, hit), `pose.js` (where a fixture hangs on the stage) and `levels.js` (a level as percent, DMX value or 0–1: shown, typed, stepped).
+- `inspect/` holds the Inspector's editors: `object.js` for every selected show object (the `shell.inspector` contribution; selection kinds are `dmx.<kind>` with `{ id, address }`), its live parameters above its form, both from the manifest, and the widgets a schema names in `x-ui.widget`: `values.js` (`dmxValues`, a cue's values as a sheet of fixtures and channel types), `effect.js` (`dmxEffect`, the channels of an effect in five steps) and `colors.js` (`dmxColors`, its color list or its picture and areas). Several things edited at once (selected fixtures, the channels of an effect, the areas of a map) are the form's own feature: `several` and `x-ui.all` in `public/schema-form.js`. A record field that names another object declares it with `"x-ui": { "ref": "<kind>" }`, for example `fixtureType` → `fixture-type`, and is a select of those records, labelled by name.
 - `viz/` is the 3D view of the Stage panel and of the pictures in the cue grid (`lib/stage-pictures.js`): `visualizer.js` is its only entry, `decode.js` turns DMX bytes into light, `fixtures.js` builds the bodies and beams, `orbit.js` is the camera control. It imports three.js through `viz/three.js`, from `vendor/`.

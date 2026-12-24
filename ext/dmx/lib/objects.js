@@ -19,7 +19,8 @@
  *     tile(r) → { label?, sub?, image? (default: the record's), thumb?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids, { add }) },
  *     selected(r), rowClass(r), onRow(r, e), rowVersion(r) (derived columns), menu(r) → items,
  *     fields: [field order], hide: [fields], hidden: [columns off by default], cells: { field: column overrides },
- *     columns(api) → extra columns,
+ *     look(r) → { image?, thumb? } (one column for the image or what the record looks like),
+ *     columns(api) → extra columns,  actions(r, { duplicate, remove }) → the buttons of a row,
  *     add(anchor, event) | false, addTitle, duplicate(r), remove(r),  header(api) (controls between the spacer and ＋; a function it
  *     returns runs with every render),
  *     readout(rows) → header text, watch: [kinds whose changes re-render], empty: [text, hint], banner: text,
@@ -37,7 +38,7 @@ import { segmented } from '@studio/schema-form';
 import { useShow } from './store.js';
 import { list, nextId, recordKey } from './model.js';
 import { incrementName } from './patch-math.js';
-import { dmxSelection, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, removeRecord, thumbCanvas } from './ui.js';
+import { dmxSelection, formSchema, injectStyles, kindTitle, nameOf, newRecord, patchRecord, putRecord, removeRecord, thumbCanvas } from './ui.js';
 import { imageWidget, openPictures, picture } from './pictures.js';
 import { VIEWS, pickView, refKinds, swipeIds } from './views.js';
 
@@ -56,19 +57,33 @@ const PICTURE = { width: 'minmax(36px, .2fr)', align: 'center', mono: false, sor
  * The shared table of records (@studio/record-table) of one kind of show object: `#` first, a reference by the name of its
  * record, a picture as the picture. `keyOf(r)` is the record's KV key (default `dmx/<kind>/<id>`), `cells` overrides parts
  * of a column, `before` and `after` are the panel's own columns; the rest are the table's options.
+ * `look(r)` → { image, thumb } is for a kind that looks like something without an image too: one column after `before`
+ * shows either, and editing it picks the image, so the `image` field has no column of its own.
  */
-export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.id), before = [idColumn()], cells = {}, ...options }) {
+export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.id), before = [idColumn()], cells = {}, look = null, hide = [], ...options }) {
   const form = () => formSchema(keyOf({ id: 1 }), model);
-  const pictures = Object.entries(form()?.schema.properties ?? {}).filter(([, s]) => s['x-ui']?.widget === 'dmxImage');
+  const props = form()?.schema.properties ?? {};
+  const pictures = Object.entries(props).filter(([, s]) => s['x-ui']?.widget === 'dmxImage');
+  const lookColumn = look && {
+    id: 'look',
+    title: ctx.t('objects.look'),
+    width: '48px',
+    className: 'dmx-look',
+    value: () => '',
+    cell: (r) => (({ image, thumb }) => picture(ctx, image) ?? thumbCanvas(thumb, { w: 96, h: 60, cls: '' }) ?? '')(look(r)),
+    version: (r) => JSON.stringify([r.image, look(r)]),
+    edit: (r) => ({ open: (cell) => openPictures(ctx, cell, { value: r.image ?? '', set: props.image?.['x-ui']?.set, onPick: (image) => patchRecord(ctx, keyOf(r), { image }) }) }),
+  };
   return recordTable(ctx, {
     keyOf,
     form,
-    before,
+    before: look ? [...before, lookColumn] : before,
+    hide: look ? [...hide, 'image'] : hide,
     cells: { ...cells, ...Object.fromEntries(pictures.map(([prop]) => [prop, { ...PICTURE, cell: (r) => ctx.ui.h('span', { class: 'dmx-pic-cell' }, picture(ctx, r[prop])), ...cells[prop] }])) },
     text(s, value) {
       const { ref, none } = s['x-ui'] ?? {};
       if (!ref || value == null) return undefined;
-      return none && !value ? ctx.t(none) : label(model, ref, value);
+      return none && !value ? ctx.t(none) : nameOf(model, ref, value);
     },
     edit(e) {
       const ui = e.schema['x-ui'];
@@ -78,16 +93,6 @@ export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.i
     ...options,
   });
 }
-
-/** A thumbnail column (`spec(r)` → a lib/thumbs.js spec, or null). */
-export const thumbColumn = (title, spec, version = (r) => JSON.stringify(r.values ?? [])) => ({
-  id: 'thumb',
-  title,
-  width: 'minmax(44px, .2fr)',
-  value: () => '',
-  cell: (r) => thumbCanvas(spec(r), { w: 48, h: 18, cls: 'dmx-thumb-cell' }) ?? '',
-  version,
-});
 
 // ───────────────────────── tiles ─────────────────────────
 
@@ -237,7 +242,9 @@ function objectTable(api, spec) {
     fields: spec.fields,
     hide: spec.hide,
     cells: spec.cells,
+    look: spec.look,
     after: spec.columns?.(api) ?? [],
+    ...(spec.actions && { actions: { cell: (r) => spec.actions(r, acts), version: (r) => JSON.stringify([r, spec.actions(r, acts)]) } }),
     label: spec.label ?? kindTitle(t, kind),
     empty: spec.emptyText ?? t('objects.none'),
     rowVersion: (r) => `${JSON.stringify(r)}|${epoch}|${spec.rowVersion?.(r) ?? ''}`,

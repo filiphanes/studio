@@ -1,7 +1,7 @@
 /**
  * The Programmer in headless Chromium against a real hub and dmx-host: its rows are the Inspector's, they follow the
- * output until they are programmed, and the header chooses how levels show and type; releasing, clearing, a selection
- * of parts, and the command line.
+ * output until they are programmed, and a button in the header goes through how levels show and type; releasing, clearing,
+ * a selection of parts, and the command line in the header.
  *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/programmer-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
@@ -55,8 +55,13 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
     for (const c of typed) await press(c);
     if (end) await press(end);
   };
-  const choice = (label) => `[...document.querySelectorAll('.pane-toolbar .sf-seg-btn')].find((b) => b.textContent === '${label}')`;
-  const showAs = async (range) => page.click(...(await middle(choice({ percent: '%', dmx: '255', unit: '0–1' }[range]))));
+  const range = `document.querySelector('.pane-toolbar .dmx-range')`;
+  /** The one button goes % → 255 → 0–1 → %. */
+  const showAs = async (to) => {
+    const label = { percent: '%', dmx: '255', unit: '0–1' }[to];
+    for (let i = 0; i < 3 && (await page.eval(`${range}.textContent`)) !== label; i++) await page.click(...(await middle(range)));
+    assert.equal(await page.eval(`${range}.textContent`), label);
+  };
 
   await until(() => page.eval(`!!document.querySelector('.sc-tile[data-id="1"]')`), { what: 'the fixtures' });
   await page.eval(`document.querySelector('.sc-tile[data-id="1"]').click()`);
@@ -88,8 +93,9 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   // As DMX values: typed, refused, stepped; both subfixtures of a color.
   await showAs('dmx');
   await reads(1, '255');
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pane-toolbar .sf-seg-btn')].map((b) => b.textContent + b.getAttribute('aria-checked'))`), ['%false', '255true', '0–1false']);
-  assert.ok((await page.eval(`document.querySelector('.pane-toolbar .sf-seg').offsetWidth`)) < 110, 'compact');
+  assert.equal(await page.eval(`${range}.title`), 'Show values as 0–255');
+  const place = () => page.eval(`(() => { const r = ${range}.getBoundingClientRect(); return [r.x, r.width].map(Math.round).join(); })()`);
+  const at = await place();
   await enter(1, '128');
   await holds('1/0/1', 128 / 255);
   await reads(1, '128');
@@ -107,6 +113,7 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
 
   // As 0–1, and the choice stays with the panel.
   await showAs('unit');
+  assert.equal(await place(), at, 'the button stays where it is');
   await reads(2, '0.50');
   await enter(3, '50');
   assert.equal(await page.eval(`${bar(3)}.querySelector('.sf-slider-edit').classList.contains('invalid')`), true, '50 is not full');
@@ -166,8 +173,9 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
     await press('Enter');
   };
   const said = () => page.eval(`document.querySelector('.dmx-cmd-done').textContent`);
-  const toolbar = () => page.eval(`${choice('255')}.closest('.pane-toolbar').innerText.replace(/\\s/g, '')`);
-  const colorBar = () => page.eval(`document.querySelector('.dmx-col').closest('.pane').querySelector('.pane-toolbar').innerText.replace(/\\s/g, '')`);
+  const toolbar = () => page.eval(`${range}.closest('.pane-toolbar').innerText.replace(/\\s/g, '')`);
+  const colorBar = () => page.eval(`document.querySelector('.dmx-col').closest('.pane').querySelector('.pane-toolbar').children.length`);
+  assert.equal(await page.eval(`(() => { const [a, b] = [${line}, ${line}.closest('.pane-header')].map((e) => e.getBoundingClientRect()); return a.width > 120 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; })()`), true, 'the line is in the header');
   const before = await top();
   await command('At 30');
   await holds('1/0/1', 0.3);
@@ -180,6 +188,14 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await press('Escape');
   await page.eval(`${line}.value = ''`);
 
+  // A line that fails stays, and what is wrong stands under the header.
+  await command('At fish');
+  await until(() => page.eval(`(() => { const m = document.querySelector('.dmx-cmd-msg.err'); return m?.offsetHeight > 0 && !m.closest('.pane-header') && ${line}.value === 'At fish'; })()`), { what: 'the message' });
+  await page.shot('programmer-error');
+  await press('Escape');
+  await until(async () => (await top()) === before, { what: 'the bars back in place' });
+  await page.eval(`${line}.value = ''`);
+
   // The empty line reads the command of the selection; of a fixture selected in part the bars write just these parts.
   const named = (want) => until(() => page.eval(`${line}.placeholder === '${want}' && getComputedStyle(${line}, '::placeholder').color !== 'rgba(0, 0, 0, 0)'`), { timeout: 6000, what: `the line naming ${want}` });
   await named('Fixture 1');
@@ -187,12 +203,12 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await named('Fixture 1 Thru 2');
   await page.eval(`document.querySelector('.sc-tile[data-id="2"]').click()`);
   await named('Fixture 2');
-  assert.deepEqual([await toolbar(), await colorBar()], ['%2550–1Clear', '']);
+  assert.deepEqual([await toolbar(), await colorBar()], ['%Clear', 0], 'Color has nothing in its header');
   await command('Clear');
   await command('1.1');
   assert.equal(await said(), '', 'the line itself says what is selected');
   await named('Fixture 1.1');
-  assert.deepEqual([await toolbar(), await colorBar()], ['%2550–1Clear', '1.1'], 'Color names the parts');
+  assert.equal(await colorBar(), 0);
   await page.shot('programmer-parts');
   await until(() => page.eval(`document.querySelectorAll('.dmx-pg .sf-slider').length === 1`), { what: 'the bar of the part' });
   await enter(2, '70');

@@ -883,6 +883,242 @@
             }
           }
         },
+        "colors": {
+          "type": "object",
+          "titleKey": "schemas.colors",
+          "descriptionKey": "schemas.colors.description",
+          "properties": {
+            "source": {
+              "type": "string",
+              "titleKey": "schemas.colors.source",
+              "descriptionKey": "schemas.colors.source.description",
+              "default": "",
+              "maxLength": 160,
+              "x-ui": {
+                "widget": "dmxPicture"
+              }
+            },
+            "list": {
+              "type": "array",
+              "titleKey": "schemas.colors.list",
+              "items": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "default": "#ffffff",
+                "x-ui": {
+                  "widget": "color",
+                  "alpha": false
+                }
+              },
+              "maxItems": 64,
+              "default": [],
+              "x-ui": {
+                "block": true,
+                "visibleWhen": {
+                  "source": ""
+                }
+              }
+            },
+            "tones": {
+              "type": "integer",
+              "titleKey": "schemas.colors.tones",
+              "descriptionKey": "schemas.colors.tones.description",
+              "minimum": 0,
+              "maximum": 16,
+              "default": 0,
+              "x-ui": {
+                "none": "effects.off",
+                "visibleWhen": {
+                  "source": {
+                    "pattern": "."
+                  }
+                }
+              }
+            },
+            "steps": {
+              "type": "string",
+              "enum": [
+                "even",
+                "share",
+                "smooth",
+                "ring"
+              ],
+              "default": "even",
+              "titleKey": "schemas.colors.steps",
+              "descriptionKey": "schemas.colors.steps.description"
+            },
+            "gamma": {
+              "type": "number",
+              "titleKey": "schemas.colors.gamma",
+              "descriptionKey": "schemas.colors.gamma.description",
+              "minimum": 1,
+              "maximum": 3,
+              "default": 1,
+              "x-ui": {
+                "step": 0.1
+              }
+            },
+            "frameRate": {
+              "type": "integer",
+              "titleKey": "schemas.colors.frameRate",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 30,
+              "x-ui": {
+                "unit": "fps",
+                "visibleWhen": {
+                  "source": {
+                    "pattern": "."
+                  }
+                }
+              }
+            },
+            "fade": {
+              "type": "number",
+              "titleKey": "schemas.colors.fade",
+              "descriptionKey": "schemas.colors.fade.description",
+              "minimum": 0,
+              "maximum": 10,
+              "default": 0,
+              "x-ui": {
+                "unit": "s",
+                "step": 0.1,
+                "visibleWhen": {
+                  "source": {
+                    "pattern": "."
+                  }
+                }
+              }
+            },
+            "areas": {
+              "type": "array",
+              "titleKey": "schemas.colors.areas",
+              "descriptionKey": "schemas.colors.areas.description",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fixture": {
+                    "type": "integer",
+                    "titleKey": "schemas.colors.target",
+                    "minimum": 1,
+                    "x-ui": {
+                      "ref": "fixture",
+                      "widget": "dmxTarget"
+                    }
+                  },
+                  "group": {
+                    "type": "integer",
+                    "titleKey": "schemas.group",
+                    "descriptionKey": "schemas.colors.group.description",
+                    "minimum": 1,
+                    "x-ui": {
+                      "ref": "group"
+                    }
+                  },
+                  "x": {
+                    "type": "number",
+                    "titleKey": "schemas.colors.x",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "y": {
+                    "type": "number",
+                    "titleKey": "schemas.colors.y",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "width": {
+                    "type": "number",
+                    "titleKey": "schemas.colors.width",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "height": {
+                    "type": "number",
+                    "titleKey": "schemas.colors.height",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "columns": {
+                    "type": "integer",
+                    "titleKey": "schemas.colors.columns",
+                    "descriptionKey": "schemas.colors.columns.description",
+                    "minimum": 0,
+                    "maximum": 512,
+                    "default": 0,
+                    "x-ui": {
+                      "none": "pixels.auto",
+                      "drag": "step"
+                    }
+                  },
+                  "rows": {
+                    "type": "integer",
+                    "titleKey": "schemas.colors.rows",
+                    "descriptionKey": "schemas.colors.rows.description",
+                    "minimum": 0,
+                    "maximum": 512,
+                    "default": 1,
+                    "x-ui": {
+                      "none": "pixels.auto",
+                      "drag": "step"
+                    }
+                  },
+                  "reverse": {
+                    "type": "boolean",
+                    "titleKey": "schemas.colors.reverse",
+                    "descriptionKey": "schemas.colors.reverse.description",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height",
+                  "columns",
+                  "rows",
+                  "reverse"
+                ],
+                "x-ui": {
+                  "table": true
+                }
+              },
+              "x-ui": {
+                "block": true,
+                "all": true
+              },
+              "default": []
+            }
+          },
+          "x-ui": {
+            "widget": "dmxColors",
+            "block": true
+          }
+        },
         "rows": {
           "type": "array",
           "titleKey": "schemas.channels",
@@ -895,10 +1131,12 @@
             "properties": {
               "group": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 0,
+                "default": 0,
                 "titleKey": "schemas.group",
                 "x-ui": {
-                  "ref": "group"
+                  "ref": "group",
+                  "none": "effects.areas"
                 }
               },
               "channelType": {
@@ -908,6 +1146,137 @@
                 "x-ui": {
                   "ref": "channel-type",
                   "own": true
+                }
+              },
+              "offset": {
+                "type": "number",
+                "titleKey": "schemas.offset",
+                "descriptionKey": "schemas.offset.description",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0,
+                "x-ui": {
+                  "section": "effects.step.place",
+                  "unit": "°",
+                  "factor": 360,
+                  "step": 0.013888888888888888
+                }
+              },
+              "wings": {
+                "type": "integer",
+                "titleKey": "schemas.wings",
+                "descriptionKey": "schemas.wings.description",
+                "minimum": 1,
+                "maximum": 512,
+                "default": 1,
+                "x-ui": {
+                  "section": "effects.step.place",
+                  "scale": "log"
+                }
+              },
+              "buddying": {
+                "type": "integer",
+                "titleKey": "schemas.buddying",
+                "descriptionKey": "schemas.buddying.description",
+                "minimum": 1,
+                "maximum": 512,
+                "default": 1,
+                "x-ui": {
+                  "section": "effects.step.place",
+                  "scale": "log"
+                }
+              },
+              "repeat": {
+                "type": "integer",
+                "titleKey": "schemas.repeat",
+                "descriptionKey": "schemas.repeat.description",
+                "minimum": 0,
+                "maximum": 512,
+                "default": 0,
+                "x-ui": {
+                  "section": "effects.step.place",
+                  "none": "effects.off",
+                  "drag": "step"
+                }
+              },
+              "shuffle": {
+                "type": "boolean",
+                "titleKey": "schemas.shuffle",
+                "descriptionKey": "schemas.shuffle.description",
+                "default": false,
+                "x-ui": {
+                  "section": "effects.step.place"
+                }
+              },
+              "whole": {
+                "type": "boolean",
+                "titleKey": "schemas.whole",
+                "descriptionKey": "schemas.whole.description",
+                "default": false,
+                "x-ui": {
+                  "section": "effects.step.place"
+                }
+              },
+              "rate": {
+                "type": "number",
+                "titleKey": "schemas.rate",
+                "descriptionKey": "schemas.rate.description",
+                "minimum": 0.25,
+                "maximum": 16,
+                "default": 1,
+                "x-ui": {
+                  "section": "effects.step.time",
+                  "unit": "×",
+                  "step": 0.25,
+                  "visibleWhen": {
+                    "direction": [
+                      "forward",
+                      "backward",
+                      "bounce"
+                    ]
+                  }
+                }
+              },
+              "phase": {
+                "type": "number",
+                "titleKey": "schemas.phase",
+                "descriptionKey": "schemas.phase.description",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0,
+                "x-ui": {
+                  "section": "effects.step.time",
+                  "unit": "°",
+                  "factor": 360,
+                  "step": 0.013888888888888888,
+                  "own": true
+                }
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "backward",
+                  "bounce",
+                  "still"
+                ],
+                "default": "forward",
+                "titleKey": "schemas.direction",
+                "x-ui": {
+                  "section": "effects.step.time"
+                }
+              },
+              "swing": {
+                "type": "number",
+                "titleKey": "schemas.swing",
+                "descriptionKey": "schemas.swing.description",
+                "minimum": 0,
+                "maximum": 0.95,
+                "default": 0,
+                "x-ui": {
+                  "section": "effects.step.time",
+                  "unit": "%",
+                  "factor": 100
                 }
               },
               "curve": {
@@ -926,7 +1295,10 @@
                   "square-pwm"
                 ],
                 "default": "sine",
-                "titleKey": "schemas.curve"
+                "titleKey": "schemas.curve",
+                "x-ui": {
+                  "section": "effects.step.curve"
+                }
               },
               "width": {
                 "type": "number",
@@ -936,6 +1308,7 @@
                 "maximum": 1,
                 "default": 0.5,
                 "x-ui": {
+                  "section": "effects.step.curve",
                   "unit": "%",
                   "factor": 100,
                   "visibleWhen": {
@@ -951,12 +1324,31 @@
                 "maximum": 1,
                 "default": 0,
                 "x-ui": {
+                  "section": "effects.step.curve",
                   "visibleWhen": {
                     "curve": [
                       "random",
                       "noise"
                     ]
                   }
+                }
+              },
+              "color": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "red",
+                  "green",
+                  "blue",
+                  "white",
+                  "level"
+                ],
+                "titleKey": "schemas.effectColor",
+                "descriptionKey": "schemas.effectColor.description",
+                "default": "none",
+                "x-ui": {
+                  "section": "effects.step.colors",
+                  "own": true
                 }
               },
               "mode": {
@@ -969,7 +1361,10 @@
                 ],
                 "default": "relative",
                 "titleKey": "schemas.effectMode",
-                "descriptionKey": "schemas.effectMode.description"
+                "descriptionKey": "schemas.effectMode.description",
+                "x-ui": {
+                  "section": "effects.step.mix"
+                }
               },
               "size": {
                 "type": "number",
@@ -977,11 +1372,12 @@
                 "minimum": 0,
                 "maximum": 1,
                 "default": 1,
+                "descriptionKey": "schemas.size.description",
                 "x-ui": {
+                  "section": "effects.step.mix",
                   "unit": "%",
                   "factor": 100
-                },
-                "descriptionKey": "schemas.size.description"
+                }
               },
               "curveOrigin": {
                 "type": "number",
@@ -991,6 +1387,7 @@
                 "maximum": 1,
                 "default": 0.5,
                 "x-ui": {
+                  "section": "effects.step.mix",
                   "unit": "%",
                   "factor": 100,
                   "visibleWhen": {
@@ -999,89 +1396,6 @@
                       "absolute"
                     ]
                   }
-                }
-              },
-              "rate": {
-                "type": "number",
-                "titleKey": "schemas.rate",
-                "descriptionKey": "schemas.rate.description",
-                "minimum": 0.25,
-                "maximum": 16,
-                "default": 1,
-                "x-ui": {
-                  "unit": "×",
-                  "step": 0.25
-                }
-              },
-              "phase": {
-                "type": "number",
-                "titleKey": "schemas.phase",
-                "descriptionKey": "schemas.phase.description",
-                "minimum": 0,
-                "maximum": 1,
-                "default": 0,
-                "x-ui": {
-                  "unit": "°",
-                  "factor": 360,
-                  "step": 0.013888888888888888,
-                  "own": true
-                }
-              },
-              "offset": {
-                "type": "number",
-                "titleKey": "schemas.offset",
-                "descriptionKey": "schemas.offset.description",
-                "minimum": 0,
-                "maximum": 1,
-                "default": 0,
-                "x-ui": {
-                  "unit": "°",
-                  "factor": 360,
-                  "step": 0.013888888888888888
-                }
-              },
-              "direction": {
-                "type": "string",
-                "enum": [
-                  "forward",
-                  "backward",
-                  "bounce"
-                ],
-                "default": "forward",
-                "titleKey": "schemas.direction"
-              },
-              "buddying": {
-                "type": "integer",
-                "titleKey": "schemas.buddying",
-                "descriptionKey": "schemas.buddying.description",
-                "minimum": 1,
-                "maximum": 512,
-                "default": 1,
-                "x-ui": {
-                  "scale": "log"
-                }
-              },
-              "wings": {
-                "type": "integer",
-                "titleKey": "schemas.wings",
-                "descriptionKey": "schemas.wings.description",
-                "minimum": 1,
-                "maximum": 512,
-                "default": 1,
-                "x-ui": {
-                  "scale": "log"
-                }
-              },
-              "swing": {
-                "type": "number",
-                "titleKey": "schemas.swing",
-                "descriptionKey": "schemas.swing.description",
-                "minimum": 0,
-                "maximum": 0.95,
-                "default": 0,
-                "x-ui": {
-                  "unit": "%",
-                  "factor": 100
                 }
               }
             },
@@ -1102,209 +1416,6 @@
               "wings",
               "swing"
             ]
-          }
-        },
-        "pixels": {
-          "type": "object",
-          "titleKey": "schemas.pixels",
-          "descriptionKey": "schemas.pixels.description",
-          "properties": {
-            "source": {
-              "type": "string",
-              "titleKey": "schemas.pixels.source",
-              "descriptionKey": "schemas.pixels.source.description",
-              "default": "main",
-              "maxLength": 160,
-              "x-ui": {
-                "widget": "dmxPicture"
-              }
-            },
-            "frameRate": {
-              "type": "integer",
-              "titleKey": "schemas.pixels.frameRate",
-              "minimum": 1,
-              "maximum": 60,
-              "default": 30,
-              "x-ui": {
-                "unit": "fps"
-              }
-            },
-            "gamma": {
-              "type": "number",
-              "titleKey": "schemas.pixels.gamma",
-              "descriptionKey": "schemas.pixels.gamma.description",
-              "minimum": 1,
-              "maximum": 3,
-              "default": 1,
-              "x-ui": {
-                "step": 0.1
-              }
-            },
-            "red": {
-              "type": "integer",
-              "titleKey": "schemas.pixels.red",
-              "minimum": 0,
-              "default": 0,
-              "x-ui": {
-                "ref": "channel-type",
-                "none": "schemas.none"
-              }
-            },
-            "green": {
-              "type": "integer",
-              "titleKey": "schemas.pixels.green",
-              "minimum": 0,
-              "default": 0,
-              "x-ui": {
-                "ref": "channel-type",
-                "none": "schemas.none"
-              }
-            },
-            "blue": {
-              "type": "integer",
-              "titleKey": "schemas.pixels.blue",
-              "minimum": 0,
-              "default": 0,
-              "x-ui": {
-                "ref": "channel-type",
-                "none": "schemas.none"
-              }
-            },
-            "areas": {
-              "type": "array",
-              "titleKey": "schemas.pixels.areas",
-              "descriptionKey": "schemas.pixels.areas.description",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "fixture": {
-                    "type": "integer",
-                    "titleKey": "schemas.pixels.target",
-                    "minimum": 1,
-                    "x-ui": {
-                      "ref": "fixture",
-                      "widget": "dmxTarget"
-                    }
-                  },
-                  "group": {
-                    "type": "integer",
-                    "titleKey": "schemas.group",
-                    "descriptionKey": "schemas.pixels.group.description",
-                    "minimum": 1,
-                    "x-ui": {
-                      "ref": "group"
-                    }
-                  },
-                  "x": {
-                    "type": "number",
-                    "titleKey": "schemas.pixels.x",
-                    "minimum": 0,
-                    "maximum": 1,
-                    "default": 0,
-                    "x-ui": {
-                      "unit": "%",
-                      "factor": 100,
-                      "step": 0.001
-                    }
-                  },
-                  "y": {
-                    "type": "number",
-                    "titleKey": "schemas.pixels.y",
-                    "minimum": 0,
-                    "maximum": 1,
-                    "default": 0,
-                    "x-ui": {
-                      "unit": "%",
-                      "factor": 100,
-                      "step": 0.001
-                    }
-                  },
-                  "width": {
-                    "type": "number",
-                    "titleKey": "schemas.pixels.width",
-                    "minimum": 0,
-                    "maximum": 1,
-                    "default": 0,
-                    "x-ui": {
-                      "unit": "%",
-                      "factor": 100,
-                      "step": 0.001
-                    }
-                  },
-                  "height": {
-                    "type": "number",
-                    "titleKey": "schemas.pixels.height",
-                    "minimum": 0,
-                    "maximum": 1,
-                    "default": 0,
-                    "x-ui": {
-                      "unit": "%",
-                      "factor": 100,
-                      "step": 0.001
-                    }
-                  },
-                  "columns": {
-                    "type": "integer",
-                    "titleKey": "schemas.pixels.columns",
-                    "descriptionKey": "schemas.pixels.columns.description",
-                    "minimum": 0,
-                    "maximum": 512,
-                    "default": 0,
-                    "x-ui": {
-                      "none": "pixels.auto",
-                      "drag": "step"
-                    }
-                  },
-                  "rows": {
-                    "type": "integer",
-                    "titleKey": "schemas.pixels.rows",
-                    "descriptionKey": "schemas.pixels.rows.description",
-                    "minimum": 0,
-                    "maximum": 512,
-                    "default": 1,
-                    "x-ui": {
-                      "none": "pixels.auto",
-                      "drag": "step"
-                    }
-                  },
-                  "reverse": {
-                    "type": "boolean",
-                    "titleKey": "schemas.pixels.reverse",
-                    "descriptionKey": "schemas.pixels.reverse.description",
-                    "default": false
-                  }
-                },
-                "required": [
-                  "x",
-                  "y",
-                  "width",
-                  "height",
-                  "columns",
-                  "rows",
-                  "reverse"
-                ],
-                "x-ui": {
-                  "table": true
-                }
-              },
-              "x-ui": {
-                "block": true,
-                "all": true
-              }
-            }
-          },
-          "required": [
-            "source",
-            "frameRate",
-            "gamma",
-            "red",
-            "green",
-            "blue",
-            "areas"
-          ],
-          "x-ui": {
-            "widget": "dmxPixels",
-            "block": true
           }
         }
       },
@@ -1353,8 +1464,8 @@
         },
         "cells": {
           "type": "array",
-          "titleKey": "schemas.pixels.cells",
-          "descriptionKey": "schemas.pixels.cells.description",
+          "titleKey": "schemas.colors.cells",
+          "descriptionKey": "schemas.colors.cells.description",
           "items": {
             "type": "integer"
           }
@@ -1706,7 +1817,7 @@
     "playout.sampler": {
       "effect": {
         "address": "dmx/effect/{id}",
-        "field": "pixels",
+        "field": "colors",
         "on": "dmx/effect/{id}/live",
         "frames": "dmx/effect/{id}/@rgb"
       }

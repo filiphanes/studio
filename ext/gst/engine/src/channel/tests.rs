@@ -772,6 +772,119 @@ fn the_sound_of_a_channel_made_later_starts_at_the_present() {
     channel.pipeline().set_state(gst::State::Null).unwrap();
 }
 
+/// The mixer of a channel that is made (or made again) an hour after the engine started: from running time 0 it would first mix
+/// that hour, with its inputs full.
+#[test]
+fn the_picture_of_a_channel_made_later_starts_at_the_present() {
+    gst::init().unwrap();
+    let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000ff")]));
+    spec.id = "later-picture".into();
+    let mut channel = Channel::new(&spec).unwrap();
+    let hour = gst::ClockTime::from_seconds(3600);
+    let clock = gst::SystemClock::obtain();
+    let base = clock.time().saturating_sub(hour);
+    channel.pipeline().set_base_time(base);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pad = channel.pipeline().by_name("mix").unwrap().static_pad("src").unwrap();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+            let _ = tx.send(buffer.pts());
+        }
+        gst::PadProbeReturn::Ok
+    });
+    if channel.start().is_err() {
+        eprintln!("SKIPPED: the channel cannot start here");
+        return;
+    }
+    let first = rx.recv_timeout(Duration::from_secs(5)).expect("the mixer runs");
+    assert!(first >= Some(hour), "it starts at {first:?}, not at the present");
+    std::thread::sleep(Duration::from_millis(500));
+    let last = rx.try_iter().last().flatten().expect("it goes on");
+    let now = clock.time() - base;
+    assert!(now.absdiff(last) < gst::ClockTime::from_mseconds(300), "at {last}, and it is {now}");
+
+    let started = Instant::now();
+    channel.reconcile(&{ let mut next = channel_spec(serde_json::json!([color(1, "a", "#00ff00ff")])); next.id = spec.id.clone(); next }).unwrap();
+    assert!(started.elapsed() < Duration::from_millis(900), "a switch takes {:?}", started.elapsed());
+    channel.set_state(gst::State::Null).unwrap();
+}
+
+/// A picture of the old branch may arrive while it is taken out: that is no error of the channel, which the engine would rebuild.
+#[test]
+fn many_switches_of_a_playing_input_give_no_error() {
+    gst::init().unwrap();
+    let mut spec = channel_spec(serde_json::json!([{ "layer": 1, "front": "a", "a": { "source": "prod=in=switches", "audio": true } }]));
+    spec.id = "switches".into();
+    let mut channel = Channel::new(&spec).unwrap();
+    let input = gst::parse::launch(
+        "videotestsrc is-live=true ! video/x-raw,width=320,height=180,framerate=500/1 ! intersink producer-name=prod=in=switches=v \
+         audiotestsrc is-live=true samplesperbuffer=48 ! audio/x-raw,rate=48000,channels=2 ! intersink producer-name=prod=in=switches=a",
+    )
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    engine_context::configure_pipeline_clock(&input);
+    input.set_state(gst::State::Playing).unwrap();
+    if channel.start().is_err() || channel.pipeline().state(gst::ClockTime::from_seconds(5)).1 != gst::State::Playing {
+        eprintln!("SKIPPED: the channel does not play here");
+        input.set_state(gst::State::Null).unwrap();
+        return;
+    }
+    let bus = channel.pipeline().bus().unwrap();
+    let mut errors = Vec::new();
+    for turn in 0..100 {
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(channel.reset_source("in=switches").unwrap(), "a branch reads the input");
+        while let Some(message) = bus.pop_filtered(&[gst::MessageType::Error]) {
+            errors.push(format!("switch {turn}: {message:?}"));
+        }
+    }
+    channel.set_state(gst::State::Null).unwrap();
+    input.set_state(gst::State::Null).unwrap();
+    assert!(errors.is_empty(), "{} errors, first {}", errors.len(), errors[0]);
+}
+
+/// A mixer that takes no pictures (here: its output is held) has full inputs. A branch still comes off, and the channel goes on.
+#[test]
+fn a_branch_comes_off_a_mixer_that_stands_still() {
+    gst::init().unwrap();
+    let mut spec = channel_spec(serde_json::json!([color(1, "a", "#ff0000ff"), color(2, "a", "#0000ffff")]));
+    spec.id = "stands".into();
+    let channel = Channel::new(&spec).unwrap();
+    if channel.start().is_err() || channel.pipeline().state(gst::ClockTime::from_seconds(5)).1 != gst::State::Playing {
+        eprintln!("SKIPPED: the channel does not play here");
+        return;
+    }
+    let pad = channel.pipeline().by_name("mix").unwrap().static_pad("src").unwrap();
+    let hold = pad.add_probe(gst::PadProbeType::BLOCK_DOWNSTREAM, |_, _| gst::PadProbeReturn::Ok).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut next = spec.clone();
+    next.layers.remove(0);
+    let pipeline = channel.pipeline().clone();
+    std::thread::spawn(move || {
+        let mut channel = channel;
+        channel.reconcile(&next).unwrap();
+        let _ = tx.send(channel);
+    });
+    let channel = rx.recv_timeout(Duration::from_secs(5));
+    pad.remove_probe(hold);
+    let channel = channel.expect("the branch comes off while the mixer stands still");
+
+    let frames = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = frames.clone();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        gst::PadProbeReturn::Ok
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(frames.load(Ordering::SeqCst) > 10, "the channel goes on: {frames:?}");
+    let error = pipeline.bus().unwrap().pop_filtered(&[gst::MessageType::Error]);
+    assert!(error.is_none(), "{error:?}");
+    channel.set_state(gst::State::Null).unwrap();
+}
+
 #[test]
 fn a_layer_added_to_a_running_channel_is_heard() {
     gst::init().unwrap();

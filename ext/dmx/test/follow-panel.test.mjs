@@ -40,7 +40,7 @@ test('a field of an effect follows another value from the Inspector', { timeout:
     prefix: 'studio-follow-',
     layout: 'desk',
     width: 1300,
-    height: 800,
+    height: 1000, // the whole form: a scrollbar that shows after a scroll lies over the ⇠ buttons
     seed: { 'config/ext/dmx': { enabled: true }, 'layout/desk': { id: 'desk', name: 'Desk', order: 0, tree }, ...rig },
     ready: (b) => until(async () => (await b.kv.fetch('dmx/status').catch(() => null))?.compiled, { timeout: 30_000, what: 'the lighting engine' }),
   });
@@ -77,7 +77,7 @@ test('a field of an effect follows another value from the Inspector', { timeout:
   await out('255,255,0', 'the sizes of the record');
   await click(`[...document.querySelectorAll('.sc-tbl-body .sc-tbl-row')].find((r) => r.textContent.includes('1'))`);
   await reads('Size', '100%');
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.dmx-insp .sc-field')].filter((r) => r.offsetWidth && r.querySelector('.sf-addr')).map((r) => r.querySelector('.sc-field-label').textContent)`), ['Speed', 'Width', 'Size', 'Center', 'Rate', 'Spread', 'Swing'], 'the fields that need no compile');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.dmx-insp .sc-field')].filter((r) => r.offsetWidth && r.querySelector('.sf-addr')).map((r) => r.querySelector('.sc-field-label').textContent)`), ['Speed', 'Spread', 'Rate', 'Swing', 'Width', 'Size', 'Center'], 'the fields that follow');
 
   // ── All channels ──
   await link('Size', 'dmx/cuelist/1/level');

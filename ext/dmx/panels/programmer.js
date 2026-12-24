@@ -1,5 +1,5 @@
 /**
- * Programmer: the command line and one value bar per channel type of the selected fixtures, a gap between families:
+ * Programmer: the command line in the header and one value bar per channel type of the selected fixtures, a gap between families:
  * the Inspector's field rows and bars, so it drags, types and steps like every other form.
  *
  * The selection is the layout's (`dmx.fixture` with `ids`, picked in Fixtures, Groups or by the command line), and
@@ -8,19 +8,20 @@
  * selected fixture that has it; of a fixture selected in part only these parts. A programmed row is highlighted and
  * shows its value; the others are grey and follow the engine's output (the local mirror) of the first selected fixture
  * that has the channel; entering the value they show programs it. Values are fast parameters
- * `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`), always 0…1: the header chooses whether they show as
+ * `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`), always 0…1: a button in the header goes through how they show,
  * 0–100 %, 0–255 or 0–1 (lib/levels.js; the command line stays in percent). A double-click on the name releases one
  * row, its menu also the whole selection; Clear in the header empties the programmer.
  */
 export const icon = 'faders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { fieldRow, paramSlider, segmented } from '@studio/schema-form';
+import { fieldRow, paramSlider } from '@studio/schema-form';
 import { useShow } from '../lib/store.js';
 import { LEVEL_RANGES, levelField, levelRange } from '../lib/levels.js';
 import { get, list, progKey } from '../lib/model.js';
 import { commandLine, dmxSelection, injectStyles, playback, programmerWriter } from '../lib/ui.js';
 
 const CSS = `
+.dmx-range { min-width:40px; justify-content:center; }
 .dmx-pg .sc-field-label { cursor:default; user-select:none; -webkit-user-select:none; }
 .dmx-pg .sc-sec + .sc-sec { margin-top:6px; border-top:1px solid var(--border); }
 .dmx-pg .sc-field:not(.on) :is(.sc-field-label b, .sf-slider-val) { color:var(--text-faint); }
@@ -61,24 +62,27 @@ export function mount(el, ctx) {
 
   let range = levelRange(ctx.state.get().range);
 
-  // ── header: value range · spacer · clear the programmer ──
-  ctx.header.add(
-    segmented({
-      options: LEVEL_RANGES.map((r) => ({ ...r, title: `${t('programmer.range')} ${r.title}` })),
-      value: range,
-      label: t('programmer.range'),
-      onChange: (v) => {
-        range = levelRange(v);
-        ctx.state.set({ range });
-        render();
-      },
-    }).el,
-  );
-  ctx.header.addSpacer();
+  // ── header: command line · value range · clear the programmer ──
+  ctx.header.add(cmd.el);
+  const rangeBtn = ctx.header.addButton({
+    onClick: () => {
+      range = LEVEL_RANGES[(LEVEL_RANGES.findIndex((r) => r.value === range) + 1) % LEVEL_RANGES.length].value;
+      ctx.state.set({ range });
+      showRange();
+      render();
+    },
+  });
+  rangeBtn.el.classList.add('dmx-range');
+  const showRange = () => {
+    const { label, title } = LEVEL_RANGES.find((r) => r.value === range);
+    rangeBtn.setLabel(label);
+    rangeBtn.setTitle(`${t('programmer.range')} ${title}`);
+  };
+  showRange();
   const clearBtn = ctx.header.addButton({ icon: 'stop', label: t('programmer.clear'), title: t('programmer.clearTitle'), onClick: () => pb.release() });
 
   const body = h('div', { class: 'sc-scroll sc-inspector dmx-pg' });
-  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), cmd.el, body));
+  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), cmd.msg, body));
 
   /** rows: [{ ct, pairs: [{ fixture, sub, ch }], bar, on }] */
   let rowModels = [];

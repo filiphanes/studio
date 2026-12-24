@@ -13,7 +13,7 @@ const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_B
 const demo = JSON.parse(fs.readFileSync(new URL('../demo.show.json', import.meta.url), 'utf8')).records;
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state: {} }], activePanel: `${id}t` });
 const split = (id, direction, ratio, a, b) => ({ type: 'split', id, direction, ratio, a, b });
-const tree = split('s', 'horizontal', 0.6, pane('p1', 'dmx/cues'), pane('p3', 'shell/inspector'));
+const tree = split('s', 'horizontal', 0.6, { type: 'pane', id: 'p1', tabs: [{ id: 'p1t', panel: 'dmx/cues', state: { tables: [1] } }], activePanel: 'p1t' }, pane('p3', 'shell/inspector'));
 const v = (fixtureId, subId, channelType, value) => ({ fixtureId, subId, channelType, value });
 // Not in fixture order on purpose. The bar (6): red on every cell, green on two of 18.
 const look = [v(4, 0, 2, 0.25), v(3, 0, 2, 1), ...Array.from({ length: 18 }, (_, i) => v(6, i + 1, 2, i / 17)), v(6, 1, 3, 0.5), v(6, 2, 3, 0.5)];

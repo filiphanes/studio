@@ -2839,9 +2839,7 @@ body.dragging-tab .panel-root {
   padding-top: 0;
   padding-bottom: 0;
   background: var(--header);
-  font: 700 10.5px/1 var(--sans);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font: 600 11px/1 var(--sans);
   color: var(--text-faint);
   white-space: nowrap;
 }

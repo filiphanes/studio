@@ -154,14 +154,15 @@ replaces goes to preview, and its source keeps the green preview tally.
 Another extension gets the colors of parts of a channel or an input with the contribution point `playout.sampler`:
 
 ```json
-"playout.sampler": { "effect": { "address": "dmx/effect/{id}", "field": "pixels", "on": "dmx/effect/{id}/live", "frames": "dmx/effect/{id}/@rgb" } }
+"playout.sampler": { "effect": { "address": "dmx/effect/{id}", "field": "colors", "on": "dmx/effect/{id}/live", "frames": "dmx/effect/{id}/@rgb" } }
 ```
 
-- **`address`** names the records that ask, **`field`** the part of them with `{ source, frameRate?, areas }`: `source` is
+- **`address`** names the records that ask, **`field`** the part of them with `{ source, frameRate?, fade?, tones?, areas }`: `source` is
   `<channel>` or `input/<input>`, as in a WHEP address, and `areas` are those of
   [a Sampler](../gst/README.md#samplers), which the frames on **`frames`** come from.
 - **`on`** is the key that says whether they are wanted: `true`, a number above 0 or a record with `running: true`.
   Nothing runs for the others; without `on` they are always wanted.
+- With **`tones`** above 0 each area gives its palette of that many tones and not its cells.
 - An area with 0 `columns` or `rows` leaves its number of cells to the extension: `cells` in the record of `on` has one
   for every area.
 - A source that does not exist gives no frames, and those of one that comes back go on by themselves.

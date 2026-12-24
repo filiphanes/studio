@@ -7,7 +7,7 @@ export const icon = 'star'; // the panel menu reads this literal (core/src/manif
 export const role = 'operate';
 import { recallPreset } from '../lib/command.js';
 import { nextId, programmerPreset, recordKey } from '../lib/model.js';
-import { mountObjects, thumbColumn } from '../lib/objects.js';
+import { mountObjects } from '../lib/objects.js';
 import { presetThumb } from '../lib/thumbs.js';
 import { commandApi, kindTitle, putRecord } from '../lib/ui.js';
 
@@ -31,9 +31,8 @@ export function mount(el, ctx) {
         { icon: 'play', label: t('presets.recall'), onClick: () => recall(r) },
         { icon: 'record', label: t('presets.store'), disabled: !model.live.programmer.size, onClick: () => store(r) },
       ],
-      hidden: ['image'],
+      look: (r) => ({ image: r.image, thumb: presetThumb(model, r) }),
       watch: ['channel-type'],
-      columns: () => [thumbColumn(t('objects.look'), (r) => presetThumb(model, r))],
       add: () => {
         const values = programmerPreset(model, sel.fixtures(), sel.parts());
         if (!values.length) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');

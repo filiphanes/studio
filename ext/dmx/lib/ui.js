@@ -25,26 +25,29 @@ const CSS = `
 .dmx-dim { color:var(--text-dim); }
 .dmx-faint { color:var(--text-faint); }
 /* command line */
-.dmx-cmd { display:flex; flex-direction:column; border-bottom:1px solid var(--border); }
-.dmx-cmd-row { display:flex; gap:1px; align-items:stretch; }
-.dmx-cmd-wrap { position:relative; flex:1; min-width:0; display:flex; }
-.dmx-cmd-in { flex:1; min-width:0; font-family:var(--mono); font-size:13px; height:30px; background:var(--bg-deep); border:0; border-radius:0; color:var(--text); padding:0 8px; }
+.dmx-cmd { position:relative; display:flex; height:var(--cmd-h, 30px); }
+.dmx-cmd:not(.pane-toolbar > *) { flex:none; border-bottom:1px solid var(--border); }
+.pane-toolbar > .dmx-cmd { --cmd-h:var(--pane-h); flex:1; min-width:120px; }
+.dmx-cmd-in { flex:1; min-width:0; font-family:var(--mono); font-size:13px; height:100%; background:var(--bg-deep); border:0; border-radius:0; color:var(--text); padding:0 8px; }
 .dmx-cmd-in:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .dmx-cmd-ghost { position:absolute; inset:0; padding:0 8px; display:flex; align-items:center; pointer-events:none; font-family:var(--mono); font-size:13px; white-space:pre; overflow:hidden; }
 .dmx-cmd-ghost .typed { visibility:hidden; }
 .dmx-cmd-ghost .hint { color:var(--text-faint); }
-.dmx-cmd-done { position:absolute; inset:0; padding:0 8px; font:13px/30px var(--mono); color:var(--text-dim); pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dmx-cmd-done { position:absolute; inset:0; padding:0 8px; font:13px/var(--cmd-h, 30px) var(--mono); color:var(--text-dim); pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .dmx-cmd-in::placeholder { color:var(--text-dim); }
 .dmx-cmd-in:placeholder-shown { text-overflow:ellipsis; }
 .dmx-cmd-in:has(~ .dmx-cmd-done:not(:empty))::placeholder { color:transparent; }
-.dmx-cmd-msg { font:11px/1.35 var(--mono); padding:3px 8px; white-space:pre-wrap; color:var(--text-dim); }
+.dmx-cmd-msg { font:11px/1.35 var(--mono); flex:none; padding:3px 8px; border-bottom:1px solid var(--border); white-space:pre-wrap; color:var(--text-dim); }
 .dmx-cmd-msg:empty { display:none; }
 .dmx-cmd-msg.err { color:var(--err-text, var(--err)); }
 /* object views (lib/objects.js): tiles and tables from the kit (.sc-tiles, .sc-tbl row states) */
 .dmx-objs { flex:1; min-height:0; display:flex; flex-direction:column; }
 .dmx-objs > .sc-tbl.fill { flex:1; height:auto; }
 .dmx-objs .sc-tiles.swipe .sc-tile { touch-action:none; }
-.dmx-thumb-cell { display:block; width:100%; height:18px; }
+.sc-tbl-body .sc-cell.dmx-look { padding:0; }
+.sc-tbl-body > .sc-tbl-row:has(> .dmx-look) { contain-intrinsic-size:auto 30px; } /* its height before it is drawn: nothing under the table jumps */
+.dmx-look :is(canvas, img, svg) { display:block; box-sizing:border-box; width:100%; height:30px; object-fit:cover; background:var(--bg-deep); }
+.dmx-look svg { padding:4px; }
 .dmx-warn { color:var(--warn); }
 /* image fields (lib/pictures.js): the picture in a cell, the form's button, the picker */
 .dmx-pic-cell { display:flex; align-items:center; justify-content:center; height:20px; }
@@ -88,6 +91,9 @@ export function setOptions(select, options) {
 
 /** The kinds an operator knows by name: nobody calls a type by its number. */
 const NAMED = new Set(['fixture-type', 'channel-type', 'family']);
+
+/** The name of a record, its id when it has none. */
+export const nameOf = (model, kind, id) => model.rec[kind]?.get(Number(id))?.name || String(id ?? '—');
 
 /** What a record is called: `<id> · <name>`, of a type only its name (the id alone when unnamed). */
 export function label(model, kind, id) {
@@ -187,7 +193,7 @@ export function dmxSelection(ctx, show) {
   };
 }
 
-/** Pick areas of an effect's pixel map by their numbers: the Pixels panel and the Inspector mark them, the other panels their fixtures. */
+/** Pick areas of an effect by their numbers: the Pixels panel and the Inspector mark them, the other panels their fixtures. */
 export function pickAreas(ctx, show, id, areas, numbers) {
   const { model } = show;
   const { ids, parts } = pack(model, [...new Map(numbers.flatMap((i) => (areas[i] ? selectedBy(model, areas[i]) : [])).map((x) => [String(x), x])).values()]);
@@ -215,7 +221,7 @@ export function pixelTargets(show, sel) {
 export const targetLabel = (model, area) => (area.group ? label(model, 'group', area.group) : label(model, 'fixture', area.fixture));
 
 /**
- * The menu that brings fixtures into a pixel map (`map`: an effect's `pixels`, or null for a new one): the selected ones, a
+ * The menu that brings fixtures into a pixel map (`map`: an effect, or null for a new one): the selected ones, a
  * group as a whole, or a single one. `onPick(targets)` gets those that can come in ({ group } or { fixture }).
  */
 export function pixelItems(ctx, show, sel, map, onPick) {
@@ -358,8 +364,8 @@ export function commandText(t, res) {
  * The command-line input both the Programmer and the Keypad show. Before anything is typed it reads the command of the
  * selection, which `At 50` or `Release` goes to; → takes that text into the line to change it. Enter runs, Tab completes (the faint ghost text
  * previews the top suggestion), ↑/↓ walk the page's history, Escape leaves. A failed line stays for fixing with the
- * failing word marked below; an executed one joins the history, and what it did stands in the empty line for a moment,
- * so nothing under the line moves.
+ * failing word marked in `msg`; an executed one joins the history, and what it did stands in the empty line for a moment,
+ * so nothing under the line moves. `el` is the line, for a pane header or a body, `msg` what goes under it, in the body.
  */
 export function commandLine(ctx, show, sel) {
   const { h } = ctx.ui;
@@ -459,9 +465,10 @@ export function commandLine(ctx, show, sel) {
   showSelection();
   input.addEventListener('input', refreshGhost);
   input.addEventListener('scroll', () => (ghost.scrollLeft = input.scrollLeft));
-  const el = h('div', { class: 'dmx-cmd' }, h('div', { class: 'dmx-cmd-row' }, h('div', { class: 'dmx-cmd-wrap' }, input, ghost, done)), msg);
+  const el = h('div', { class: 'dmx-cmd' }, input, ghost, done);
   return {
     el,
+    msg,
     input,
     run,
     nav,

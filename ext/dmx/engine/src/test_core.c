@@ -3,7 +3,7 @@
  *   make test      builds it with AddressSanitizer and runs it; the exit code is the failure count.
  *
  * Covers: lists that grow as used (past the first allocation, up to a cap), deletes that free inner lists,
- * value lists of a full show, fixtures on shared addresses, groups (ranges, nesting, cycles), effects (modes, programmer, wave, tempo, cells, pixels), compile → tick →
+ * value lists of a full show, fixtures on shared addresses, groups (ranges, nesting, cycles), effects (place, time, curve, colors, mix; pictures, palettes, cues), cuelists over each other, compile → tick →
  * wire bytes, and E1.31 data and discovery packet layout. */
 
 #include "dmx_show.h"
@@ -220,6 +220,18 @@ static int wire_is(dmx_show_engine_t *se, double sec, int n, const int *pct)
 }
 #define WIRE(se, sec, ...) wire_is(se, sec, (int)(sizeof((int[]){ __VA_ARGS__ }) / sizeof(int)), (int[]){ __VA_ARGS__ })
 
+/* A new engine for the show that goes on where the old one was. */
+static dmx_show_engine_t *again(dmx_show_t *s, dmx_show_engine_t *se)
+{
+    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
+    dmx_show_engine_destroy(se);
+    se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    dmx_show_runtime_restore(se, snap);
+    dmx_show_runtime_snap_free(snap);
+    return se;
+}
+
 /* What each mode does to a channel at 40 % while the curve goes 0 → 1, and that size 0 leaves it alone. */
 static void test_effect_modes(void)
 {
@@ -283,6 +295,7 @@ static void test_effect_wave(void)
     dmx_show_t *s = fx_rig(4, 1.0f, 1.0f, r);
     dmx_effect_row_t *live = &s->effects[0].rows[0];
     dmx_show_engine_t *se = dmx_show_compile(s);
+    const uint32_t program = dmx_show_program_len(se);
     CHECK(se != NULL && WIRE(se, 0.9, 90, 65, 40, 15));     /* a whole cycle over the four: no two together */
     live->offset = 0.0f; dmx_show_apply_effects(se);
     CHECK(WIRE(se, 0.0, 90, 90, 90, 90));
@@ -290,21 +303,65 @@ static void test_effect_wave(void)
     CHECK(WIRE(se, 0.0, 95, 85, 75, 65));
     dmx_show_engine_destroy(se);
 
-    static const struct { int n, buddying, wings, pct[7]; } waves[] = {
-        { 4, 2, 1, { 90, 90, 40, 40 } },
-        { 4, 1, 2, { 90, 40, 40, 90 } },                    /* from the ends to the middle */
-        { 5, 1, 2, { 90, 57, 23, 57, 90 } },
-        { 4, 9, 9, { 90, 90, 90, 90 } },
-        { 6, 1, 3, { 90, 40, 40, 90, 90, 40 } },
+    static const struct { int n, buddying, wings, repeat, shuffle, pct[8]; } waves[] = {
+        { 4, 2, 1, 0, 0, { 90, 90, 40, 40 } },
+        { 4, 1, 2, 0, 0, { 90, 40, 40, 90 } },              /* from the ends to the middle */
+        { 5, 1, 2, 0, 0, { 90, 57, 23, 57, 90 } },
+        { 4, 9, 9, 0, 0, { 90, 90, 90, 90 } },
+        { 6, 1, 3, 0, 0, { 90, 40, 40, 90, 90, 40 } },
+        { 5, 1, 1, 2, 0, { 90, 40, 90, 40, 90 } },          /* over and over */
+        { 6, 2, 1, 2, 0, { 90, 90, 40, 40, 90, 90 } },
+        { 3, 1, 1, 9, 0, { 90, 79, 68 } },                  /* longer than there are lights: the start of it */
+        { 6, 1, 2, 2, 0, { 90, 40, 90, 90, 40, 90 } },
+        { 5, 1, 1, 0, 1, { 90, 30, 70, 10, 50 } },          /* each place once, neighbours far apart */
+        { 8, 2, 1, 0, 1, { 90, 90, 40, 40, 65, 65, 15, 15 } },
     };
     for (size_t i = 0; i < sizeof waves / sizeof *waves; i++) {
         dmx_show_destroy(s);
-        r.buddying = waves[i].buddying; r.wings = waves[i].wings;
+        r.buddying = waves[i].buddying; r.wings = waves[i].wings; r.repeat = waves[i].repeat; r.shuffle = waves[i].shuffle;
         s = fx_rig(waves[i].n, 1.0f, 1.0f, r);
         se = dmx_show_compile(s);
         CHECK(se != NULL && wire_is(se, 0.9, waves[i].n, waves[i].pct));
+        /* the same as an edit of the one that runs */
+        dmx_effect_row_t *row = &s->effects[0].rows[0];
+        const dmx_effect_row_t then = *row;
+        *row = ROW; row->mode = DMX_EFF_ABSOLUTE; row->offset = 1.0f;
+        CHECK(dmx_show_row_live(&then, row));
+        dmx_show_apply_effects(se);
+        int plain[8], n = waves[i].n;
+        for (int k = 0; k < n; k++) plain[k] = (90 * n - 100 * k + n / 2) / n;
+        CHECK(wire_is(se, 0.0, n, plain));
+        *row = then;
+        dmx_show_apply_effects(se);
+        CHECK(wire_is(se, 0.0, n, waves[i].pct) && (n != 4 || dmx_show_program_len(se) == program));
         dmx_show_engine_destroy(se);
     }
+    dmx_show_destroy(s);
+
+    /* standing still it is where its phase is; curve, direction and mode change while it runs, but not every mode */
+    r = ROW; r.mode = DMX_EFF_ABSOLUTE; r.direction = DMX_EFF_STILL; r.phase = 0.3f;
+    s = fx_rig(2, 1.0f, 1.0f, r);
+    live = &s->effects[0].rows[0];
+    se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 0.4, 30, 30) && WIRE(se, 7.3, 30, 30));
+    live->curve_id = DMXE_CURVE_RAMP_DOWN; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 70, 70));
+    live->direction = DMX_EFF_FORWARD; live->phase = 0.4f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 90, 90));                           /* 7.7 cycles and the phase */
+    live->mode = DMX_EFF_ATTRACTED; live->size = 0.5f; live->phase = 0.8f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 25, 25));
+    const dmx_effect_row_t was = *live;
+    live->mode = DMX_EFF_SCALE; dmx_show_apply_effects(se);
+    CHECK(!dmx_show_row_live(&was, live) && WIRE(se, 0.0, 25, 25));
+    se = again(s, se);
+    CHECK(WIRE(se, 0.0, 0, 0));
+    dmx_effect_row_t other = *live;
+    other.channel_type = 2; CHECK(!dmx_show_row_live(live, &other));
+    other = *live; other.group_id = 0; CHECK(!dmx_show_row_live(live, &other));
+    other = *live; other.color = DMX_EFF_RED; CHECK(!dmx_show_row_live(live, &other));
+    other.color = DMX_EFF_WHITE; live->color = DMX_EFF_BLUE; CHECK(dmx_show_row_live(live, &other));
+    live->curve_id = DMXE_N_FORMS; CHECK(dmx_show_effect_add_row(s, 1, live) < 0);
+    dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 
     r = ROW; r.mode = DMX_EFF_ABSOLUTE; r.offset = 0.4f;
@@ -355,11 +412,7 @@ static void test_effect_follow(void)
     CHECK(WIRE(se, 5.0, 40));
     CHECK(dmx_show_effect_follow(s, 1, "speedHz", 0, 0, 2.0f) == 1);
     s->effects[0].speed_hz = 0.1f; s->effects[0].rows[0].size = 0.1f;               /* an edit meanwhile */
-    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
-    dmx_show_engine_destroy(se);
-    se = dmx_show_compile(s);
-    dmx_show_runtime_restore(se, snap);
-    dmx_show_runtime_snap_free(snap);
+    se = again(s, se);
     CHECK(se != NULL && WIRE(se, 0.1, 60));
     s->effects[0].tempo = 1; dmx_show_set_bpm(s, 60.0f); dmx_show_apply_effects(se); /* the tempo leads */
     CHECK(WIRE(se, 0.1, 70));
@@ -390,11 +443,7 @@ static void test_effect_time(void)
     dmx_show_set_bpm(s, -1.0f); dmx_show_apply_effects(se);
     CHECK(WIRE(se, 7.0, 50));                           /* 0 BPM holds */
     s->effects[0].rows[0].rate = 0.5f; dmx_show_set_bpm(s, 120.0f);
-    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
-    dmx_show_engine_destroy(se);
-    se = dmx_show_compile(s);
-    dmx_show_runtime_restore(se, snap);
-    dmx_show_runtime_snap_free(snap);
+    se = again(s, se);
     dmx_effect_run_t run;
     CHECK(dmx_show_effect_run(se, 0, &run) == 0 && run.id == 1 && run.speed == 2.0f && fabs(run.cycles - 1000.5) < 1e-3);
     CHECK(dmx_show_effect_run(se, 1, &run) < 0);
@@ -432,11 +481,7 @@ static void test_cue_effects(void)
     CHECK(dmx_show_effect_taken(se, 0, &id, &level) == 1 && id == 1 && level == 1.0f && dmx_show_effect_taken(se, 0, &id, &level) == 0);
     dmx_show_effect_level(se, 1, 1.0f);                 /* the level it is going to: the fade goes on */
     CHECK(WIRE(se, 1.0, 50) && WIRE(se, 0.5, 75));
-    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);   /* also over a recompile */
-    dmx_show_engine_destroy(se);
-    se = dmx_show_compile(s);
-    dmx_show_runtime_restore(se, snap);
-    dmx_show_runtime_snap_free(snap);
+    se = again(s, se);                                  /* also over a recompile */
     CHECK(WIRE(se, 0.25, 87) && WIRE(se, 5.0, 100));
     dmx_show_cuelist_level(se, 2, 0.5f);                /* the fader of its cuelist dims it */
     CHECK(WIRE(se, 0.1, 50));
@@ -472,6 +517,107 @@ static void test_cue_effects(void)
     dmx_show_destroy(s);
 }
 
+/* A cuelist has its channels only as far as it plays: off it changes nothing, and it takes over and gives back over its
+   fades and by its fader. Channels: dimmer (HTP), pan (LTP, home 50 %), a MIN and a MULT, both home 80 %. */
+#define CUES(se, sec, d, p, lo, mul) wire_is(se, sec, 4, (const int[]){ d, p, lo, mul })
+static void test_cuelist_off(void)
+{
+    static const dmx_blend_t blend[] = { DMX_BLEND_LTP, DMX_BLEND_MIN, DMX_BLEND_MULT };
+    static const float home[] = { 0.5f, 0.8f, 0.8f };
+    /* [list][cue - 1][channel type - 1]; -1 releases, -2 is not in the cue */
+    static const float value[2][3][4] = {
+        { { 0.6f, 0.2f, -2.0f, -2.0f }, { 0.6f, -1.0f, -2.0f, -2.0f }, { 0.6f, -2.0f, -2.0f, -2.0f } },
+        { { 1.0f, 1.0f, 0.4f, 0.5f }, { 0.2f, -1.0f, -1.0f, -1.0f }, { 0.2f, -2.0f, -2.0f, -2.0f } },
+    };
+    dmx_show_t *s = rig(0);
+    CHECK(dmx_show_add_fixture_type(s, 2, "Head") == 2);
+    CHECK(dmx_show_ft_add_channel(s, 2, 1, 0, 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    for (int i = 0; i < 3; i++) {
+        const dmx_id_t ct = (dmx_id_t)(i + 2);
+        CHECK(dmx_show_add_channel_type(s, ct, 1, "", blend[i], 0, home[i]) == ct);
+        CHECK(dmx_show_ft_add_channel(s, 2, ct, 0, i + 2, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    }
+    CHECK(dmx_show_add_fixture(s, 1, "head", 2, 1, 1) == 1);
+    for (int l = 0; l < 2; l++) {
+        const dmx_id_t cl = (dmx_id_t)(l + 1);
+        CHECK(dmx_show_add_cuelist(s, cl, "", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, l ? 2.0f : 0.0f) == cl);
+        for (int q = 0; q < 3; q++) {
+            CHECK(dmx_show_cuelist_add_cue(s, cl, (float)(q + 1), "", l ? 2.0f : 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+            for (int c = 0; c < 4; c++)
+                if (value[l][q][c] > -2.0f) CHECK(dmx_show_cue_set(s, cl, (float)(q + 1), 1, 0, (dmx_id_t)(c + 1), value[l][q][c]) == 0);
+        }
+    }
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL && dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
+    CHECK(CUES(se, 0.1, 0, 50, 80, 80));                /* none has played */
+    dmx_show_cuelist_goto(se, 1, 1.0f);
+    CHECK(CUES(se, 0.1, 60, 20, 80, 80));               /* the second is off, whatever its fader does */
+    dmx_show_cuelist_level(se, 2, 0.5f);
+    CHECK(CUES(se, 0.1, 60, 20, 80, 80));
+    dmx_show_cuelist_level(se, 2, 1.0f);
+
+    dmx_show_cuelist_goto(se, 2, 1.0f);                 /* in over 2 s */
+    CHECK(CUES(se, 1.0, 60, 60, 70, 60));
+    dmx_show_cuelist_goto(se, 1, 2.0f);                 /* what is under it is live: pan is released, so home */
+    CHECK(CUES(se, 0.0, 60, 75, 70, 60) && CUES(se, 1.0, 100, 100, 40, 40));
+    dmx_show_cuelist_goto(se, 1, 1.0f);
+    dmx_show_cuelist_level(se, 2, 0.5f);                /* the fader: how much of it there is */
+    CHECK(CUES(se, 0.1, 60, 60, 70, 60));
+    dmx_show_cuelist_level(se, 2, 0.0f);
+    CHECK(CUES(se, 0.1, 60, 20, 80, 80));
+    dmx_show_cuelist_level(se, 2, 1.0f);
+    se = again(s, se);                                  /* a recompile keeps who plays */
+    CHECK(CUES(se, 0.1, 100, 100, 40, 40));
+
+    for (int q = 2; q <= 3; q++) {                      /* released, or not in the cue: given back over its fade */
+        dmx_show_cuelist_goto(se, 2, (float)q);
+        CHECK(CUES(se, 1.0, 60, 60, 70, 60) && CUES(se, 1.0, 60, 20, 80, 80));
+        dmx_show_cuelist_goto(se, 2, 1.0f);
+        CHECK(CUES(se, 2.0, 100, 100, 40, 40));
+    }
+    dmx_show_cuelist_off(se, 2);                        /* and so over the off fade */
+    CHECK(CUES(se, 1.0, 60, 60, 70, 60));
+    dmx_show_cuelist_off(se, 2);                        /* once more does not start it again */
+    CHECK(CUES(se, 0.5, 60, 40, 80, 70));
+    dmx_show_cuelist_goto(se, 2, 1.0f);                 /* back in, from the quarter that is left */
+    CHECK(CUES(se, 0.0, 60, 40, 80, 70) && CUES(se, 1.0, 63, 70, 63, 55) && CUES(se, 1.0, 100, 100, 40, 40));
+    dmx_show_cuelist_off(se, 2);
+    CHECK(CUES(se, 2.0, 60, 20, 80, 80) && CUES(se, 5.0, 60, 20, 80, 80));
+    dmx_show_cuelist_goto(se, 2, 1.0f);                 /* gone: it starts from nothing */
+    CHECK(CUES(se, 0.0, 60, 20, 80, 80) && CUES(se, 1.0, 60, 60, 70, 60));
+    dmx_show_cuelist_off(se, 2);
+    dmx_show_cuelist_off(se, 1);
+    CHECK(CUES(se, 2.0, 0, 50, 80, 80));
+    dmx_show_set_channel_type_default(se, 2, 0.3f);     /* nobody has it: its home is live */
+    CHECK(CUES(se, 0.1, 0, 30, 80, 80));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* Cuelists lie over each other in the order of their ids, however they arrive. */
+static void test_cuelist_order(void)
+{
+    static const dmx_id_t ids[] = { 10, 2, 7 };
+    dmx_show_t *s = rig(0);
+    CHECK(dmx_show_add_fixture_type(s, 2, "Pan") == 2 && dmx_show_add_channel_type(s, 2, 1, "Pan", DMX_BLEND_LTP, 0, 0.5f) == 2);
+    CHECK(dmx_show_ft_add_channel(s, 2, 2, 0, 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0 && dmx_show_add_fixture(s, 1, "", 2, 1, 1) == 1);
+    dmx_show_engine_t *se = NULL;
+    for (int i = 0; i < 3; i++) {                       /* one more while the others play */
+        const dmx_id_t id = ids[i];
+        CHECK(dmx_show_add_cuelist(s, id, "", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == id);
+        CHECK(dmx_show_cuelist_add_cue(s, id, 1.0f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE && dmx_show_cue_set(s, id, 1.0f, 1, 0, 2, (float)id * 0.1f) == 0);
+        se = se ? again(s, se) : dmx_show_compile(s);
+        dmx_show_cuelist_goto(se, id, 1.0f);
+        CHECK(WIRE(se, 0.1, 100));
+    }
+    dmx_show_cuelist_off(se, 10);
+    CHECK(WIRE(se, 0.1, 70));
+    dmx_show_cuelist_off(se, 7);
+    CHECK(WIRE(se, 0.1, 20));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
 /* The cue that runs is the one that ran, whatever comes or goes before it. */
 static void test_cue_kept(void)
 {
@@ -485,11 +631,7 @@ static void test_cue_kept(void)
         CHECK(WIRE(se, 0.1, 40));
         if (del) CHECK(dmx_show_cue_delete(s, 1, (float)del) == 0);
         else CHECK(dmx_show_cuelist_add_cue(s, 1, 0.5f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
-        dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
-        dmx_show_engine_destroy(se);
-        se = dmx_show_compile(s);
-        dmx_show_runtime_restore(se, snap);
-        dmx_show_runtime_snap_free(snap);
+        se = again(s, se);
         CHECK(WIRE(se, 0.1, del == 2 ? 0 : 40));            /* the cue itself gone: dark */
         dmx_show_engine_destroy(se);
         dmx_show_destroy(s);
@@ -537,9 +679,9 @@ static void test_effect_cells(void)
     dmx_show_destroy(s);
 }
 
-/* A dimmer in the show of rig(), and RGB fixtures 1.. of `cells` cells each (0: one color of the whole fixture) from slot 1;
-   effect 1 shows pixels on them. */
-static dmx_show_t *px_rig(int n, int cells, float gamma)
+/* A dimmer in the show of rig(), and RGB fixtures 1.. of `cells` cells each (0: one color of the whole fixture) from slot 1.
+   Effect 1 lays colors along the lights of its areas, or of `group`: frames of a picture, a color a cell. */
+static dmx_show_t *px_rig(int n, int cells, dmx_id_t group)
 {
     dmx_show_t *s = rig(0);
     for (int c = 0; c < 3; c++) CHECK(dmx_show_add_channel_type(s, (dmx_id_t)(2 + c), 1, "RGB", DMX_BLEND_HTP, 1, 0.0f) != DMX_ID_NONE);
@@ -547,17 +689,27 @@ static dmx_show_t *px_rig(int n, int cells, float gamma)
     int per = cells ? 3 * cells : 3;
     for (int i = 0; i < per; i++) CHECK(dmx_show_ft_add_channel(s, 2, (dmx_id_t)(2 + i % 3), cells ? i / 3 + 1 : 0, i + 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
     for (int i = 0; i < n; i++) CHECK(dmx_show_add_fixture(s, (dmx_id_t)(i + 1), "bar", 2, 1, 1 + i * per) == (dmx_id_t)(i + 1));
+    if (group) CHECK(dmx_show_add_group(s, group, "g") == group);
     CHECK(dmx_show_add_effect(s, 1, "px", 1.0f, 0, 0.0f) == 1);
-    CHECK(dmx_show_effect_set_pixels(s, 1, 2, 3, 4, gamma) == 0);
+    CHECK(dmx_show_effect_set_colors(s, 1, NULL, 0, 1, 0, DMXE_COLORS_EVEN, 1.0f) == 0);
+    for (int c = 0; c < 3; c++) {
+        const dmx_effect_row_t r = { .group_id = group, .channel_type = (dmx_id_t)(2 + c), .color = (dmx_eff_color_t)(DMX_EFF_RED + c),
+                                     .curve_id = DMXE_CURVE_RAMP_DOWN, .direction = DMX_EFF_STILL, .offset = 1.0f, .rate = 1.0f,
+                                     .buddying = 1, .wings = 1, .mode = DMX_EFF_ABSOLUTE, .size = 1.0f };
+        CHECK(dmx_show_effect_add_row(s, 1, &r) == 0);
+    }
     return s;
 }
 
-/* Frames of pixels on fixtures: from the first frame to the stop, with the level, the programmer, rows on top, gamma and a
-   recompile. */
+/* All three color rows of effect 1. */
+#define EACH_ROW(s, ...) do { for (int ri_ = 0; ri_ < 3; ri_++) { dmx_effect_row_t *r_ = &(s)->effects[0].rows[ri_]; __VA_ARGS__; } } while (0)
+
+/* Frames of a picture on fixtures: from the first frame to the stop, with the level, the programmer, rows after them, gamma
+   and a recompile. */
 static void test_effect_pixels(void)
 {
     static const uint8_t f1[6] = { 255, 0, 128, 51, 102, 204 }, f2[6] = { 0, 255, 0, 0, 0, 255 };
-    dmx_show_t *s = px_rig(3, 0, 1.0f);
+    dmx_show_t *s = px_rig(3, 0, 0);
     CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0);
     CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, -1, 1, 0) < 0 && dmx_show_effect_add_area(s, 9, DMX_SEL_FIXTURE, 1, 1, 1, 0) < 0);
     CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
@@ -568,12 +720,12 @@ static void test_effect_pixels(void)
     if (!se) { dmx_show_destroy(s); return; }
     CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
     dmx_show_cuelist_snap(se, 1, 1.0f);
-    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) < 0);                                     /* stopped */
+    CHECK(dmx_show_effect_frame(se, 1, f1, 6) < 0);                                      /* stopped */
     CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));
     dmx_show_effect_level(se, 1, 1.0f);
     CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));                                   /* no frame yet: the cue */
-    CHECK(dmx_show_effect_pixels(se, 1, f1, 3) < 0 && dmx_show_effect_pixels(se, 9, f1, 6) < 0);
-    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) == 0);
+    CHECK(dmx_show_effect_frame(se, 1, f1, 3) < 0 && dmx_show_effect_frame(se, 9, f1, 6) < 0 && dmx_show_effect_frame(se, 1, f1, 0) < 0);
+    CHECK(dmx_show_effect_frame(se, 1, f1, 6) == 0);
     CHECK(WIRE(se, 0.1, 20, 40, 80, 100, 0, 50, 40, 0, 0));                              /* fixture 2 has the first cell */
     CHECK(WIRE(se, 3.0, 20, 40, 80, 100, 0, 50, 40, 0, 0));                              /* the last frame stays */
     dmx_show_effect_level(se, 1, 0.5f);
@@ -585,46 +737,43 @@ static void test_effect_pixels(void)
     dmx_show_apply_programmer(se);
     dmx_show_effect_level(se, 1, 1.0f);
 
-    /* a recompile that adds an area and a fixture keeps what is lit until the next frame, which is a longer one */
-    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 3, 1, 1, 0) == 0);
-    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
-    dmx_show_engine_destroy(se);
-    se = dmx_show_compile(s);
-    dmx_show_runtime_restore(se, snap);
-    dmx_show_runtime_snap_free(snap);
-    CHECK(WIRE(se, 0.1, 20, 40, 80, 100, 0, 50, 0, 0, 0));
-    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) < 0);
-    static const uint8_t f3[9] = { 0, 255, 0, 0, 0, 255, 51, 51, 51 };
-    CHECK(dmx_show_effect_pixels(se, 1, f3, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 0, 100, 0, 20, 20, 20));
+    /* a recompile that adds an area, a fixture and another order keeps what is lit until the next frame, which is a longer one */
+    s->effects[0].n_areas = 0;
+    for (dmx_id_t id = 1; id <= 3; id++) CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, id, 1, 1, 0) == 0);
+    se = again(s, se);
+    CHECK(WIRE(se, 0.1, 20, 40, 80, 100, 0, 50, 40, 0, 0));
+    CHECK(dmx_show_effect_frame(se, 1, f1, 6) < 0);
+    static const uint8_t f3[9] = { 0, 0, 255, 0, 255, 0, 51, 51, 51 };
+    CHECK(dmx_show_effect_frame(se, 1, f3, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 0, 100, 0, 20, 20, 20));
 
     dmx_show_effect_level(se, 1, 0.0f);
     CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));
     dmx_show_effect_level(se, 1, 1.0f);
     CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));                                   /* started again: the old frame is gone */
     s->effects[0].gamma = 2.0f; dmx_show_apply_effects(se);
-    static const uint8_t half[9] = { 128, 128, 128, 0, 0, 255, 0, 0, 0 };
-    CHECK(dmx_show_effect_pixels(se, 1, half, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 25, 25, 25, 0, 0, 0));
+    static const uint8_t half[9] = { 0, 0, 255, 128, 128, 128, 0, 0, 0 };
+    CHECK(dmx_show_effect_frame(se, 1, half, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 25, 25, 25, 0, 0, 0));
     dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 
-    /* the rows of the effect work on its pixels, and a later effect replaces them */
-    s = px_rig(2, 0, 1.0f);
-    CHECK(dmx_show_add_group(s, 1, "all") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 9) == 0);
+    /* a row after them works on the colors, on the same lights without a group of its own, and a later effect replaces them */
+    s = px_rig(2, 0, 0);
     dmx_effect_row_t r = ROW;
-    r.channel_type = 3; r.mode = DMX_EFF_SCALE; r.curve_id = DMXE_CURVE_SQUARE_PWM; r.width = 0.5f;
+    r.group_id = 0; r.channel_type = 3; r.mode = DMX_EFF_SCALE; r.curve_id = DMXE_CURVE_SQUARE_PWM; r.width = 0.5f; r.offset = 1.0f;
     CHECK(dmx_show_effect_add_row(s, 1, &r) == 0);
     CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
-    CHECK(dmx_show_add_effect(s, 2, "over", 1.0f, 0, 1.0f) == 2 && dmx_show_effect_set_pixels(s, 2, 2, 0, 0, 1.0f) == 0);
-    CHECK(dmx_show_effect_add_area(s, 2, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
+    CHECK(dmx_show_add_effect(s, 2, "over", 1.0f, 0, 1.0f) == 2 && dmx_show_effect_set_colors(s, 2, NULL, 0, 1, 0, DMXE_COLORS_EVEN, 1.0f) == 0);
+    CHECK(dmx_show_effect_add_row(s, 2, &s->effects[0].rows[0]) == 0 && dmx_show_effect_add_area(s, 2, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
     se = dmx_show_compile(s);
     dmx_show_effect_level(se, 1, 1.0f);
-    CHECK(se != NULL && dmx_show_effect_pixels(se, 1, f2, 6) == 0 && dmx_show_effect_pixels(se, 2, f1, 3) == 0);
+    CHECK(se != NULL && dmx_show_effect_frame(se, 1, f2, 6) == 0 && dmx_show_effect_frame(se, 2, f1, 3) == 0);
+    CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
     CHECK(WIRE(se, 0.25, 0, 100, 0, 100, 0, 100) && WIRE(se, 0.5, 0, 0, 0, 100, 0, 100));
     dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 }
 
-/* The cells of an area over the subfixtures of its fixture: as many, fewer, more, from the last, and an area named again. */
+/* The cells of an area over the parts of its fixture: as many, fewer, more, from the last, and an area named again. */
 static void test_pixel_cells(void)
 {
     static const struct { int cells, reverse, red[4]; } want[] = {
@@ -633,20 +782,20 @@ static void test_pixel_cells(void)
         { 2, 0, { 0, 0, 20, 20 } },
         { 1, 0, { 0, 0, 0, 0 } },
         { 8, 0, { 20, 60, 100, 40 } },                                                   /* the middle of every two: 1 3 5 7 */
-        { 8, 1, { 20, 80, 40, 0 } },
+        { 8, 1, { 40, 100, 60, 20 } },
     };
     static const uint8_t red[8] = { 0, 51, 102, 153, 204, 255, 51, 102 };
     uint8_t rgb[24] = { 0 };
     for (int i = 0; i < 8; i++) rgb[3 * i] = red[i];
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
-        dmx_show_t *s = px_rig(1, 4, 1.0f);
+        dmx_show_t *s = px_rig(1, 4, 0);
         CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 9, 3, 1, 0) == 0);                             /* a fixture that is gone still has its cells */
         CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, want[i].cells, 1, want[i].reverse) == 0);
         dmx_show_engine_t *se = dmx_show_compile(s);
         dmx_show_effect_level(se, 1, 1.0f);
         uint8_t frame[33] = { 255, 255, 255, 255, 255, 255, 255, 255, 255 };
         memcpy(frame + 9, rgb, sizeof rgb);
-        CHECK(se != NULL && dmx_show_effect_pixels(se, 1, frame, 9u + 3u * (uint32_t)want[i].cells) == 0);
+        CHECK(se != NULL && dmx_show_effect_frame(se, 1, frame, 9u + 3u * (uint32_t)want[i].cells) == 0);
         const int *w = want[i].red;
         CHECK(WIRE(se, 0.1, w[0], 0, 0, w[1], 0, 0, w[2], 0, 0, w[3], 0, 0));
         dmx_show_engine_destroy(se);
@@ -654,12 +803,12 @@ static void test_pixel_cells(void)
     }
 
     /* a color of the whole fixture beside cells of its own stays as it is; without cells it shows the area */
-    dmx_show_t *s = px_rig(1, 2, 1.0f);
+    dmx_show_t *s = px_rig(1, 2, 0);
     CHECK(dmx_show_ft_add_channel(s, 2, 2, 0, 7, DMX_RES_8BIT, 0, 0, 0.6f) == 0);
     CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 2, 1, 0) == 0);
     dmx_show_engine_t *se = dmx_show_compile(s);
     dmx_show_effect_level(se, 1, 1.0f);
-    CHECK(se != NULL && dmx_show_effect_pixels(se, 1, rgb, 9) == 0 && WIRE(se, 0.1, 20, 0, 0, 40, 0, 0, 60));
+    CHECK(se != NULL && dmx_show_effect_frame(se, 1, rgb, 9) == 0 && WIRE(se, 0.1, 20, 0, 0, 40, 0, 0, 60));
     dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 }
@@ -674,14 +823,14 @@ static int px_send(dmx_show_engine_t *se, int n, int lit)
 {
     uint8_t rgb[3 * 32] = { 0 };
     rgb[3 * lit] = 255;
-    return dmx_show_effect_pixels(se, 1, rgb, 3u * (uint32_t)n);
+    return dmx_show_effect_frame(se, 1, rgb, 3u * (uint32_t)n);
 }
 
-/* An area of a group goes over the subfixtures of all its fixtures, with a cell for each unless it has numbers of its own, and
+/* An area of a group goes over the lights of all its fixtures, with a cell for each unless it has numbers of its own, and
    follows the group. Other columns, rows and direction, gamma included, take no compile: the engine of before shows them. */
 static void test_pixel_groups(void)
 {
-    dmx_show_t *s = px_rig(3, 2, 1.0f);                                                   /* 2 cells each: slots 1 4 | 7 10 | 13 16 */
+    dmx_show_t *s = px_rig(3, 2, 0);                                                      /* 2 cells each: slots 1 4 | 7 10 | 13 16 */
     CHECK(dmx_show_add_group(s, 1, "two") == 1);
     CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 0, 0) == 0 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 3, 0, 0) == 0);
     CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 9, 0, 1, 0) == 0);               /* a group that is gone has one cell */
@@ -694,19 +843,30 @@ static void test_pixel_groups(void)
     CHECK(px_send(se, 5, 3) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0));   /* its third: fixture 3, cell 1 */
 
     /* live: the same engine, cut anew */
-    pixel_area_t *a = &s->effects[0].areas[1];
+    effect_area_t *a = &s->effects[0].areas[1];
     const uint32_t cut = px_cut(se);
     a->reverse = 1; dmx_show_apply_effects(se);
     CHECK(px_cut(se) == cut && px_send(se, 5, 1) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
-    a->reverse = 0; a->columns = 2; dmx_show_apply_effects(se);                           /* a cell a fixture */
+    a->columns = 2; dmx_show_apply_effects(se);                                           /* a cell a fixture */
     CHECK(WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));               /* what is lit stays until a frame of the new cut */
+    a->reverse = 0; dmx_show_apply_effects(se);
     CHECK(px_send(se, 5, 1) < 0 && px_send(se, 3, 1) == 0 && WIRE(se, 0.1, 100, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
     a->rows = 0; dmx_show_apply_effects(se);                                              /* 2 x 2 */
     CHECK(dmx_show_effect_cells(se, 1, 1) == 4 && px_cut(se) == cut);
     a->columns = 0; a->rows = 3; dmx_show_apply_effects(se);                              /* 2 x 3: the last two are nobody's */
     CHECK(dmx_show_effect_cells(se, 1, 1) == 6 && px_cut(se) != cut);
     CHECK(px_send(se, 7, 4) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100) && px_send(se, 7, 6) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
-    a->rows = 1; dmx_show_apply_effects(se);
+    /* a cell for each place: two lights a block, two mirrored parts, a pattern of three, fixtures */
+    a->columns = 0; a->rows = 1;
+    EACH_ROW(s, r_->buddying = 2); dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 2 && px_send(se, 3, 2) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100));
+    EACH_ROW(s, r_->buddying = 1; r_->wings = 2); dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 2 && px_send(se, 3, 1) == 0 && WIRE(se, 0.1, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
+    EACH_ROW(s, r_->wings = 1; r_->repeat = 3); dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 3 && px_send(se, 4, 1) == 0 && WIRE(se, 0.1, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
+    EACH_ROW(s, r_->repeat = 0; r_->whole = 1); dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 2 && px_send(se, 3, 2) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100));
+    EACH_ROW(s, r_->whole = 0);
     dmx_show_engine_destroy(se);
 
     /* a fixture that comes into the group has its cells after a compile, here the last ones, and an area of its own replaces them */
@@ -721,21 +881,234 @@ static void test_pixel_groups(void)
     CHECK(px_send(se, 8, 7) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100, 0, 0, 0, 0, 0, 0));
     CHECK(px_send(se, 8, 4) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
 
-    /* a frame has no more cells than a sampler reads: the rest of the subfixtures share them */
+    /* a frame has no more cells than a sampler reads: the rest of the lights share them */
     a = s->effects[0].areas;
-    a[0].columns = DMX_PIXELS_MAX - 4; a[0].rows = 1; dmx_show_apply_effects(se);
+    a[0].columns = DMX_COLORS_MAX - 4; a[0].rows = 1; dmx_show_apply_effects(se);
     CHECK(dmx_show_effect_cells(se, 1, 1) == 3 && dmx_show_effect_cells(se, 1, 2) == 1);
-    static uint8_t big[3 * DMX_PIXELS_MAX];
-    big[3 * (DMX_PIXELS_MAX - 3)] = 255;                                                  /* the middle one of the three: fixture 3 */
-    CHECK(dmx_show_effect_pixels(se, 1, big, sizeof big) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100));
+    static uint8_t big[3 * DMX_COLORS_MAX];
+    big[3 * (DMX_COLORS_MAX - 3)] = 255;                                                  /* the middle one of the three: fixture 3 */
+    CHECK(dmx_show_effect_frame(se, 1, big, sizeof big) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100));
     dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 }
 
-/* A wave and a run of pixels go along the group, not the patch: 3 1 2 here, whatever order the fixtures were made in. */
+/* The red channels of `n` lights, 3 slots each, as digits 0..9 of ten percent. */
+static const char *px_reds(dmx_show_engine_t *se, int n)
+{
+    static char out[64];
+    uint8_t w[512];
+    dmx_show_tick(se, 100000);
+    if (dmx_show_wire_u8(se, 1, w) != 0) return "";
+    for (int i = 0; i < n; i++) out[i] = (char)('0' + (w[3 * i] * 10 + 127) / 255 % 10);
+    out[n] = 0;
+    return out;
+}
+static int reds_are(dmx_show_engine_t *se, const char *want)
+{
+    const char *got = px_reds(se, (int)strlen(want));
+    if (strcmp(got, want)) fprintf(stderr, "reds: %s, not %s\n", got, want);
+    return !strcmp(got, want);
+}
+
+/* A palette: tones with their shares go over the lights of a group in every way there is, over parts or whole fixtures, each
+   area with a palette of its own, and all of it without a compile. */
+static void test_palette(void)
+{
+    enum { EVEN = DMXE_COLORS_EVEN, SHARE = DMXE_COLORS_SHARE, SMOOTH = DMXE_COLORS_SMOOTH, RING = DMXE_COLORS_RING };
+    /* red 0.1 0.2 0.3, half, a quarter and a quarter of the picture; then three times 0.9 */
+    static const uint8_t frame[24] = { 26, 0, 0, 128, 51, 0, 0, 64, 77, 0, 0, 63, 230, 0, 0, 85, 230, 0, 0, 85, 230, 0, 0, 85 };
+    static const struct { int steps, repeat, block, shuffle, whole, reverse; const char *reds; } want[] = {
+        { EVEN,   0, 1, 0, 0, 0, "1111222233339999" },
+        { EVEN,   0, 1, 0, 0, 1, "3333222211119999" },
+        { EVEN,   0, 1, 0, 1, 0, "1111222233339999" },
+        { SHARE,  0, 1, 0, 0, 0, "1111112223339999" },
+        { SHARE,  0, 1, 0, 1, 0, "1111111133339999" },                                    /* the middle fixture is just inside the first half */
+        { EVEN,   3, 1, 0, 0, 0, "1231231231239999" },
+        { EVEN,   3, 1, 0, 1, 1, "3333222211119999" },
+        { EVEN,   2, 1, 0, 0, 0, "1212121212129999" },                                    /* two places for three tones: the most common ones */
+        { SMOOTH, 0, 1, 0, 1, 0, "1111222233339999" },
+        { SHARE,  0, 6, 1, 0, 0, "1111112222229999" },                                    /* mixed: 2, 3, 4 and 6 blocks */
+        { SHARE,  0, 4, 1, 0, 0, "1111333311119999" },
+        { SHARE,  0, 3, 1, 0, 0, "1112221113339999" },
+        { SHARE,  0, 2, 1, 0, 0, "1122113322119999" },
+    };
+    dmx_show_t *s = px_rig(4, 4, 0);                                                      /* 4 lights each: 1 2 3 in a group, 4 by itself */
+    CHECK(dmx_show_add_group(s, 1, "three") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 3) == 0);
+    CHECK(dmx_show_effect_set_colors(s, 9, NULL, 0, 1, 3, EVEN, 1.0f) < 0 && dmx_show_effect_set_colors(s, 1, NULL, 0, 1, DMX_TONES_MAX + 1, EVEN, 1.0f) < 0);
+    CHECK(dmx_show_effect_set_colors(s, 1, NULL, 0, 1, 3, RING + 1, 1.0f) < 0 && dmx_show_effect_set_colors(s, 1, NULL, 0, 1, 3, EVEN, 1.0f) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 1, 0, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 4, 1, 1, 0) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(px_cut(se) == 0 && dmx_show_effect_cells(se, 1, 0) == 3 && dmx_show_effect_frame(se, 1, frame, 12) < 0);
+    effect_t *e = &s->effects[0];
+    effect_area_t *a = &e->areas[0];
+    CHECK(dmx_show_effect_frame(se, 1, frame, sizeof frame) == 0);                        /* one frame: the settings alone change the picture */
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        e->steps = want[i].steps; a->reverse = want[i].reverse;
+        EACH_ROW(s, r_->repeat = want[i].repeat; r_->buddying = want[i].block; r_->shuffle = want[i].shuffle; r_->whole = want[i].whole);
+        dmx_show_apply_effects(se);
+        if (!reds_are(se, want[i].reds)) { fprintf(stderr, "  palette %zu\n", i); CHECK(0); }
+    }
+
+    /* mixed up: as many as the shares say, not side by side, and where they are does not change */
+    EACH_ROW(s, r_->buddying = 1); dmx_show_apply_effects(se);
+    char mixed[17];
+    strcpy(mixed, px_reds(se, 16));
+    int count[10] = { 0 }, turns = 0;
+    for (int i = 0; i < 12; i++) { count[mixed[i] - '0']++; turns += i && mixed[i] != mixed[i - 1]; }
+    CHECK(count[1] == 6 && count[2] == 3 && count[3] == 3 && turns > 6);
+    CHECK(dmx_show_effect_frame(se, 1, frame, sizeof frame) == 0 && reds_are(se, mixed));
+
+    /* smooth has the tones themselves at the ends and mixes them between; as a ring it ends where it began */
+    static const uint8_t ends[16] = { 0, 0, 0, 128, 255, 0, 0, 127 };
+    EACH_ROW(s, r_->shuffle = 0);
+    e->steps = SMOOTH; e->tones = 2; dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_frame(se, 1, frame, sizeof frame) < 0 && dmx_show_effect_frame(se, 1, ends, 16) == 0);
+    uint8_t w[512];
+    dmx_show_tick(se, 100000);
+    CHECK(dmx_show_wire_u8(se, 1, w) == 0);
+    for (int i = 0; i < 12; i++) CHECK(abs(w[3 * i] - 255 * i / 11) <= 1);
+    e->steps = RING; dmx_show_apply_effects(se);
+    dmx_show_tick(se, 100000);
+    CHECK(dmx_show_wire_u8(se, 1, w) == 0);
+    for (int i = 0; i < 12; i++) CHECK(abs(w[3 * i] - (i < 6 ? 2 * i + 1 : 23 - 2 * i) * 255 / 12) <= 1);
+
+    /* more tones than lights: the first ones, which are the most common; one tone is everywhere; no share at all is the first */
+    e->tones = 16; e->steps = EVEN; dmx_show_apply_effects(se);
+    uint8_t many[2 * 4 * 16] = { 0 };
+    for (int i = 0; i < 9; i++) many[4 * i] = (uint8_t)(26 * (i + 1));
+    CHECK(dmx_show_effect_frame(se, 1, many, sizeof many) == 0 && reds_are(se, "1234567890000000"));
+    for (int steps = EVEN; steps <= RING; steps++) {
+        static const uint8_t one[8] = { 128 };
+        e->tones = 1; e->steps = steps; dmx_show_apply_effects(se);
+        CHECK(dmx_show_effect_frame(se, 1, one, 8) == 0 && reds_are(se, "5555555555550000"));
+    }
+
+    /* without tones the areas have cells of the picture again, which have no shares */
+    e->tones = 0; e->steps = SHARE; a->columns = 1; dmx_show_apply_effects(se);
+    static const uint8_t cells[6] = { 77, 0, 0, 128, 0, 0 };
+    CHECK(dmx_show_effect_frame(se, 1, cells, 6) == 0 && reds_are(se, "3333333333335555"));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* The slots of light 1 in percent, with a list of colors: `rgb` n of them. */
+static void colors(dmx_show_t *s, int steps, int n, const uint8_t *rgb)
+{ CHECK(dmx_show_effect_set_colors(s, 1, rgb, n, 0, 0, steps, 1.0f) == 0); }
+
+/* A list of colors that the curve goes through, on a group: along the lights, in time, what each channel takes, mixed in
+   as any level, from a list or from a stream of any length. */
+static void test_effect_colors(void)
+{
+    static const uint8_t three[9] = { 26, 0, 0, 51, 0, 0, 77, 0, 0 }, two[6] = { 51, 102, 204, 255, 153, 0 };
+    dmx_show_t *s = px_rig(6, 0, 1);
+    CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 6) == 0);
+    colors(s, DMXE_COLORS_EVEN, 0, NULL);
+    dmx_effect_row_t *rows = s->effects[0].rows;
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(dmx_show_programmer_set(s, 2, 0, 2, 0.4f, 0) == 0);
+    CHECK(reds_are(se, "000000"));                                                        /* no colors at all: nothing is touched */
+    colors(s, DMXE_COLORS_EVEN, 3, three); dmx_show_apply_effects(se);
+    CHECK(reds_are(se, "112233") && dmx_show_effect_frame(se, 1, three, 9) < 0);          /* at once, and it takes no frames */
+
+    /* it runs forward over the lights, backward, and one after another without a spread */
+    EACH_ROW(s, r_->direction = DMX_EFF_FORWARD); dmx_show_apply_effects(se);
+    dmx_show_effect_seek(se, 1, -0.1);                                                    /* px_reds goes on 0.1 */
+    CHECK(reds_are(se, "112233"));
+    dmx_show_effect_seek(se, 1, 1.0 / 6 - 0.1);
+    CHECK(reds_are(se, "311223"));
+    dmx_show_effect_seek(se, 1, 5.0 / 6 - 0.1);
+    CHECK(reds_are(se, "122331"));
+    EACH_ROW(s, r_->offset = 0.0f; r_->curve_id = DMXE_CURVE_RAMP); dmx_show_apply_effects(se);
+    dmx_show_effect_seek(se, 1, 0.05);
+    CHECK(reds_are(se, "111111"));
+    dmx_show_effect_seek(se, 1, 0.75);
+    CHECK(reds_are(se, "333333"));
+    EACH_ROW(s, r_->offset = 1.0f; r_->curve_id = DMXE_CURVE_RAMP_DOWN; r_->direction = DMX_EFF_STILL);
+
+    /* every place once more: fewer lights than colors have the first ones */
+    EACH_ROW(s, r_->repeat = 2); dmx_show_apply_effects(se);
+    CHECK(reds_are(se, "121212"));
+    EACH_ROW(s, r_->repeat = 0; r_->wings = 2); dmx_show_apply_effects(se);
+    CHECK(reds_are(se, "123321"));
+    EACH_ROW(s, r_->wings = 1);
+
+    /* red, green, blue as they are, white the least of them and a level the most */
+    colors(s, DMXE_COLORS_SMOOTH, 2, two); dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 20, 40, 80, 36, 44, 64) && WIRE(se, 0.0, 20, 40, 80));
+    rows[0].color = DMX_EFF_WHITE; rows[1].color = DMX_EFF_LEVEL; dmx_show_apply_effects(se);
+    uint8_t w[512];
+    dmx_show_tick(se, 1000);
+    CHECK(dmx_show_wire_u8(se, 1, w) == 0);
+    CHECK(near(w[0], 51) && near(w[1], 204) && near(w[2], 204) && near(w[15], 0) && near(w[16], 255) && near(w[17], 0));
+    rows[0].color = DMX_EFF_RED; rows[1].color = DMX_EFF_GREEN;
+
+    /* mixed in like any level: half of it, and only as a dimmer after another compile */
+    colors(s, DMXE_COLORS_EVEN, 1, two); rows[0].size = 0.5f; rows[1].mode = DMX_EFF_ATTRACTED; rows[1].size = 0.5f; dmx_show_apply_effects(se);
+    CHECK(WIRE(se, 0.0, 10, 20, 80));
+    CHECK(dmx_show_programmer_set(s, 1, 0, 2, 1.0f, 0) == 0);
+    rows[0].mode = DMX_EFF_SCALE; rows[0].size = 1.0f;
+    se = again(s, se);
+    CHECK(WIRE(se, 0.0, 20, 20, 80, 8));                                                  /* the programmer's 100 and 40 % by a fifth */
+    dmx_show_programmer_clear(s);
+    rows[0].mode = rows[1].mode = DMX_EFF_ABSOLUTE; rows[1].size = 1.0f;
+
+    /* frames of any length for the groups of the rows: another program sends them. The list stays until the first one */
+    CHECK(dmx_show_effect_set_colors(s, 1, two, 1, 1, 0, DMXE_COLORS_EVEN, 1.0f) == 0);
+    se = again(s, se);
+    CHECK(reds_are(se, "000000"));
+    dmx_show_effect_set_colors(s, 1, three, 3, 0, 0, DMXE_COLORS_EVEN, 1.0f); dmx_show_apply_effects(se);
+    dmx_show_effect_set_colors(s, 1, three, 3, 1, 0, DMXE_COLORS_EVEN, 1.0f); dmx_show_apply_effects(se);
+    CHECK(reds_are(se, "112233"));
+    static const uint8_t six[18] = { 26, 0, 0, 51, 0, 0, 77, 0, 0, 102, 0, 0, 128, 0, 0, 153, 0, 0 };
+    CHECK(dmx_show_effect_frame(se, 1, six, 18) == 0 && reds_are(se, "123456"));
+    CHECK(dmx_show_effect_frame(se, 1, six, 17) < 0 && dmx_show_effect_frame(se, 1, six, 6) == 0 && reds_are(se, "111222"));
+    se = again(s, se);
+    CHECK(reds_are(se, "111222"));                                                        /* it lasts through a compile */
+    dmx_show_effect_level(se, 1, 0.0f); dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(reds_are(se, "000000"));                                                        /* and not through a new start */
+    s->effects[0].tones = 2; s->effects[0].steps = DMXE_COLORS_SHARE; dmx_show_apply_effects(se);
+    static const uint8_t shares[12] = { 26, 0, 0, 200, 77, 0, 0, 40, 51, 0, 0, 0 };
+    CHECK(dmx_show_effect_frame(se, 1, shares, 12) == 0 && reds_are(se, "111113"));
+
+    /* a color for each light at random, the same one on all its channels, and not the same for long */
+    s->effects[0].framed = s->effects[0].tones = 0;
+    static const uint8_t pure[9] = { 255, 0, 0, 0, 255, 0, 0, 0, 255 };
+    colors(s, DMXE_COLORS_EVEN, 3, pure);
+    EACH_ROW(s, r_->direction = DMX_EFF_FORWARD; r_->curve_id = DMXE_CURVE_RANDOM; r_->offset = 0.0f);
+    dmx_show_apply_effects(se);
+    int seen[3] = { 0 };
+    for (int t = 0; t < 40; t++) {
+        dmx_show_tick(se, 125000);
+        CHECK(dmx_show_wire_u8(se, 1, w) == 0);
+        for (int i = 0; i < 6; i++) { CHECK(w[3 * i] + w[3 * i + 1] + w[3 * i + 2] == 255); for (int c = 0; c < 3; c++) seen[c] += w[3 * i + c] == 255; }
+    }
+    for (int c = 0; c < 3; c++) CHECK(seen[c] > 48 && seen[c] < 112);                     /* 80 of 240 each */
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+
+    /* a list on the areas of an effect: whole in each of them */
+    s = px_rig(5, 0, 0);
+    CHECK(dmx_show_add_group(s, 1, "g") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 3) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 1, 0, 1, 1) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 5, 0, 1, 0) == 0);
+    colors(s, DMXE_COLORS_EVEN, 3, three);
+    se = dmx_show_compile(s);
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(se != NULL && reds_are(se, "32101"));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* A wave and the cells of a picture go along the group, not the patch: 3 1 2 here, whatever order the fixtures were made in. */
 static void test_group_order(void)
 {
-    dmx_show_t *s = px_rig(2, 0, 1.0f);
+    dmx_show_t *s = px_rig(2, 0, 0);
     CHECK(dmx_show_delete_fixture(s, 1) == 0 && dmx_show_add_fixture(s, 3, "bar", 2, 1, 7) == 3 && dmx_show_add_fixture(s, 1, "bar", 2, 1, 1) == 1);
     CHECK(dmx_show_add_group(s, 1, "g") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 3, 0, 0) == 0 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 3) == 0);
     CHECK(ids_are(s, 1, "3 1 2"));
@@ -762,10 +1135,10 @@ static void line(dmx_show_t *s, dmx_id_t g, int plus, dmx_sel_target_t target, d
     CHECK(dmx_show_group_add_line(s, g, plus, target, from, from != to, to) == 0 && dmx_show_group_line_parts(s, g, a, b, every) == 0);
 }
 
-/* Parts of fixtures and every nth: what a group selects, and what a wave, pixels and the master of the group do with it. */
+/* Parts of fixtures and every nth: what a group selects, and what a wave, a picture and the master of the group do with it. */
 static void test_group_parts(void)
 {
-    dmx_show_t *s = px_rig(3, 4, 1.0f);                                                   /* cells 1..4 each: 12 slots a fixture */
+    dmx_show_t *s = px_rig(3, 4, 0);                                                   /* cells 1..4 each: 12 slots a fixture */
     for (dmx_id_t g = 1; g <= 9; g++) CHECK(dmx_show_add_group(s, g, "g") == g);
     line(s, 1, 1, DMX_SEL_FIXTURE, 1, 2, 1, 2, 1);
     line(s, 2, 1, DMX_SEL_FIXTURE, 2, 1, 4, 1, 2);                                        /* counts down */
@@ -797,6 +1170,8 @@ static void test_group_parts(void)
     dmx_show_effect_level(se, 1, 0.0f);
     dmx_show_effect_level(se, 2, 1.0f);
     CHECK(WIRE(se, 0.1, 0, 10, 0, 0, 93, 0, 0, 0, 0, 0, 27, 0, 0, 77, 0, 0, 60, 0, 0, 0, 0, 0, 43, 0));
+    s->effects[1].rows[0].whole = 1; dmx_show_apply_effects(se);                          /* two fixtures, though it comes back to 1 */
+    CHECK(WIRE(se, 0.1, 0, 20, 0, 0, 20, 0, 0, 0, 0, 0, 20, 0, 0, 70, 0, 0, 70, 0, 0, 0, 0, 0, 70, 0));
     dmx_show_engine_destroy(se);
     dmx_show_destroy(s);
 }
@@ -862,9 +1237,13 @@ int main(void)
     test_effect_pixels();
     test_pixel_cells();
     test_pixel_groups();
+    test_palette();
+    test_effect_colors();
     test_group_order();
     test_group_parts();
     test_cue_effects();
+    test_cuelist_off();
+    test_cuelist_order();
     test_cue_kept();
     test_sacn_packets();
     test_timecode_quarters();

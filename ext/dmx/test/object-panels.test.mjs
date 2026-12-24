@@ -103,20 +103,21 @@ test('Types shows one kind at a time, Effects taps the tempo; ＋ adds the first
 
   // ── Cues: no cuelist yet ──
   await sees(`document.body.textContent.includes('No cuelists yet')`, 'the hint');
-  await click(button('Add a cuelist'));
+  assert.equal(await page.eval(`${paneOf(1)}.querySelector('.pane-toolbar').children.length`), 0, 'the pane header is empty');
+  const inCues = (title, cl) => `[...${paneOf(1)}.querySelectorAll('${cl ? `[data-cuelist="${cl}"] ` : ''}.sc-btn')].find((b) => b.title.startsWith('${title}') && b.offsetWidth)`;
+  const names = `[...${paneOf(1)}.querySelectorAll('.dmx-cl-name')].map((e) => e.textContent).join()`;
+  await click(inCues('Add a cuelist'));
   await until(async () => (await bus.kv.fetch('dmx/cuelist/1'))?.name === 'Cuelist 1', { timeout: 5000, what: 'the first cuelist' });
-  await sees(`${rows(1)} === 1`, 'its row');
-  await click(button('Add a cuelist'));
-  await sees(`${rows(1)} === 2`, 'a second one in the same table');
+  await sees(`${names} === '1 · Cuelist 1'`, 'its header');
+  await click(inCues('Add a cuelist'));
+  await sees(`${names} === '1 · Cuelist 1,2 · Cuelist 2'`, 'a second one under it');
   await page.shot('cues-lists');
 
-  // Its cue sheet: ＋ stores the programmer.
+  // ＋ of a cuelist stores the programmer in it.
   await bus.kv.put('dmx/programmer/1/0/1', 0.5);
-  await click(`document.querySelector('[data-cuelist="2"] button[title="Open the cue sheet"]')`);
-  await sees(`!!${button('Store the programmer and the running effects as a new cue')}`, 'the cue sheet');
-  await click(button('Store the programmer and the running effects as a new cue'));
+  await click(inCues('Store the programmer', 2));
   await until(async () => (await bus.kv.fetch('dmx/cue/2/1'))?.values?.[0]?.value === 0.5, { timeout: 5000, what: 'the first cue' });
-  await sees(`${rows(1)} === 1`, 'its row');
+  await sees(`${paneOf(1)}.querySelectorAll('[data-cuelist="2"] .sc-tile').length === 1 && !${paneOf(1)}.querySelector('[data-cuelist="1"] .sc-tile')`, 'its tile');
   await page.shot('cues-sheet');
   assert.deepEqual(page.errors(), []);
 });

@@ -152,6 +152,9 @@ const SEEK_RETRIES: u32 = 10;
 const SLOW_INPUT: Duration = Duration::from_millis(40);
 /// A pipeline that takes this long to reach NULL on its retire thread is logged.
 const SLOW_RETIRE: Duration = Duration::from_millis(250);
+/// A build of the same key waits this long for the old pipeline. One that hangs in its plugin never gets to NULL (`vtenc_h264_hw`
+/// locks itself out when it is closed with pictures on their way); it is left behind, and its thread with it.
+const RETIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PipelineMessage {
@@ -426,6 +429,39 @@ fn retire(live: Live) {
         set_null(&pipeline);
     }
     drop(live);
+}
+
+/// Runs `stop` on a thread of its own and sends `Input::Retired` once: when it is done, or after `timeout` without it.
+fn retire_on_thread(
+    inputs: mpsc::UnboundedSender<Input>,
+    unit: UnitKey,
+    timeout: Duration,
+    stop: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    let sent = Arc::new(AtomicBool::new(false));
+    let (done, stopped) = std::sync::mpsc::channel::<()>();
+    let started = Instant::now();
+    let name = format!("{}-{}", unit.kind(), unit.id());
+    let (late, late_inputs, late_unit) = (sent.clone(), inputs.clone(), unit.clone());
+    std::thread::Builder::new().name(format!("retire-{name}")).spawn(move || {
+        stop();
+        drop(done);
+        let took = started.elapsed();
+        if took >= SLOW_RETIRE {
+            tracing::info!(unit = %unit.spec_key(), ms = took.as_millis() as u64, "a pipeline took long to stop; the other units kept running");
+        }
+        if !sent.swap(true, Ordering::SeqCst) {
+            let _ = inputs.send(Input::Retired { unit });
+        }
+    })?;
+    // Without this thread the build waits for as long as the pipeline takes.
+    let _ = std::thread::Builder::new().name(format!("await-{name}")).spawn(move || {
+        if stopped.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) && !late.swap(true, Ordering::SeqCst) {
+            tracing::error!(unit = %late_unit.spec_key(), "a pipeline does not stop; it is left behind, and a new one may start");
+            let _ = late_inputs.send(Input::Retired { unit: late_unit });
+        }
+    });
+    Ok(())
 }
 
 /// One reconciled unit: its desired spec, what runs, and its status.
@@ -1344,28 +1380,11 @@ impl Engine {
         live
     }
 
-    /// Takes `live` to NULL on a thread of its own and reports `Input::Retired` when it is gone, so the queue
-    /// goes on with the other units meanwhile.
+    /// Takes `live` to NULL on a thread of its own and reports `Input::Retired` when it is gone, or given
+    /// up (`RETIRE_TIMEOUT`), so the queue goes on with the other units meanwhile.
     fn retire_later(&mut self, key: &UnitKey, live: Live) {
         *self.retiring.entry(key.clone()).or_default() += 1;
-        let inputs = self.inputs.clone();
-        let unit = key.clone();
-        let spawned = std::thread::Builder::new()
-            .name(format!("retire-{}-{}", key.kind(), key.id()))
-            .spawn(move || {
-                let started = Instant::now();
-                retire(live);
-                let took = started.elapsed();
-                if took >= SLOW_RETIRE {
-                    tracing::info!(
-                        unit = %unit.spec_key(),
-                        ms = took.as_millis() as u64,
-                        "a pipeline took long to stop; the other units kept running"
-                    );
-                }
-                let _ = inputs.send(Input::Retired { unit });
-            });
-        if let Err(err) = spawned {
+        if let Err(err) = retire_on_thread(self.inputs.clone(), key.clone(), RETIRE_TIMEOUT, move || retire(live)) {
             // The closure (and with it the unit, whose Drop goes to NULL) is gone already: nothing is retiring.
             tracing::warn!(unit = %key.spec_key(), %err, "no retire thread; the pipeline stopped inline");
             self.release_retiring(key);

@@ -240,6 +240,7 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 | --- | --- |
 | `widget` | `duration`: a number of ms or s as its non-zero units (`1h2m3s`, `500ms`, nothing for zero). `segmented`: a toggle, which an enum of 2–4 short options gets anyway. `search`: a long enum as a field to type in (a click lists all of it, only a picked option is written). `textarea`, `color`, `file`. Any other name is a control the panel supplies (with a `column`, a grid track, it also fits the rows of a list); an unknown one falls back to the JSON type |
 | `order`, `readOnly`, `labels` | the field's place; shown, not edited; locale keys for enum values |
+| `section` | a locale key: neighbouring fields that name the same one stand under it as their heading |
 | `block`, `expanded`, `table` | the label above a full-width control; every item of a list with its form open; a list item of more than 6 plain fields as a table row all the same |
 | `all`, `own` | a table that begins with a row for all its items, or for those picked in a picture of them: a field in which they differ shows its range or ≠, and setting it sets them all; a field that belongs to one record (a name, an address), left out where several are edited |
 | `rangeEnd`, `xy`, `pairTitleKey` | pairs shown as one row: `rangeEnd: "<key>"` on the low end of a range, `xy: "<key>"` on the x of a point |
@@ -389,8 +390,8 @@ dmx/effect/1/@follow/size         (deleted)  the stored size again
   fields the owner takes this way. Scaling, formulas and conditions are the rule's.
 - **A link that is deleted while Logic is not running** leaves its last value with the owner until the owner starts again.
 
-DMX does this for effects ([ext/dmx](../ext/dmx/README.md#effects)). Values of many cells at once, such as pixels, have a stream of
-their own format (`playout.sampler`).
+DMX does this for effects ([ext/dmx](../ext/dmx/README.md#effects)). Many values at once, such as the colors of a picture, have a
+stream of their own format (`playout.sampler`).
 
 ### Contributions
 
@@ -483,8 +484,8 @@ files?, match?, order? }`:
 - **`media.playlists`**: `{ list, create, append, remove, event, ready }`. The playlist service the Media panel uses: the request
   keys that list playlist rundowns, make one, append a cue and remove one, the `event` bus key saying they changed, and the `ready`
   liveliness pattern of the provider. The Rundown offers it.
-- **`playout.sampler`**: `{ address, field?, on?, frames }`. The colors of parts of a channel's or an input's picture, as bytes on a
-  key of your own ([ext/playout](../ext/playout/README.md#colors-for-lights)). DMX lights follow a picture this way.
+- **`playout.sampler`**: `{ address, field?, on?, frames }`. The colors of parts of a channel's or an input's picture, or their
+  palettes, as bytes on a key of your own ([ext/playout](../ext/playout/README.md#colors-for-lights)). DMX lights follow a picture this way.
 - **`dmx.picture`**: `{ module }`. The picture under the areas of the DMX Pixels panel ([ext/dmx](../ext/dmx/README.md#pixels)).
   Playout contributes its preview.
 - **`shell.inspector`**: `{ kinds: ["<ext>.<kind>", …], module }`. The Inspector mounts `module` (`ext/<id>/inspect/*.js`,

@@ -438,6 +438,23 @@ fn a_rebuild_of_the_same_key_waits_for_the_old_pipeline() {
 }
 
 #[test]
+fn a_pipeline_that_never_stops_holds_a_rebuild_up_only_for_a_while() {
+    let key = UnitKey::Consumer("wr=main".into());
+    let (inputs, mut rx) = mpsc::unbounded_channel();
+    let (release, hung) = std::sync::mpsc::channel::<()>();
+    let started = Instant::now();
+    retire_on_thread(inputs, key.clone(), Duration::from_millis(200), move || {
+        let _ = hung.recv();
+    })
+    .unwrap();
+    wait_retired(&mut rx, &key);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    release.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(rx.try_recv().is_err(), "it is reported once, also when it stops after all");
+}
+
+#[test]
 fn an_idle_owner_cancels_a_waiting_build() {
     gst::init().unwrap();
     let (mut engine, _writes, mut inputs) = engine_with_inputs();

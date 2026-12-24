@@ -15,7 +15,7 @@ const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_B
 const demo = JSON.parse(fs.readFileSync(new URL('../demo.show.json', import.meta.url), 'utf8')).records;
 const pane = (id, panel, state = {}) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state }], activePanel: `${id}t` });
 const split = (id, direction, ratio, a, b) => ({ type: 'split', id, direction, ratio, a, b });
-const tree = split('s', 'horizontal', 0.6, split('s1', 'vertical', 0.4, pane('p1', 'dmx/cues'), split('s2', 'horizontal', 0.5, pane('p2', 'dmx/groups'), pane('p3', 'dmx/effects', { view: 'table' }))), pane('p4', 'shell/inspector'));
+const tree = split('s', 'horizontal', 0.6, split('s1', 'vertical', 0.4, pane('p1', 'dmx/cues', { tables: [1] }), split('s2', 'horizontal', 0.5, pane('p2', 'dmx/groups'), pane('p3', 'dmx/effects', { view: 'table' }))), pane('p4', 'shell/inspector'));
 
 test('the live parameters are the form’s bars: typed, stepped, dragged, and they follow', { timeout: 60_000, skip }, async (t) => {
   const { page, bus } = await startStation(t, {
@@ -86,8 +86,7 @@ test('the live parameters are the form’s bars: typed, stepped, dragged, and th
   await liveFirst('a group');
 
   // A cuelist: level, current cue, transport.
-  await page.eval(`(() => { const s = [...document.querySelectorAll('.pane-toolbar select')].find((e) => [...e.options].some((o) => o.value === '1')); s.value = s.options[0].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await pick(`document.querySelector('[data-cuelist="1"]')`, 'level');
+  await pick(`document.querySelector('[data-cuelist="1"] .dmx-cl-name')`, 'level');
   await enter('level', '62.5');
   await holds('cuelist/1/level', 0.625);
   await reads('level', '62.5%');
@@ -101,7 +100,7 @@ test('the live parameters are the form’s bars: typed, stepped, dragged, and th
   await page.shot('live-cuelist');
 
   // An effect's level.
-  const effects = (label) => `[...document.querySelectorAll('.sc-tbl-body .sc-tbl-row:not([data-cuelist])')].find((e) => e.textContent.includes('${label}'))`;
+  const effects = (label) => `[...document.querySelectorAll('.sc-tbl-body .sc-tbl-row')].find((e) => e.textContent.includes('${label}'))`;
   await pick(effects(demo['effect/1'].name), 'level');
   await enter('level', '30');
   await holds('effect/1/level', 0.3);
@@ -147,7 +146,7 @@ test('the live parameters are the form’s bars: typed, stepped, dragged, and th
 
   // A fixture has nothing live: its address says where it ends and whom it overlaps.
   await bus.kv.put('dmx/group/9', { name: 'Solo', lines: [{ plus: true, target: 'fixture', from: 3, thru: false, to: 3 }] });
-  await pick(`[...document.querySelectorAll('.sc-tile')].find((e) => e.textContent.includes('Solo'))`);
+  await pick(`[...document.querySelectorAll('.sc-tile')].find((e) => e.textContent.includes('Solo') && e.querySelector('.sc-tile-sub')?.textContent === '1')`);
   const end = () => page.eval(`document.querySelector('.dmx-insp .sc-field:has([id$="root-address"]) .dmx-insp-text')?.innerText.replace(/\\s+/g, ' ').trim()`);
   const ends = (want) => until(async () => (await end()) === want, { timeout: 5000, interval: 30, what: want }).catch(async (err) => assert.fail(`${err.message}, shows ${await end()}`));
   await ends('– 5');

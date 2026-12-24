@@ -426,44 +426,57 @@ static void apply_cue(dmx_id_t cl, double cue, yyjson_val *o, yyjson_val *n)
     if (!g_failed) apply_cue_effects(cl, (float)cue, F(n, "effects"));
 }
 
-static pixel_area_t area_of(yyjson_val *a)
+/* How the colors of an effect go into each other, by name as the manifest has them (dmxe_steps_t). */
+static int steps_of(const char *name)
 {
-    dmx_id_t group = (dmx_id_t)I(a, "group");
-    return (pixel_area_t){ group ? DMX_SEL_GROUP : DMX_SEL_FIXTURE, group ? group : (dmx_id_t)I(a, "fixture"),
-                           (int)I(a, "columns"), (int)I(a, "rows"), B(a, "reverse") };
+    static const char *const NAMES[] = { "even", "share", "smooth", "ring" };
+    for (int i = 0; name && i < (int)(sizeof NAMES / sizeof *NAMES); i++) if (!strcmp(name, NAMES[i])) return i;
+    return DMXE_COLORS_EVEN;
 }
 
-/* What an effect shows of frames of pixels: which fixtures have which cells. Where the areas are in the picture is not
-   the engine's (the frames come cut already), so moving one costs nothing here, and cutting or turning one no compile:
-   only other fixtures, groups or colors do. */
-static void apply_pixels(dmx_id_t id, yyjson_val *px)
+/* "#ff8000" into three bytes: the manifest has checked it. */
+static void rgb_of(const char *hex, uint8_t rgb[3])
+{
+    const unsigned long v = hex[0] == '#' ? strtoul(hex + 1, NULL, 16) : 0;
+    for (int c = 0; c < 3; c++) rgb[c] = (uint8_t)(v >> (16 - 8 * c));
+}
+
+static effect_area_t area_of(yyjson_val *a)
+{
+    dmx_id_t group = (dmx_id_t)I(a, "group");
+    return (effect_area_t){ group ? DMX_SEL_GROUP : DMX_SEL_FIXTURE, group ? group : (dmx_id_t)I(a, "fixture"),
+                            (int)I(a, "columns"), (int)I(a, "rows"), B(a, "reverse") };
+}
+
+/* The colors of an effect: a list of its own, or frames of a picture, with the lights that its areas are for. Where these
+   are in the picture is not the engine's (the frames come cut already). Only other fixtures or groups take a compile. */
+static void apply_colors(dmx_id_t id, yyjson_val *colors)
 {
     dmx_show_t *Sh = SHOW();
     effect_t *e = &Sh->effects[find_effect(Sh, id)];
-    yyjson_val *areas = F(px, "areas"), *a;
-    size_t i, cnt;
+    yyjson_val *areas = F(colors, "areas"), *list = F(colors, "list"), *v;
+    const int framed = S(colors, "source")[0] != 0, tones = (int)I(colors, "tones");
+    int same = e->n_areas == (int)yyjson_arr_size(areas), n = 0;
     long long cells = 0;
-    dmx_id_t types[3] = { (dmx_id_t)I(px, "red"), (dmx_id_t)I(px, "green"), (dmx_id_t)I(px, "blue") };
-    float gamma = (float)jnum(px, "gamma", 1);
-    int same = !memcmp(types, e->pixel_types, sizeof types) && e->n_areas == (int)yyjson_arr_size(areas);
-    yyjson_arr_foreach(areas, i, cnt, a) {
-        pixel_area_t to = area_of(a);
+    uint8_t rgb[3 * 256];
+    size_t i, cnt;
+    yyjson_arr_foreach(list, i, cnt, v) if (n < 256) rgb_of(yyjson_get_str(v), &rgb[3 * n++]);
+    yyjson_arr_foreach(areas, i, cnt, v) {
+        effect_area_t to = area_of(v);
         if (!to.id) return failf("area %d is of no fixture and no group", (int)i + 1);
-        cells += (long long)(to.columns ? to.columns : 1) * (to.rows ? to.rows : 1);
+        cells += tones ? tones : (long long)(to.columns ? to.columns : 1) * (to.rows ? to.rows : 1);
         same = same && e->areas[i].target == to.target && e->areas[i].id == to.id;
     }
-    if (cells > DMX_PIXELS_MAX) return failf("%lld pixels, an effect shows at most %d", cells, DMX_PIXELS_MAX);
-    if (same) {
-        e->gamma = gamma;
-        yyjson_arr_foreach(areas, i, cnt, a) e->areas[i] = area_of(a);
-        return dmx_show_apply_effects(tree_engine(H.tree));
+    if (cells > DMX_COLORS_MAX) return failf("%lld cells, an effect shows at most %d", cells, DMX_COLORS_MAX);
+    if (dmx_show_effect_set_colors(Sh, id, rgb, n, framed, tones, steps_of(S(colors, "steps")), (float)jnum(colors, "gamma", 1)) < 0) return failf("%s", dmx_show_error(Sh));
+    if (!same) e->n_areas = 0;
+    yyjson_arr_foreach(areas, i, cnt, v) {
+        effect_area_t to = area_of(v);
+        if (same) e->areas[i] = to;
+        else if (dmx_show_effect_add_area(Sh, id, to.target, to.id, to.columns, to.rows, to.reverse) < 0) return failf("%s", dmx_show_error(Sh));
     }
-    dmx_show_effect_set_pixels(Sh, id, types[0], types[1], types[2], gamma);
-    yyjson_arr_foreach(areas, i, cnt, a) {
-        pixel_area_t to = area_of(a);
-        if (dmx_show_effect_add_area(Sh, id, to.target, to.id, to.columns, to.rows, to.reverse) < 0) return failf("%s", dmx_show_error(Sh));
-    }
-    tree_mark_structural(H.tree);
+    if (same) dmx_show_apply_effect(tree_engine(H.tree), id);
+    else tree_mark_structural(H.tree);
 }
 
 static void apply_effect(dmx_id_t id, yyjson_val *o, yyjson_val *n)
@@ -498,11 +511,15 @@ static void apply_effect(dmx_id_t id, yyjson_val *o, yyjson_val *n)
         AP_NUM(P("/effect/%u/rows/%zu/swing", id, i), "swing");
         AP_NUM(P("/effect/%u/rows/%zu/seed", id, i), "seed");
         AP_NUM(P("/effect/%u/rows/%zu/width", id, i), "width");
+        AP_INT(P("/effect/%u/rows/%zu/repeat", id, i), "repeat");
+        AP_BOOL(P("/effect/%u/rows/%zu/shuffle", id, i), "shuffle");
+        AP_BOOL(P("/effect/%u/rows/%zu/whole", id, i), "whole");
+        AP_STR(P("/effect/%u/rows/%zu/color", id, i), "color");
         o = oo; n = nn;
     }
     for (int k = Sh->effects[ei].n_rows - 1; k >= (int)yyjson_arr_size(nrows) && !g_failed; k--)
         del(P("/effect/%u/rows/%d", id, k));
-    if (!g_failed) apply_pixels(id, F(n, "pixels"));
+    if (!g_failed) apply_colors(id, F(n, "colors"));
 }
 
 static void apply_iface(dmx_id_t id, yyjson_val *o, yyjson_val *n)

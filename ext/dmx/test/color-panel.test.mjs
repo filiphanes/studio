@@ -13,7 +13,7 @@ const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_B
 const demo = Object.entries(JSON.parse(fs.readFileSync(new URL('../demo.show.json', import.meta.url), 'utf8')).records);
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state: {} }], activePanel: `${id}t` });
 const split = (id, direction, ratio, a, b) => ({ type: 'split', id, direction, ratio, a, b });
-const tree = split('s', 'horizontal', 0.7, split('s1', 'horizontal', 0.5, split('s2', 'vertical', 0.5, pane('p1', 'dmx/fixtures'), pane('p2', 'dmx/cues')), pane('p3', 'dmx/color')), pane('p4', 'shell/inspector'));
+const tree = split('s', 'horizontal', 0.7, split('s1', 'horizontal', 0.5, split('s2', 'vertical', 0.5, pane('p1', 'dmx/fixtures'), { type: 'pane', id: 'p2', tabs: [{ id: 'p2t', panel: 'dmx/cues', state: { tables: [1] } }], activePanel: 'p2t' }), pane('p3', 'dmx/color')), pane('p4', 'shell/inspector'));
 
 test('the picker programs the selected fixtures; a reload keeps them selected', { timeout: 60_000, skip }, async (t) => {
   const { page, bus } = await startStation(t, {
@@ -85,7 +85,6 @@ test('the picker programs the selected fixtures; a reload keeps them selected', 
   await page.shot('color-reloaded');
 
   // With a cue in the Inspector the fixtures stay the programmer's, over a reload too.
-  await page.eval(`(() => { const s = [...document.querySelectorAll('.pane-toolbar select')].find((e) => [...e.options].some((o) => o.value === '1')); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await click(`[...document.querySelectorAll('.sc-tbl-body .sc-tbl-row')].find((e) => e.textContent.includes('RGB spots red'))`);
   await inspector('RGB spots red');
   await reload();
@@ -93,4 +92,10 @@ test('the picker programs the selected fixtures; a reload keeps them selected', 
   await sees(`${picked} === '3,4'`, 'the fixtures beside the cue');
   await click(stage('#ff0000'));
   await holds([1, 0, 0], 'a pick for the fixtures beside the cue');
+
+  // In docked tabs the panel has no bar.
+  await page.eval(`localStorage.setItem('studio.mode', 'tabs')`);
+  await reload();
+  await sees(`!!document.querySelector('.pane-tabs')`, 'the tabs');
+  assert.equal(await page.eval(`document.querySelector('.dmx-col').closest('.pane').querySelector('.pane-header').offsetHeight`), 0);
 });

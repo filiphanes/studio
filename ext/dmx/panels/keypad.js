@@ -76,7 +76,7 @@ export function mount(el, ctx) {
     }
     for (const p of PAD[r]) grid.append(special[p] ? special[p]() : key(p, 'num', () => cmd.chars(p)));
   }
-  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), cmd.el, grid));
+  el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), cmd.el, cmd.msg, grid));
 
   const render = () => {
     const L = show.model.live;

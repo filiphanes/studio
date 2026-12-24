@@ -10,11 +10,14 @@
 //! cell), so a frame costs the same at 720p and 2160p.
 //!
 //! An area is a grid of cells, one RGB triple each: the average of the cell, or the pixel under it when the cell is no
-//! bigger than one (an area without a size picks a pixel). What goes out is the triples of every area in the order of the
-//! spec, row by row, three bytes a cell and nothing else: the reader wrote the areas, so it knows how many there are. A
-//! frame like the one before it is sent once a second (`KEEP_ALIVE`), for a reader that has just come.
+//! bigger than one (an area without a size picks a pixel). An area with `colors` is a palette instead (`palette.rs`): so many
+//! of its most common tones, four bytes each, the fourth being its share of the area. What goes out is the bytes of every
+//! area in the order of the spec, cells row by row, and nothing else: the reader wrote the areas, so it knows how many there
+//! are. A frame like the one before it is sent once a second (`KEEP_ALIVE`), for a reader that has just come.
 //!
-//! The areas, the rate and the key change while the picture runs on (`Sampler::change`).
+//! With `fade` the colors go to those of the picture over that many seconds and do not jump.
+//!
+//! The areas, the rate, the fade and the key change while the picture runs on (`Sampler::change`).
 
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,15 +34,21 @@ use serde::Deserialize;
 use crate::engine_context;
 use crate::kv::{Publish, Streams, send_stream};
 
-/// The cells of one Sampler: 12 kB a frame.
+mod palette;
+use palette::{COLORS_MAX, Palette};
+
+/// The cells of one Sampler, a tone counting as one: 12 kB a frame.
 pub const CELLS_MAX: usize = 4096;
 /// The points read of a frame, shared among its cells, and the most and the fewest of one cell.
 const POINTS: usize = 65_536;
 const CELL_POINTS_MAX: usize = 1024;
 const CELL_POINTS_MIN: usize = 16;
+/// The points of a palette: enough that a tone of a percent has some.
+const PALETTE_POINTS: usize = 4096;
 const RATE_MAX: f64 = 60.0;
 /// An unchanged frame goes out this often.
 const KEEP_ALIVE: Duration = Duration::from_secs(1);
+const FADE_MAX: f64 = 60.0;
 
 /// One sampler, as `gst/sampler/<id>` holds it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -52,6 +61,9 @@ pub struct SamplerSpec {
     /// The most frames a second.
     #[serde(default = "default_rate")]
     pub rate: f64,
+    /// How long a color takes to become another one, in seconds.
+    #[serde(default)]
+    pub fade: f64,
     pub areas: Vec<Area>,
 }
 
@@ -59,7 +71,8 @@ fn default_rate() -> f64 {
     30.0
 }
 
-/// A part of the picture, in fractions of its width and height, cut into `columns` × `rows` cells.
+/// A part of the picture, in fractions of its width and height, cut into `columns` × `rows` cells, or its palette of `colors`
+/// tones.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Area {
     pub x: f64,
@@ -72,6 +85,14 @@ pub struct Area {
     pub columns: u32,
     #[serde(default = "one")]
     pub rows: u32,
+    #[serde(default)]
+    pub colors: u32,
+}
+
+impl Area {
+    fn cells(&self) -> u64 {
+        if self.colors > 0 { u64::from(self.colors) } else { u64::from(self.columns) * u64::from(self.rows) }
+    }
 }
 
 fn one() -> u32 {
@@ -95,6 +116,7 @@ impl SamplerSpec {
             self.frames
         );
         ensure!(self.rate > 0.0 && self.rate <= RATE_MAX, "sampler {:?}: a rate is up to {RATE_MAX} frames a second", self.id);
+        ensure!((0.0..=FADE_MAX).contains(&self.fade), "sampler {:?}: a fade is up to {FADE_MAX} seconds", self.id);
         for area in &self.areas {
             ensure!(
                 [area.x, area.y, area.width, area.height].iter().all(|v| (0.0..=1.0).contains(v)),
@@ -102,21 +124,32 @@ impl SamplerSpec {
                 self.id
             );
             ensure!(area.columns > 0 && area.rows > 0, "sampler {:?}: an area has at least one cell", self.id);
+            ensure!(area.colors as usize <= COLORS_MAX, "sampler {:?}: a palette has at most {COLORS_MAX} colors", self.id);
         }
-        let cells = self.areas.iter().map(|area| u64::from(area.columns) * u64::from(area.rows)).sum::<u64>();
+        let cells = self.areas.iter().map(Area::cells).sum::<u64>();
         ensure!(cells <= CELLS_MAX as u64, "sampler {:?}: {cells} cells, the most is {CELLS_MAX}", self.id);
         Ok(())
     }
 
+    /// The cells that share the points of a frame.
     fn cells(&self) -> usize {
-        self.areas.iter().map(|area| (area.columns * area.rows) as usize).sum()
+        self.areas.iter().filter(|area| area.colors == 0).map(|area| area.cells() as usize).sum()
+    }
+
+    /// The colors of each palette.
+    fn palettes(&self) -> Vec<usize> {
+        self.areas.iter().map(|area| area.colors as usize).filter(|colors| *colors > 0).collect()
     }
 }
 
 // ---- where the cells are in a picture ----------------------------------------------------------------------
 
-/// The part of the points that each column, and each row, of an area reads.
-type Grid = (Vec<Range<usize>>, Vec<Range<usize>>);
+/// The part of the points that each column, and each row, of an area reads. A palette is one cell.
+struct Grid {
+    columns: Vec<Range<usize>>,
+    rows: Vec<Range<usize>>,
+    palette: bool,
+}
 
 /// The points of every cell for one picture size. The cells of an area are a grid, so a column's x and a row's y are kept
 /// once: 4096 cells take a few kB.
@@ -151,12 +184,14 @@ fn cut(at: f64, size: f64, parts: u32, length: u32, most: usize, points: &mut Ve
 
 impl Points {
     fn new(spec: &SamplerSpec, width: u32, height: u32) -> Self {
-        let each = (POINTS / spec.cells().max(1)).clamp(CELL_POINTS_MIN, CELL_POINTS_MAX);
+        let of_cell = (POINTS / spec.cells().max(1)).clamp(CELL_POINTS_MIN, CELL_POINTS_MAX);
         let mut points = Self { x: Vec::new(), y: Vec::new(), grids: Vec::with_capacity(spec.areas.len()) };
         for area in &spec.areas {
+            let palette = area.colors > 0;
+            let (columns, rows, each) = if palette { (1, 1, PALETTE_POINTS) } else { (area.columns, area.rows, of_cell) };
             // As many points across as down, unless the cell is narrower than that: then the other way has the more.
-            let across = (area.width * f64::from(width) / f64::from(area.columns)).max(1.0);
-            let down = (area.height * f64::from(height) / f64::from(area.rows)).max(1.0);
+            let across = (area.width * f64::from(width) / f64::from(columns)).max(1.0);
+            let down = (area.height * f64::from(height) / f64::from(rows)).max(1.0);
             let side = (each as f64).sqrt();
             let (nx, ny) = if across < side {
                 (across.ceil(), each as f64 / across.ceil())
@@ -165,19 +200,19 @@ impl Points {
             } else {
                 (side, side)
             };
-            let columns = cut(area.x, area.width, area.columns, width, nx as usize, &mut points.x);
-            let rows = cut(area.y, area.height, area.rows, height, ny as usize, &mut points.y);
-            points.grids.push((columns, rows));
+            let columns = cut(area.x, area.width, columns, width, nx as usize, &mut points.x);
+            let rows = cut(area.y, area.height, rows, height, ny as usize, &mut points.y);
+            points.grids.push(Grid { columns, rows, palette });
         }
         points
     }
 
-    /// Calls `cell` with the x and y of every cell's points, in the order of the frame.
-    fn each(&self, mut cell: impl FnMut(&[u32], &[u32])) {
-        for (columns, rows) in &self.grids {
-            for row in rows {
-                for column in columns {
-                    cell(&self.x[column.clone()], &self.y[row.clone()]);
+    /// Calls `cell` with the x and y of every cell's points, in the order of the frame, and with whether it is a palette.
+    fn each(&self, mut cell: impl FnMut(&[u32], &[u32], bool)) {
+        for grid in &self.grids {
+            for row in &grid.rows {
+                for column in &grid.columns {
+                    cell(&self.x[column.clone()], &self.y[row.clone()], grid.palette);
                 }
             }
         }
@@ -224,30 +259,19 @@ impl Matrix {
     }
 }
 
-/// The colors of a picture's cells, appended to `out`. The error is a format the pipeline does not let through.
-fn read(frame: &VideoFrameRef<&gst::BufferRef>, points: &Points, out: &mut Vec<u8>) -> Result<(), String> {
+/// The colors of a picture's areas, appended to `out`, 0 to 255. The error is a format the pipeline does not let through.
+fn read(frame: &VideoFrameRef<&gst::BufferRef>, points: &Points, palettes: &mut [Palette], out: &mut Vec<f32>) -> Result<(), String> {
     let strides = frame.info().stride().iter().map(|s| *s as usize).collect::<Vec<_>>();
     let plane = |n: u32| frame.plane_data(n).map_err(|err| err.to_string());
-    let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
     match frame.format() {
         format @ (VideoFormat::Rgba | VideoFormat::Bgra) => {
             let (data, stride) = (plane(0)?, strides[0]);
             let swap = format == VideoFormat::Bgra;
-            points.each(|xs, ys| {
-                let mut sum = [0u32; 3];
-                for y in ys {
-                    let row = &data[*y as usize * stride..];
-                    for x in xs {
-                        let pixel = &row[*x as usize * 4..][..4];
-                        sum[0] += u32::from(pixel[0]);
-                        sum[1] += u32::from(pixel[1]);
-                        sum[2] += u32::from(pixel[2]);
-                    }
-                }
-                let count = (xs.len() * ys.len()) as u32;
-                let [a, green, b] = sum.map(|s| ((s + count / 2) / count) as u8);
-                out.extend(if swap { [b, green, a] } else { [a, green, b] });
-            });
+            let pixel = |x: usize, y: usize| {
+                let p = &data[y * stride + x * 4..][..3];
+                [p[0], p[1], p[2]]
+            };
+            colors(points, palettes, out, pixel, |[a, green, b]| if swap { [b, green, a] } else { [a, green, b] });
         }
         format @ (VideoFormat::Nv12 | VideoFormat::I420) => {
             let (luma, cb) = (plane(0)?, plane(1)?);
@@ -255,26 +279,41 @@ fn read(frame: &VideoFrameRef<&gst::BufferRef>, points: &Points, out: &mut Vec<u
             let (cr, step) = if format == VideoFormat::Nv12 { (cb.get(1..).unwrap_or_default(), 2) } else { (plane(2)?, 1) };
             let cr_stride = if format == VideoFormat::Nv12 { strides[1] } else { strides[2] };
             let matrix = Matrix::new(frame.info());
-            points.each(|xs, ys| {
-                let mut sum = [0u32; 3];
-                for y in ys {
-                    let (y, half) = (*y as usize, *y as usize / 2);
-                    let (luma, cb, cr) = (&luma[y * strides[0]..], &cb[half * strides[1]..], &cr[half * cr_stride..]);
-                    for x in xs {
-                        let (x, half) = (*x as usize, *x as usize / 2 * step);
-                        sum[0] += u32::from(luma[x]);
-                        sum[1] += u32::from(cb[half]);
-                        sum[2] += u32::from(cr[half]);
-                    }
-                }
-                let count = (xs.len() * ys.len()) as f32;
-                let [y, cb, cr] = sum.map(|s| s as f32 / count);
-                out.extend(matrix.rgb(y, cb, cr).map(byte));
-            });
+            let pixel = |x: usize, y: usize| {
+                let (across, down) = (x / 2 * step, y / 2);
+                [luma[y * strides[0] + x], cb[down * strides[1] + across], cr[down * cr_stride + across]]
+            };
+            colors(points, palettes, out, pixel, |[y, cb, cr]| matrix.rgb(y, cb, cr));
         }
         other => return Err(format!("the picture is {other:?}")),
     }
     Ok(())
+}
+
+/// The same for one format: `pixel` is the three bytes at x and y, `rgb` the color of such three, or of their averages.
+fn colors(points: &Points, palettes: &mut [Palette], out: &mut Vec<f32>, pixel: impl Fn(usize, usize) -> [u8; 3], rgb: impl Fn([f32; 3]) -> [f32; 3]) {
+    let mut palettes = palettes.iter_mut();
+    points.each(|xs, ys, palette| {
+        if palette {
+            let palette = palettes.next().expect("one for each area with colors");
+            for y in ys {
+                for x in xs {
+                    palette.add(rgb(pixel(*x as usize, *y as usize).map(f32::from)).map(|v| v.round().clamp(0.0, 255.0) as u8));
+                }
+            }
+            return palette.take(out);
+        }
+        let mut sum = [0u32; 3];
+        for y in ys {
+            for x in xs {
+                for (sum, v) in sum.iter_mut().zip(pixel(*x as usize, *y as usize)) {
+                    *sum += u32::from(v);
+                }
+            }
+        }
+        let count = (xs.len() * ys.len()) as f32;
+        out.extend(rgb(sum.map(|s| s as f32 / count)).map(|v| v.clamp(0.0, 255.0)));
+    });
 }
 
 // ---- the sampler -------------------------------------------------------------------------------------------
@@ -285,6 +324,11 @@ struct State {
     layout: Option<(gst::Caps, VideoInfo, Points)>,
     /// When the next frame is due.
     due: Option<Instant>,
+    palettes: Vec<Palette>,
+    /// The colors of the picture, and what is shown of them: with a fade it follows them.
+    read: Vec<f32>,
+    shown: Vec<f32>,
+    shown_at: Option<Instant>,
     rgb: Vec<u8>,
     sent: Vec<u8>,
     sent_at: Option<Instant>,
@@ -292,7 +336,30 @@ struct State {
 
 impl State {
     fn new(spec: SamplerSpec) -> Self {
-        Self { spec, layout: None, due: None, rgb: Vec::new(), sent: Vec::new(), sent_at: None }
+        let palettes = spec.palettes().into_iter().map(Palette::new).collect();
+        Self { spec, layout: None, due: None, palettes, read: Vec::new(), shown: Vec::new(), shown_at: None, rgb: Vec::new(), sent: Vec::new(), sent_at: None }
+    }
+
+    /// Takes over a new spec. Colors that are as many as before go on from what they are, so an area that is dragged does not
+    /// flicker.
+    fn change(&mut self, spec: SamplerSpec) {
+        let before = std::mem::replace(self, Self::new(spec));
+        if before.spec.areas.iter().map(|a| (a.colors, a.cells())).eq(self.spec.areas.iter().map(|a| (a.colors, a.cells()))) {
+            (self.palettes, self.shown, self.shown_at) = (before.palettes, before.shown, before.shown_at);
+        }
+    }
+
+    /// Brings `shown` to `read`: at once, or as far as the fade is by `now`.
+    fn fade(&mut self, now: Instant) {
+        let past = self.shown_at.replace(now).map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64());
+        if self.spec.fade <= 0.0 || self.shown.len() != self.read.len() {
+            return self.shown.clone_from(&self.read);
+        }
+        // 95 % of the way after `fade` seconds.
+        let part = 1.0 - (-3.0 * past / self.spec.fade).exp() as f32;
+        for (shown, read) in self.shown.iter_mut().zip(&self.read) {
+            *shown += (read - *shown) * part;
+        }
     }
 
     /// Whether a frame that comes `now` is one to read. It counts from when the frame was due, not from when it came, so
@@ -325,8 +392,11 @@ impl State {
             return Ok(None);
         }
         let frame = VideoFrameRef::from_buffer_ref_readable(buffer, info).map_err(|err| err.to_string())?;
+        self.read.clear();
+        read(&frame, points, &mut self.palettes, &mut self.read)?;
+        self.fade(now);
         self.rgb.clear();
-        read(&frame, points, &mut self.rgb)?;
+        self.rgb.extend(self.shown.iter().map(|v| v.round() as u8));
         if self.rgb == self.sent && self.sent_at.is_some_and(|at| now.duration_since(at) < KEEP_ALIVE) {
             return Ok(None);
         }
@@ -404,7 +474,7 @@ impl Sampler {
         if state.spec.source != spec.source {
             return false;
         }
-        *state = State::new(spec.clone());
+        state.change(spec.clone());
         true
     }
 }

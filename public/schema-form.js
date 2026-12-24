@@ -31,12 +31,14 @@
  * `group: true` spans the form instead of sitting in a label row, and its `addButton` joins the label of a block; one with
  * a `column`, a grid track, takes a place in the rows of a list). It gets the `record` that its field is of, as `set` does
  * after the value.
+ * Neighbours with the same `x-ui.section` (a locale key) stand under one heading, which goes when they are all hidden.
  * `x-ui.visibleWhen: { "<sibling>": value | [values] | { "pattern": "^srt:" } }` shows a field only while its siblings
  * hold those values, or match that pattern, in any case (a missing sibling counts as its `default`); a list of such
- * conditions asks for any one of them. The
- * consumer's `hide(key, path, schema)` leaves out fields it shows elsewhere (the value keeps them). `x-ui.block: true`
- * puts a field's label above a full-width control (a list of records, whose Add then sits on the label row). For lists the consumer may pass
- * `addItem(path, { anchor, insert, event })` (its own Add — a menu, several items at once: return true and call
+ * conditions asks for any one of them. The consumer's `hide(key, path, schema)` leaves out fields it shows elsewhere (the
+ * value keeps them). A field of which its `shows(key, path, value)` says false is hidden for as long as it does: it is asked
+ * again with every edit and `set()`, with what the form holds.
+ * `x-ui.block: true` puts a field's label above a full-width control (a list of records, whose Add then sits on the label
+ * row). For lists the consumer may pass `addItem(path, { anchor, insert, event })` (its own Add — a menu, several items at once: return true and call
  * `insert([...items])`), or only `newItem(path, item, { schema, list })`, which fills in a new item and returns it (null:
  * there is none). A column with `x-ui.unique: true` holds each of its options once: Add is a menu of those that are not
  * in the list yet, and the selects of the rows do not offer one that another row has. A list of records marked `x-ui.expanded: true` shows every item's form in its row, beside the
@@ -1563,8 +1565,9 @@ export function recordForm(schema, value, opts = {}) {
 
   const fieldActions = opts.fieldActions ?? null;
   const hide = opts.hide ?? null;
-  // Fields shown only while their siblings hold given values (x-ui.visibleWhen): re-checked on every edit and set().
-  const conditional = []; // [{ el, path, s, when }]
+  // Fields shown only while their siblings hold given values (x-ui.visibleWhen) or the consumer says so: re-checked on every edit and set().
+  const conditional = []; // [{ el, key, path, s, when }]
+  const sections = []; // [{ el, fields }]: headed runs of fields (x-ui.section)
   const allRows = []; // paint() of the lists' rows for all items (x-ui.all) and of what is picked in them
   const valueAt = (v, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), v);
   const refreshVisibility = () => {
@@ -1574,8 +1577,10 @@ export function recordForm(schema, value, opts = {}) {
         if (want?.pattern) return new RegExp(want.pattern, 'i').test(String(v ?? ''));
         return Array.isArray(want) ? want.includes(v) : want === v;
       };
-      c.el.hidden = !valuesOf(current).some((v) => [c.when].flat().some((when) => Object.entries(when).every(holdsIn(valueAt(v, c.path) ?? {}))));
+      const holds = !c.when || valuesOf(current).some((v) => [c.when].flat().some((when) => Object.entries(when).every(holdsIn(valueAt(v, c.path) ?? {}))));
+      c.el.hidden = !holds || opts.shows?.(c.key, [...c.path, c.key], current) === false;
     }
+    for (const part of sections) part.el.hidden = part.fields.every((f) => f.hidden);
   };
   const row = (key, p, node, path, required, { label = null, alsoPath = null } = {}) => {
     const errEl = el('div', { class: 'sf-err' });
@@ -1711,6 +1716,23 @@ export function recordForm(schema, value, opts = {}) {
     props.sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
     const nodes = new Map();
     const paired = new Set();
+    let section = null;
+    /** A field after the ones before it, or under the heading that it names. */
+    const place = (p, shown) => {
+      const name = p['x-ui']?.section;
+      if (!name) {
+        section = null;
+        return box.append(shown);
+      }
+      if (section?.name !== name) {
+        const title = t ? t(name) : name;
+        section = { name, fields: [], el: el('div', { class: 'sf-group', role: 'group', 'aria-label': title }, el('div', { class: 'sf-group-h' }, el('b', {}, title))) };
+        sections.push(section);
+        box.append(section.el);
+      }
+      section.fields.push(shown);
+      section.el.append(shown);
+    };
     for (const [key, raw] of props) {
       if (paired.has(key)) continue;
       const p = deref(raw, root);
@@ -1724,7 +1746,7 @@ export function recordForm(schema, value, opts = {}) {
           nodes.set(key, { set: pair.setA });
           nodes.set(pr.other, { set: pair.setB });
           const node = { el: pair.el, id: `${idPrefix}-${pathId(pathA)}`, set() {} };
-          box.append(row(key, p, node, pathA, required.has(key) || required.has(pr.other), { label, alsoPath: pathB }));
+          place(p, row(key, p, node, pathA, required.has(key) || required.has(pr.other), { label, alsoPath: pathB }));
           continue;
         }
       }
@@ -1734,14 +1756,15 @@ export function recordForm(schema, value, opts = {}) {
         const only = (o) => set(fieldOf(o, key) == null ? {} : { [key]: fieldOf(o, key) }, o);
         only(obj);
         nodes.set(key, { set: (_v, next) => only(next) });
-        box.append(slot);
+        place(p, slot);
         continue;
       }
       const { node, shown } = field(key, p, fieldOf(obj, key), path, obj, required.has(key));
       nodes.set(key, node);
-      const when = p['x-ui']?.visibleWhen;
-      if (when && typeof when === 'object') conditional.push({ el: shown, path, s, when });
-      box.append(shown);
+      const visibleWhen = p['x-ui']?.visibleWhen;
+      const when = visibleWhen && typeof visibleWhen === 'object' ? visibleWhen : null;
+      if (when || opts.shows) conditional.push({ el: shown, key, path, s, when });
+      place(p, shown);
     }
     // A map (`additionalProperties`): a field for each name the value has, called by that name.
     let setMap = null;

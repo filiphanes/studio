@@ -8,7 +8,7 @@
  *                                            change = { all, structural, kinds: Set, keys: Set }
  *   show.onFrame(fn)                         fn() at ~30 Hz after the mirror ticked, while this panel is visible
  *   show.wire(u)  show.groupIds(id)  show.groupSelection(id) → { ids, parts } (selection.js pack)  show.index()  show.maps()  show.universes()
- *   show.pixels(id)                          the last frame of an effect's pixels (RGB bytes), or null; frames come
+ *   show.colors(id)                          the last frame of an effect's colors (RGB bytes), or null; frames come
  *                                            only while the effect runs and some panel that draws frames is visible
  *   show.followed(id, field, row)            the value that a field of an effect follows now (follow.js; of a row, its own
  *                                            or that of every row), or undefined
@@ -73,7 +73,7 @@ function createStore(bus) {
   let loopFrame = 0;
   let lastFrame = 0;
   let lastHub = 0;
-  const pixels = new Map(); // effect id → { off, rgb }: the frames of the running effects that show pixels
+  const painted = new Map(); // effect id → { off, rgb }: the last frame of the running effects whose colors come from elsewhere
   const follows = new Map(); // key (follow.js) → the value that a field of an effect follows
   let stopFollows = null;
 
@@ -96,7 +96,7 @@ function createStore(bus) {
     mirror.bpm(L.bpm);
     for (const [id, v] of L.effectLevel) mirror.effectLevel(id, v);
     for (const id of L.effectLive.keys()) seekEffect(id);
-    for (const [id, p] of pixels) if (p.rgb) mirror.effectPixels(id, p.rgb);
+    for (const [id, p] of painted) if (p.rgb) mirror.effectFrame(id, p.rgb);
     for (const [key, v] of follows) mirror.effectFollow(parseFollow(key), v);
     for (const [k, v] of L.programmer) {
       const [f, s, ct] = k.split('/').map(Number);
@@ -110,24 +110,24 @@ function createStore(bus) {
     lastHub ||= bus.now();
     mirror.effectSeek(id, e.cycles + ((lastHub - e.at) / 1000) * e.speedHz);
   }
-  /** Take the frames of the effects that show pixels now, while someone draws them: no viewer, no traffic. */
-  function followPixels() {
+  /** Take the frames of the effects that show the colors of a picture now, while someone draws them: no viewer, no traffic. */
+  function followColors() {
     const wanted = new Set();
-    if (wantsFrames() && !store.disposed) for (const [id, live] of model.live.effectLive) if (live.running && model.rec.effect.get(id)?.pixels?.areas?.length) wanted.add(id);
-    for (const [id, p] of pixels) {
+    if (wantsFrames() && !store.disposed) for (const [id, live] of model.live.effectLive) if (live.running && model.rec.effect.get(id)?.colors?.source) wanted.add(id);
+    for (const [id, p] of painted) {
       if (wanted.has(id)) continue;
       p.off();
-      pixels.delete(id);
+      painted.delete(id);
     }
     for (const id of wanted) {
-      if (pixels.has(id)) continue;
+      if (painted.has(id)) continue;
       const p = { rgb: null };
       p.off = scope.subscribe(`dmx/effect/${id}/@rgb`, (rgb) => {
         if (!(rgb instanceof Uint8Array)) return;
         p.rgb = rgb;
-        mirror?.effectPixels(id, rgb);
+        mirror?.effectFrame(id, rgb);
       });
-      pixels.set(id, p);
+      painted.set(id, p);
     }
   }
   function follow(key, value) {
@@ -238,7 +238,7 @@ function createStore(bus) {
       if (PATCH.has(kind)) patchRev++;
       if (COMPILED.has(kind)) scheduleRebuild();
     } else applyLive(k, !!meta?.initial);
-    if (kind === 'effect') followPixels();
+    if (kind === 'effect') followColors();
     queue({ kind, key });
   });
   store.ready = offWatch.ready ?? Promise.resolve();
@@ -277,7 +277,7 @@ function createStore(bus) {
   // ── the tick ──
   const wantsFrames = () => [...consumers].some((c) => !c.suspended && c.frameFns.size);
   function updateLoop() {
-    followPixels();
+    followColors();
     followFields();
     const want = mirror?.built && wantsFrames() && !store.disposed;
     if (want && !loopFrame) {
@@ -322,7 +322,7 @@ function createStore(bus) {
     clearTimeout(rebuildTimer);
     if (loopFrame) caf(loopFrame);
     if (batchFrame) caf(batchFrame);
-    pixels.clear();
+    painted.clear();
     stopFollows?.();
     scope.dispose();
     mirror = null;
@@ -371,7 +371,7 @@ function createStore(bus) {
       wire: (u) => (mirror?.built ? mirror.wire(u) : null),
       /** A row of an effect for drawing (mirror.js effectLook), or null. */
       effectLook: (id, row) => (mirror?.built ? mirror.effectLook(id, row) : null),
-      pixels: (id) => pixels.get(id)?.rgb ?? null,
+      colors: (id) => painted.get(id)?.rgb ?? null,
       followed: (id, field, row = null) => (row ? follows.get(followTarget(id, field, row)) : undefined) ?? follows.get(followTarget(id, field)),
       groupIds: (id) => pack(model, groupParts(id)).ids,
       groupSelection: (id) => pack(model, groupParts(id)),

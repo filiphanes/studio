@@ -394,6 +394,7 @@ impl Channel {
             .property("force-live", true)
             .build()
             .map_err(|_| anyhow!("the channel needs glvideomixer"))?;
+        start_now(&mix)?;
         pipeline.add(&mix)?;
         elements.insert("mix".into(), mix.clone());
 
@@ -1006,12 +1007,14 @@ impl Channel {
     }
 
     /// Detaches branches with one shared deadline: every pad is blocked first, then they are all waited for
-    /// at once. Waiting for them one after another could take `count × 1 s` on a stalled stream.
+    /// at once. Waiting for them one after another could take `count × 1 s` on a stalled stream. A pad that is not idle by
+    /// then waits for room in the mixer: its input is flushed, or the release would wait as long as the mixer stands still.
     fn detach_branches(&mut self, keys: &[(u32, Side)]) -> anyhow::Result<()> {
         struct Blocked {
             pad: gst::Pad,
             probe: gst::PadProbeId,
             idle: Receiver<()>,
+            mixer: gst::Pad,
         }
         let mut blocked = Vec::new();
         for &key in keys {
@@ -1020,12 +1023,12 @@ impl Channel {
             };
             let mut pads = Vec::new();
             if let Some(video) = &branch.video {
-                pads.push(video.src.clone());
+                pads.push((video.src.clone(), video.mixer_pad.clone()));
             }
             if let Some(audio) = &branch.audio {
-                pads.push(audio.src.clone());
+                pads.push((audio.src.clone(), audio.layer_pad.clone()));
             }
-            for pad in pads {
+            for (pad, mixer) in pads {
                 let (tx, rx) = mpsc::sync_channel(1);
                 let fired = Arc::new(AtomicBool::new(false));
                 let probe = pad
@@ -1046,26 +1049,27 @@ impl Channel {
                     pad,
                     probe,
                     idle: rx,
+                    mixer,
                 });
             }
         }
-        let deadline = Instant::now() + IDLE_TIMEOUT;
-        let mut idle = 0usize;
-        for wait in &blocked {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if wait.idle.recv_timeout(left).is_ok() {
-                idle += 1;
+        let busy = |waits: Vec<&Blocked>| -> Vec<usize> {
+            let deadline = Instant::now() + IDLE_TIMEOUT;
+            let late = |wait: &&Blocked| wait.idle.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err();
+            waits.iter().enumerate().filter(|(_, wait)| late(wait)).map(|(i, _)| i).collect()
+        };
+        let stuck: Vec<&Blocked> = busy(blocked.iter().collect()).into_iter().map(|i| &blocked[i]).collect();
+        if !stuck.is_empty() {
+            for wait in &stuck {
+                wait.mixer.send_event(gst::event::FlushStart::new());
             }
+            let of = stuck.len();
+            let left = busy(stuck).len();
+            tracing::warn!(channel = %self.spec.id, flushed = of, busy = left, "the mixer took no more of some layer branches; released them");
         }
-        if idle != blocked.len() {
-            tracing::warn!(
-                channel = %self.spec.id,
-                idle,
-                of = blocked.len(),
-                "some layer branches did not go idle in time; releasing them anyway"
-            );
-        }
+        // The pad stops before it is let go: a picture that comes now would find no peer, which is an error of the Channel.
         for wait in blocked {
+            let _ = wait.pad.set_active(false);
             wait.pad.remove_probe(wait.probe);
         }
         for &key in keys {
@@ -1173,10 +1177,22 @@ fn set_pad(
     Ok(())
 }
 
-/// The input queue behind `mixer_pad`: `glvideomixer` is a bin around the aggregator that has it.
-fn mixer_queue(mix: &gst::Element, mixer_pad: &gst::Pad) -> anyhow::Result<gst_base::AggregatorPad> {
+/// The mixer inside the bin that `glvideomixer` is.
+fn inner_mixer(mix: &gst::Element) -> Option<gst::Element> {
     mix.downcast_ref::<gst::Bin>()
         .and_then(|bin| bin.children().into_iter().find(|child| child.is::<gst_base::Aggregator>()))
+}
+
+/// The picture starts at the present, as the sound does (`audio_mixer`). From running time 0 a Channel made later mixes every
+/// picture since the engine's start first, with its inputs full. The bin has no such choice, its mixer does.
+fn start_now(mix: &gst::Element) -> anyhow::Result<()> {
+    let mixer = inner_mixer(mix).ok_or_else(|| anyhow!("glvideomixer has no mixer in it"))?;
+    set_str(&mixer, "start-time-selection", "now")
+}
+
+/// The input queue behind `mixer_pad`: `glvideomixer` is a bin around the aggregator that has it.
+fn mixer_queue(mix: &gst::Element, mixer_pad: &gst::Pad) -> anyhow::Result<gst_base::AggregatorPad> {
+    inner_mixer(mix)
         .and_then(|mixer| mixer.static_pad(&mixer_pad.name()))
         .and_then(|pad| pad.downcast().ok())
         .ok_or_else(|| anyhow!("the mixer has no input queue for {}", mixer_pad.name()))

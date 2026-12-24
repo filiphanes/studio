@@ -141,34 +141,54 @@ int dmxe_node_gamma     (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, float
 int dmxe_node_curve     (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint32_t count, uint8_t curve_id);
 int dmxe_node_lerp      (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t a, dmxe_buf_t b, uint32_t count, float t);
 
+/* The colors that the curve of an effect goes through, for those that take one.
+   `cells` has them one after another, `size` bytes each: red, green, blue and,
+   where there are 4, the share that it has of them. Every channel uses those of
+   its part, parts[k]; one of 0 colors leaves the channel alone. The caller owns
+   it all and may change it between ticks. */
+typedef enum {
+    DMXE_COLORS_EVEN = 0,   /* in steps, of each as much */
+    DMXE_COLORS_SHARE,      /* in steps as wide as their shares (`upto`; even without) */
+    DMXE_COLORS_SMOOTH,     /* from the first over into each next, to the last */
+    DMXE_COLORS_RING        /* the same, and from the last into the first again */
+} dmxe_steps_t;
+typedef struct { uint32_t first, count; } dmxe_part_t;
+typedef struct {
+    const uint8_t     *cells;
+    const uint32_t    *upto;    /* per color the shares of all up to it and its own, or NULL */
+    const float       *levels;  /* [256] the level of a byte */
+    const dmxe_part_t *parts;
+    uint8_t            size, steps;
+} dmxe_colors_t;
+/* What a channel takes of a color. */
+enum { DMXE_COLOR_RED, DMXE_COLOR_GREEN, DMXE_COLOR_BLUE,
+       DMXE_COLOR_WHITE,    /* the least of the three */
+       DMXE_COLOR_LEVEL };  /* the most of the three */
+
 /* One row of an effect, in place over a selection. For each k < count, with
-   c = the form at phase PHASE - SPREAD * place[k]:
+   c = the form CURVE at phase PHASE - SPREAD * place[k], or with `colors` what
+   COLOR is in the one that the form is at:
 
      v = dst_base[index[k]]
      dst_base[index[k]] = clamp01(v * (MUL + MUL_C * c) + ADD + ADD_C * c)
 
    `sel` holds the count indices followed by the count places (0..1) in the
-   wave; `params` is a block of DMXE_FX_PARAMS floats the caller owns and
-   rewrites between ticks: it advances PHASE (0..1) and TURN (whole cycles,
-   for the seeded forms) itself. MUL 1 and the other three 0 leave dst alone. */
+   wave and, with `colors`, the count parts of them; `params` is a block of
+   DMXE_FX_PARAMS floats the caller owns and rewrites between ticks: it advances
+   PHASE (0..1) and TURN (whole cycles, for the seeded forms) itself. MUL 1 and
+   the other three 0 leave dst alone. `colors` (or NULL) outlives the engine. */
 enum {
-    DMXE_FX_PHASE = 0, DMXE_FX_TURN, DMXE_FX_SPREAD,
+    DMXE_FX_CURVE = 0,  /* DMXE_CURVE_* */
+    DMXE_FX_PHASE, DMXE_FX_TURN, DMXE_FX_SPREAD,
     DMXE_FX_SWING,      /* the first half of the form in this share of the cycle, 0 = off */
     DMXE_FX_WIDTH,      /* square_pwm: the HIGH share */
     DMXE_FX_SEED,       /* random, noise: 0..1 */
+    DMXE_FX_COLOR,      /* DMXE_COLOR_* */
     DMXE_FX_MUL, DMXE_FX_MUL_C, DMXE_FX_ADD, DMXE_FX_ADD_C,
     DMXE_FX_PARAMS
 };
 int dmxe_node_effect    (dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
-                         uint32_t count, uint8_t curve_id, dmxe_buf_t params);
-/* Levels of its own for every slot of a selection, in place. For each k < count:
-
-     dst_base[index[k]] += (to[k] - dst_base[index[k]]) * level
-
-   `sel` holds the count indices followed by the count levels `to`, which the
-   caller may rewrite between ticks; `level` is one live float, 0 costs nothing. */
-int dmxe_node_mix       (dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
-                         uint32_t count, dmxe_buf_t level);
+                         uint32_t count, dmxe_buf_t params, const dmxe_colors_t *colors);
 /* A form at phase t (0..1) of the first cycle, at place 0. */
 float dmxe_form_at      (const dmxe_engine_t *e, uint8_t curve_id, float t,
                          float swing, float width, float seed);
@@ -186,9 +206,14 @@ int dmxe_node_fade_hsv   (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from, dmx
 /* RGB -> RGBW conversion: src holds 3*count, dst gets 4*count floats. */
 int dmxe_node_rgb_to_rgbw(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint32_t count);
 
-/* Cuelist crossfade: while cuelist cl_id is playing,
-   dst = from + (to - from) * fade_progress (0 <= cl_id < DMXE_MAX_CLISTS). */
-int dmxe_node_cuelist   (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from, dmxe_buf_t to, uint32_t count, uint8_t cl_id);
+/* A cuelist over what is under it, in place, while cuelist cl_id plays (0 <= cl_id < DMXE_MAX_CLISTS; one that is
+   stopped changes nothing and costs no loop). `planes` are four times count floats, `stride` apart: of the look it
+   fades to the values times their amounts and the amounts (0: not its channel, 1: all its own), then the same two of
+   the look it fades from. With v and a = from + (to - from) * fade_progress, both times the live scalar `level`:
+   max(dst, v), dst * (1 - a) + v, min(dst, 1 - a + v) or dst * (1 - a + v). An amount of 0 changes nothing in any. */
+typedef enum { DMXE_MIX_MAX, DMXE_MIX_OVER, DMXE_MIX_MIN, DMXE_MIX_MULT } dmxe_mix_t;
+int dmxe_node_cuelist   (dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t planes, uint32_t stride, dmxe_buf_t level,
+                         uint32_t count, uint8_t cl_id, dmxe_mix_t mix);
 
 /* Programmer LTP override (topmost priority): dst[k] = val[k] wherever
    the live coverage buffer cov[k] != 0.  cov/val are plain arena
@@ -205,11 +230,6 @@ int dmxe_node_quantize_24(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t src, uint
 
 /* ── Fused node builders: single-pass kernels ─────────────────────── */
 
-/* One-pass cuelist crossfade + HTP blend: dst = max(dst, from+(to-from)*t).
-   Operand order mirrors dmxe_node_cuelist (in1 = to, in2 = from). */
-int dmxe_node_cuelist_max(dmxe_engine_t *e, dmxe_buf_t dst, dmxe_buf_t from,
-                          dmxe_buf_t to, uint32_t count, uint8_t cl_id);
-
 /* One-pass grand master to the wire: wire[k] = quantize8(clamp01(src[k]*gm)).
    gm is a live arena scalar (like dmxe_node_scale). */
 int dmxe_node_scale_quantize_8(dmxe_engine_t *e, dmxe_buf_t wire, dmxe_buf_t src,
@@ -217,7 +237,7 @@ int dmxe_node_scale_quantize_8(dmxe_engine_t *e, dmxe_buf_t wire, dmxe_buf_t src
 
 /* ── Compile & run ─────────────────────────────────────────────────
    dmxe_compile DAG-sorts by dependency level, auto-fuses popular chains
-   (cuelist+max, scale+quantize8),
+   (scale+quantize8),
    fuses adjacent contiguous same-op nodes, picks 16/32-bit op packing,
    and loads the SIMD core. dmxe_compile_ex(e, 0) skips the chain fusion
    (byte-identical op sequences to pre-fusion graphs). dmxe_tick calls it
@@ -238,6 +258,8 @@ void dmxe_cuelist_stop(dmxe_engine_t *e, uint32_t id);
 /* Non-zero while cuelist `id` has been triggered (crossfading or held
    at the target). Used to report live state to mirror clients. */
 int  dmxe_cuelist_playing(dmxe_engine_t *e, uint32_t id);
+/* How far its fade is after the last tick, 0..1; 0 while it is stopped. */
+float dmxe_cuelist_progress(const dmxe_engine_t *e, uint32_t id);
 void dmxe_cuelist_go(dmxe_engine_t *e, uint32_t id);
 void dmxe_cuelist_set_fade(dmxe_engine_t *e, uint32_t id, uint32_t fade_us);
 

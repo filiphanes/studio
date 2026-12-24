@@ -152,20 +152,23 @@ void wasm_bpm(float bpm)
 void wasm_effect_follow(uint32_t eff, const char *field, uint32_t group, uint32_t ct, float value)
 { if (g_show && dmx_show_effect_follow(g_show, eff, field, group, ct, value) > 0) dmx_show_apply_effect(g_engine, eff); }
 
-uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct, uint32_t curve, uint32_t mode,
-                             uint32_t dir, float size, float origin, float rate, float phase, float offset,
-                             uint32_t buddy, uint32_t wings, float swing, float seed, float width)
+uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct,
+                             float offset, uint32_t buddy, uint32_t wings, uint32_t repeat, uint32_t shuffle, uint32_t whole,
+                             float rate, float phase, uint32_t dir, float swing,
+                             uint32_t curve, float width, float seed,
+                             uint32_t color, uint32_t mode, float size, float origin)
 {
     if (!g_show) return 0;
-    dmx_effect_row_t r = { .group_id = group, .channel_type = ct, .curve_id = (uint8_t)curve,
-                           .mode = (dmx_eff_mode_t)mode, .direction = (dmx_eff_dir_t)dir, .size = size,
-                           .origin = origin, .rate = rate, .phase = phase, .offset = offset,
-                           .buddying = (int)buddy, .wings = (int)wings, .swing = swing, .seed = seed, .width = width };
+    dmx_effect_row_t r = { .group_id = group, .channel_type = ct,
+                           .offset = offset, .buddying = (int)buddy, .wings = (int)wings, .repeat = (int)repeat, .shuffle = (int)shuffle, .whole = (int)whole,
+                           .rate = rate, .phase = phase, .direction = (dmx_eff_dir_t)dir, .swing = swing,
+                           .curve_id = (uint8_t)curve, .width = width, .seed = seed,
+                           .color = (dmx_eff_color_t)color, .mode = (dmx_eff_mode_t)mode, .size = size, .origin = origin };
     return dmx_show_effect_add_row(g_show, eff, &r) == 0;
 }
 
-uint32_t wasm_effect_set_pixels(uint32_t eff, uint32_t red, uint32_t green, uint32_t blue, float gamma)
-{ return g_show ? dmx_show_effect_set_pixels(g_show, eff, red, green, blue, gamma) == 0 : 0; }
+uint32_t wasm_effect_set_colors(uint32_t eff, const uint8_t *rgb, uint32_t count, uint32_t framed, uint32_t tones, uint32_t steps, float gamma)
+{ return g_show ? dmx_show_effect_set_colors(g_show, eff, rgb, (int)count, (int)framed, (int)tones, (int)steps, gamma) == 0 : 0; }
 
 uint32_t wasm_effect_add_area(uint32_t eff, uint32_t target, uint32_t id, uint32_t columns, uint32_t rows, uint32_t reverse)
 { return g_show ? dmx_show_effect_add_area(g_show, eff, (int)target, id, (int)columns, (int)rows, (int)reverse) == 0 : 0; }
@@ -182,7 +185,7 @@ void wasm_cuelist_back(uint32_t id) { if (g_engine) dmx_show_cuelist_back(g_engi
 void wasm_cuelist_level(uint32_t id, float level) { if (g_engine) dmx_show_cuelist_level(g_engine, id, level); }
 void wasm_effect_level(uint32_t id, float level) { if (g_engine) dmx_show_effect_level(g_engine, id, level); }
 void wasm_effect_seek(uint32_t id, double cycles) { if (g_engine) dmx_show_effect_seek(g_engine, id, cycles); }
-void wasm_effect_pixels(uint32_t id, const uint8_t *rgb, uint32_t len) { if (g_engine) dmx_show_effect_pixels(g_engine, id, rgb, len); }
+void wasm_effect_frame(uint32_t id, const uint8_t *colors, uint32_t len) { if (g_engine) dmx_show_effect_frame(g_engine, id, colors, len); }
 int wasm_effect_cells(uint32_t id, uint32_t area) { return g_engine ? dmx_show_effect_cells(g_engine, id, (int)area) : -1; }
 int wasm_effect_row_look(uint32_t id, uint32_t row, float *form, int points, float *phases, int cap)
 { return g_engine ? dmx_show_effect_row_look(g_engine, id, (int)row, form, points, phases, cap) : -1; }

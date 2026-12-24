@@ -1,6 +1,7 @@
 /**
- * The cue grid in headless Chromium against a real hub and dmx-host: tiles in the colors of their cues, a click takes the
- * cue, an image of its own instead, pictures of the stage; the choice stays with the panel.
+ * The Cues panel in headless Chromium against a real hub and dmx-host: every cuelist with its own header, tiles in the
+ * colors of their cues, a click takes the cue, an image of its own instead, pictures of the stage, the table; the choice
+ * stays with the panel.
  *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/cue-grid.test.mjs        SHOTS=<folder> writes screenshots
  * WebGL needs a GPU or SwiftShader: CHROME_ARGS replaces the graphics switches (default: SwiftShader on Linux).
  */
@@ -23,10 +24,10 @@ const cues = {
   3: cue('Red and blue', [...color([3], 1, 0, 0), ...color([4], 0, 0, 1)]),
   4: cue('Dark', color([3, 4], 0, 0, 0)),
   5: cue('Only an effect', [], { effects: [{ effect: 1, level: 1 }] }),
-  6: cue('A cue of the second row with a long name', color([4], 0, 1, 1)),
+  6: cue('A cue with a long name', color([4], 0, 1, 1)),
 };
 const pane = (id, panel, state = {}) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state }], activePanel: `${id}t` });
-const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.6, a: pane('p1', 'dmx/cues'), b: pane('p2', 'shell/inspector') };
+const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.6, a: pane('p1', 'dmx/cues', { tables: [1] }), b: pane('p2', 'shell/inspector') };
 
 test('a grid of cues: their colors, a click takes one, images and pictures of the stage', { timeout: 60_000, skip }, async (t) => {
   const { page, bus } = await startStation(t, {
@@ -41,7 +42,9 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   const sees = (js, what, timeout = 6000) => until(() => page.eval(js), { timeout, interval: 30, what });
   const at = async (js) => page.eval(`(() => { const r = ${js}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   const click = async (js, button) => page.click(...(await at(js)), button);
-  const tool = (title) => `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('${title}'))`;
+  const tool = (title, cl = 1) => `[...document.querySelectorAll('[data-cuelist="${cl}"] .dmx-cl-h .sc-btn')].find((b) => b.title.startsWith('${title}'))`;
+  const head = (cl) => `document.querySelector('[data-cuelist="${cl}"] .dmx-cl-h')`;
+  const list2 = (js = '') => `document.querySelectorAll('[data-cuelist="2"] .dmx-cue-grid .sc-tile${js}')`;
   const visible = (title) => page.eval(`!!${tool(title)}?.offsetWidth`);
   const tile = (id) => `document.querySelector('.dmx-cue-grid .sc-tile[data-id="${id}"]')`;
   /** The color of a tile's picture at `x` (0..1). */
@@ -50,9 +53,16 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   const live = () => page.eval(`[...document.querySelectorAll('.dmx-cue-grid .is-live')].map((e) => e.dataset.id).join()`);
   const current = () => bus.kv.fetch('dmx/cuelist/1/current').catch(() => 0);
 
-  // The table is what the panel opens with; the grid keeps the buttons of the header.
+  // The table is what this layout has, with the same pictures and buttons as the grid.
   await sees(`document.querySelectorAll('.sc-tbl-body > .sc-tbl-row').length === 6`, 'the cue sheet');
-  assert.equal(await visible('Pictures of the stage'), false);
+  const row = (n) => `document.querySelectorAll('[data-cuelist="1"] .sc-tbl-body > .sc-tbl-row')[${n - 1}].querySelector('.dmx-look')`;
+  await sees(`[1, 2, 3, 4, 5].every((n) => document.querySelectorAll('.dmx-look canvas')[n])`, 'a picture in every row');
+  assert.deepEqual(await page.eval(`(() => { const c = ${row(1)}.getBoundingClientRect(); const p = ${row(1)}.querySelector('canvas').getBoundingClientRect(); return [p.width, p.height, p.left - c.left, p.top - c.top, c.height - p.height]; })()`), [48, 30, 0, 0, 0], 'the picture fills its cell');
+  await click(tool('Pictures of the stage'));
+  await sees(`[2, 3, 4].every((n) => { const i = document.querySelectorAll('.dmx-look')[n - 1].querySelector('img'); return i?.complete && i.naturalWidth === 480; })`, 'the stage in the rows', 20_000);
+  await page.shot('cue-table-stage');
+  await click(tool('Pictures of the stage'));
+  await sees(`document.querySelectorAll('.dmx-look canvas').length === 6`, 'the colors in the rows');
   await page.shot('cue-table');
   // The column of the row's buttons is as wide as they are, with a mouse and with a finger.
   const spare = () => page.eval(`(() => { const c = document.querySelector('.sc-tbl-body .sc-cell.sc-actions'); const b = [...c.querySelectorAll('.sc-act')].map((x) => x.getBoundingClientRect()); const r = c.getBoundingClientRect(); return [b.length, Math.round(b[0].width), b[0].left - r.left, r.right - b.at(-1).right]; })()`);
@@ -72,9 +82,15 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   await sees(`(() => { const c = ${tile(5)}.querySelector('canvas'); return !!c && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 < 3 && v > 60); })()`, 'the curve of the effect');
 
   const box = (id) => page.eval(`(() => { const r = ${tile(id)}.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()`);
-  const [first, second, fifth, sixth] = await Promise.all([1, 2, 5, 6].map(box));
-  assert.ok(fifth[1] === first[1] && sixth[0] === first[0] && sixth[1] > first[1], 'five in a row');
-  assert.ok(Math.abs(second[0] - first[2] - 1) < 0.1 && Math.abs(sixth[1] - first[3] - 1) < 0.1, 'a thin gap');
+  const [first, second, sixth] = await Promise.all([1, 2, 6].map(box));
+  const wide8 = await page.eval(`document.querySelector('.dmx-cue-grid').clientWidth`);
+  assert.ok(sixth[1] === first[1] && Math.abs(8 * (first[2] - first[0]) + 7 - wide8) < 1, `eight in a row: ${first} in ${wide8}`);
+  assert.ok(Math.abs(second[0] - first[2] - 1) < 0.1, 'a thin gap');
+  assert.ok(Math.abs(first[2] - first[0] - (first[3] - first[1])) < 0.1, 'square');
+
+  // The name and the number stand on the picture, white with a black shadow: the number at the top right.
+  const on = await page.eval(`(() => { const box = (e) => e.getBoundingClientRect(); const [b, p, n, l] = ['', 'canvas', '.sc-tile-num', '.sc-tile-label'].map((s) => (s ? ${tile(2)}.querySelector(s) : ${tile(2)})); const look = [n, l].flatMap((e) => { const c = getComputedStyle(e); return [c.color, c.backgroundColor, c.textShadow.includes('rgb(0, 0, 0)')]; }); return { fills: box(p).height === box(b).height && box(p).width === box(b).width, corner: [box(b).right - box(n).right, box(n).top - box(b).top], under: box(l).top > box(n).bottom && box(l).bottom < box(b).bottom, look }; })()`);
+  assert.deepEqual(on, { fills: true, corner: [5, 4], under: true, look: ['rgb(255, 255, 255)', 'rgba(0, 0, 0, 0)', true, 'rgb(255, 255, 255)', 'rgba(0, 0, 0, 0)', true] });
 
   // A click takes the cue; Space goes on to the next one, though the tile has the focus.
   await click(tile(2));
@@ -134,7 +150,7 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   await until(async () => (await photo(3)) !== five && (await blue(3)) === wide, { timeout: 10_000, what: 'the whole rig again' });
 
   // The choices are the panel's; off again, the colors are back.
-  await until(async () => { const s = JSON.stringify(await bus.kv.fetch('layout/desk')); return s.includes('"view":"tiles"') && s.includes('"pictures":"stage"'); }, { timeout: 5000, what: 'the saved choices' });
+  await until(async () => { const s = JSON.stringify(await bus.kv.fetch('layout/desk')); return s.includes('"tables":[]') && s.includes('"stage":[1]'); }, { timeout: 5000, what: 'the saved choices' });
   await page.eval('window.leaving = true');
   await page.reload();
   await sees(`!window.leaving && !!document.querySelector('.dmx-cue-grid img')`, 'the grid after a reload', 20_000);
@@ -145,11 +161,89 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   await sees(`document.querySelectorAll('.sc-tbl-body > .sc-tbl-row').length === 6 && !document.querySelector('.dmx-cue-grid')`, 'the cue sheet again');
   assert.equal(await visible('Store the programmer'), true);
 
-  // A cuelist without a cue is a grid too, with ＋ for the first one.
+  // A second cuelist stands under the first with a header of its own. Its buttons are for it, and so is Space from then on.
+  const key = async (k, code, vk) => { for (const kind of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type: kind, key: k, code, windowsVirtualKeyCode: vk, ...(kind === 'keyDown' && k === ' ' ? { text: ' ' } : {}) }); };
+  const at2 = async (want, what) => until(async () => (await bus.kv.fetch('dmx/cuelist/2/current').catch(() => 0)) === want, { timeout: 5000, what });
+  await click(tool('Table view'));
+  await bus.kv.put('dmx/cuelist/2', { ...(await bus.kv.fetch('dmx/cuelist/1')), name: 'Walk-in' });
+  for (const id of [1, 2, 3]) await bus.kv.put(`dmx/cue/2/${id}`, { ...cues[id], name: `Two ${id}` });
+  await sees(`${list2()}.length === 3 && document.querySelectorAll('[data-cuelist="1"] .dmx-cue-grid .sc-tile').length === 6`, 'the cues of both');
+  assert.equal(await page.eval(`document.querySelector('.pane-toolbar').children.length`), 0, 'nothing in the pane header');
+  const kept = await current();
+  await click(tool('GO', 2));
+  await at2(1, 'GO of the second');
+  await sees(`${head(2)}.classList.contains('is-sel') && !${head(1)}.classList.contains('is-sel') && ${head(2)}.classList.contains('is-live')`, 'the second is the selected one');
+  await key(' ', 'Space', 32);
+  await at2(2, 'Space is for the second');
+  await click(tool('Back', 2));
+  await at2(1, 'BACK of the second');
+  await click(tool('Off', 2));
+  await at2(0, 'OFF of the second');
+  assert.equal(await current(), kept, 'the first one stays where it is');
+  await sees(`!${head(2)}.classList.contains('is-live')`, 'nothing on air');
+
+  // A click on the name selects the cuelist, for the Inspector too, and takes nothing.
+  await click(`${head(1)}.querySelector('.dmx-cl-name')`);
+  await sees(`${head(1)}.classList.contains('is-sel') && !${head(2)}.classList.contains('is-sel')`, 'the first selected');
+  await click(`${head(2)}.querySelector('.dmx-cl-name')`);
+  await sees(`${head(2)}.classList.contains('is-sel') && [...document.querySelectorAll('.dmx-insp input')].some((i) => i.value === 'Walk-in')`, 'the second in the Inspector');
+  await at2(0, 'nothing taken');
+  assert.equal(await page.eval(`getComputedStyle(${list2(' .sc-tile-label')}[0]).fontSize`), '12px', 'titles in the size of everything else');
+  await page.shot('cue-lists');
+
+  // Docked tabs name the panel, so its pane has no bar of its own.
+  await page.eval(`localStorage.setItem('studio.mode', 'tabs'); window.leaving = true`);
+  await page.reload();
+  await sees(`!window.leaving && ${list2()}.length === 3 && !!document.querySelector('.pane-tabs')`, 'the panel in a tab', 20_000);
+  assert.equal(await page.eval(`document.querySelector('.dmx-cues').closest('.pane').querySelector('.pane-header').offsetHeight`), 0);
+  assert.equal(await page.eval(`${head(2)}.classList.contains('is-sel')`), true, 'the selected cuelist after a reload');
+  await page.shot('cue-lists-tabs');
+
+  // The arrow folds the cues away; the header goes on working, and the layout keeps it.
+  await click(tool('Fold the cues away', 2));
+  await sees(`document.querySelector('[data-cuelist="2"] .dmx-cl-body').offsetHeight === 0 && ${tool('Show the cues', 2)}?.getAttribute('aria-expanded') === 'false' && document.querySelectorAll('[data-cuelist="1"] .sc-tile').length === 6`, 'the second folded, the first as it was');
+  assert.deepEqual([await page.eval(`!!${tool('Table view', 2)}.offsetWidth`), await page.eval(`!!${tool('Pictures of the stage', 2)}.offsetWidth`)], [false, false], 'nothing to choose a look for');
+  await click(tool('GO', 2));
+  await at2(1, 'GO of a folded cuelist');
+  await page.shot('cue-lists-folded');
+  await click(tool('Off', 2));
+  await at2(0, 'OFF of a folded cuelist');
+  await until(async () => JSON.stringify(await bus.kv.fetch('layout/desk')).includes('"folded":[2]'), { timeout: 5000, what: 'the fold in the layout' });
+  await page.eval('window.leaving = true');
+  await page.reload();
+  await sees(`!window.leaving && !!${head(2)} && document.querySelectorAll('[data-cuelist="1"] .sc-tile').length === 6 && !${list2()}.length`, 'still folded after a reload', 20_000);
+  await click(tool('Show the cues', 2));
+  await sees(`${list2()}.length === 3`, 'the cues again');
+
+  // Each has its own look; the columns of the tables are common.
+  await click(tool('Table view', 2));
+  await sees(`document.querySelectorAll('[data-cuelist="2"] .sc-tbl-body > .sc-tbl-row').length === 3 && document.querySelectorAll('[data-cuelist="1"] .dmx-cue-grid .sc-tile').length === 6`, 'a table under a grid');
+  await click(tool('Table view'));
+  await sees(`document.querySelectorAll('.sc-tbl').length === 2`, 'two tables');
+  // A table has its height at once, before its rows are drawn: the header under it stays where it is.
+  assert.deepEqual(await page.eval(`(() => { const r = document.querySelector('[data-cuelist="1"] .sc-tbl-body > .sc-tbl-row'); return [getComputedStyle(r).containIntrinsicHeight, r.clientHeight]; })()`), ['auto 30px', 30]);
+  const columns = (cl) => page.eval(`[...document.querySelectorAll('[data-cuelist="${cl}"] .sc-tbl-th')].map((e) => e.textContent.trim()).join()`);
+  const all = await columns(1);
+  await page.eval(`document.querySelector('[data-cuelist="1"] .sc-tbl-cols').click()`);
+  await sees(`[...document.querySelectorAll('.sc-cols-menu input[type="checkbox"]')].some((i) => i.checked && !i.disabled)`, 'the columns');
+  await page.eval(`[...document.querySelectorAll('.sc-cols-menu input[type="checkbox"]')].filter((i) => i.checked && !i.disabled).at(-1).click()`);
+  await until(async () => (await columns(1)) !== all && (await columns(1)) === (await columns(2)), { timeout: 5000, what: 'a column less in both' });
+  await page.shot('cue-tables');
+  await page.key('Escape');
+
+  // The menu of a header deletes its cuelist; one without cues keeps ＋.
+  await click(`${head(2)}.querySelector('.dmx-cl-name')`, 'right');
+  await sees(`document.querySelectorAll('.picker-item').length === 1`, 'the menu');
+  const [mx, my] = await at(`document.querySelector('.picker-item')`);
+  await page.mouse('mousePressed', mx, my);
+  await wait(800);
+  await page.mouse('mouseReleased', mx, my, { buttons: 0 });
+  await sees(`!${head(2)} && !!${head(1)}`, 'the second gone');
+  await until(async () => (await bus.kv.fetch('dmx/cue/2/1').catch(() => undefined)) === undefined, { timeout: 5000, what: 'its cues gone' });
   await click(tool('Table view'));
   await sees(`!!document.querySelector('.dmx-cue-grid')`, 'the grid again');
   for (const id of Object.keys(cues)) await bus.kv.delete(`dmx/cue/1/${id}`);
-  await sees(`document.querySelector('.dmx-body .sc-empty')?.offsetHeight > 0 && !document.querySelector('.dmx-cue-grid .sc-tile')`, 'no cues');
+  await sees(`document.querySelector('[data-cuelist="1"] .sc-empty')?.offsetHeight > 0 && !document.querySelector('.dmx-cue-grid .sc-tile')`, 'no cues');
   assert.equal(await visible('Store the programmer'), true);
   assert.deepEqual(page.errors(), []);
 });

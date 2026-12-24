@@ -1,10 +1,11 @@
 /**
  * Thumbnails derived from the show (pure extractors) and drawn into small canvases (painters): a preset's color
- * swatch, a cue's colors in bands, micro-bars in the wire's idiom, a position preset's XY plot, the curves of an effect;
- * and the symbol of a fixture type without a picture.
+ * swatch, a cue's colors in bands, micro-bars in the wire's idiom, a position preset's XY plot, the colors or the curves of
+ * an effect; and the symbol of a fixture type without a picture.
  * Everything comes from records the page already has; nothing crosses the network. Painters take a 2D-context-like
  * object, so tests drive them with a mock.
  */
+import { takesColor } from './effects.js';
 import { PALETTE, WIRE_BG, colorIndex, colorRule } from './render.js';
 import { channelsOf, cuesOf, list } from './model.js';
 import { posesOf } from './pose.js';
@@ -204,18 +205,30 @@ export function typeImage(show, ftId) {
   return ft ? ft.image || `icon:${typeSymbol(show, ft)}` : '';
 }
 
+/** What an effect looks like: its colors, where its areas are in a picture, or its curves. */
+export const effectThumb = (show, effect, look) => ((effect?.rows ?? []).some(takesColor) ? (colorsSpec(effect.colors) ?? areasSpec(effect.colors)) : null) ?? effectSpec(show, effect, look);
+
+/** The colors of an effect, null without any: those of its list, or the palette of its first area in a `frame` (mirror.js effectFrame). `blend`: they run into each other. */
+export function colorsSpec(colors, frame = null) {
+  const { source, list: typed = [], tones = 0, steps } = colors ?? {};
+  const bands = !source ? typed.map((hex) => [...[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) || 0) / 255), 1]) : [];
+  if (source && tones && frame?.length >= 4 * tones) for (let at = 0; at < 4 * tones; at += 4) bands.push([...[0, 1, 2].map((c) => frame[at + c] / 255), steps === 'share' ? frame[at + 3] : 1]);
+  return bands.length ? { kind: 'colors', bands, ...(steps === 'smooth' || steps === 'ring' ? { blend: steps } : {}) } : null;
+}
+
 /**
  * The curves of an effect's rows (all, or the numbers in `only`) over one cycle: `{ color, line, dots }` each, `line` as levels at even steps, `dots`
  * where the channels are now as [x, level], all 0..1. `look(row)` is the engine's row (mirror.js effectLook). A row's
- * phase shifts its line, its size and centre shape it as they shape the level.
+ * phase shifts its line, its size and centre shape it as they shape the level. A row that shows colors goes over `ground`
+ * (colorsSpec), from the first to the last of them.
  */
-export function effectSpec(show, effect, look, { only = null, dots = false } = {}) {
+export function effectSpec(show, effect, look, { only = null, dots = false, ground = null } = {}) {
   const waves = [];
   (effect?.rows ?? []).forEach((r, i) => {
     const seen = (!only || only.includes(i)) && look(i);
     if (!seen) return;
     const last = seen.form.length - 1;
-    const by = r.mode === 'relative' || r.mode === 'absolute' ? [r.curveOrigin * (1 - r.size), r.size] : r.mode === 'scale' ? [1 - r.size, r.size] : [0, 1];
+    const by = takesColor(r) ? [0, 1] : r.mode === 'relative' || r.mode === 'absolute' ? [r.curveOrigin * (1 - r.size), r.size] : r.mode === 'scale' ? [1 - r.size, r.size] : [0, 1];
     const at = (x) => {
       const p = (x - Math.floor(x)) * last;
       const k = Math.min(last - 1, Math.floor(p));
@@ -223,65 +236,89 @@ export function effectSpec(show, effect, look, { only = null, dots = false } = {
     };
     const round = (v) => Math.round(v * 1000) / 1000;
     waves.push({
-      color: colorIndex(show.rec['channel-type'].get(r.channelType)?.name),
+      color: takesColor(r) ? 1 : colorIndex(show.rec['channel-type'].get(r.channelType)?.name),
       line: Array.from({ length: last }, (_, k) => round(at(k / last + r.phase))),
       dots: dots ? [...seen.phases].map((p) => [p - r.phase - Math.floor(p - r.phase), at(p)]) : [],
     });
   });
-  return waves.length ? { kind: 'waves', waves } : null;
+  if (!waves.length) return null;
+  return { kind: 'waves', waves, ...(ground && effect.rows.some((r, i) => takesColor(r) && (!only || only.includes(i))) ? { ground } : {}) };
 }
 
-/** Where a pixel map looks in the picture (null without areas). */
-export function areasSpec(pixels) {
-  const boxes = (pixels?.areas ?? []).slice(0, 256).map((a) => [a.x, a.y, a.width, a.height]);
-  return boxes.length ? { kind: 'areas', boxes } : null;
+/** Where the areas of an effect are in the picture, or the stripes of a palette (null without areas). */
+export function areasSpec(colors) {
+  const boxes = (colors?.areas ?? []).slice(0, 256).map((a) => [a.x, a.y, a.width, a.height]);
+  if (!boxes.length) return null;
+  return colors.tones ? { kind: 'areas', boxes: Array.from({ length: colors.tones }, (_, i) => [i / colors.tones, 0, 1 / colors.tones, 1]), stripes: true } : { kind: 'areas', boxes };
 }
 
 // ───────────────────────── painters ─────────────────────────
 
-export function drawAreas(ctx, w, h, { boxes }) {
+export function drawAreas(ctx, w, h, { boxes, stripes }) {
   ctx.fillStyle = WIRE_BG;
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = PALETTE[1];
-  for (const [x, y, bw, bh] of boxes) ctx.fillRect(x * w, y * h, Math.max(1.5, bw * w - 1), Math.max(1.5, bh * h - 1));
+  boxes.forEach(([x, y, bw, bh], i) => {
+    ctx.fillStyle = PALETTE[stripes ? i % PALETTE.length : 1];
+    ctx.fillRect(x * w, y * h, Math.max(1.5, bw * w - 1), Math.max(1.5, bh * h - 1));
+  });
 }
 
-export function drawWaves(ctx, w, h, { waves }) {
+export function drawWaves(ctx, w, h, { waves, ground }) {
   ctx.fillStyle = WIRE_BG;
   ctx.fillRect(0, 0, w, h);
   const px = Math.max(1, Math.round(h / 40));
   const pad = px * 3;
   const y = (v) => h - pad - Math.min(1, Math.max(0, v)) * (h - 2 * pad);
-  ctx.lineWidth = px * 1.5;
+  if (ground) {
+    const strip = (a, b) => ((top) => ctx.fillRect(0, top, w, (a > 0.001 ? y(a) : h) - top))(b < 0.999 ? y(b) : 0);
+    fillColors(ctx, ground, { from: [0, y(0)], to: [0, y(1)], strip });
+  }
   for (const { color, line } of waves) {
-    ctx.strokeStyle = PALETTE[color];
     ctx.beginPath();
     line.forEach((v, i) => (i ? ctx.lineTo((i / line.length) * w, y(v)) : ctx.moveTo(0, y(v))));
     ctx.lineTo(w, y(line[0]));
-    ctx.stroke();
+    for (const [style, width] of [...(ground ? [[WIRE_BG, 3.5]] : []), [PALETTE[color], 1.5]]) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = px * width;
+      ctx.stroke();
+    }
   }
+  ctx.strokeStyle = WIRE_BG;
   for (const { color, dots } of waves) {
     ctx.fillStyle = PALETTE[color];
     for (const [x, v] of dots) {
       ctx.beginPath();
       ctx.arc(x * w, y(v), px * 3, 0, Math.PI * 2);
+      if (ground) ctx.stroke();
       ctx.fill();
     }
   }
 }
 
+/** Fill with colors that go from the point `from` to the point `to`: running into each other, or a `strip(a, b)` for each, as far (0..1) as its share. */
+function fillColors(ctx, { bands, blend }, { from, to, strip }) {
+  const css = ([r, g, b]) => `rgb(${[r, g, b].map((c) => Math.round(c * 255)).join()})`;
+  if (blend && bands.length > 1) {
+    const stops = blend === 'ring' ? [...bands, bands[0]] : bands;
+    const fill = ctx.createLinearGradient(...from, ...to);
+    stops.forEach((band, i) => fill.addColorStop(i / (stops.length - 1), css(band)));
+    ctx.fillStyle = fill;
+    return strip(0, 1);
+  }
+  const all = bands.reduce((sum, band) => sum + band[3], 0) || 1;
+  let at = 0;
+  for (const band of bands) {
+    ctx.fillStyle = css(band);
+    strip(at / all, (at + band[3]) / all);
+    at += band[3];
+  }
+}
+
 /** Colors side by side, each as wide as its share. No color is a dark stage. */
-export function drawColors(ctx, w, h, { bands }) {
+export function drawColors(ctx, w, h, spec) {
   ctx.fillStyle = WIRE_BG;
   ctx.fillRect(0, 0, w, h);
-  const all = bands.reduce((sum, band) => sum + band[3], 0);
-  let at = 0;
-  for (const [r, g, b, n] of bands) {
-    const from = Math.round((at / all) * w);
-    at += n;
-    ctx.fillStyle = `rgb(${[r, g, b].map((c) => Math.round(c * 255)).join()})`;
-    ctx.fillRect(from, 0, Math.round((at / all) * w) - from, h);
-  }
+  fillColors(ctx, spec, { from: [0, 0], to: [w, 0], strip: (a, b) => ctx.fillRect(Math.round(a * w), 0, Math.round(b * w) - Math.round(a * w), h) });
 }
 
 export function drawBars(ctx, w, h, { cells, max }) {

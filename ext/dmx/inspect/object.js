@@ -6,8 +6,8 @@
  *    called by its name (ui.js label); the form is rebuilt when those records are renamed, added or removed.
  *  - An image is the `dmxImage` widget (lib/pictures.js): the picture and its name; a click opens the picker.
  *  - A cue's values are `dmxValues`: a sheet of fixtures by channel types (values.js). An
- *    effect's channels are `dmxEffect`: one form for all of them or for one, with their curves (effect.js). A pixel map is
- *    `dmxPixels`: its settings and a table of its areas (pixels.js).
+ *    effect's channels are `dmxEffect`: one form for all of them or for one, with their curves (effect.js). The colors they
+ *    show are `dmxColors`: a list, or a picture and a table of its areas (colors.js).
  *  - Live controls, above the form and set off from it: the buttons that run the object (a cuelist's BACK / GO / OFF, a
  *    cue's Take and Update, an effect's start and stop), then a form of the parameters that the manifest declares beside
  *    its record (a group's master, a cuelist's level and current cue, an effect's level).
@@ -25,6 +25,7 @@ import { BLOCKING_RULES, applyAtPath, emptyValue, pathKey, validate } from '@stu
 import { parametersOf } from '@studio/schemas';
 import { copyText } from '@studio/ui-kit';
 import { useShow } from '../lib/store.js';
+import { RAINBOW, moves, takesColor } from '../lib/effects.js';
 import { cueContent, cuesOf, fmtCue, get, list, mergeCue, parseKey, recordKey } from '../lib/model.js';
 import { FOLLOWED, followTarget } from '../lib/follow.js';
 import { footprintOf, overlaps } from '../lib/patch-math.js';
@@ -32,8 +33,8 @@ import { selectionText } from '../lib/selection.js';
 import { refKinds } from '../lib/objects.js';
 import { posesOf } from '../lib/pose.js';
 import { currentOf } from '../lib/sequencer.js';
+import { colorsWidget } from './colors.js';
 import { effectWidget } from './effect.js';
-import { pixelsWidget } from './pixels.js';
 import { valuesWidget } from './values.js';
 import { imageWidget } from '../lib/pictures.js';
 import { formSchema, injectStyles, kindTitle, label, newListItem, playback, putRecord } from '../lib/ui.js';
@@ -176,19 +177,31 @@ export function mount(el, ctx) {
       keys.forEach((k, i) => next[i] && ctx.kv.write(k, next[i], { message: (err) => t('write.failed', { key: k, error: err.message }) }));
     };
     const commit = ctx.ui.debounce(write, 180);
+    const edit = (segments, value) => {
+      if (f.readOnly) return;
+      edits.delete(pathKey(segments)); // the last edit is applied last
+      edits.set(pathKey(segments), { segments, value });
+      commit();
+    };
     const effect = effectWidget(ctx, show, parsed.id, links);
-    const pixels = pixelsWidget(ctx, show, parsed.id);
-    // An effect that only shows pixels has no cycle; one without them has no map to set.
-    const { pixels: map, rows } = (kind === 'effect' && ctx.kv.get(key)) || {};
-    const hidden = new Set(kind !== 'effect' ? [] : !map ? ['pixels'] : rows?.length ? [] : ['tempo', 'speedHz', 'rows']);
+    const colors = colorsWidget(ctx, show, parsed.id, (fields) => {
+      if (fields.rows) links.moved(ctx.kv.get(key)?.rows ?? [], fields.rows);
+      for (const [name, value] of Object.entries(fields)) edit([name], value);
+    });
+    /** What an effect has no use for: a speed while all its channels stand still, a list of colors while none shows them. */
+    const shows = (name, path, { rows = [], colors } = {}) => {
+      if (path.length > 1) return true;
+      if (name === 'colors') return !!colors || rows.some(takesColor);
+      return !['tempo', 'speedHz'].includes(name) || !rows.length || moves({ rows });
+    };
     const end = kind === 'fixture' && keys.length === 1 ? addressEnd(parsed.id) : null;
     const form = recordForm(f.schema, held() ?? emptyValue(f.schema, f.root), {
       several: keys.length > 1,
       root: f.root,
       t: f.t,
       idPrefix: `dmx-${ctx.instanceId}`,
-      widgets: { dmxImage: imageWidget(ctx), dmxValues: valuesWidget(ctx, model), dmxEffect: effect.widget, dmxPixels: pixels.widget },
-      hide: (name, path) => path.length === 1 && hidden.has(name),
+      widgets: { dmxImage: imageWidget(ctx), dmxValues: valuesWidget(ctx, model), dmxEffect: effect.widget, dmxColors: colors.widget },
+      shows: kind === 'effect' ? shows : null,
       divide: () => true, // between the lines of a group
       // A new list item names real records (a channel's type, an effect row's group…): see newListItem.
       newItem: (path, base, { schema, list }) => {
@@ -200,10 +213,9 @@ export function mount(el, ctx) {
       copy,
       fieldActions: end && ((name, path) => (path.length === 1 && name === 'address' ? end.el : null)),
       onChange: (segments, value) => {
-        if (f.readOnly) return;
-        edits.delete(pathKey(segments)); // the last edit is applied last
-        edits.set(pathKey(segments), { segments, value });
-        commit();
+        edit(segments, value);
+        // The first channel that shows colors brings a list of them.
+        if (kind === 'effect' && segments[0] === 'rows' && value.some(takesColor) && !ctx.kv.get(key)?.colors) edit(['colors'], { ...emptyValue(f.schema.properties.colors, f.root), ...RAINBOW });
       },
     });
     sec.append(form.el);
@@ -222,13 +234,13 @@ export function mount(el, ctx) {
         followAll.cancel();
         for (const off of offs) off();
         effect.dispose();
-        pixels.dispose();
+        colors.dispose();
         live?.dispose?.();
       },
       update() {
         live?.update();
         end?.update();
-        pixels.update();
+        colors.update();
         const now = following();
         if (now === follows) return;
         follows = now;
