@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Paper Grain Gradient",
-    "description": "Paper Shaders grain gradient: colour fields with film grain.",
+    "description": "Paper Shaders grain gradient: color fields with film grain.",
     "id": "paper-grain-gradient",
     "version": "1",
     "v_category": "paper-shaders",
@@ -47,7 +47,7 @@
             "colors": {
                 "type": "string",
                 "title": "Colors",
-                "description": "One colour per line or comma-separated hex values.",
+                "description": "One color per line or comma-separated hex values.",
                 "default": "#7300ff, #eba8ff, #00bfff, #2a00ff",
                 "v_procue": {
                     "ftype": "textarea"

@@ -37,7 +37,7 @@
  *                    (show ms, 0 when it is paused or a clip's length is not known) and, paused, the time left (ms). A group
  *                    plays beside the playhead: GO goes on with the cues after it. It is over after its last subcue, when it
  *                    is stopped, and when something else takes the place of what its subcue put on air. After a restart it
- *                    waits, paused.
+ *                    goes on, unless it was paused or its subcue is no longer on air.
  * Records (KV; any client sets them, a merge for an edit of some fields, store.js)
  *   rundown/list/<list>             { name, loop?, date?, transition?, transitionDuration? }
  *   rundown/list/<list>/cues/<cue>  { order, title?, plannedTime?, actions: [{ op, key, value }], continue: manual|follow|end,
@@ -88,13 +88,14 @@ import { mediaKindOfFile } from '../../public/media-channel.js';
 import { DEFAULT_TRANSITION_MS, parseRundown, serializeRundown, wayInto } from '../../public/rundown-format.js';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
-import { cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, withTransition } from './cues.js';
+import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, onAirOf, withTransition } from './cues.js';
 import { groupOf, isGroup, isOn, lengthIn, nextIndex, seek, subcueFrom, subcuesOf } from './groups.js';
 import { isPlannedTime, nextPlanned } from './planned.js';
 import { createRunning } from './running.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, same, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
 import { fold, formatTimeOfDay, isObj } from '../../public/util.js';
+import { resolveLink, splitLink } from '#link';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
@@ -358,7 +359,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   // ── groups that play by themselves ──
   // "<list>/<group>" → { list, group, cue, index, at, ms, paused, pausedAt, had, done, timer }: the subcue it is at and its
   // place in the group, since when (moved on by every pause), its length (null: a clip nobody knows the length of yet) and
-  // whether what it put on air was seen there.
+  // whether what it put on air was seen there. `restored`, after a restart: how it was, until it is decided how it goes on.
   const groups = new Map();
   const publishGroups = () => {
     const record = [...groups.values()].map(({ list, group, cue, at, ms, paused, pausedAt }) => ({
@@ -431,9 +432,31 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const after = nextIndex(list, list.items.indexOf(group));
     if (after >= 0) take(list, after, due);
   };
+  /**
+   * A group from before a restart, once those who show its subcue answer again: it goes on when that is still on air (at
+   * once when its time is over), stays paused when it was, and is over when something else is there.
+   */
+  const goOn = (g) => {
+    const cue = readList(g.list)?.items.find((x) => x.id === g.cue);
+    const owners = (cue?.actions ?? []).map((action) => actionOwner(addressOfAction(action))).filter((owner) => records.has(owner));
+    if (!owners.every((owner) => [...services].some((token) => token.startsWith(`svc/${owner}/`)))) return;
+    const holds = onAirOf(cue, itemsNow()).length ? running.holds(g.list, g.cue) : true; // what shows nothing cannot be gone
+    if (holds == null) return;
+    const { paused, followAt } = g.restored;
+    g.restored = null;
+    if (!holds) return endGroup(g);
+    if (paused) return;
+    g.paused = false;
+    g.at = Math.max(followAt, bus.now()) - (g.ms ?? 0);
+    arm(g);
+  };
   /** What the subcues have on air changed: a clip's length is known now, or something else took a subcue's place. */
   const checkGroups = () => {
     for (const g of [...groups.values()]) {
+      if (g.restored) {
+        goOn(g);
+        continue;
+      }
       const clip = g.ms == null ? running.clipOf(g.list, g.cue) : 0;
       if (clip) {
         g.ms = Math.round(clip * 1000);
@@ -471,6 +494,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       return paused === now ? null : pauseClips({ list, cue: id }, !now);
     }
     if (!g) throw new Error('no group is playing');
+    g.restored = null; // the operator decides
     if (paused === g.paused) return null;
     const now = bus.now();
     if (g.paused) g.at += now - g.pausedAt;
@@ -703,10 +727,16 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const agents = followAgents((pattern, fn) => bus.alive(pattern, fn)); // only the live agents' records count
   const records = new Map(); // ext id → catalog/<id> (admitted)
   const channels = new Map(); // channel/<ext>/<id> → record
+  const services = new Set(); // svc/<ext>/<zid>: the backends that answer
   const watched = [
     kv.watch('ext/*/*', (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value))),
     kv.watch('catalog/*', (key, value) => (value?.admitted === true ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
     kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
+    bus.alive('svc/*/*', (token, up) => {
+      if (up) services.add(token);
+      else services.delete(token);
+      if ([...groups.values()].some((g) => g.restored)) checkGroups();
+    }),
     agents,
   ];
   // Disabled when the live agents that run it all say so (config/ext/<id> is the show's, so they agree).
@@ -728,21 +758,6 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     return itemsNow();
   };
   mediaItems = cueItems;
-  // The groups that were playing wait, paused, as a chain is not resumed either: the operator lets them go on.
-  for (const { list, group, cue, followAt, followDuration, paused, left } of params.get('rundown/groups') ?? []) {
-    const now = bus.now();
-    const ms = followDuration > 0 ? followDuration : null;
-    const rest = paused ? left : Math.max(0, followAt - now);
-    const g = { list, group, cue, index: 0, at: now - ((ms ?? 0) - rest), ms, paused: true, pausedAt: now, had: false, done: null, timer: null };
-    if (whereIs(g).group) groups.set(`${list}/${group}`, g);
-  }
-  publishGroups();
-  cueItems()
-    .then((items) => {
-      running.restore(params.get('rundown/running'), (list, id) => readList(list)?.items.find((x) => x.id === id) ?? null, items);
-      checkGroups();
-    })
-    .catch((err) => warn(`running cues: ${err.message}`));
   store.refresh(); // the lists written before the declarations were known get their media now
   // A payload's own cue fields (a playlist item's length and "at its end"), checked like the manifest declares them.
   const TRANSITIONS = new Set(['', 'cut', 'fade', 'dip', 'slide', 'zoom']);
@@ -935,6 +950,48 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     items.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
     return { items: items.slice(0, Math.max(1, Math.min(50, Number(limit) || 12))) };
   });
+
+  /**
+   * The record of a group's subcue as it is on air now, or null. `rundown/running` is written a moment after the subcue was
+   * fired, and may still have the one before it: a place is the group's while it holds what any of its subcues puts there.
+   */
+  const shownBy = async (list, group, cue, items) => {
+    const read = async (link) => {
+      const { key, path } = splitLink(link);
+      return resolveLink(await kv.get(key), path);
+    };
+    const puts = subcuesOf(list.items, group).flatMap((x) => onAirOf(x, items).map((air) => ({ on: air.on, value: x.actions.find((action) => addressOfAction(action) === air.address)?.value })));
+    const airs = onAirOf(cue, items);
+    const on = {};
+    for (const air of airs) {
+      const content = await read(air.content);
+      if (puts.some((put) => put.on === air.on && same(put.value, content)) && (await read(air.on))) on[air.on] = content;
+    }
+    return Object.keys(on).length ? { list: list.id, cue: cue.id, since: bus.now(), of: airs.length, on } : null;
+  };
+  /** What was running and playing when the engine stopped. */
+  const restore = async (record, playing) => {
+    const items = await cueItems();
+    for (const { list: id, group: groupId, cue: cueId } of playing) {
+      const list = readList(id);
+      const [group, cue] = [groupId, cueId].map((x) => list?.items.find((item) => item.id === x));
+      const shown = group && cue ? await shownBy(list, group, cue, items) : null;
+      const isIts = (rec) => rec.list === id && rec.cue === cueId;
+      if (shown) record = [...record.filter((rec) => !isIts(rec)), { ...shown, ...record.find(isIts), on: shown.on }];
+    }
+    running.restore(record, (list, id) => readList(list)?.items.find((x) => x.id === id) ?? null, items);
+    for (const { list, group, cue, followAt, followDuration, paused = false, left = 0 } of playing) {
+      const key = `${list}/${group}`;
+      const now = bus.now();
+      const ms = followDuration > 0 ? followDuration : null;
+      const rest = paused ? left : Math.max(0, followAt - now);
+      const g = { list, group, cue, index: 0, at: now - ((ms ?? 0) - rest), ms, paused: true, pausedAt: now, had: false, done: null, timer: null, restored: { paused, followAt } };
+      if (!groups.has(key) && whereIs(g).group) groups.set(key, g);
+    }
+    publishGroups();
+  };
+  await params.start(); // the saved state can be read once it is replayed
+  restore(params.get('rundown/running') ?? [], params.get('rundown/groups') ?? []).catch((err) => warn(`what was running: ${err.message}`));
 
   log('rundown engine ready');
 }

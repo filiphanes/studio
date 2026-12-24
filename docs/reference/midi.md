@@ -20,7 +20,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `midi.send` (`command/midi/send`) | object: `device`: string (required; at least 1 char); `message`: string (required; at least 1 char); `value`: integer (0–16383) | — | **Send a MIDI message.** To a device of the MIDI panel, by the machine it is plugged into; fails when the device is not connected. |
+| `midi.send` (`midi/@command/send`) | object: `device`: string (required; at least 1 char); `message`: string (required; at least 1 char); `value`: integer (0–16383) | — | **Send a MIDI message.** To a device of the MIDI panel, by the machine it is plugged into; fails when the device is not connected. |
 
 ## Events
 

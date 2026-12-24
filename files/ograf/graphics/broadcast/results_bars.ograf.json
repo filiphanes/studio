@@ -3,7 +3,7 @@
     "id": "results-bars",
     "version": "1",
     "name": "Results bars",
-    "description": "Poll bars from label/value/colour rows or a JSON list.",
+    "description": "Poll bars from label/value/color rows or a JSON list.",
     "v_category": "broadcast",
     "supportsRealTime": true,
     "supportsNonRealTime": false,
@@ -35,7 +35,7 @@
             },
             "rows": {
                 "type": "string",
-                "title": "Rows (Label | value | colour — one per line, or JSON)",
+                "title": "Rows (Label | value | color — one per line, or JSON)",
                 "default": "Yes | 54\nNo | 38\nUndecided | 8",
                 "v_procue": {
                     "ftype": "textarea"
@@ -96,7 +96,7 @@
             },
             "barColor": {
                 "type": "string",
-                "title": "Bar colour (empty = a colour per row)",
+                "title": "Bar color (empty = a color per row)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"

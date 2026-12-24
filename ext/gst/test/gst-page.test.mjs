@@ -5,7 +5,7 @@
  *
  * - **the program** (gst-page, ext/gst/engine/page) is driven over its pipes as the engine drives it, without
  *   GStreamer or a hub, so this part runs on every system that has the program;
- * - **the engine**: a `pagesrc` in a Channel over a colour. Its alpha, its sound, and what is on air when the browser
+ * - **the engine**: a `pagesrc` in a Channel over a color. Its alpha, its sound, and what is on air when the browser
  *   is killed.
  *
  * Skipped when the program is not installed (`make -C ext/gst/engine/page`); the engine's part also when the
@@ -118,7 +118,7 @@ test('gst-page: a page is a picture with straight alpha, sent when it changes, a
   const page = openPage(t, `${server.url}#rude`);
   await until(() => page.picture, { timeout: 30_000, what: 'a picture' });
   await wait(1000);
-  assert.deepEqual(page.pixel(100, 100), [0, 0, 255, 128], 'red at half opacity keeps its full colour');
+  assert.deepEqual(page.pixel(100, 100), [0, 0, 255, 128], 'red at half opacity keeps its full color');
   assert.deepEqual(page.pixel(500, 100), [0, 0, 0, 0], 'the rest is clear');
   const { pictures, answers } = page;
   await wait(1000);
@@ -233,7 +233,7 @@ test('pagesrc: a page is on air with its alpha and sound, and stays on air while
     kind: { type: 'pipeline', pipeline: `videoconvert name=in_v ! videoscale method=nearest-neighbour add-borders=false ! video/x-raw,format=BGRA,width=16,height=16 ! udpsink host=127.0.0.1 port=${socket.address().port} sync=false` },
   });
 
-  await until(() => near(seen.left, LEFT) && near(seen.right, RIGHT), { timeout: 30_000, what: 'the page over the colour' }).catch((err) => assert.fail(`${err.message}: ${JSON.stringify(seen)}`));
+  await until(() => near(seen.left, LEFT) && near(seen.right, RIGHT), { timeout: 30_000, what: 'the page over the color' }).catch((err) => assert.fail(`${err.message}: ${JSON.stringify(seen)}`));
   await until(() => level > 200, { what: 'the tone on the meter' });
 
   const [browser, ...others] = await programsOf(engine);

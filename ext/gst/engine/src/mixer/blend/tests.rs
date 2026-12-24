@@ -95,13 +95,13 @@ fn cut_switches_at_one_and_mix_fades_b_in() {
 
 #[test]
 fn the_dip_weights_match_a4_at_its_points() {
-    // The dip: 0.25 is half a and half the colour, 0.5 the colour alone, 0.75 half the colour and half b.
+    // The dip: 0.25 is half a and half the color, 0.5 the color alone, 0.75 half the color and half b.
     assert_eq!(dip_weights(0.0), (1.0, 0.0, 0.0));
     assert_eq!(dip_weights(0.25), (0.5, 0.0, 0.5));
     assert_eq!(dip_weights(0.5), (0.0, 0.0, 1.0));
     assert_eq!(dip_weights(0.75), (0.0, 0.5, 0.5));
     assert_eq!(dip_weights(1.0), (0.0, 1.0, 0.0));
-    // The weights of the colour and the sides always add up to one.
+    // The weights of the color and the sides always add up to one.
     for i in 0..=100 {
         let (a, b, c) = dip_weights(f64::from(i) / 100.0);
         assert!((a + b + c - 1.0).abs() < 1e-12);
@@ -111,7 +111,7 @@ fn the_dip_weights_match_a4_at_its_points() {
 }
 
 #[test]
-fn colours_go_from_rgba_to_argb() {
+fn colors_go_from_rgba_to_argb() {
     assert_eq!(argb_of_rgba(0x11223344), 0x44112233);
     assert_eq!(argb_of_rgba(0x000000ff), 0xff000000);
 }

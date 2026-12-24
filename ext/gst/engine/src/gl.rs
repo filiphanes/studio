@@ -1,14 +1,14 @@
-//! The GL context of the channel mixer (`glvideomixer`): its renderer and version,
-//! which `gst/status#gpu` reports, and the context's own GL thread, on which GL calls run.
+//! What a GL context runs on: its renderer and version, which `gst/status#gpu` reports, read on the context's own
+//! GL thread.
 //!
 //! The calls go through libgstgl (`gst_gl_context_thread_add`, `gst_gl_context_get_proc_address`) and
 //! `glGetString` from the context's proc table, so no
-//! GL crate is needed. Nothing here is a software fallback: a context that cannot be made is `None`.
+//! GL crate is needed.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 
-use gstreamer as gst;
 use gstreamer::prelude::*;
+use gstreamer_gl as gst_gl;
 
 #[link(name = "gstgl-1.0")]
 unsafe extern "C" {
@@ -30,14 +30,8 @@ pub struct GlInfo {
     pub glsl: String,
 }
 
-/// The GL context of a GL element (its `context` property). None until the element has created it (its
-/// first state change to READY).
-pub fn context_of(element: &gst::Element) -> Option<gst::glib::Object> {
-    element.property::<Option<gst::glib::Object>>("context")
-}
-
 /// The GL strings of `ctx`, read on the context's GL thread. None when the context has no `glGetString`.
-pub fn info(ctx: &gst::glib::Object) -> Option<GlInfo> {
+pub fn info(ctx: &gst_gl::GLContext) -> Option<GlInfo> {
     let mut info = GlInfo::default();
     // SAFETY: `ctx` is a live GstGLContext for the duration of the call (the caller holds the object), and
     // `gl_info_cb` only runs while `gst_gl_context_thread_add` blocks, so `info` outlives it.

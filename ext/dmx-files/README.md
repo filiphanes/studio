@@ -1,7 +1,7 @@
 # DMX show files
 
 The file side of [DMX Lighting](../dmx/README.md): saving and loading show files, and GDTF import. It is a Node
-backend of its own, so the C engine (dmx-host) reads no files and stays small enough for a microcontroller.
+backend of its own, so the C engine (dmx-host) reads no show files and stays small enough for a microcontroller.
 
 - **No keys of its own.** It writes the show through the engine's `set/dmx/<key>` requests (`ctx.kv`), like any
   client, so the engine checks every record. It needs DMX Lighting enabled and running.
@@ -23,11 +23,11 @@ backend of its own, so the C engine (dmx-host) reads no files and stays small en
 
 A name is 1–64 characters of `A-Z a-z 0-9 space _ . -`, not starting with `.`. Errors: `invalid` (a bad name, not a
 show file, records the engine refused: the count and the first three), `not-found` (no agent has the file),
-`unavailable` (DMX Lighting is not in the catalog).
+`failed` (DMX Lighting is not in the catalog).
 
 A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`. A load deletes the saved keys the file
 does not hold (dependents first), then writes the file's records in dependency order (families, channel types,
-fixture types, fixtures, groups, presets, speed masters, effects, cuelists, cues, interfaces, then a
+fixture types, fixtures, groups, presets, effects, cuelists, cues, interfaces, then a
 cuelist's `current`), skipping values already stored. A cue that the file makes current is taken with its fade, as a
 `go` would; dmx-host's own restart restores it without one.
 

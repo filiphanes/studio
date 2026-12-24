@@ -11,9 +11,11 @@ import {
   emptyValue,
   linkableRecords,
   matchSchema,
+  parametersBeside,
   resolveRef,
   schemaEntries,
   validate,
+  schemaAt,
 } from '../public/schema-registry.js';
 
 const entries = schemaEntries([
@@ -161,6 +163,29 @@ test('applyAtPath copies only the containers along the path', () => {
   assert.equal(applyAtPath({ a: 1 }, [], 7), 7);
 });
 
+test('the parameters of a record are the writable single values declared beside it', () => {
+  const list = schemaEntries([
+    {
+      id: 'demo',
+      properties: {
+        'demo/list/*': { type: 'object', properties: { name: { type: 'string' } } },
+        'demo/list/*/level': { type: 'number', minimum: 0, maximum: 1, default: 1 },
+        'demo/list/*/mode': { $ref: '#/$defs/mode' },
+        'demo/list/*/live': { type: 'object', readOnly: true, properties: {} },
+        'demo/list/*/clock': { type: 'number', readOnly: true },
+        'demo/list/*/part/*': { type: 'number' },
+        'demo/other/*': { type: 'object' },
+      },
+      $defs: { mode: { type: 'string', enum: ['a', 'b'] } },
+    },
+  ]);
+  const { extId, schema } = parametersBeside(list, 'demo/list/3');
+  assert.equal(extId, 'demo');
+  assert.deepEqual(Object.entries(schema.properties).map(([k, p]) => [k, p.type]), [['level', 'number'], ['mode', 'string']]);
+  assert.equal(parametersBeside(list, 'demo/other/1'), null);
+  assert.equal(parametersBeside(list, 'unknown/1'), null);
+});
+
 test('defaults and empty values follow the schema', () => {
   const schema = {
     type: 'object',
@@ -181,4 +206,18 @@ test('defaults and empty values follow the schema', () => {
   );
   assert.equal(emptyValue({ type: 'boolean' }), false);
   assert.equal(emptyValue({ type: 'string' }), '');
+});
+
+test('the schema of a place inside a value, read-only when anything around it is', () => {
+  const root = {
+    type: 'object',
+    properties: { cues: { type: 'array', items: { $ref: '#/$defs/cue' } }, live: { type: 'object', readOnly: true, properties: { n: { type: 'number' } } } },
+    additionalProperties: { type: 'string' },
+    $defs: { cue: { type: 'object', properties: { at: { type: 'number' } } } },
+  };
+  assert.deepEqual(schemaAt(root, ['cues', 3, 'at']), { schema: { type: 'number' }, readOnly: false });
+  assert.deepEqual(schemaAt(root, ['live', 'n']), { schema: { type: 'number' }, readOnly: true });
+  assert.deepEqual(schemaAt(root, ['anything']), { schema: { type: 'string' }, readOnly: false });
+  assert.equal(schemaAt(root, ['cues', 3, 'missing']), null);
+  assert.equal(schemaAt(root, []).schema, root);
 });

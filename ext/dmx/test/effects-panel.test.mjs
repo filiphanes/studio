@@ -59,7 +59,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await bus.kv.put('dmx/programmer/2/0/2', 1); // the left one red, the right one blue
   await bus.kv.put('dmx/programmer/3/0/4', 1);
   await click(tool('Grid of values'));
-  await until(async () => String(await shown()) === '0,255,0,0,0,0,255,0,0,0', { what: 'the two colours' });
+  await until(async () => String(await shown()) === '0,255,0,0,0,0,255,0,0,0', { what: 'the two colors' });
 
   // ── ＋: ready-made effects for all fixtures, since none is selected ──
   await click(tool('Add Effect'));
@@ -74,7 +74,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
 
   await click(tile('Chase'));
   await holds('dmx/effect/1/level', (v) => v === 1, 'the start');
-  await until(async () => String(await moving(1500)) === '1,2,7', { timeout: 9000, what: 'the dimmer and the two colours that are on' });
+  await until(async () => String(await moving(1500)) === '1,2,7', { timeout: 9000, what: 'the dimmer and the two colors that are on' });
   await page.shot('effects-chase');
   await click(tile('Chase'));
   await until(async () => String(await shown()) === '0,255,0,0,0,0,255,0,0,0', { what: 'the look from before' });
@@ -94,7 +94,7 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   const field = (name) => `[...document.querySelectorAll('.dmx-fx .sc-field')].find((r) => r.querySelector('.sc-field-label')?.textContent === '${name}')`;
   await sees(`!!${seg('Green')} && !!${insp(`.querySelector('.dmx-fx canvas')`)}`, 'the channels of the effect');
   await click(`[...document.querySelectorAll('.dmx-insp-btns .sc-btn')].find((b) => b.textContent.trim() === 'Start')`);
-  await until(async () => String(await moving(900)) === '2,3,4,5,6,7', { timeout: 6000, what: 'both fixtures through the colours' });
+  await until(async () => String(await moving(900)) === '2,3,4,5,6,7', { timeout: 6000, what: 'both fixtures through the colors' });
   await page.shot('effects-inspector-all');
   assert.equal(await page.eval(`!!${field('Phase')}`), false, 'the phase belongs to one channel');
   const typed = async (name, text) => {
@@ -113,7 +113,12 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await holds('dmx/effect/2', (e) => String(e.rows.map((r) => r.size)) === '0.5,0.8,0.5', 'the size of green alone');
   await page.shot('effects-inspector-one');
   await click(seg('All'));
-  await sees(`!!${field('Size')}.querySelector('.dmx-fx-ne')`, 'the ≠ where they differ');
+  await sees(`${field('Size')}.querySelector('.sf-slider-val').textContent === '50–80'`, 'the range where they differ');
+  await page.shot('effects-inspector-differ');
+  await bus.kv.put('dmx/effect/2', { rows: (await bus.kv.fetch('dmx/effect/2')).rows.map((r, i) => ({ ...r, curve: i ? 'sine' : 'square' })) }, { merge: true });
+  await sees(`${field('Curve')}.querySelector('select').value === '≠'`, 'curves that differ');
+  await page.eval(`(() => { const s = ${field('Curve')}.querySelector('select'); s.value = 'sine'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await holds('dmx/effect/2', (e) => e.rows.every((r) => r.curve === 'sine') && String(e.rows.map((r) => r.size)) === '0.5,0.8,0.5', 'one curve, the sizes as they were');
 
   for (const wings of [2, 1, 2, 1, 2, 1]) await bus.kv.put('dmx/effect/2', { rows: (await bus.kv.fetch('dmx/effect/2')).rows.map((r) => ({ ...r, wings })) }, { merge: true }), await wait(90);
   assert.equal(await page.eval('window.gridDark'), 0, 'an edit does not blank the output');
@@ -142,9 +147,9 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await holds('dmx/effect/1/level', (v) => v === 1, 'started by the cue');
   await sees(`${tile('Chase')}.classList.contains('is-live')`, 'its tile');
   await until(async () => (await moving(900)).includes(1), { timeout: 6000, what: 'the dimmer in the chase' });
-  const effectsOf = `[...document.querySelectorAll('.dmx-insp .sc-field:has(.sf-del)')].map((r) => r.querySelector('.sc-field-label').textContent + ' ' + r.querySelector('.sf-slider-val').textContent).join()`;
+  const effectsOf = `[...document.querySelectorAll('.dmx-insp .sf-rep-row')].map((r) => r.querySelector('select').selectedOptions[0]?.text + ' ' + r.querySelector('.sf-slider-val').textContent).join()`;
   await sees(`${effectsOf} === '1 · Chase 1 100%'`, 'the effect of the cue in the Inspector');
-  await click(`[...document.querySelectorAll('.dmx-insp .sf-add')].find((b) => b.title === 'Add an effect')`);
+  await click(`document.querySelector('.dmx-insp .sf-block:has(.sf-rep-table) .sf-add')`);
   await page.shot('cue-effects-add');
   await click(item('Rainbow'));
   await holds('dmx/effect/2/level', (v) => v === 1, 'added to the running cue: it runs');

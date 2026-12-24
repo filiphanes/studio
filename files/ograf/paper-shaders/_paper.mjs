@@ -55,7 +55,7 @@ function ensureImage(url) {
   return entry.ready;
 }
 
-/** The colours field is one colour per line or comma-separated, so a look is one string. */
+/** The colors field is one color per line or comma-separated, so a look is one string. */
 function parseColors(value) {
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
   return String(value ?? '')

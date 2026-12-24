@@ -1,33 +1,39 @@
 # Studio Hub: broadcast & show-control
 
-Studio Hub runs the show control of a live production on a local network: church services, small studios, event rooms. One hub runs on the LAN, and every operator opens its web UI at the same time, each with their own arrangement of panels: lyrics, Bible verses, graphics, media, a cue list, video playout, lighting.
+Studio can run a whole live venue by itself: sound, screens, stream and light, from one shared state and one cue list.
 
-Underneath it is a small Rust core with an embedded [Zenoh](https://zenoh.io) router. Everything that affects the show is state in a shared key-value store, so a station that connects late sees what everyone else sees. Each feature is an **extension** in its own process, so a crash in one never takes another off air.
+Each part also works beside what a venue already has: graphics as a source in OBS or vMix, cues from QLab over OSC, any mixing desk, any Art-Net or sACN light. A venue can start with one part and add the rest.
 
-- **Operators:** start with [Install](#install) and [Using the UI](#using-the-ui).
-- **Extension authors:** [docs/extensions.md](docs/extensions.md).
-- **Contributors:** [AGENTS.md](AGENTS.md) (the rules and why) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (one-page overview).
+What the audience sees is a function of state and show time.
+
+One hub runs on the venue's network, in a church, a small studio or an event room, and every operator opens its web UI, each with their own panels. Everything that affects the show is state in a shared key-value store, so a station that connects late sees what everyone else sees. Each feature is an **extension** in its own process, so a crash in one never takes another off air. Underneath is a small Rust core with an embedded [Zenoh](https://zenoh.io) router.
+
+- **To run it:** [Install](#install), [Using the UI](#using-the-ui) and [Running a show](#running-a-show).
+- **To write extensions:** [docs/extensions.md](docs/extensions.md).
+- **To change Studio itself:** [AGENTS.md](AGENTS.md) (goals, rules and commands) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (the parts).
 
 ## Install
 
-**Homebrew** (macOS, Linux). This repository is its own tap:
+**From a checkout** (Rust 1.92+, Node.js 22+):
 
 ```bash
-brew tap filiphanes/studio https://github.com/filiphanes/studio
-brew trust filiphanes/studio
-brew install studio-agent              # also installs Node.js, which the bundled extensions need
-brew services start studio-agent       # optional: run it in the background (data in $(brew --prefix)/var/studio-agent)
+cargo hub        # the hub in dev mode: saved files hot-reload. Not for a show
+cargo dist       # for a show: builds dist/studio-agent, which you then run
 ```
 
-**Release executable:** download `studio-agent-<version>-<target>` from the GitHub releases and run it. Everything it writes goes into the folder you start it from. The bundled extensions are JavaScript, so the machine needs **Node.js 22+** on `PATH` (or `node` next to the executable, or `STUDIO_NODE`). On a Mac, `Studio Hub.app` in the `.dmg` is a menu-bar launcher. It is ad-hoc signed, so on first open go to *System Settings → Privacy & Security → Open Anyway*.
+**A release** needs no Rust. None is published yet: they start with the first `v*` tag, and until then the two ways below find nothing to install.
 
-**From a checkout** (Rust 1.92+, Node 22+):
+- **Executable:** download `studio-agent-<version>-<target>` from the GitHub releases (`.zip` for macOS and Windows, `.tar.gz` for Linux), unpack it and run it. The show (`data/`, `files/`) goes into the folder you start it from, and the app itself into the system's cache folder (`STUDIO_CACHE`). The bundled extensions are JavaScript, so the machine needs Node.js 22+ on `PATH` (or `node` next to the executable, or `STUDIO_NODE`). On a Mac, `Studio Hub.app` in the `.dmg` is a menu-bar launcher, which keeps the show in `~/Library/Application Support/Studio Hub` (`STUDIO_APP_HOME`) and its log in `~/Library/Logs/Studio Hub/studio-agent.log`. It is ad-hoc signed, so on first open go to *System Settings → Privacy & Security → Open Anyway*.
+- **Homebrew** (macOS, Linux). This repository is its own tap:
 
-```bash
-cargo hub        # the hub from this checkout, in dev mode (saved files hot-reload)
-```
+  ```bash
+  brew tap filiphanes/studio https://github.com/filiphanes/studio
+  brew trust filiphanes/studio
+  brew install studio-agent              # also installs Node.js
+  brew services start studio-agent       # optional: run it in the background (data in $(brew --prefix)/var/studio-agent)
+  ```
 
-Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from another machine).
+Then open **http://localhost:8080** (or `http://studio.local:8080` from another machine).
 
 | Port | What |
 | --- | --- |
@@ -36,90 +42,98 @@ Then open **http://localhost:8080** (or `http://<hub-name>.local:8080` from anot
 | 10000 | Zenoh WebSocket: browsers |
 | 8000 | Zenoh REST API (`curl` on keys) |
 
-## Using the UI
-
-- **Layouts by role:** Director (`/td-desk`), Worship, Graphics, Playout Audio, Audio (the mixing desks) and Engineering. Every layout has its own URL, so a tab or bookmark opens it directly. Drag tabs to reorder them for every station. Right-click a tab to rename, duplicate, delete (hold) or reset it to the factory layout. Each extension brings its own factory layouts (Lighting comes with dmx), added the first time the show has that extension.
-- **Panels:** each pane picks a panel. The picker groups panels by extension, with the panel's role (Operate, Browse, Sequence, Monitor, Inspect, Configure, System) as its hint, and has a search field ready to type as it opens. Two modes share one layout: tiling (a panel selector in each pane header) and tabbed docking. The padlock in the system bar locks the layout for this station. Closing a pane or tab removes it for every station; **Undo** in the message puts it back. On a phone-sized screen, side-by-side splits stack top to bottom as full-height sections the workspace scrolls through, so every column keeps the full width.
-- **Touch:** on a phone or tablet every control is at least 44 px. A computer with a mouse keeps the dense sizes, also with a touch screen. On a phone the system bar scrolls sideways as one row, so every layout tab and control stays reachable.
-- **Selection and Inspector:** clicking a source, layer, cue or channel selects it for the whole layout, and the **Inspector** edits it. Selection is per station; it is never shared.
-- **Colours mean one thing everywhere:** red is on air, green is next, blue is selection. Destructive controls fire only after a press-and-hold. BLANK is instant on purpose, because it is the panic control.
-- **Current panel:** the blue frame is around the panel you used last. It gets the keys that several panels share (Space, arrows, `H` to blank). A held key runs its command once.
-- **Commands and shortcuts:** everything an operator can do is a command. Ctrl/Cmd+K opens the palette, and the **Commands** panel reassigns keys (stored per command in `keymap/<id>`, shared by every station).
-- **Problems:** the ⚠ in the system bar counts what is wrong now: the hub or a backend that is down, and the warnings and errors reported since the page opened. Hover over it for the list, or press it to keep the list open. **Clear messages** removes the reported ones; a backend stays on the list until it runs again.
-- **Who is here:** the name chips in the system bar list everyone connected to the current layout. Click your own to set your name.
-- **Any panel as a page:** `/panel.html?panel=lyrics/operator` (extra query parameters become panel state) for kiosk screens, spare monitors and phones. With `&kiosk=true` it has no header, menus or command keys, so there is no way from it to another panel. That guides people; it is no access control.
-- **Outputs** for OBS/vMix browser sources, or for the hub's own monitors through **Displays**, are listed in the Web panel's ★ menu.
-- **Language:** English and Slovak, switched live with the EN/SK button.
-
 ## Extensions
 
-Each extension has its own README for operators and developers. Its parameters, commands and events are generated into [docs/reference/](docs/reference/README.md).
+Turn them on and off in the **Extensions** panel. Those marked "off" stay off until you do. Each has its own README with its setup and limits; its parameters, commands and events are generated into [docs/reference/](docs/reference/README.md).
 
-| Extension | What it does |
-| --- | --- |
-| shell | Inspector, All Channels, Clock and on-air timer, Bus Monitor, KV Browser, Extensions, Web, Commands |
-| [lyrics](ext/lyrics/README.md) | Songs from the show's library (`files/lyrics`): Song and Songs panels, a song editor in the Inspector, output pages, a stage screen for the musicians, setlist import |
-| [bible](ext/bible/README.md) | Bible verses from the show's translations (`files/bible`), with full-text search and paging |
-| [ograf](ext/ograf/README.md) | An EBU OGraf graphics server with 100 bundled graphics, layered renderers, a compositor and the OGraf Server API |
-| [media](ext/media/README.md) | Media channels: image/video/audio transport synced across windows on the hub clock, a library and playlists |
-| [rundown](ext/rundown/README.md) | The cue list: each cue replays parameter writes and commands of any extension; ✓ checks the whole show before GO. A cue can go by itself at a planned time |
-| [recorder](ext/recorder/README.md) | Records every song, verse and scripture shown; captures and replays KV changes |
-| [logic](ext/logic/README.md) | Rules built without code: values that follow others (ranges, tables, formulas), and commands when conditions become true |
-| [osc](ext/osc/README.md) | Open Sound Control over UDP: QLab, TouchOSC and other control software set values, run commands and feed Logic; cues and rules send messages to devices. Off by default |
-| [midi](ext/midi/README.md) | MIDI in and out: keyboards, pads and control surfaces drive Logic rules, which light their buttons and move their faders; cues send messages, and MIDI timecode can run the lighting. Off by default |
-| [chat](ext/chat/README.md) | Operator chat |
-| [mcp](ext/mcp/README.md) | A Model Context Protocol endpoint on `/mcp`: agents discover the show's extensions, commands and keys, then read, write and request them |
-| [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines |
-| [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Video playout and mixing on GStreamer: layers, transitions, inputs, outputs, audio, multiview, recording by track. Off by default; needs GStreamer 1.24+ |
-| [dmx](ext/dmx/README.md) | Lighting: fixtures, cues, effects, Art-Net/sACN output |
-| [audio](ext/audio/README.md) | Mixing desks (Behringer WING, X32, X-Air, Midas M32, M-Air, Allen & Heath SQ, or a mix of Playout as if it were one), several at once: mixer, channel, effects, spectrum, routing and mute panels, graphic equalisers, tap tempo, own layers, VCAs and linked faders, monitor mixes, presets, scenes and mutes in cues. Off by default |
+| Extension | What it does | At first |
+| --- | --- | --- |
+| [lyrics](ext/lyrics/README.md) | Songs from the show's library, output pages, a stage screen for the musicians, setlist import | on |
+| [bible](ext/bible/README.md) | Verses from the show's translations, with full-text search and paging | on |
+| [ograf](ext/ograf/README.md) | An EBU OGraf graphics server: 101 bundled graphics, layered renderer pages, the OGraf Server API | on |
+| [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library and playlists | on |
+| [rundown](ext/rundown/README.md) | The show's cue list: a cue sets values and runs commands of any extension, by GO, by itself or at a planned time | on |
+| [recorder](ext/recorder/README.md) | A journal of every song, verse and scripture shown; records and replays changes | on |
+| [logic](ext/logic/README.md) | Rules without code: values that follow others, and commands when conditions become true | on |
+| [chat](ext/chat/README.md) | Messages between operators | on |
+| [mcp](ext/mcp/README.md) | Lets AI agents find, read and control the show, on `/mcp` | on |
+| [browser-windows](ext/browser-windows/README.md) | Full-screen browser windows on the monitors of the show's machines | on |
+| [playout](ext/playout/README.md) + [gst](ext/gst/README.md) | Live video: switcher, layers, inputs, outputs, streams, multiview, recording by track. Needs GStreamer 1.24+ | off |
+| [dmx](ext/dmx/README.md) + [dmx-files](ext/dmx-files/README.md) | Lighting over Art-Net and sACN: fixtures, cues, effects, lights as pixels of a video, a 3D stage; show files and GDTF import | off |
+| [audio](ext/audio/README.md) | Mixing desks, several at once: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ, or a mix of Playout | off |
+| [osc](ext/osc/README.md) | Open Sound Control in and out: QLab, TouchOSC and other control software | off |
+| [midi](ext/midi/README.md) | MIDI in and out: keyboards, pads, control surfaces, timecode | off |
 
-Turn extensions on and off in the **Extensions** panel. Its **Dev** toggle hot-reloads saved files; keep it off during a show.
+The **shell** extension holds the general panels: Inspector, All Channels, Clock, Commands, Extensions, Web, Tree (all state, down to a single value) and Bus Monitor.
+
+## Using the UI
+
+What is worth knowing before a show:
+
+- **Layouts belong to everyone.** Each has its own URL: `/td-desk` (Director), `/worship`, `/graphics`, `/audio`, `/playout-audio`, `/lighting`, `/engineering`. Renaming, reordering or closing something changes it on every station; **Undo** in the message puts a closed pane back. The channel a panel shows is part of its layout too, so two operators on two channels need two layouts.
+- **Factory layouts** come with their extension, the first time the show has it. A layout's context menu resets it to the factory one.
+- **The padlock and the language** (English, Slovak) are this station's own. So is the **selection**: clicking a source, layer or cue selects it for the layout, and the Inspector edits it.
+- **Red is on air, green is next, blue is selected.** Destructive controls need a press and hold. BLANK acts at once on purpose: it is the panic control.
+- **Keys go to the panel you used last,** the one with the blue frame, when several panels share them (Space, arrows, `H` to blank). A held key runs its command once. Ctrl/Cmd+K finds any command, and the Commands panel reassigns keys, for every station. Letters go by their place on the keyboard, so they work with a Slovak layout too.
+- **Faders and knobs take the keyboard:** Tab to one, then arrows, Page Up/Down, Home/End, and Shift for fine steps. After a drag with the mouse these keys stay the shortcuts' (NEXT, a presenter). A knob turns by a drag up or right. A double-click sets the default.
+- **⚠ in the system bar** lists what is wrong now. **Clear messages** removes reported messages, but a backend that is down stays until it runs again.
+- **Any panel is also a page,** for a phone, a spare monitor or a kiosk: `/panel.html?panel=lyrics/operator` (other parameters become the panel's state). With `&kiosk=true` nothing on it leads to another panel. That guides people; it is no access control.
+- **Output pages** for OBS and vMix browser sources are in the Web panel's ★ menu. Browser Windows opens them on the hub machines' own monitors.
+- **Phones and tablets** get controls of at least 44 px, and on a phone the panes stack top to bottom. A computer with a mouse keeps the dense sizes, even with a touch screen.
 
 ## Running a show
 
-- **What survives what:** each backend is its own process, restarted with backoff if it crashes. Every backend survives even a hub crash (the video engine, the lighting output, the display windows and the controllers): the hub's next run adopts them, so a crash costs control for a few seconds, not the programme.
-- **State is saved within 20 ms** to `data/state/` (one file per extension plus `core.cbor`). Delete one extension's file to reset only that extension, or the whole folder to reset everything. A show is `data/state/` and `files/` (songs, Bibles, graphics, media, imported lighting shows): copy both to back it up or move it to another machine. Each entry keeps the time it was written, so a restored key keeps its revision; deletions are kept for the retention window (`--retention`). The file format can change between versions; an incompatible file is moved aside, not converted (state files from before this version, format 3, are moved aside as `*.cbor.v3`).
-- **Files** (uploads, media, graphics) live in `files/` and are served at `/files/…`.
+- **Turn dev mode off** with the **Dev** toggle in the Extensions panel, or a saved file restarts a backend. It is stored with the show: once `cargo hub` (or `--dev`) has turned it on, it stays on for every hub and every later start until you turn it off.
+- **What survives what:** each backend is its own process, restarted with backoff if it crashes. Every backend also survives a crash of the hub (the video engine, the lighting output, the display windows and the controllers): the hub's next run adopts them, so a crash costs control for a few seconds, not the programme.
+- **State is saved within 20 ms** to `data/state/`, one file per extension plus `core.cbor`. Delete one extension's file to reset only that extension, or the whole folder to reset everything. Each entry keeps the time it was written; deletions are kept for the retention window (`--retention`). The format can change between versions: a file of another format is moved aside (`*.cbor.v3`), not converted.
+- **To back up a show** or move it to another machine, copy `data/state/` and `files/` (songs, Bibles, graphics, media, lighting shows). Or use the **show file:** `hub/show/export` returns the saved keys as one JSON document (layouts, settings, channels, every domain's saved keys; nothing derived), and `hub/show/import` puts one back, into a fresh hub or a spare machine. `data/state/` may be reset between versions; a show file may not.
 - **Nothing needs the internet** at show time.
-- **Security:** there is no authentication. The hub assumes a trusted network, and any device that can reach its ports can drive the show (`--zenoh-host`, and `--rest-port 0` to turn the REST API off).
+- **There is no authentication.** The hub assumes a trusted network: any device that can reach its ports can drive the show. `--zenoh-host` and `HOST` limit where it listens, and `--rest-port 0` turns the REST API off.
+
+## Several machines
+
+Hubs with the same `--namespace` are one show. They find and link each other, replicate the state, and the show keeps it while any one of them runs. How it works, and what is still open, is in [docs/MESH.md](docs/MESH.md).
+
+- **Linking:** scouting needs multicast; where a network filters it, `--connect tcp/<other-hub>:7447` links them. A hub without a namespace links only where it is told to.
+- **Which machine leads:** the lowest `--rank` runs each controller and serves the clock; the others stand by and take over.
+- **Which backends a machine runs** is its launch list, the document `config/agent/<name>` (`--name`): `{ "launch": ["gst"] }` runs only those, `{ "skip": ["gst"] }` all but those, and no record runs every enabled one. Its `config` sets an extension's configuration on that machine: `{ "config": { "gst": { "node": "video-b" } } }` makes the engine there a node of its own, so two video machines are two engines. The **This machine** switch in the Extensions panel edits the list of the hub the station is connected to; an extension left out says `elsewhere` there.
+- **Where state is kept:** `config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }` keeps a large domain off machines that should not hold it.
+- **An operator at home** runs a hub with `--site <name>`: it serves the UI and reads the venue's state, but runs no backends and stores no extension's domain.
 
 ## Control from outside
 
-The bus is a Zenoh router, and every key is reachable with standard tools:
+The bus is a Zenoh router, so standard tools reach every key:
 
 ```bash
 curl -d 3 http://studio.local:8000/set/lyrics/index          # take the third verse (asks the owner: a set is a take)
-curl http://studio.local:8000/lyrics/live                   # read a key
-z_get -s set/lyrics/index -p 3                             # the same with the Zenoh tools
-z_get -s 'rundown/@command/go'                             # run a command (commands are queries)
-z_sub -k 'event/**'                                        # everything that happens, in one event shape
+curl http://studio.local:8000/lyrics/live                    # read a key
+z_get -s set/lyrics/index -p 3                               # the same with the Zenoh tools
+z_get -s 'rundown/@command/go'                               # run a command (commands are queries)
+z_sub -k 'event/**'                                          # everything that happens, in one event shape
 ```
 
-- **Linking hubs:** hubs of one show share a `--namespace`: they find and link each other (multicast and gossip scouting, router autoconnect) and replicate their KV, so the show keeps its state while any one of them runs. `--connect tcp/<other-hub>:7447` links where scouting cannot (a network that filters multicast). A hub without a namespace links only where told to. Placement (`config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }`, by `--name`) keeps a large domain off machines that should not hold it. Which backends a machine runs is its launch list, `config/agent/<name>`: `{ "launch": ["gst"] }` runs only those, `{ "skip": ["gst"] }` all enabled ones but those, and no record runs every enabled one; `"config": { "gst": { "node": "video-b" } }` sets an extension's configuration on that machine (here the engine's node name, so two video machines are two engines). The Extensions panel's **This machine** switch edits the list of the agent the station is connected to; an extension left out says `elsewhere` there.
-- **Show file:** `hub/show/export` returns the saved key space as one JSON document (layouts, settings, channels and every domain's saved keys; nothing derived), and `hub/show/import` puts one back, into a fresh hub or a spare machine. `data/state/` may be reset between versions; a show file may not.
-- **State domains:** the hub stores its own domains (`layout/`, `config/`, `channel/`…) and one per extension. A device or script that keeps state of its own gets a domain with `--domain <id>` (`STUDIO_DOMAINS`); anything else it puts is a message, not stored.
-- **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `<name>.local`.
+- **State of your own:** a device or script that keeps state gets a domain with `--domain <id>`. Anything else it puts is a message, not stored.
+- **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `studio.local` (`STUDIO_MDNS_NAME`).
 - **Router tuning:** `--zenoh-config file.json5` merges Zenoh settings (compression, timeouts, access control) over the generated config. The hub's ports, plugins and KV are kept.
 
 ## Flags
 
 | Flag / env var | Action |
 | --- | --- |
-| `--port` / `PORT` | HTTP port (default 8080) |
+| `--port` / `PORT`, `HOST` | HTTP port (default 8080) and address (default `0.0.0.0`) |
 | `--zenoh-port` / `ZENOH_PORT` | Zenoh TCP port (default 7447; `0` = random) |
 | `--zenoh-host` / `ZENOH_HOST` | Zenoh listen address (default `0.0.0.0`) |
 | `--ws-port` / `ZENOH_WS_PORT` | Zenoh WebSocket for browsers (default 10000; `0` = random) |
 | `--rest-port` / `ZENOH_REST_PORT` | Zenoh REST API (default 8000; `0` = off) |
 | `--connect` / `ZENOH_CONNECT` | link to another hub's router, e.g. `tcp/10.0.0.5:7447` (repeatable) |
 | `--zenoh-config` / `ZENOH_CONFIG` | JSON5 Zenoh settings merged over the generated config |
-| `--namespace` / `STUDIO_NAMESPACE` | Zenoh session namespace (default none) |
-| `--name` / `STUDIO_NAME` | this agent's name, for the catalog and placement (default: the host name) |
-| `--rank <n>` / `STUDIO_RANK` | this hub's place in the show's elections (default 100): the lowest rank serves `clock/time` and runs the leader of each controller, the others stand by |
-| `--site <site>` / `STUDIO_SITE` | this hub's site (default `venue`). A hub at another site (an operator at home) serves the UI and reads the venue's state, but runs no backends, stores no extension's domain and takes no part in the clock election |
+| `--namespace` / `STUDIO_NAMESPACE` | the show: hubs with the same one share their state (default none) |
+| `--name` / `STUDIO_NAME` | this agent's name, for the catalog, placement and launch list (default: the host name) |
+| `--rank <n>` / `STUDIO_RANK` | this hub's place in the show's elections (default 100; the lowest leads) |
+| `--site <site>` / `STUDIO_SITE` | this hub's site (default `venue`); a hub at another site serves operators only |
 | `--no-replicate` / `STUDIO_KV_REPLICATE=0` | do not align the KV with other hubs in the same namespace (on by default) |
 | `--retention <days>` / `STUDIO_RETENTION_DAYS` | how long deletions are remembered (default 7); a hub stopped longer than this starts without its saved state when another hub is up |
-| `--domain <id>` / `STUDIO_DOMAINS=a,b` | also store `<id>/**` (see "State domains") |
+| `--domain <id>` / `STUDIO_DOMAINS=a,b` | also store `<id>/**` (see "State of your own") |
 | `--no-scouting` / `ZENOH_SCOUTING=0` | no Zenoh multicast scouting |
 | `--no-mdns` / `STUDIO_MDNS=0`, `STUDIO_MDNS_NAME=booth` | no mDNS, or advertise `booth.local` |
 | `--data`, `--files`, `--ext` (`STUDIO_DATA_DIR`, `STUDIO_FILES_DIR`, `STUDIO_EXT_DIR`) | override `./data`, `./files` and the extensions folder |
@@ -127,6 +141,7 @@ z_sub -k 'event/**'                                        # everything that hap
 | `--dev` / `STUDIO_DEV=1` | dev mode on at start (hot reload) |
 | `STUDIO_HOME` | the working folder; relative paths resolve against it |
 | `STUDIO_NODE` | the Node used for extensions |
+| `STUDIO_ROOT`, `STUDIO_CACHE` | where the app's own files are, and where a release executable unpacks them |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state save delay (20), dev-mode poll interval (2000), upload limit (2048) |
 | `STUDIO_DEPARTED_MS` | how long an agent is gone before the others delete its status records (60000) |
 | `STUDIO_FILES_RESERVE_MB` | free space a pulled folder (`config/files`) leaves on the files disk (1024) |
@@ -137,21 +152,11 @@ On an Apple M5 Pro, with a real hub and real clients ([docs/BENCHMARKS.md](docs/
 
 | | |
 | --- | --- |
-| 400k deliveries/s (20000 pub/s × 20 clients) | p50 0.88 ms, p99 2.41 ms, 60 % of one core |
-| One KV hop (write → another client's watch) | p50 0.18–0.36 ms |
-| Logic rule end to end | p50 0.4–0.6 ms |
+| 400k deliveries/s to browsers' connections (20,000 pub/s × 20 clients) | p50 1.09 ms, p99 3.45 ms, 34 % of one core in the hub |
+| A changed value, back at the station that changed it | p50 0.33–0.49 ms |
+| A Logic rule end to end, up to 16 sources or 8 targets | p50 0.80–1.00 ms |
+| 100 Logic rules on one source, until the last target is seen | p50 2.5 ms |
 
-## Development
+## Releases
 
-```bash
-cargo hub                                                # run the hub from this checkout (dev mode)
-cargo dist                                               # build dist/studio-agent (the Node tests start it)
-cargo test --release --workspace --manifest-path core/Cargo.toml   # the core's tests
-node --test test ext/*/test                              # the UI and extension tests
-node docs/reference.mjs                                  # regenerate docs/reference/ from the manifests
-cargo rel --targets host --smoke                         # release build for this machine + smoke test
-```
-
-npm is not used: the commands are cargo aliases (`.cargo/config.toml`), and the UI and extensions run without a build step.
-
-**Releases:** `cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded. macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. GitHub Actions tests, builds and smoke-tests every target. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-agent.rb`.
+`cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded. macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. GitHub Actions tests, builds and smoke-tests every target. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-agent.rb`.

@@ -71,7 +71,7 @@ function bch(value, poly, bits) {
   return (value << bits) | rest;
 }
 
-/** How hard a code is to read: long runs, blocks of one colour, false finders, too much of one colour. */
+/** How hard a code is to read: long runs, blocks of one color, false finders, too much of one color. */
 function penalty(m) {
   const size = m.length;
   const lines = [...m, ...m.map((_, x) => m.map((row) => row[x]))].map((line) => line.map(Number).join(''));

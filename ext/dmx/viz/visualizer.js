@@ -51,12 +51,13 @@ function floorTexture() {
  * The 3D stage in a canvas. Throws when the browser has no WebGL 2.
  *
  *   setPatch(patch) (see FixtureSet)   readFrames(wire)   setSelection(ids)   setOptions({ quality, haze, exposure })
- *   resize(width, height)   home()   frame(ids)   view(axis)   viewpoint()   suspend(on)   dispose()
+ *   resize(width, height)   home()   frame(ids)   view(axis)   viewpoint()   suspend(on)   picture(wire)   dispose()
  *
- * Callbacks: onPick(id | null, event), onHover(id | null), onMove(Map(id → position)) after a drag in `arrange` mode.
+ * Callbacks: onPick(id | null, event), onHover(id | null), onMove(Map(id → position)) after a drag in `arrange` mode,
+ * onImage() when a gobo has loaded.
  */
 export default class Visualizer {
-  constructor(canvas, { background, accent, onPick, onHover, onMove, home = null }) {
+  constructor(canvas, { background, accent, onPick, onHover, onMove, onImage = null, home = null }) {
     Object.assign(this, { canvas, onPick, onHover, onMove });
     this.arrange = false;
     this.selected = new Set();
@@ -83,6 +84,7 @@ export default class Visualizer {
     this.gobos = new Gobos(() => {
       this.fixtures.redecode();
       this.request();
+      onImage?.();
     });
     this.fixtures = new FixtureSet({ scene: this.scene, outline: this.outline, gobos: this.gobos });
     this.lighting = new StageLighting(this.renderer, this.scene, this.camera, this.beamState, this.gobos.uniform);
@@ -299,6 +301,12 @@ export default class Visualizer {
       this.raf = 0;
     }
     if (!on) this.request();
+  }
+
+  /** Draw `wire` now, for a view that is suspended: the canvas holds the picture until the browser's next task. */
+  picture(wire) {
+    this.fixtures.read(wire);
+    this.draw(10); // ms: a strobe of any speed is open
   }
 
   draw(now) {

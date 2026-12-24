@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLength, formatLink, formatRunningTime, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
+import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLength, formatLink, formatRunningTime, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, several, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -154,6 +154,15 @@ test('a number property takes its unit from x-ui or from its title', () => {
   assert.equal(unitOf({ title: 'Safe area (% inset)' }), null); // not a bare unit
   assert.equal(unitOf({ title: 'Gain (dB)', 'x-ui': { unit: '' } }), null); // switched off
   assert.equal(unitOf({ 'x-ui': { unit: '%' } }), '%');
+});
+
+test('several values are one value while they are equal', () => {
+  assert.equal(several([3, 3]), 3);
+  assert.equal(several([undefined, undefined]), undefined);
+  assert.deepEqual(several([{ x: 1 }, { x: 1 }]), { x: 1 });
+  assert.deepEqual(several([1, 2, 1]).values, [1, 2, 1]);
+  assert.deepEqual(several([0, undefined]).values, [0, undefined]);
+  assert.deepEqual(several([{ x: 1 }, { x: 2 }]).values, [{ x: 1 }, { x: 2 }]);
 });
 
 test('only small enums become segmented toggles', () => {

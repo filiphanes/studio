@@ -18,7 +18,7 @@ const TWICE = [...STRIP, 'insert/2/effect']; // before and after the fader
  */
 const EFFECT_TAKES = { 'C5-CMB': [['1', '2', '3', '4', '5'], 6 / 2048], LIMITER: [['L', 'R'], 1 / 10] };
 
-/** The desk as lib/model.js describes one. The colours are its twelve, by their names in its document: grey blue … mauve. */
+/** The desk as lib/model.js describes one. The colors are its twelve, by their names in its document: grey blue … mauve. */
 export const DESK = {
   type: 'wing',
   strips: {

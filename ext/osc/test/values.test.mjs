@@ -19,7 +19,7 @@ test('osc: every type there and back, and arrays', () => {
   assert.deepEqual(decode(encode('/all', args)).args, [2 ** 40, 0.1, Buffer.from([1, 2, 3, 4, 5]), true, false, null, true, 'žltý']);
   const nested = Buffer.concat([Buffer.from('/a\0\0,i[ff]\0\0'), Buffer.from('000000013f8000003f000000', 'hex')]);
   assert.deepEqual(decode(nested).args, [1, [1, 0.5]]);
-  // 1970 + 1 s; a colour; a character; four MIDI bytes.
+  // 1970 + 1 s; a color; a character; four MIDI bytes.
   assert.deepEqual(decode(Buffer.concat([Buffer.from('/t\0\0,trcm\0\0\0'), Buffer.from('83aa7e8180000000ff8000ff0000004100903c7f', 'hex')])).args, [1500, 0xff8000ff, 'A', [0, 0x90, 0x3c, 0x7f]]);
   assert.throws(() => encode('/x', [['q', 1]]), /no OSC type/);
 });

@@ -42,10 +42,10 @@ test('rundown groups: files dropped, folded, dragged, played and edited', { time
   const drag = (from, to, y, files = []) =>
     page.eval(`(async () => {
       const data = new DataTransfer();
-      for (const [name, colour] of ${JSON.stringify(files)}) {
+      for (const [name, color] of ${JSON.stringify(files)}) {
         const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const g = c.getContext('2d');
-        g.fillStyle = colour; g.fillRect(0, 0, 640, 360);
+        g.fillStyle = color; g.fillRect(0, 0, 640, 360);
         data.items.add(new File([await new Promise((r) => c.toBlob(r))], name, { type: 'image/png' }));
       }
       const source = ${from ? row(from) : 'null'}, target = ${row(to)};
@@ -132,6 +132,51 @@ test('rundown groups: files dropped, folded, dragged, played and edited', { time
     const pic = await labels();
     assert.ok(!pic.some((x) => /^(Group|Loop|Hold|After this cue)/.test(x)), pic.join(', '));
     assert.match(await page.eval(`document.querySelector('.rd-dur-in').placeholder`), /from the group/);
+  });
+
+  await t.test('the View menu hides the numbers and the icons, and sets the height of the rows', async () => {
+    const pick = async (label) => {
+      await page.eval(`document.querySelector('.tb-btn[title="View"]').click()`);
+      const item = `[...document.querySelectorAll('.picker-item')].find((x) => x.offsetHeight && x.textContent.trim() === ${JSON.stringify(label)})`;
+      await until(() => page.eval(`!!${item}`), { what: label });
+      await page.shot(`groups-view-menu-${label}`);
+      await page.eval(`${item}.click()`);
+      await until(() => page.eval(`!document.querySelector('.picker')`), { what: 'the menu to close' });
+      await wait(400); // right after a menu closed, a press on its button is the one that closed it (ui-kit pickerDismissed)
+    };
+    const height = (name) => page.eval(`${row(name)}.getBoundingClientRect().height`);
+    const seen = (name, part) => page.eval(`!!${row(name)}.querySelector('${part}')?.offsetWidth`);
+    const width = (name) => page.eval(`${row(name)}.querySelector('.rd-main').offsetWidth`);
+    const normal = await height('1 hello.png');
+    const heights = {};
+    for (const size of ['Compact', 'Large', 'Normal']) {
+      await pick(size);
+      heights[size] = [await height('Welcome'), await height('1 hello.png'), await height('Announcements')];
+      assert.equal(new Set(heights[size]).size, 1, `${size}: ${heights[size]}`);
+      await page.shot(`groups-view-${size}`);
+    }
+    assert.equal(heights.Normal[0], normal);
+    assert.ok(heights.Compact[0] < normal && normal < heights.Large[0], JSON.stringify(heights));
+    const before = await width('Welcome');
+    await pick('Cue numbers');
+    assert.equal(await seen('Welcome', '.rd-n'), false);
+    const wider = await width('Welcome');
+    assert.ok(wider > before, 'the name takes the room');
+    await pick('Icons and thumbnails');
+    assert.deepEqual([await seen('Welcome', '.rd-ico'), await seen('1 hello.png', '.rd-ico'), await seen('Announcements', '.rd-fold')], [false, false, true], 'a group can still be folded');
+    assert.ok((await width('Welcome')) > wider);
+    await page.shot('groups-view-hidden');
+    await pick('Large');
+    // It is part of the layout: there after a reload.
+    const stored = async () => (await bus.kv.fetch('layout/groups')).tree.a.tabs[0].state;
+    await until(async () => (await stored())?.size === 'large', { what: 'the view in the layout' });
+    const { numbers, icons } = await stored();
+    assert.deepEqual({ numbers, icons }, { numbers: false, icons: false });
+    await page.eval(`void (window.beforeReload = true)`);
+    await page.send('Page.reload');
+    await until(() => page.eval(`!window.beforeReload && !!document.querySelector('.rd-panel.large.no-numbers.no-icons .rd-cue') && !!document.querySelector('.tb-btn[title="View"]')`), { what: 'the view after a reload' });
+    for (const label of ['Cue numbers', 'Icons and thumbnails', 'Normal']) await pick(label);
+    assert.deepEqual([await seen('Welcome', '.rd-n'), await seen('Welcome', '.rd-ico'), await height('Welcome')], [true, true, normal]);
   });
 
   await t.test('made from a cue, taken apart, removed with its cues', async () => {

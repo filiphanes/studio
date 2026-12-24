@@ -22,7 +22,7 @@ import { createTable } from '@studio/table';
 import { dbToFader, faderToDb, formatDb } from '../audio.js';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
-import { isObj, clamp } from '@studio/util';
+import { isObj } from '@studio/util';
 
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
 /** Producer type → the one icon that names it (no one-off glyphs). */
@@ -46,10 +46,10 @@ const CSS = `
 .pl-seek { flex:1; min-width:44px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
 .pl-time { font:10px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .pl-blend { width:100%; height:24px; }
-.pl-vol { display:flex; align-items:center; gap:6px; width:100%; min-width:0; }
-.pl-vol-slider { flex:1; min-width:32px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.pl-vol { display:flex; align-items:center; gap:4px; width:100%; min-width:0; }
+.pl-vol sc-knob::part(readout) { display:none; }
 .pl-db.muted { color:var(--warn); }
-.pl-db { flex:none; width:50px; text-align:right; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pl-db { flex:none; font:9.5px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 `;
 
 
@@ -115,8 +115,7 @@ export function mount(container, ctx) {
   const layers = new Map(); // layer number → Map(prop → value)
   const rendered = new Set(); // layer numbers currently in the table (to clear a selection when one goes)
   const transportRefs = new Map(); // layer number → its transport controls (live updates without a rebuild)
-  const volumeRefs = new Map(); // layer number → its horizontal fader
-  const volumeDragging = new Set();
+  const volumeRefs = new Map(); // layer number → its volume knob
   let ticker = 0;
   let watchOff = null;
 
@@ -214,14 +213,13 @@ export function mount(container, ctx) {
       {
         id: 'volume',
         title: t('schemas.layer.volume'),
-        width: 'max(112px, 3 * var(--target))',
+        width: 'calc(68px + max(20px, var(--target)))',
         value: (r) => r.volume,
         cell: (r) => volumeCell(r),
         version: () => 'volume',
       },
     ],
     actions: {
-      width: '70px',
       title: '',
       version: (r) => String(r.n),
       cell: (r) => [
@@ -257,7 +255,7 @@ export function mount(container, ctx) {
     items: () => [
       { group: t('layers.add') },
       { icon: 'plus', label: t('layers.addLayer'), onClick: () => addLayer(false) },
-      { icon: 'square', label: t('layers.addColour'), onClick: () => addLayer(true) },
+      { icon: 'square', label: t('layers.addColor'), onClick: () => addLayer(true) },
     ],
   });
 
@@ -272,7 +270,6 @@ export function mount(container, ctx) {
     rendered.clear();
     transportRefs.clear();
     volumeRefs.clear();
-    volumeDragging.clear();
     table.clear();
     picker.setValue(channel);
     if (channel) watchOff = ctx.kv.watch(`playout/${channel}/layer/**`, onLayerKey);
@@ -416,51 +413,28 @@ export function mount(container, ctx) {
     return h('div', { class: 'pl-transport' }, h('div', { class: 'pl-tp-line' }, pause, seek), h('div', { class: 'pl-time' }, time));
   }
 
-  /** The level beside the fader, or that none of it is heard: the mute itself is in the Audio panel. */
+  /** The level beside the knob, or that none of it is heard: the mute itself is in the Audio panel. */
   function showVolume(el, volume, muted) {
     el.textContent = muted ? t('audio.muted') : formatDb(volume);
     el.classList.toggle('muted', muted);
   }
 
-  /** Compact horizontal volume fader with its dB readout. A range input, not <sc-fader>: the shell's shortcuts take the
-   *  arrow keys from anything that is not an input. */
+  /** The volume: a knob over the fader's law, with its level in dB. */
   function volumeCell(r) {
     const n = r.n;
-    const slider = h('input', {
-      type: 'range',
-      class: 'pl-vol-slider',
-      'data-volume': '',
-      min: '0',
-      max: '1',
-      step: '0.01',
-      value: String(dbToFader(r.volume)),
-      title: t('schemas.layer.volume'),
-    });
+    const title = t('schemas.layer.volume');
+    const knob = h('sc-knob', { 'data-volume': '', default: String(dbToFader(0)), title, 'aria-label': title });
+    knob.value = dbToFader(r.volume);
     const db = h('span', { class: 'pl-db' });
     showVolume(db, r.volume, r.muted);
-    const settle = () =>
-      setTimeout(() => {
-        volumeDragging.delete(n);
-        syncVolumes();
-      }, 350);
-    slider.addEventListener('pointerdown', (e) => e.button === 0 && volumeDragging.add(n));
-    slider.addEventListener('pointerup', settle);
-    slider.addEventListener('pointercancel', settle);
-    slider.addEventListener('blur', settle);
-    slider.addEventListener('input', (e) => {
-      volumeDragging.add(n);
-      const norm = Number.isFinite(Number(e.detail?.value)) && e.detail?.value != null ? Number(e.detail.value) : Number(slider.value);
-      slider.value = String(clamp(norm));
-      const value = faderToDb(norm);
+    knob.addEventListener('input', (e) => {
+      const value = faderToDb(e.detail.value);
       db.textContent = formatDb(value);
       write(layerKey(n, 'volume'), value, { latest: true });
     });
-    slider.addEventListener('change', () => {
-      write(layerKey(n, 'volume'), faderToDb(Number(slider.value)), { latest: true });
-      settle();
-    });
-    volumeRefs.set(n, { slider, db, dragging: () => volumeDragging.has(n) });
-    return h('div', { class: 'pl-vol' }, slider, db);
+    knob.addEventListener('change', () => setTimeout(syncVolumes, 350)); // what others wrote meanwhile
+    volumeRefs.set(n, { knob, db });
+    return h('div', { class: 'pl-vol' }, knob, db);
   }
 
   /** Update only the live transport internals, so a seek drag survives the KV echoes. */
@@ -493,7 +467,7 @@ export function mount(container, ctx) {
     }
   }
 
-  /** Update the horizontal faders from the record, never while the operator is dragging one. */
+  /** Update the knobs from the record, never while the operator holds one. */
   function syncVolumes() {
     for (const [n, refs] of volumeRefs) {
       const props = layers.get(n);
@@ -501,9 +475,9 @@ export function mount(container, ctx) {
         volumeRefs.delete(n);
         continue;
       }
-      if (refs.dragging()) continue;
+      if (refs.knob.held) continue;
       const volume = props.has('volume') ? Number(props.get('volume')) : 0;
-      refs.slider.value = String(dbToFader(volume));
+      refs.knob.value = dbToFader(volume);
       showVolume(refs.db, volume, props.get('mute') === true);
     }
   }
@@ -547,7 +521,6 @@ export function mount(container, ctx) {
     for (const n of rendered) if (!next.has(n)) {
       transportRefs.delete(n);
       volumeRefs.delete(n);
-      volumeDragging.delete(n);
     }
     rendered.clear();
     for (const n of nums) rendered.add(n);
@@ -645,24 +618,24 @@ export function mount(container, ctx) {
     return next;
   };
 
-  /** Add a layer at the first free ten-step slot; a colour layer takes its colour from the shared colour picker. */
-  function addLayer(colour) {
+  /** Add a layer at the first free ten-step slot; a color layer takes its color from the shared color picker. */
+  function addLayer(color) {
     if (!channel) return;
-    askLayer(colour ? t('layers.addColour') : t('layers.addLayer'), nextLayer(), async (n) => {
+    askLayer(color ? t('layers.addColor') : t('layers.addLayer'), nextLayer(), async (n) => {
       if (!Number.isInteger(n) || n < 1) return void ctx.toast(t('layers.invalidLayer'), 'warn');
-      if (colour) {
-        // A colour layer is created black at once; its colour comes from the shared picker (palette, recent
-        // colours, alpha) anchored in the header, applied live while picking and closed by light dismiss or Esc.
-        const anchor = h('span', { class: 'px-colour-anchor', 'aria-hidden': 'true' });
+      if (color) {
+        // A color layer is created black at once; its color comes from the shared picker (palette, recent
+        // colors, alpha) anchored in the header, applied live while picking and closed by light dismiss or Esc.
+        const anchor = h('span', { class: 'px-color-anchor', 'aria-hidden': 'true' });
         Object.assign(anchor.style, { display: 'inline-block', width: '1px', height: '22px' });
-        const applyColour = ctx.ui.debounce((color) => write(layerKey(n, 'producer'), { type: 'color', color }), 120);
+        const applyColor = ctx.ui.debounce((color) => write(layerKey(n, 'producer'), { type: 'color', color }), 120);
         await write(layerKey(n, 'producer'), { type: 'color', color: '#000000' });
         ctx.header.add(anchor);
         openColorPicker(anchor, {
           value: '#000000',
-          alpha: true, // a colour layer may be translucent (the producer takes #RRGGBBAA)
+          alpha: true, // a color layer may be translucent (the producer takes #RRGGBBAA)
           t,
-          onInput: (color) => applyColour(color),
+          onInput: (color) => applyColor(color),
           onClose: () => {
             anchor.remove();
             selectShared(channel, n);

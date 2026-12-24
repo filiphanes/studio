@@ -231,7 +231,7 @@ export function mount(el, ctx) {
     editors.clear();
     linkSyncs = [];
     if (!layer || !g) {
-      body.replaceChildren(ctx.ui.Empty(sourcesOf(state).length ? t('inspector.pick') : t('inspector.none')));
+      body.replaceChildren();
       return;
     }
     const r = state.id;

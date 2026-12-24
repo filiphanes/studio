@@ -4,7 +4,7 @@
  *
  * A Producer id is `in=<i>` for a shared input or `ly=<c>=<n>=<side>` for a layer's clip/page producer. A
  * Channel id is the playout channel id. A Consumer id is `out=<c>=<o>` for an output or `wr=<target>` for a WHEP
- * relay. `=` is the separator; ids never contain it.
+ * relay. A Sampler id is `px=<extension>=<entry>=<id>`. `=` is the separator; ids never contain it.
  */
 
 /** The ChannelSpec's mixer and audio mixer element names (channel.rs). */
@@ -23,6 +23,8 @@ export const layerRuntimeKey = (channel, layer) => `gst/channel/${channelId(chan
 export const masterRuntimeKey = (channel) => `gst/channel/${channelId(channel)}/master`;
 /** An output's Consumer id. */
 export const consumerId = (channel, output) => `out=${channel}=${output}`;
+/** The Sampler id of what an extension's `playout.sampler` entry asks for in the record `id`. */
+export const samplerId = (extension, entry, id) => `px=${extension}=${entry}=${id}`;
 
 /** The request pad of a layer side on the channel mixers (video and audio alike). */
 export const layerPad = (layer, side) => `sink_${layer * 2 + (side === 'b' ? 1 : 0)}`;

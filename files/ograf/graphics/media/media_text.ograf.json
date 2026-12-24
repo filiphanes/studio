@@ -3,7 +3,7 @@
     "id": "text",
     "version": "1",
     "name": "Text",
-    "description": "Styled text with size, colour, font and background.",
+    "description": "Styled text with size, color, font and background.",
     "v_category": "media",
     "supportsRealTime": true,
     "supportsNonRealTime": false,

@@ -109,13 +109,13 @@ export const historyQuery = (span) => ({ bars: barsOf(span), ...(span && { span 
 
 /**
  * One track's picture: a pixel per bar. The left channel goes up from the middle and the right one down; a single one goes both ways.
- * `draw(wave, channels, change, { sliding, height, colourOf })`: `height` in pixels, `colourOf(column, clipped)` → a CSS colour. Another
+ * `draw(wave, channels, change, { sliding, height, colorOf })`: `height` in pixels, `colorOf(column, clipped)` → a CSS color. Another
  * size takes effect with `{ all: true }`.
  */
 export function createTrackPicture(canvas) {
   const c = canvas.getContext('2d');
   return {
-    draw(wave, channels, change, { sliding, height, colourOf }) {
+    draw(wave, channels, change, { sliding, height, colorOf }) {
       const { bars } = wave;
       if (change.all && (canvas.width !== bars || canvas.height !== height)) {
         canvas.width = bars;
@@ -137,11 +137,11 @@ export function createTrackPicture(canvas) {
         c.clearRect(x0 + from, 0, bars - x0 - from, canvas.height);
       }
       const [left, right = left] = channels.map((n) => n - 1);
-      let colour = '';
+      let color = '';
       for (let bar = from; bar < wave.count; bar++) {
         const [up, down] = [wave.at(bar, left), wave.at(bar, right)];
-        const next = colourOf(wave.columnOf(bar), up === 0 || down === 0);
-        if (next !== colour) c.fillStyle = colour = next;
+        const next = colorOf(wave.columnOf(bar), up === 0 || down === 0);
+        if (next !== color) c.fillStyle = color = next;
         const top = tall(up);
         c.fillRect(x0 + bar, middle - top - 0.5, 1, top + tall(down) + 1); // silence is a line, nothing is nothing
       }

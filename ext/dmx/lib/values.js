@@ -65,7 +65,7 @@ function carry(own, fixtureId, channelType, subs) {
 
 const atDefault = (model, fixtureId, channelType, subs) => subs.map((subId) => ({ fixtureId, subId, channelType, value: model.rec['channel-type'].get(channelType)?.defaultValue ?? 0 }));
 
-/** A fixture that shares no channel type with the list: the first family it has (a colour, the intensity), at the defaults. */
+/** A fixture that shares no channel type with the list: the first family it has (a color, the intensity), at the defaults. */
 function firstFamily(model, id) {
   const slots = slotsOf(model, id);
   const family = (ct) => model.rec['channel-type'].get(ct)?.family;

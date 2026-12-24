@@ -88,7 +88,7 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   loadPanelModule,
   describeMissing: describeMissing({ openExtensionManager: () => openExtensionManager() }),
   // Panels share the selection of the layout they are mounted in (a layout switch remounts every panel).
-  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
+  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl, layoutId: () => presetId.val }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
   onChange: saveLayout,
   onClosed: offerReopen,
 });
@@ -154,15 +154,7 @@ const flushSave = () => savePending?.();
 // goes away (a refresh right after selecting a channel must not lose it).
 window.addEventListener('pagehide', flushSave);
 window.addEventListener('beforeunload', flushSave);
-// Built-in layouts that were never renamed (no `i18n` field at all) also get a name from the shell catalog.
-const layoutName = (l) => {
-  if (l?.builtIn && l.i18n === undefined) {
-    const key = `layout/${l.id}`;
-    const v = t(key);
-    if (v !== key) return v;
-  }
-  return localized(l, 'name') ?? l?.id;
-};
+const layoutName = (l) => localized(l, 'name') ?? l?.id;
 const sortLayouts = () => [...layoutMap.values()].sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
 // The tab strip re-renders when this changes; echoes of our own saves (new record objects with the
 // same ids, names and order) must not rebuild it — focus and in-place renames live in there.
@@ -685,7 +677,6 @@ const layoutMenu = (anchor, layout) => [
   },
   { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
   ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
-  { icon: 'reset', label: t('layouts.restoreBuiltIns'), disabled: locked.val, onClick: () => restoreBuiltInLayouts() },
   '-',
   { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
 ];

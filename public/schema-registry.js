@@ -181,6 +181,22 @@ export function deref(schema, root = null, depth = 0) {
 export const isReadOnly = (schema) => !!schema && (schema.readOnly === true || schema['x-ui']?.readOnly === true);
 
 /**
+ * The schema of a place inside a value, `{ schema, readOnly }`: read-only when it, or anything around it, is. Null when
+ * nothing is declared there.
+ */
+export function schemaAt(schema, path, root = schema) {
+  let at = schema;
+  let readOnly = isReadOnly(deref(at, root));
+  for (const name of path) {
+    const s = deref(at, root);
+    at = (hasOwn(s?.properties ?? {}, name) ? s.properties[name] : null) ?? s?.items ?? s?.additionalProperties;
+    if (!isObj(at)) return null;
+    readOnly ||= isReadOnly(deref(at, root));
+  }
+  return { schema: at, readOnly };
+}
+
+/**
  * Read-only KV properties whose record schema declares linkable values (`x-ui.link`) and/or a visibility
  * value (`x-ui.visibility`): the live outputs another extension may follow. Returns
  * `{ extId, pattern, schema, fields: [{ path, titleKey, title }], visibility }`; the consumer resolves the
@@ -202,6 +218,19 @@ export function linkableRecords(entries = []) {
     if (fields.length || visibility) out.push({ extId: entry.extId, pattern: entry.pattern, schema, fields, visibility });
   }
   return out;
+}
+
+/**
+ * The parameters of a record: the single values declared beside it, a key each (`dmx/group/*\/master` beside
+ * `dmx/group/*`), that can be written. They come as one object schema, `{ extId, schema }`, a property per key, for a form
+ * or the columns of a table to show; null where nothing is declared.
+ */
+export function parametersBeside(entries, key) {
+  const record = matchSchema(entries, 'kv', key);
+  const base = record && `${record.pattern}/`;
+  const beside = record ? entries.filter((e) => e.kind === 'kv' && e.pattern.startsWith(base) && !/[/*]/.test(e.pattern.slice(base.length)) && !isReadOnly(e.schema)) : [];
+  const properties = beside.map((e) => [e.pattern.slice(base.length), deref(e.schema, e.root)]).filter(([, p]) => ['number', 'integer', 'boolean', 'string'].includes(p.type));
+  return properties.length ? { extId: record.extId, schema: { type: 'object', properties: Object.fromEntries(properties) } } : null;
 }
 
 /** A default value for a schema: an object/array is always created, so a form has something to edit. */

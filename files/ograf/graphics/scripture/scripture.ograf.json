@@ -100,7 +100,7 @@
             },
             "color": {
                 "type": "string",
-                "title": "Text colour (empty = the layout's)",
+                "title": "Text color (empty = the layout's)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -108,7 +108,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "Reference colour",
+                "title": "Reference color",
                 "default": "#e8a317",
                 "v_procue": {
                     "ftype": "color"

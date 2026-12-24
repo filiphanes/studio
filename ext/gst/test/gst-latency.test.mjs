@@ -9,7 +9,8 @@
  *   node --test ext/gst/test/gst-latency.test.mjs
  *
  * The camera has no sound, so the engine's own silence runs beside it, and the Consumer's sink does not wait for the
- * clock, as a screen output without sound does not. The frames arrive at any phase against the mixer's, as a camera
+ * clock, as a screen output without sound does not. A clip that has ended keeps its last picture on the layer below: the
+ * mixer must not wait for it. The frames arrive at any phase against the mixer's, as a camera
  * without genlock does. Not in the figure: the camera, its capture card, the display. In it: the test's own scaling
  * and UDP, about 4 ms (measured with the same chain in one gst-launch pipeline).
  *
@@ -71,7 +72,7 @@ async function freeUdpPort() {
 function camera(port, fps) {
   const socket = dgram.createSocket('udp4');
   let white = false;
-  let cut = null; // called with the time the first frame of the other colour leaves
+  let cut = null; // called with the time the first frame of the other color leaves
   let next = performance.now();
   let timer = null;
   const tick = () => {
@@ -91,7 +92,7 @@ function camera(port, fps) {
   return {
     /** Moves the frames that follow against the mixer's by a random part of one. */
     slip: () => (next += (Math.random() * 1000) / fps),
-    /** Changes the colour with the next frame → { white, at }. */
+    /** Changes the color with the next frame → { white, at }. */
     flip: () => new Promise((done) => (cut = (at) => done({ white, at }))),
     stop() {
       clearTimeout(timer);
@@ -100,7 +101,7 @@ function camera(port, fps) {
   };
 }
 
-/** The screen: what colour arrives, and since when. */
+/** The screen: what color arrives, and since when. */
 async function screen() {
   const socket = dgram.createSocket('udp4').bind(0, '127.0.0.1');
   await once(socket, 'listening');
@@ -148,7 +149,7 @@ test('gst: a live camera frame leaves the engine within its delay budget', { tim
       const port = await freeUdpPort();
       const cam = camera(port, fps);
       const screens = { mixed: await screen(), direct: await screen() };
-      const units = [`gst/main/producer/${id}`, `gst/main/channel/${id}`, ...Object.keys(screens).map((name) => `gst/main/consumer/${id}-${name}`)];
+      const units = [`gst/main/producer/${id}`, `gst/main/channel/${id}`, `gst/main/producer/${id}-ended`, ...Object.keys(screens).map((name) => `gst/main/consumer/${id}-${name}`)];
       t.after(async () => {
         for (const key of units.toReversed()) await bus.kv.delete(key);
         cam.stop();
@@ -162,8 +163,16 @@ test('gst: a live camera frame leaves the engine within its delay budget', { tim
       });
       await play(units[1], {
         owner: 'test', id, width: 1920, height: 1080, fps: `${fps}/1`, sample_rate: 48000, audio_channels: 2, background: '#000000',
-        layers: [{ layer: 1, front: 'a', a: { source: `prod=${id}`, audio: false } }],
+        layers: [
+          { layer: 1, front: 'a', a: { source: `prod=${id}-ended`, audio: false } },
+          { layer: 2, front: 'a', a: { source: `prod=${id}`, audio: false } },
+        ],
       });
+      await play(units[2], {
+        owner: 'test', id: `${id}-ended`, has_video: true, has_audio: true,
+        pipeline: 'videotestsrc is-live=true num-buffers=10 ! video/x-raw,width=320,height=180,framerate=25/1 ! queue audiotestsrc is-live=true num-buffers=20',
+      });
+      await until(async () => (await bus.kv.fetch(`${units[2]}/status`))?.eos === true, { what: 'the end of the clip below' });
       for (const [name, s] of Object.entries(screens)) {
         await play(`gst/main/consumer/${id}-${name}`, {
           owner: 'test', id: `${id}-${name}`, channel: id, stream: 'video', ...(name === 'direct' ? { source: `prod=${id}` } : {}),

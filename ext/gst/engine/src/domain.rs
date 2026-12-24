@@ -1,4 +1,4 @@
-//! The domain engine: Producers, Channels, Consumers and Captures, in one engine.
+//! The domain engine: Producers, Channels, Consumers, Captures and Samplers, in one engine.
 //!
 //! The KV namespaces are one per primitive:
 //!
@@ -8,14 +8,16 @@
 //! | `gst/channel/<id>` | a stage and mixer (`channel.rs`) | `gst/channel/<id>/status` |
 //! | `gst/consumer/<id>` | an output or a WHEP relay (`consumer.rs`) | `gst/consumer/<id>/status` |
 //! | `gst/capture/<id>` | an audio device recorded by track (`capture.rs`) | `gst/capture/<id>/status` |
+//! | `gst/sampler/<id>` | the colors of a picture's areas (`sampler.rs`) | `gst/sampler/<id>/status` |
 //!
 //! Below each spec: `.transport` and `.volume` (producers) and `.layer.<n>` / `.master` (a channel's typed
 //! runtime records). Nothing else is read: the engine writes its own `.status` keys, and their own changes are
 //! ignored here.
 //!
 //! Reconciliation is domain-level, never a graph diff: a Producer or Consumer whose spec changed is replaced
-//! (NULL, drop, spawn), a Channel hot-plugs only the layer branches whose source changed (`Channel::reconcile`), and a
-//! Capture whose device stays the same goes on while its recording begins or ends (`Capture::change`).
+//! (NULL, drop, spawn), a Channel hot-plugs only the layer branches whose source changed (`Channel::reconcile`), a
+//! Capture whose device stays the same goes on while its recording begins or ends (`Capture::change`), and a Sampler whose
+//! picture stays the same goes on with other areas (`Sampler::change`).
 //! A unit that fails goes to NULL and is retried after 2, 5, then 10 s while the rest keep running. An owner
 //! (`ext.<id>`) that is `disabled` or `stopped` idles its units until it runs again.
 //!
@@ -49,6 +51,7 @@ use crate::mirror::Mirror;
 use crate::owner::{self, Owners};
 use crate::producer::Producer;
 use crate::rtsp::{self, MountSpec};
+use crate::sampler::{Sampler, SamplerSpec};
 use crate::spec_error::SpecError;
 use crate::streams::{FrameStats, Loudness, LoudnessSpec, METER_PERIOD, Meter, MeterSpec, STATS_PERIOD, level_db};
 use crate::transport::{self, Follow};
@@ -101,7 +104,7 @@ pub enum Input {
         producer: String,
         epoch: u64,
     },
-    /// Every initial replay (the owners and the four spec patterns) is in the queue. Sent by `main` once
+    /// Every initial replay (the owners and the five spec patterns) is in the queue. Sent by `main` once
     /// all the watch replay markers have been forwarded, so the engine never announces ready with only one
     /// namespace replayed.
     InitialReplayComplete,
@@ -248,6 +251,7 @@ pub enum UnitKey {
     Channel(String),
     Consumer(String),
     Capture(String),
+    Sampler(String),
 }
 
 impl UnitKey {
@@ -267,6 +271,7 @@ impl UnitKey {
             "channel" => Self::Channel(id.to_string()),
             "consumer" => Self::Consumer(id.to_string()),
             "capture" => Self::Capture(id.to_string()),
+            "sampler" => Self::Sampler(id.to_string()),
             _ => return None,
         };
         Some((key, below))
@@ -278,12 +283,13 @@ impl UnitKey {
             Self::Channel(_) => "channel",
             Self::Consumer(_) => "consumer",
             Self::Capture(_) => "capture",
+            Self::Sampler(_) => "sampler",
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Self::Producer(id) | Self::Channel(id) | Self::Consumer(id) | Self::Capture(id) => id,
+            Self::Producer(id) | Self::Channel(id) | Self::Consumer(id) | Self::Capture(id) | Self::Sampler(id) => id,
         }
     }
 
@@ -344,6 +350,14 @@ fn parse_capture(key_id: &str, spec: &Json) -> anyhow::Result<CaptureSpec> {
     Ok(parsed)
 }
 
+fn parse_sampler(key_id: &str, spec: &Json) -> anyhow::Result<SamplerSpec> {
+    let parsed: SamplerSpec = serde_json::from_value(spec.clone())
+        .map_err(|err| invalid_spec(format!("invalid sampler spec: {err}")))?;
+    parsed.validate().map_err(invalid_spec)?;
+    ensure_spec_id("sampler", key_id, &parsed.id)?;
+    Ok(parsed)
+}
+
 /// Parses and validates a spec without building anything, so a malformed replacement never tears down a
 /// last good unit.
 fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
@@ -355,6 +369,7 @@ fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
             _ => Ok(()),
         },
         UnitKey::Capture(id) => parse_capture(id, spec).map(|_| ()),
+        UnitKey::Sampler(id) => parse_sampler(id, spec).map(|_| ()),
     }
 }
 
@@ -387,6 +402,7 @@ enum Live {
     Channel(Channel),
     Consumer(Consumer),
     Capture(Capture),
+    Sampler(Sampler),
 }
 
 impl Live {
@@ -396,6 +412,7 @@ impl Live {
             Self::Channel(channel) => Some(channel.pipeline().clone()),
             Self::Consumer(consumer) => consumer.pipeline().cloned(),
             Self::Capture(capture) => Some(capture.pipeline().clone()),
+            Self::Sampler(sampler) => Some(sampler.pipeline().clone()),
         }
     }
 }
@@ -906,20 +923,18 @@ impl Engine {
         }
     }
 
-    /// A Channel whose layer list changed is hot-plugged, and a Capture that is to record something else goes on with its
-    /// device; anything else replaces the pipeline.
+    /// A Channel whose layer list changed is hot-plugged, a Capture that is to record something else goes on with its
+    /// device, and a Sampler that is to read other areas with its picture; anything else replaces the pipeline.
     fn reconcile_in_place(&mut self, key: &UnitKey, spec: &Json) -> bool {
-        if let UnitKey::Capture(id) = key {
-            let Ok(new) = parse_capture(id, spec) else {
-                return false;
-            };
+        if matches!(key, UnitKey::Capture(_) | UnitKey::Sampler(_)) {
             let Some(unit) = self.units.get_mut(key).filter(|unit| !unit.errored && !unit.idle) else {
                 return false;
             };
-            let Some(Live::Capture(capture)) = &mut unit.live else {
-                return false;
+            let taken = match &mut unit.live {
+                Some(Live::Capture(capture)) => parse_capture(key.id(), spec).is_ok_and(|new| capture.change(&new)),
+                Some(Live::Sampler(sampler)) => parse_sampler(key.id(), spec).is_ok_and(|new| sampler.change(&new)),
+                _ => false,
             };
-            let taken = capture.change(&new);
             if taken {
                 unit.spec = spec.clone();
             }
@@ -1264,6 +1279,13 @@ impl Engine {
                 )?;
                 unit.live = Some(Live::Capture(capture));
                 Ok(Some(Ok(())))
+            }
+            UnitKey::Sampler(id) => {
+                let sampler = Sampler::new(&parse_sampler(id, spec)?, self.streams.clone())?;
+                let pipeline = sampler.pipeline().clone();
+                self.watch(key, &pipeline, generation, unit);
+                unit.live = Some(Live::Sampler(sampler));
+                Ok(Some(pipeline.set_state(gst::State::Playing).map(|_| ()).map_err(anyhow::Error::from)))
             }
         }
     }

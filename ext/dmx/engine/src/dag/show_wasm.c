@@ -20,7 +20,7 @@
 // as ts/dag/wasm/build.sh).
 
 #include "dmx_show.h"
-#include "dmx_show_internal.h"   /* find_speedmaster/effects[ei].rows — bpm persist + rebind */
+#include "dmx_show_internal.h"   /* effects[ei].rows */
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -111,17 +111,17 @@ uint32_t wasm_add_group(uint32_t id, const char *name)
 { return g_show ? dmx_show_add_group(g_show, id, name) : 0; }
 
 uint32_t wasm_group_add_line(uint32_t gid, uint32_t plus, uint32_t target,
-                             uint32_t from, uint32_t thru, uint32_t to)
-{ return g_show ? (uint32_t)dmx_show_group_add_line(g_show, gid, (int)plus,
-                                                    (dmx_sel_target_t)target, from,
-                                                    (int)thru, to) : 0; }
+                             uint32_t from, uint32_t thru, uint32_t to,
+                             uint32_t sub_from, uint32_t sub_to, uint32_t every)
+{ return g_show && dmx_show_group_add_line(g_show, gid, (int)plus, (dmx_sel_target_t)target, from, (int)thru, to) == 0
+      && dmx_show_group_line_parts(g_show, gid, (int)sub_from, (int)sub_to, (int)every) == 0; }
 
-/* Resolve a group to its fixture ids (same semantics as the server's
-   compiler). JS allocates a uint32 buffer in wasm memory (wasm_alloc),
-   this writes at most `cap` ids in fixture order and returns the count. */
-uint32_t wasm_group_fixture_ids(uint32_t group_id, uint32_t *out, uint32_t cap)
-{ return g_show ? (uint32_t)dmx_show_group_fixture_ids(g_show, group_id,
-                                                       (dmx_id_t *)out, (int)cap) : 0; }
+/* Resolve a group to its parts (same semantics as the server's compiler). JS
+   allocates a uint32 buffer in wasm memory (wasm_alloc), this writes at most
+   `cap` pairs of fixture id and subfixture in the group's order and returns the
+   count. */
+uint32_t wasm_group_parts(uint32_t group_id, uint32_t *out, uint32_t cap)
+{ return g_show ? (uint32_t)dmx_show_group_parts(g_show, group_id, (dmx_id_t *)out, (int)cap) : 0; }
 
 uint32_t wasm_add_cuelist(uint32_t id, const char *name, uint32_t mode,
                           uint32_t tracking, float fade, float off)
@@ -139,17 +139,12 @@ uint32_t wasm_cue_set(uint32_t cl, float cue_id, uint32_t fix, uint32_t sub,
 uint32_t wasm_cue_add_effect(uint32_t cl, float cue_id, uint32_t effect, float level)
 { return g_show ? dmx_show_cue_add_effect(g_show, cl, cue_id, effect, level) == 0 : 0; }
 
-uint32_t wasm_add_effect(uint32_t id, const char *name, float speed, uint32_t master, float level)
-{ return g_show ? dmx_show_add_effect(g_show, id, name, speed, master, level) : 0; }
+uint32_t wasm_add_effect(uint32_t id, const char *name, float speed, uint32_t tempo, float level)
+{ return g_show ? dmx_show_add_effect(g_show, id, name, speed, (int)tempo, level) : 0; }
 
-uint32_t wasm_add_speedmaster(uint32_t id, const char *name, float bpm)
-{ return g_show ? dmx_show_add_speedmaster(g_show, id, name, bpm) : 0; }
-
-void wasm_speedmaster_bpm(uint32_t id, float bpm)
+void wasm_bpm(float bpm)
 {
-    if (!g_show) return;
-    int mi = find_speedmaster(g_show, id);
-    if (mi >= 0) g_show->speedmasters[mi].bpm = bpm;
+    dmx_show_set_bpm(g_show, bpm);
     if (g_engine) dmx_show_apply_effects(g_engine);
 }
 
@@ -165,6 +160,12 @@ uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct, uint32_t
     return dmx_show_effect_add_row(g_show, eff, &r) == 0;
 }
 
+uint32_t wasm_effect_set_pixels(uint32_t eff, uint32_t red, uint32_t green, uint32_t blue, float gamma)
+{ return g_show ? dmx_show_effect_set_pixels(g_show, eff, red, green, blue, gamma) == 0 : 0; }
+
+uint32_t wasm_effect_add_area(uint32_t eff, uint32_t target, uint32_t id, uint32_t columns, uint32_t rows, uint32_t reverse)
+{ return g_show ? dmx_show_effect_add_area(g_show, eff, (int)target, id, (int)columns, (int)rows, (int)reverse) == 0 : 0; }
+
 /* ── live controls (apply locally alongside the server op) ─────────── */
 
 void wasm_grand_master(float level) { if (g_engine) dmx_show_grand_master(g_engine, level); }
@@ -177,6 +178,8 @@ void wasm_cuelist_back(uint32_t id) { if (g_engine) dmx_show_cuelist_back(g_engi
 void wasm_cuelist_level(uint32_t id, float level) { if (g_engine) dmx_show_cuelist_level(g_engine, id, level); }
 void wasm_effect_level(uint32_t id, float level) { if (g_engine) dmx_show_effect_level(g_engine, id, level); }
 void wasm_effect_seek(uint32_t id, double cycles) { if (g_engine) dmx_show_effect_seek(g_engine, id, cycles); }
+void wasm_effect_pixels(uint32_t id, const uint8_t *rgb, uint32_t len) { if (g_engine) dmx_show_effect_pixels(g_engine, id, rgb, len); }
+int wasm_effect_cells(uint32_t id, uint32_t area) { return g_engine ? dmx_show_effect_cells(g_engine, id, (int)area) : -1; }
 int wasm_effect_row_look(uint32_t id, uint32_t row, float *form, int points, float *phases, int cap)
 { return g_engine ? dmx_show_effect_row_look(g_engine, id, (int)row, form, points, phases, cap) : -1; }
 void wasm_channel_type_default(uint32_t ct, float value)

@@ -6,10 +6,10 @@
  *   const m = await new WasmMirror().init(url)   or   await new WasmMirror().load(bytes)   (Node tests)
  *   m.build(manifest) → compiled?   m.readError()
  *   live: grandMaster(v) groupMaster(id, v) cuelistLevel(id, v) cuelistGoto(id, cue) cuelistSnap(id, cue)
- *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) speedMasterBpm(id, bpm) programmerSet(f, s, ct, v)
- *         programmerRelease(f, s, ct) programmerClear()
+ *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) effectPixels(id, rgb) bpm(v)
+ *         programmerSet(f, s, ct, v) programmerRelease(f, s, ct) programmerClear()
  *   m.tick(deltaUs)   m.wire(universe) → Uint8Array(512) view (consume before the next wire() call)
- *   m.groupFixtureIds(group)   m.effectLook(id, row) → { form, phases }: one cycle of a row's curve, where its channels are
+ *   m.groupParts(group)   m.effectLook(id, row) → { form, phases }: one cycle of a row's curve, where its channels are
  *
  * The engine is deterministic and time-based (no wall clock inside): the caller advances it by the elapsed hub
  * time, so one large step equals many small ones. The manifest carries ints for every enum (the C enums in
@@ -91,7 +91,7 @@ export class WasmMirror {
     for (const f of manifest.fixtures) this.#withStr(f.name, (n) => m.wasm_add_fixture(f.id, n, f.fixtureType, f.universe, f.address));
     for (const g of manifest.groups) {
       this.#withStr(g.name, (n) => m.wasm_add_group(g.id, n));
-      for (const l of g.lines) m.wasm_group_add_line(g.id, l.plus, l.target, l.from, l.thru, l.to);
+      for (const l of g.lines) m.wasm_group_add_line(g.id, l.plus, l.target, l.from, l.thru, l.to, l.subFrom, l.subTo, l.every);
     }
     for (const cl of manifest.cuelists) {
       this.#withStr(cl.name, (n) => m.wasm_add_cuelist(cl.id, n, cl.mode, cl.tracking, cl.fadeSec, cl.offFadeSec));
@@ -101,11 +101,15 @@ export class WasmMirror {
         for (const e of cue.effects) m.wasm_cue_add_effect(cl.id, cue.cueId, e.effect, e.level);
       }
     }
-    for (const s of manifest.speedMasters) this.#withStr(s.name, (n) => m.wasm_add_speedmaster(s.id, n, s.bpm));
+    m.wasm_bpm(manifest.bpm);
     for (const e of manifest.effects) {
-      this.#withStr(e.name, (n) => m.wasm_add_effect(e.id, n, e.speedHz, e.master, e.level));
+      this.#withStr(e.name, (n) => m.wasm_add_effect(e.id, n, e.speedHz, e.tempo, e.level));
       for (const r of e.rows) {
         m.wasm_effect_add_row(e.id, r.group, r.channelType, r.curve, r.mode, r.direction, r.size, r.curveOrigin, r.rate, r.phase, r.offset, r.buddying, r.wings, r.swing, r.seed, r.width);
+      }
+      if (e.pixels) {
+        m.wasm_effect_set_pixels(e.id, ...e.pixels.types, e.pixels.gamma);
+        for (const a of e.pixels.areas) m.wasm_effect_add_area(e.id, a.target, a.id, a.columns, a.rows, a.reverse);
       }
     }
     this.built = m.wasm_show_compile() === 1;
@@ -141,8 +145,19 @@ export class WasmMirror {
   effectSeek(id, cycles) {
     this.#live((m) => m.wasm_effect_seek(id, cycles));
   }
-  speedMasterBpm(id, bpm) {
-    this.#live((m) => m.wasm_speedmaster_bpm(id, bpm));
+  /** The next frame of an effect's pixels, the bytes of `dmx/effect/<id>/@rgb`. */
+  effectPixels(id, rgb) {
+    this.#live((m) => {
+      if (rgb.length > (this._rgb?.size ?? 0)) {
+        if (this._rgb) m.wasm_free(this._rgb.at);
+        this._rgb = { at: m.wasm_alloc(rgb.length), size: rgb.length };
+      }
+      new Uint8Array(m.memory.buffer, this._rgb.at, rgb.length).set(rgb);
+      m.wasm_effect_pixels(id, this._rgb.at, rgb.length);
+    });
+  }
+  bpm(v) {
+    this.#live((m) => m.wasm_bpm(v));
   }
   programmerSet(f, s, ct, v) {
     this.#live((m) => m.wasm_programmer_set(f, s, ct, v, 0));
@@ -195,15 +210,16 @@ export class WasmMirror {
     return { form: f.slice(0, LOOK_POINTS), phases: f.slice(LOOK_POINTS, LOOK_POINTS + Math.min(n, LOOK_CHANNELS)) };
   }
 
-  /** A group's fixture ids as the compiler resolves them (the engine's own selection semantics). */
-  groupFixtureIds(group) {
+  /** What a group selects as the compiler resolves it, [[fixture, part], …] (the engine's own selection semantics). */
+  groupParts(group) {
     if (!this.m || !this.built) return null;
-    const cap = 2048;
-    const ptr = this.m.wasm_alloc(cap * 4);
+    const cap = 10240; // every channel a part of its own, and as many fixtures as there can be without any
+    const ptr = this.m.wasm_alloc(cap * 8);
     if (!ptr) return null;
     try {
-      const n = this.m.wasm_group_fixture_ids(group, ptr, cap);
-      return Array.from(new Uint32Array(this.m.memory.buffer, ptr, n));
+      const n = this.m.wasm_group_parts(group, ptr, cap);
+      const pairs = new Uint32Array(this.m.memory.buffer, ptr, 2 * n);
+      return Array.from({ length: n }, (_, i) => [pairs[2 * i], pairs[2 * i + 1]]);
     } finally {
       this.m.wasm_free(ptr);
     }

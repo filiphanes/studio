@@ -1,7 +1,7 @@
 /* ───────────────────────── Studio Control: dark broadcast control-room theme ───────────────────────── */
 
 :root {
-  /* Neutral graphite ramp. Chrome carries no colour except the interaction accent and live state. */
+  /* Neutral graphite ramp. Chrome carries no color except the interaction accent and live state. */
   --bg: #171717;
   --bg-deep: #0d0d0d;
   --panel: #1b1b1b;
@@ -33,7 +33,7 @@
   --sysbar-h: 28px;
   --pane-h: 24px;
   --target: 0px; /* the least size of a control: 44px where the finger is the pointer ("touch", at the end) */
-  /* The transparency checkerboard under colour swatches (public/color-picker.js). */
+  /* The transparency checkerboard under color swatches (public/color-picker.js). */
   --sf-checker: repeating-conic-gradient(#3a3a3a 0% 25%, #222 0% 50%) 0 0 / 8px 8px;
   color-scheme: dark;
 }
@@ -248,7 +248,7 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
   width: 12px;
   height: 12px;
 }
-/* Dense list rows. State is colour only (AGENTS.md): blue tint = selection, red bar + tint = on air,
+/* Dense list rows. State is color only (AGENTS.md): blue tint = selection, red bar + tint = on air,
    green bar = next up. The bar is the row's ::before; a row with its own ::before uses --row-bar instead. */
 .sc-list {
   display: flex;
@@ -326,7 +326,7 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Row command buttons fill the row's height (AGENTS.md "Visual language"). */
+/* Row command buttons fill the row's height (AGENTS.md "UI"). */
 .sc-row-acts {
   display: flex;
   align-items: stretch;
@@ -378,7 +378,8 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
 }
 /* Dense tiles (pools of show objects, pads): square buttons on a 1px gap, at least --sc-tile-min wide. The
    number sits top right, the label in the middle (two lines), a sub value bottom right, a thumbnail behind.
-   Same vocabulary as rows: blue = selection, red bar + tint = on air, green bar = next up, faded = off. */
+   Same vocabulary as rows: blue = selection, red bar + tint = on air, green bar = next up, amber (the sub value) =
+   a warning, faded = off. */
 .sc-tiles {
   --sc-tile-min: 78px;
   display: grid;
@@ -457,6 +458,9 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
 .sc-tile-sub {
   bottom: 2px;
   color: var(--text-dim);
+}
+.sc-tile.is-warn .sc-tile-sub {
+  color: var(--warn);
 }
 .sc-tile-label {
   position: relative;
@@ -608,7 +612,7 @@ textarea.sc-input {
 }
 
 /* Form-row controls: flush rectangles. Inputs, selects and buttons fill their cell with no border; focus is an
-   accent underline, not a frame. Inline groups (colour swatch + text, path + browse) keep 1px gaps. */
+   accent underline, not a frame. Inline groups (color swatch + text, path + browse) keep 1px gaps. */
 .sc-field .sc-input,
 .sf-cell .sc-input,
 .sf-inline-row .sc-input {
@@ -691,6 +695,11 @@ textarea.sc-input {
 .sf-slider:hover .sf-slider-fill,
 .sf-slider.dragging .sf-slider-fill { background: color-mix(in srgb, var(--text) 30%, var(--bg-deep)); }
 .sf-slider:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+/* a number as a knob with its text (a table's cell): the text has the cell's editor */
+.sf-knob { display: flex; align-items: center; gap: 5px; min-width: 0; margin-block: -1px; } /* no taller than a row of text */
+.sf-knob sc-knob { flex: none; }
+.sf-knob sc-knob::part(readout) { display: none; }
+.sf-knob-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 11px/1 var(--mono); font-variant-numeric: tabular-nums; }
 .sf-slider.unbounded::before,
 .sf-slider.unbounded::after { /* drag hints: an unbounded value scrubs either way */
   position: absolute;
@@ -737,7 +746,7 @@ textarea.sc-input {
 .sf-level.hot { background: var(--warn); }
 .sf-range-bar .sf-level { height: 2px; }
 
-/* Colour field (public/color-picker.js colorField): a swatch cell and the hex text, 1px apart. */
+/* Color field (public/color-picker.js colorField): a swatch cell and the hex text, 1px apart. */
 .sf-color { display: flex; gap: 1px; min-width: 0; }
 .sf-color > .sf-color-text { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 12px; }
 .sf-color-text.invalid { box-shadow: inset 0 -2px 0 var(--err); }
@@ -754,14 +763,12 @@ textarea.sc-input {
 .sf-color-sw:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .sf-color-sw:disabled { cursor: default; opacity: 0.6; }
 
-/* Colour picker popover: square, hue and alpha bars, hex, palette and recent swatches — one flat column. */
-.picker.sf-cpick {
+/* Color picker popover: square, hue and alpha bars, hex, palette and recent swatches — one flat column. */
+.sf-cpick { display: flex; flex-direction: column; gap: 4px; }
+.picker.sf-cpick-pop {
   width: 216px;
   min-width: 216px;
   padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   background: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: 0;
@@ -805,7 +812,7 @@ textarea.sc-input {
 .sf-cpick-add { width: 18px; height: 16px; padding: 0; border: 0; background: var(--header-2); color: var(--text); font: 600 12px/1 var(--sans); cursor: pointer; }
 .sf-cpick-add:hover { background: var(--border); }
 .sf-cpick-add:disabled { opacity: 0.3; cursor: default; }
-.sf-cpick-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 1px; }
+.sf-cpick-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--swatch, 24px), 1fr)); gap: 1px; }
 .sf-cpick-swatches[hidden] { display: none; }
 .sf-cpick-sw { aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; cursor: pointer; }
 .sf-cpick-sw:hover { box-shadow: inset 0 0 0 1px var(--text-dim); }
@@ -830,6 +837,7 @@ textarea.sc-input {
 }
 .sf-seg-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, var(--bg-deep)); }
 .sf-seg-btn.on { color: var(--text); background: color-mix(in srgb, var(--text) 22%, var(--bg-deep)); font-weight: 600; }
+.sf-seg-btn.some { color: var(--text); box-shadow: inset 0 -2px 0 var(--text-faint); } /* several are edited, and some have it */
 .sf-seg-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .sf-seg-btn:disabled { cursor: default; }
 .sf-seg.locked { opacity: 0.6; }
@@ -887,7 +895,7 @@ textarea.sc-input {
 .sf-xy-axis > :last-child { flex: 1 1 auto; min-width: 0; }
 .sf-xy-tag { flex: none; width: 16px; display: grid; place-items: center; background: var(--panel-2); font: 600 10px var(--sans); color: var(--text-faint); }
 
-/* schema-form: the shared record editor used by the Rundown, KV Browser and Inspector. */
+/* schema-form: the shared record editor used by the Rundown, tables and Inspector. */
 .sf-inline { display: flex; gap: 1px; align-items: stretch; }
 .sf-control .sf-mini { min-height: 24px; padding: 0 8px; }
 .sc-field > .sf-mini { align-self: stretch; min-height: 24px; padding: 0 8px; }
@@ -912,7 +920,8 @@ textarea.sc-input {
 .sf-rep { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .sf-rep { gap: 1px; }
 .sf-rep-row { min-width: 0; }
-.sf-rep[hidden] { display: none; }
+.sf-rep[hidden],
+.sf-add[hidden] { display: none; }
 .sf-rep-body { min-width: 0; }
 .sf-grip-gap { width: 14px; }
 .sf-del { align-self: center; justify-self: end; }
@@ -927,6 +936,12 @@ textarea.sc-input {
 .sf-tbl-label { min-width: 0; padding: 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-tbl-label.sf-tbl-checkbox { padding: 0; text-align: center; }
 .sf-tbl-row { padding: 0; }
+.sf-rep-table.wide { overflow-x: auto; }
+.sf-rep-table.wide .sf-slider-val { padding: 0 2px; }
+.sf-rep-table.wide .sf-rep-row { content-visibility: auto; contain-intrinsic-size: auto none auto var(--cell-h, 24px); }
+.sf-tbl-all:not(:empty) { margin-bottom: 1px; }
+.sf-tbl-name { align-self: center; min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.sf-tbl-row.picked { box-shadow: inset 2px 0 var(--accent); }
 .sf-cell { display: flex; align-items: stretch; min-width: 0; }
 .sf-cell > * { flex: 1; width: 100%; min-width: 0; }
 .sf-cell-checkbox { justify-content: center; align-items: center; background: var(--bg-deep); }
@@ -2018,7 +2033,7 @@ input[type='search']::-webkit-search-cancel-button {
 .tb-select:focus {
   outline: none;
 }
-/* The toolbar select has no border to recolour: the keyboard focus ring is an inset line. */
+/* The toolbar select has no border to recolor: the keyboard focus ring is an inset line. */
 .tb-select:focus-visible {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
@@ -3163,8 +3178,12 @@ body.dragging-col {
   display: flex;
   justify-content: flex-end;
 }
+.sc-tbl {
+  --sc-act: max(var(--target), 22px); /* a row's button */
+}
 .sc-act {
-  min-width: 18px;
+  flex: none;
+  min-width: var(--sc-act);
   color: var(--text-dim);
   background: transparent;
 }

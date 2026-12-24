@@ -162,7 +162,7 @@ export function mount(container, ctx) {
     if (sub) headSub.textContent = sub;
   }
 
-  /** The PGM/PVW halves of `playout/input/<i>/tally` in the panel's short labels, with the live colour. */
+  /** The PGM/PVW halves of `playout/input/<i>/tally` in the panel's short labels, with the live color. */
   function tallyOf(tally) {
     if (!isObj(tally)) return { text: '', level: null };
     const program = Array.isArray(tally.program) ? tally.program.filter(Boolean) : [];
@@ -399,10 +399,7 @@ export function mount(container, ctx) {
     sel = selection.get();
     body.replaceChildren();
     updateHead();
-    if (!sel.kind) {
-      body.append(ctx.ui.Empty(t('inspector.none'), t('inspector.noneHint')));
-      return;
-    }
+    if (!sel.kind) return;
     if (sel.kind === 'channel') {
       const key = `channel/playout/${sel.channel}`;
       if (!sel.channel) return;

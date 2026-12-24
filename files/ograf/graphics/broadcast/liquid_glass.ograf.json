@@ -78,7 +78,7 @@
             },
             "textColor": {
                 "type": "string",
-                "title": "Text colour",
+                "title": "Text color",
                 "default": "#ffffff",
                 "v_procue": {
                     "ftype": "color"
@@ -172,7 +172,7 @@
             "dispersion": {
                 "type": "number",
                 "title": "Dispersion",
-                "description": "Red/blue colour split of the refracted picture (0 = none).",
+                "description": "Red/blue color split of the refracted picture (0 = none).",
                 "default": 0,
                 "minimum": 0,
                 "maximum": 100,

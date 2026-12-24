@@ -77,7 +77,7 @@ test('every standard fixture type compiles to a body with its cells in clusters'
   }
 });
 
-test('dimmer, colour mix and white: a mix at 0 is dark, a dimmer alone is white', () => {
+test('dimmer, color mix and white: a mix at 0 is dark, a dimmer alone is white', () => {
   const rgbw = compiled([['Intensity', 1], ['Red', 2], ['Green', 3], ['Blue', 4], ['White', 5]]);
   let [s] = run(rgbw, [255, 255, 0, 0, 0]).cells;
   assert.deepEqual([s.intensity, ...s.color], [1, 1, 0, 0]);
@@ -117,7 +117,7 @@ test('cells: a pixel bar lights per sub-fixture under one master; a master dimme
   const s = run(c, [255, 255, 0, 0, 255, 0, 0, 0, 0]);
   assert.deepEqual(s.cells.map((x) => x.color), [[1, 0, 0], [0, 0, 1], [0, 0, 0], [0, 0, 0]]);
   assert.deepEqual(run(c, [0, 255, 255, 255, 255, 255, 255, 255, 255]).cells.map((x) => x.intensity), [0, 0, 0, 0]);
-  // Colours of sub-fixture 0 beside cells of their own are one more cell, not a tint of the others.
+  // Colors of sub-fixture 0 beside cells of their own are one more cell, not a tint of the others.
   assert.deepEqual(compiled([['Red', 1], ['Blue', 2, { sub: 1 }]]).cells, [0, 1]);
 });
 

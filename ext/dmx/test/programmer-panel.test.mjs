@@ -1,6 +1,7 @@
 /**
  * The Programmer in headless Chromium against a real hub and dmx-host: its rows are the Inspector's, they follow the
- * output until they are programmed, and the header chooses how levels show and type.
+ * output until they are programmed, and the header chooses how levels show and type; releasing, clearing, a selection
+ * of parts, and the command line.
  *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/programmer-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
 const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
-const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.3, a: pane('p1', 'dmx/fixtures'), b: { type: 'split', id: 's2', direction: 'horizontal', ratio: 0.5, a: pane('p2', 'dmx/programmer'), b: pane('p3', 'shell/inspector') } };
+const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.3, a: { type: 'split', id: 's1', direction: 'vertical', ratio: 0.4, a: pane('p1', 'dmx/fixtures'), b: pane('p4', 'dmx/color') }, b: { type: 'split', id: 's2', direction: 'horizontal', ratio: 0.5, a: pane('p2', 'dmx/programmer'), b: pane('p3', 'shell/inspector') } };
 const ch = (channelType, dmxChannel, more = {}) => ({ channelType, subId: 0, dmxChannel, res: '8bit', invert: false, defaultValue: 0, ...more });
 const rig = {
   'dmx/family/1': { name: 'Dimmer', blend: 'ltp', reactGm: false },
@@ -22,6 +23,8 @@ const rig = {
   'dmx/fixture-type/1': { name: 'Spot', image: '', gobos: [], channels: [ch(1, 1), ch(2, 2), ch(2, 7, { subId: 1 }), ch(3, 3, { res: '16bit' }), ch(4, 5, { invert: true })] },
   'dmx/fixture/1': { name: 'Spot 1', fixtureType: 1, universe: 1, address: 1 },
   'dmx/fixture/2': { name: 'Spot 2', fixtureType: 1, universe: 1, address: 11 },
+  'dmx/fixture-type/2': { name: 'Dimmer', image: '', gobos: [], channels: [ch(1, 1)] },
+  'dmx/fixture/3': { name: 'Dimmer', fixtureType: 2, universe: 2, address: 1 },
   'dmx/cuelist/1': { name: 'Main', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 },
   'dmx/cue/1/1': { name: 'Look', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [[1, 1], [3, 0.25], [4, 0.2]].map(([channelType, value]) => ({ fixtureId: 1, subId: 0, channelType, value })) },
 };
@@ -75,7 +78,6 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   const [x, y] = await middle(bar(1));
   await page.click(x, y);
   assert.equal(await page.eval(`${bar(1)}.classList.contains('editing')`), true, 'a click types');
-  await page.click(...(await middle(`document.querySelector('.dmx-pg .sc-sec-h')`)));
   await page.eval(`document.activeElement.blur()`);
   await wait(400);
   assert.equal(await value('1/0/1'), undefined);
@@ -83,7 +85,7 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await holds('1/0/1', 1);
   await until(() => page.eval(`${row(1)}.classList.contains('on')`), { what: 'the programmed row' });
 
-  // As DMX values: typed, refused, stepped; both subfixtures of a colour.
+  // As DMX values: typed, refused, stepped; both subfixtures of a color.
   await showAs('dmx');
   await reads(1, '255');
   assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pane-toolbar .sf-seg-btn')].map((b) => b.textContent + b.getAttribute('aria-checked'))`), ['%false', '255true', '0–1false']);
@@ -137,5 +139,78 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await page.eval(`${row(3)}.querySelector('.sc-field-label').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
   await holds('1/0/3', null);
   await reads(3, '25%', 'released');
+
+  // The row's menu releases the row or all of the selection; Clear is there while the programmer holds anything.
+  const clear = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.textContent.trim() === 'Clear')`;
+  const menuOf = async (ct) => {
+    await page.eval(`${row(ct)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 200 }))`);
+    await until(() => page.eval(`!!document.querySelector('.picker-item')`), { what: 'the menu' });
+    return page.eval(`[...document.querySelectorAll('.picker-item')].map((b) => b.textContent.trim() + (b.disabled ? ' (off)' : ''))`);
+  };
+  assert.deepEqual(await menuOf(3), ['Release this channel (off)', 'Release the selected fixtures']);
+  await bus.request('dmx/@program', { values: { '2/0/1': 0.4 } });
+  await page.eval(`[...document.querySelectorAll('.picker-item')].at(-1).click()`);
+  for (const key of ['1/0/1', '1/0/2', '1/1/2']) await holds(key, null);
+  await holds('2/0/1', 0.4);
+  assert.equal(await page.eval(`${clear}.disabled`), false, 'another fixture is still programmed');
+  await page.eval(`${clear}.click()`);
+  await holds('2/0/1', null);
+  await until(() => page.eval(`${clear}.disabled`), { what: 'nothing left to clear' });
+
+  // The command line: what it did stands in the line, so the bars stay where they are; the next word replaces it.
+  const top = () => page.eval(`${row(1)}.getBoundingClientRect().y`);
+  const line = `document.querySelector('.dmx-cmd-in')`;
+  const command = async (text) => {
+    await page.eval(`${line}.focus()`);
+    for (const c of text) await press(c);
+    await press('Enter');
+  };
+  const said = () => page.eval(`document.querySelector('.dmx-cmd-done').textContent`);
+  const toolbar = () => page.eval(`${choice('255')}.closest('.pane-toolbar').innerText.replace(/\\s/g, '')`);
+  const colorBar = () => page.eval(`document.querySelector('.dmx-col').closest('.pane').querySelector('.pane-toolbar').innerText.replace(/\\s/g, '')`);
+  const before = await top();
+  await command('At 30');
+  await holds('1/0/1', 0.3);
+  assert.ok(await said());
+  assert.equal(await top(), before);
+  assert.equal(await page.eval(`document.querySelector('.dmx-cmd-ghost').textContent`), '', 'nothing is written over it');
+  await page.shot('programmer-said');
+  await press('F');
+  assert.equal(await said(), '');
+  await press('Escape');
+  await page.eval(`${line}.value = ''`);
+
+  // The empty line reads the command of the selection; of a fixture selected in part the bars write just these parts.
+  const named = (want) => until(() => page.eval(`${line}.placeholder === '${want}' && getComputedStyle(${line}, '::placeholder').color !== 'rgba(0, 0, 0, 0)'`), { timeout: 6000, what: `the line naming ${want}` });
+  await named('Fixture 1');
+  await page.eval(`document.querySelector('.sc-tile[data-id="2"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
+  await named('Fixture 1 Thru 2');
+  await page.eval(`document.querySelector('.sc-tile[data-id="2"]').click()`);
+  await named('Fixture 2');
+  assert.deepEqual([await toolbar(), await colorBar()], ['%2550–1Clear', '']);
+  await command('Clear');
+  await command('1.1');
+  assert.equal(await said(), '', 'the line itself says what is selected');
+  await named('Fixture 1.1');
+  assert.deepEqual([await toolbar(), await colorBar()], ['%2550–1Clear', '1.1'], 'Color names the parts');
+  await page.shot('programmer-parts');
+  await until(() => page.eval(`document.querySelectorAll('.dmx-pg .sf-slider').length === 1`), { what: 'the bar of the part' });
+  await enter(2, '70');
+  await holds('1/1/2', 0.7);
+  assert.equal(await value('1/0/2'), undefined);
+
+  // → takes the command of the selection into the line, to go on with it.
+  await page.eval(`${line}.focus()`);
+  await press('ArrowRight');
+  assert.equal(await page.eval(`${line}.value`), 'Fixture 1.1 ');
+  await page.eval(`${line}.value = ''`);
+
+  // A channel that the first selected fixture does not have follows the one that has it, in its own universe.
+  await command('Clear');
+  await command('3 + 1');
+  await until(() => page.eval(`document.querySelectorAll('.dmx-pg .sf-slider').length === 4`), { what: 'the bars of both' });
+  await reads(1, '0%', 'the dimmer');
+  await reads(3, '25%', 'pan of the spot');
+  await reads(4, '20%', 'tilt of the spot');
   assert.deepEqual(page.errors(), []);
 });

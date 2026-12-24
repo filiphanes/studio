@@ -234,7 +234,7 @@ test('the transition sits on the picture pad: identity a, which is graph side `f
   assert.equal(wipeB.find((e) => e.key.endsWith('wipe_10_a.wipe')).value.values.u_pattern, 7, 'back a: the take');
 });
 
-test('wipe uniforms: SMPTE pattern, edge, border, colour, timing and reverse; the identity when not wiping', () => {
+test('wipe uniforms: SMPTE pattern, edge, border, color, timing and reverse; the identity when not wiping', () => {
   assert.deepEqual(layerRuntime('main', 10, {}, {}, { sides: ['b'] }).elements.wipe_10_b, { wipe: wipeGroup(null) });
   assert.deepEqual(wipeGroup({ style: 'wipe', position: 0.5, duration: 500, wipe: { pattern: 21, softness: 0.2, border: 0.01, borderColor: '#FF8000', reverse: true } }, T), {
     values: {

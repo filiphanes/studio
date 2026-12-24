@@ -5,6 +5,7 @@ import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { isInternal } from '@studio/bus';
 import { pad, useStyle } from '../common.js';
+import { bytesLine } from '../lib/bytes.js';
 
 export const icon = 'bus'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';
@@ -23,14 +24,10 @@ export function mount(el, ctx) {
   let patternInput = null;
 
   // Binary payloads (audio meter frames) show as hex.
-  const hex = (b, max) => {
-    const shown = Array.from(b.subarray(0, max), (x) => x.toString(16).padStart(2, '0')).join(' ');
-    return `‹${b.length} B${b.length ? `: ${shown}${b.length > max ? ' …' : ''}` : ''}›`;
-  };
-  const bytesAsText = (max) => (_k, v) => (v instanceof Uint8Array ? hex(v, max) : v);
+  const bytesAsText = (max) => (_k, v) => (v instanceof Uint8Array ? bytesLine(v, max) : v);
   const previewText = (data) => {
     try {
-      if (data instanceof Uint8Array) return hex(data, 24);
+      if (data instanceof Uint8Array) return bytesLine(data, 24);
       return typeof data === 'string' ? data.replace(/\n/g, '\\n') : (JSON.stringify(data, bytesAsText(24)) ?? 'undefined');
     } catch {
       return String(data);
@@ -38,7 +35,7 @@ export function mount(el, ctx) {
   };
   const fullText = (data) => {
     try {
-      if (data instanceof Uint8Array) return hex(data, 4096);
+      if (data instanceof Uint8Array) return bytesLine(data, 4096);
       return typeof data === 'string' ? data : (JSON.stringify(data, bytesAsText(4096), 2) ?? 'undefined');
     } catch {
       return String(data);
@@ -71,7 +68,6 @@ export function mount(el, ctx) {
       },
     ],
     actions: {
-      width: '64px',
       title: '',
       cell: (r) => [
         { icon: 'crosshair', title: t('mon.usePattern'), onClick: () => applyPattern(r.key) },

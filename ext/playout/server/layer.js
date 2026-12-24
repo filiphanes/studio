@@ -116,7 +116,7 @@ export function takeConfig(transition, { cut = false } = {}) {
   };
 }
 
-/** What the mixer shows for a transition: its style, colour and wipe (the mixer's `transition` input). */
+/** What the mixer shows for a transition: its style, color and wipe (the mixer's `transition` input). */
 const shapeOf = (config, style = config.style) => ({ style, color: config.color, wipe: config.wipe });
 /**
  * A fader drives a progressive style: the base of a master FX (`whipLeft` under a push, `flash` under a

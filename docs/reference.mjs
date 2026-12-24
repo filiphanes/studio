@@ -292,7 +292,7 @@ function commandsSection(id, manifest, catalog, manifestDefs) {
     }
     const flags = [def.safe === true && 'safe', def.idempotent === true && 'idempotent'].filter(Boolean);
     if (flags.length) text.push(`(${flags.join(', ')})`);
-    return [`${code(`${id}.${name}`)} (${code(`command/${id}/${name}`)})`, argument, keyText, text.filter(Boolean).join(' ')];
+    return [`${code(`${id}.${name}`)} (${code(`${id}/@command/${name}`)})`, argument, keyText, text.filter(Boolean).join(' ')];
   });
   return [
     '## Commands',

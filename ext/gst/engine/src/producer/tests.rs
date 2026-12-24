@@ -167,6 +167,75 @@ fn an_intersrc_reattaches_to_a_new_producer_with_the_same_name() {
     consumer.set_state(gst::State::Null).unwrap();
 }
 
+/// A clip that loops or is rewound goes on for its readers: they see `CLIP_END` behind each pass, never an end of stream.
+#[test]
+fn the_end_of_a_clip_is_announced_and_more_frames_follow() {
+    use std::sync::mpsc;
+
+    gst::init().unwrap();
+    let id = format!("ly=end-{}", std::process::id());
+    let producer = Producer::spawn(&spec(serde_json::json!({
+        "id": id,
+        "pipeline": "videotestsrc ! video/x-raw,width=64,height=64,framerate=25/1 ! queue",
+        "has_video": true,
+        "has_audio": false
+    })))
+    .unwrap();
+    let reader = gst::parse::launch(&format!(
+        "intersrc producer-name=prod={id}=v ! fakesink name=sink sync=false async=false"
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    let (tx, rx) = mpsc::channel();
+    reader
+        .by_name("sink")
+        .unwrap()
+        .static_pad("sink")
+        .unwrap()
+        .add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
+            move |_, info| {
+                let seen = match info.event() {
+                    None => "frame",
+                    Some(event) if event.type_() == gst::EventType::Eos => "eos",
+                    Some(event) if event.structure().is_some_and(|s| s.name() == CLIP_END) => "end",
+                    Some(_) => return gst::PadProbeReturn::Ok,
+                };
+                let _ = tx.send(seen);
+                gst::PadProbeReturn::Ok
+            },
+        );
+    reader.set_state(gst::State::Playing).unwrap();
+    producer.pipeline().set_state(gst::State::Paused).unwrap();
+    wait_for(producer.pipeline().upcast_ref(), gst::State::Paused);
+    for pass in 1..=3 {
+        producer
+            .pipeline()
+            .seek(
+                1.0,
+                gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+                gst::SeekType::Set,
+                gst::ClockTime::ZERO,
+                gst::SeekType::Set,
+                gst::ClockTime::from_mseconds(200),
+            )
+            .unwrap();
+        producer.pipeline().set_state(gst::State::Playing).unwrap();
+        let mut frames = 0;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok("frame") => frames += 1,
+                Ok("end") => break,
+                other => panic!("pass {pass}: {other:?} after {frames} frames"),
+            }
+        }
+        assert!(frames >= 4, "pass {pass}: {frames} frames reached the reader");
+    }
+    reader.set_state(gst::State::Null).unwrap();
+    producer.pipeline().set_state(gst::State::Null).unwrap();
+}
+
 #[test]
 fn a_media_producer_reports_its_duration() {
     gst::init().unwrap();
@@ -218,7 +287,7 @@ fn an_rtsp_template_parses_two_decodebins() {
 }
 
 #[test]
-fn a_colour_pipeline_parses() {
+fn a_color_pipeline_parses() {
     gst::init().unwrap();
     let producer = Producer::spawn(&spec(serde_json::json!({
         "id": "in=slate",

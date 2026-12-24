@@ -44,11 +44,11 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `ograf.clearAll` (`command/ograf/clearAll`) | object or string or null: `renderer`: string | — | **Clear all OGraf sources.** Remove every graphic from every renderer. Reply: object: `cleared`: integer. (idempotent) |
-| `ograf.nextStep` (`command/ograf/nextStep`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string (required) | — | **Next step of the selected source.** For multi-step graphics: advance to the next step. Reply: object: `key`: string. |
-| `ograf.playSelected` (`command/ograf/playSelected`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string (required) | — | **Play / stop the selected source.** Needs the OGraf Sources panel; the source is the one selected in Sources or the Compositor. Reply: object: `key`: string; `playing`: boolean. |
-| `ograf.prevStep` (`command/ograf/prevStep`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string (required) | — | **Previous step of the selected source.** For multi-step graphics: go back to the previous step (a playlist: the previous item) Reply: object: `key`: string. |
-| `ograf.stopAll` (`command/ograf/stopAll`) | object or string or null: `renderer`: string | — | **Stop all OGraf sources.** Take every playing graphic off air (stopAction on each source) Reply: object: `stopped`: integer. (idempotent) |
+| `ograf.clearAll` (`ograf/@command/clearAll`) | object or string or null: `renderer`: string | — | **Clear all OGraf sources.** Remove every graphic from every renderer. Reply: object: `cleared`: integer. (idempotent) |
+| `ograf.nextStep` (`ograf/@command/nextStep`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string | — | **Next step of the selected source.** For multi-step graphics: advance to the next step. Reply: object: `key`: string. |
+| `ograf.playSelected` (`ograf/@command/playSelected`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string | — | **Play / stop the selected source.** Needs the OGraf Sources panel; the source is the one selected in Sources or the Compositor. Reply: object: `key`: string; `playing`: boolean. |
+| `ograf.prevStep` (`ograf/@command/prevStep`) | object: `graphicInstanceId`: string; `key`: string; `layer`: integer; `renderer`: string | — | **Previous step of the selected source.** For multi-step graphics: go back to the previous step (a playlist: the previous item) Reply: object: `key`: string. |
+| `ograf.stopAll` (`ograf/@command/stopAll`) | object or string or null: `renderer`: string | — | **Stop all OGraf sources.** Take every playing graphic off air (stopAction on each source) Reply: object: `stopped`: integer. (idempotent) |
 
 ## Events
 

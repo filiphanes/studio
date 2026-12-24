@@ -9,7 +9,7 @@
  *    fixture of the sheet that has it.
  *  - The context menu of a cell takes its value out; it also releases the attribute (value −1).
  */
-import { paramSlider } from '@studio/schema-form';
+import { paramSlider, several } from '@studio/schema-form';
 import { editLevel, formatLevel, levelField } from '../lib/levels.js';
 import { channelsOf, list } from '../lib/model.js';
 import { label } from '../lib/ui.js';
@@ -18,7 +18,6 @@ import { addChannel, addFixture, replaceChannel, replaceFixture, setValues, shee
 const RELEASED = '↩';
 const LEVEL = 'percent';
 const CSS = `
-.dmx-vals-adds { display:flex; gap:1px; }
 .dmx-vals { container-type:inline-size; overflow-x:auto; }
 .dmx-vals-row { --name:clamp(88px, 33cqw, 180px); display:grid; grid-template-columns:var(--name) repeat(var(--n), minmax(44px, 1fr)); gap:1px; min-width:calc(var(--name) + var(--n) * 45px); margin-bottom:1px; }
 .dmx-vals-row:last-child { margin-bottom:0; }
@@ -35,19 +34,20 @@ const CSS = `
 .dmx-vals-h .dmx-vals-btn > b { font-weight:500; }
 .dmx-vals-name { position:sticky; left:0; z-index:1; display:flex; align-items:stretch; min-width:0; background:var(--panel-2); }
 .dmx-vals-name > .dmx-vals-btn:first-child { flex:1; }
+.dmx-vals .sf-slider-val { padding:0 2px; }
+.dmx-vals-adds { display:flex; gap:1px; }
 .dmx-vals-name.sub { align-items:center; justify-content:flex-end; padding:0 6px; color:var(--text-dim); font-size:12px; }
 .dmx-vals-open { padding:0 4px; }
 .dmx-vals-open[aria-expanded="true"] .sc-ico { transform:rotate(90deg); }
-.dmx-vals .sf-slider-val { padding:0 2px; }
 .dmx-vals .sf-slider:is(.empty, .part) .sf-slider-val { color:var(--text-faint); }
 `;
 
 export function valuesWidget(ctx, model) {
   const { h, Btn, contextMenu, iconEl, injectCss, openMenu } = ctx.ui;
   const t = ctx.t;
-  injectCss('dmx-values', CSS);
   const channelName = (ct) => model.rec['channel-type'].get(ct)?.name ?? `#${ct}`;
   const fixtureName = (id) => label(model, 'fixture', id);
+  injectCss('dmx-values', CSS);
 
   return ({ value, emit, readOnly }) => {
     let values = [];
@@ -82,6 +82,13 @@ export function valuesWidget(ctx, model) {
       change(values.filter((v) => v.channelType !== ct));
     };
 
+    const openList = (e, items, at = e.currentTarget) => openMenu(at, items, { fromKeyboard: e.detail === 0, search: items.length > 12 });
+    /** The name of a fixture or a channel: a button with a menu that changes or removes it. */
+    const nameButton = (name, items) => {
+      const button = h('button', { type: 'button', class: 'dmx-vals-btn', title: readOnly ? name : `${name}\n${t('values.menu')}`, 'aria-haspopup': 'menu', disabled: readOnly, onclick: (e) => openList(e, items(), button) }, h('b', {}, name), readOnly ? null : iconEl('chevronDown', { size: 9 }));
+      return button;
+    };
+
     // ── cells ──
     /** One bar for the slots of a fixture and a channel type: a subfixture's, or all of them. */
     function cell(row, ct, subs, name) {
@@ -91,14 +98,12 @@ export function valuesWidget(ctx, model) {
         change(setValues(values, (some.length ? some : subs).map((subId) => ({ fixtureId: row.id, subId, channelType: ct, value: v }))), row.id);
       };
       const fine = channelsOf(model, row.id).some((c) => c.channelType === ct && c.res === '16bit');
-      const field = levelField(LEVEL, { fine });
-      let range = null; // [lowest, highest] while the subfixtures differ
       const bar = paramSlider({
-        ...field,
+        ...levelField(LEVEL, { fine }),
         label: `${name}, ${channelName(ct)}`,
-        confirm: true, // entering the highest value of a range sets them all to it
-        formatValue: (v) => (range && v === range[1] ? range.map((x) => (x < 0 ? RELEASED : Math.round(x * 100))).join('–') : v < 0 ? RELEASED : formatLevel(v, LEVEL, { fine, exact: true })),
-        editValue: (v) => (range || v < 0 ? '' : editLevel(v, LEVEL, { fine })),
+        formatValue: (v) => (v < 0 ? RELEASED : formatLevel(v, LEVEL, { fine, exact: true })),
+        shortValue: (v) => (v < 0 ? RELEASED : String(Math.round(v * 100))),
+        editValue: (v) => (v < 0 ? '' : editLevel(v, LEVEL, { fine })),
         onChange: set,
       });
       bar.input.disabled = readOnly;
@@ -109,23 +114,18 @@ export function valuesWidget(ctx, model) {
       const paint = () => {
         const some = recorded();
         const all = some.map((s) => index.get(slotKey(row.id, s, ct)));
-        const [lo, hi] = [Math.min(...all), Math.max(...all)];
-        range = lo < hi ? [lo, hi] : null;
-        bar.set(all.length ? hi : null);
         const part = all.length > 0 && all.length < subs.length;
+        const released = all.length > 0 && all.every((v) => v < 0);
+        bar.set(all.length ? several(all) : null);
+        bar.el.title = [`${name} · ${channelName(ct)}`, part && t('values.part', { n: all.length, total: subs.length }), released && t('values.released')].filter(Boolean).join('\n');
         bar.el.classList.toggle('empty', !all.length);
         bar.el.classList.toggle('part', part);
-        bar.el.title = [`${name} · ${channelName(ct)}`, part && t('values.part', { n: all.length, total: subs.length }), hi < 0 && all.length && t('values.released')].filter(Boolean).join('\n');
       };
       cells.push({ fixture: row.id, paint });
       return { el: bar.el, recorded, set, takeOut: () => takeOut(row.id, subs, ct) };
     }
 
     // ── names ──
-    /** A fixture's or a channel's name: a button with a menu that changes or removes it. */
-    const nameButton = (name, items) =>
-      h('button', { type: 'button', class: 'dmx-vals-btn', title: readOnly ? name : `${name}\n${t('values.menu')}`, 'aria-haspopup': 'menu', disabled: readOnly, onclick: (e) => openList(e, items()) }, h('b', {}, name), readOnly ? null : iconEl('chevronDown', { size: 9 }));
-    const openList = (e, items) => openMenu(e.currentTarget, items, { fromKeyboard: e.detail === 0, search: items.length > 12 });
     const focus = (at) => table.querySelector(at)?.focus();
     const listed = () => sheetOf(model, values, shown);
     /** Menu items of the fixtures: those that can come in, then the others, greyed and with the reason. */
@@ -168,18 +168,11 @@ export function valuesWidget(ctx, model) {
         const subs = (row.slots.get(ct) ?? []).filter((s) => sub == null || s === sub);
         if (subs.length) own.set(ct, cell(row, ct, subs, name));
       }
-      const head =
-        sub != null
-          ? h('div', { class: 'dmx-vals-name sub', title: name }, String(sub))
-          : h(
-              'div',
-              { class: 'dmx-vals-name' },
-              nameButton(name, () => fixtureMenu(row.id)),
-              many ? h('button', { type: 'button', class: 'dmx-vals-btn dmx-vals-open', title: t('values.subfixtures'), 'aria-label': t('values.subfixtures'), 'aria-expanded': String(open.has(row.id)), onclick: () => toggle(row.id) }, h('small', {}, `×${row.subs.length}`), iconEl('chevronRight', { size: 10 })) : null,
-            );
-      const el = h('div', { class: 'dmx-vals-row', 'data-fixture': String(row.id), ...(sub == null ? {} : { 'data-sub': String(sub) }) }, head, sheet.columns.map((ct) => own.get(ct)?.el ?? h('span')));
+      const opener = many && h('button', { type: 'button', class: 'dmx-vals-btn dmx-vals-open', title: t('values.subfixtures'), 'aria-label': t('values.subfixtures'), 'aria-expanded': String(open.has(row.id)), onclick: () => toggle(row.id) }, h('small', {}, `×${row.subs.length}`), iconEl('chevronRight', { size: 10 }));
+      const head = sub == null ? h('div', { class: 'dmx-vals-name' }, nameButton(name, () => fixtureMenu(row.id)), opener || null) : h('div', { class: 'dmx-vals-name sub', title: name }, String(sub));
+      const line = h('div', { class: 'dmx-vals-row', 'data-fixture': String(row.id), ...(sub == null ? {} : { 'data-sub': String(sub) }) }, head, sheet.columns.map((ct) => own.get(ct)?.el ?? h('span')));
       if (!readOnly)
-        contextMenu(el, (e) => {
+        contextMenu(line, (e) => {
           const ct = Number(e.target.closest?.('[data-ct]')?.dataset.ct);
           const at = own.get(ct);
           return [
@@ -188,13 +181,13 @@ export function valuesWidget(ctx, model) {
             fixtureMenu(row.id)[0],
           ].filter(Boolean);
         });
-      return el;
+      return line;
     }
 
     function toggle(id) {
       if (!open.delete(id)) open.add(id);
       render();
-      table.querySelector(`[data-fixture="${id}"] .dmx-vals-open`)?.focus();
+      focus(`[data-fixture="${id}"] .dmx-vals-open`);
     }
 
     // ── the sheet ──
@@ -207,15 +200,13 @@ export function valuesWidget(ctx, model) {
         fixture = null;
         cells = [];
         const heads = sheet.columns.map((ct) => {
-          const el = nameButton(channelName(ct), () => channelMenu(ct));
-          if (!readOnly) contextMenu(el, () => channelMenu(ct));
-          return el;
+          const button = nameButton(channelName(ct), () => channelMenu(ct));
+          if (!readOnly) contextMenu(button, () => channelMenu(ct));
+          return button;
         });
-        table.style.setProperty('--n', String(sheet.columns.length));
-        table.replaceChildren(
-          ...(sheet.rows.length ? [h('div', { class: 'dmx-vals-row dmx-vals-h' }, h('span'), heads)] : []),
-          ...sheet.rows.flatMap((row) => [line(sheet, row), ...(open.has(row.id) && row.subs.length > 1 ? row.subs.map((s) => line(sheet, row, s)) : [])]),
-        );
+        const rows = sheet.rows.flatMap((row) => [line(sheet, row), ...(open.has(row.id) && row.subs.length > 1 ? row.subs.map((s) => line(sheet, row, s)) : [])]);
+        table.style.setProperty('--n', String(heads.length));
+        table.replaceChildren(...(rows.length ? [h('div', { class: 'dmx-vals-row dmx-vals-h' }, h('span'), heads), ...rows] : []));
       }
       for (const c of cells) if (fixture == null || c.fixture === fixture) c.paint();
     }

@@ -3,7 +3,7 @@
  * selected in the Rundown panel of the same layout. Mounted by the shell's Inspector as a view of this extension.
  *
  * The cue's own fields are the form of its declared schema (the manifest's `rundown/list/*\/cues/*`, the same recordForm
- * the KV Browser and the Inspector's record editor build): a new field in the manifest shows up here without code.
+ * the Inspector's value editor builds): a new field in the manifest shows up here without code.
  * Only `order` stays out (the Rundown panel's drag sets it); `enabled` is a checkbox, `continue` a
  * segmented toggle (Wait for GO | Continue, also in the Rundown row's menu) and the wait shows below it while the
  * cue continues automatically (`x-ui.visibleWhen`). Two fields are
@@ -523,20 +523,17 @@ export function mount(el, ctx) {
 
   // ── the body: re-render on structural changes, sync values otherwise ──
   const body = div({ class: 'sc-scroll' });
-  // With no cue selected, the key must still track whether data arrived (a stale "create a rundown"
-  // hint would otherwise survive the watches' late delivery — the order is timing-dependent).
   // An address change is structural (it swaps the editor), and so is a value a dynamic schema depends on.
   const structural = (c) =>
     !c
-      ? ['empty', selId.val ?? '', activeId.val ?? '', record.val ? '1' : '0'].join(':')
+      ? 'empty'
       : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
 
   function renderBody() {
     syncFns = [];
     actionEditors = new Map();
     const c = now();
-    if (!activeId.val || !record.val) return body.replaceChildren(ctx.ui.Empty(t('cue.noRundown')));
-    if (!c) return body.replaceChildren(ctx.ui.Empty(t('cue.pick')));
+    if (!c) return body.replaceChildren();
 
     const cs = cueSchema();
     if (!cs) return body.replaceChildren(); // the manifest's schemas load with it: onSchemasChange renders again
@@ -655,7 +652,7 @@ export function mount(el, ctx) {
     const down = engineDown.val;
     fireBtn.setDisabled(!c || down);
     banner.hidden = !down;
-    fireBtn.setTitle(!c ? t('cue.pick') : down ? t('common.backendDown') : t('cue.fireTitle'));
+    fireBtn.setTitle(down ? t('common.backendDown') : t('cue.fireTitle'));
   }
 
   function onRecord() {

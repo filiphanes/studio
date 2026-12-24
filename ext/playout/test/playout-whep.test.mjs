@@ -258,11 +258,11 @@ test('a layer target follows the front side, and next the back side', () => {
   assert.deepEqual(current, { video: 'ly=main=10=b=v', audio: 'ly=main=10=b=a' }, 'the page is the front side');
   const next = resolveTarget(parseTarget('main/10/next'), state);
   assert.deepEqual(next, { video: 'ly=main=10=a=v', audio: 'ly=main=10=a=a' });
-  const colour = resolveTarget(parseTarget('main/11'), {
+  const color = resolveTarget(parseTarget('main/11'), {
     ...state,
     layer: () => ({ front: 'a', sides: { a: { producer: { type: 'color', color: '#ff0000' } } } }),
   });
-  assert.equal(colour, null, 'a colour has no graph of its own');
+  assert.equal(color, null, 'a color has no graph of its own');
 });
 
 test('channel and input targets use the names playout already publishes', () => {

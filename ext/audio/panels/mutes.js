@@ -7,7 +7,7 @@
 export const icon = 'volumeOff'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { VCA, formatDb, stripLabel, stripsOf } from '../lib/model.js';
-import { CSS, createWriter, deskPanel, followDesk, sceneMenu, stripColour } from '../lib/ui.js';
+import { CSS, createWriter, deskPanel, followDesk, sceneMenu, stripColor } from '../lib/ui.js';
 
 const MUTES_CSS = `
 .wu { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; }
@@ -46,7 +46,7 @@ function openDesk(container, ctx, deskId) {
       name.textContent = desk.get(`${kind}/${n}/name`) || '';
       level.textContent = kind === 'mgrp' ? '' : formatDb(db);
       state.textContent = muted === undefined ? '—' : muted ? t('strip.muted') : t('mutes.open');
-      el.style.setProperty('--wm-c', kind === 'dca' ? stripColour(desk, kind, n) : 'var(--border-strong)');
+      el.style.setProperty('--wm-c', kind === 'dca' ? stripColor(desk, kind, n) : 'var(--border-strong)');
       el.classList.toggle('on', muted === true);
       el.setAttribute('aria-pressed', String(muted === true));
       el.disabled = !desk.usable || muted === undefined || writer.busy(mute);

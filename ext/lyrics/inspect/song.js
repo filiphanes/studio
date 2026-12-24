@@ -226,7 +226,7 @@ export function mount(el, ctx) {
 
   /** The caret at the start of a verse, right after the operator asked for it (not when a layout shows the editor again). */
   function goTo({ verse, asked }) {
-    if (!(performance.now() - asked < 3000)) return;
+    if (!(Date.now() - asked < 3000)) return;
     const at = verse == null ? 0 : (verses()[verse]?.at ?? 0);
     area.setSelectionRange(at, at);
     area.blur();

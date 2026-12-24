@@ -1,10 +1,11 @@
 /**
  * The derive step of the playout backend: it turns the playout state
- * into the three engine primitives and writes what changed.
+ * into the engine primitives and writes what changed.
  *
  *   Producer  `gst/producer/in=<i>` / `gst/producer/ly=<c>=<n>=<side>`   one media source each
  *   Channel   `gst/channel/<c>`                                        a stage and mixer
  *   Consumer  `gst/consumer/out=<c>=<o>`                                 an output
+ *   Sampler   `gst/sampler/px=<ext>=<entry>=<id>`                       colors another extension asked for (samplers.js)
  *
  * Below a spec: `/transport` and `/volume` (producers), `/layer/<n>` and `/master` (channels, the typed mixer
  * runtime). The engine writes `gst/*\/status`; derive never touches it.
@@ -70,7 +71,7 @@ const masterFxOf = (status) => status?.elements?.['stromdsp-broadcastprocessor']
 
 /** `gst/<kind>/<id>[/<rest>]` → `{ kind, id, rest }`, or null for any other key. */
 function primitiveKey(key) {
-  const m = /^gst\/(producer|channel|consumer)\/([^\/]+)(?:\/(.+))?$/.exec(key);
+  const m = /^gst\/(producer|channel|consumer|sampler)\/([^\/]+)(?:\/(.+))?$/.exec(key);
   return m ? { kind: m[1], id: m[2], rest: m[3] ?? '' } : null;
 }
 
@@ -86,6 +87,7 @@ const derivedKey = (key) => {
   if (!k || !isDerivedRest(k.rest)) return false;
   if (k.kind === 'producer') return k.id.startsWith('in=') || k.id.startsWith('ly=');
   if (k.kind === 'consumer') return k.id.startsWith('out=');
+  if (k.kind === 'sampler') return k.id.startsWith('px=');
   return true;
 };
 
@@ -122,9 +124,9 @@ function readState(snapshot) {
 /**
  * The desired primitive keys of a snapshot. `entries`: key → `{ value, text, fast }`. `problems`: one per record
  * a builder refuses, `{ kind, address, statusKey?, updated?, code, runtime?, message }`. `opts`: `httpUrl`,
- * `platform`, `mixers` and the active inputs / probed media audio.
+ * `platform`, `mixers`, the active inputs / probed media audio and the `samplers` that run (samplers.js).
  */
-export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, now = Date.now } = {}) {
+export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, samplers = [], now = Date.now } = {}) {
   const st = readState(snapshot);
   const at = now();
   const status = snapshot.get('gst/status')?.value ?? null;
@@ -278,6 +280,12 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     }
   }
 
+  // ── samplers ──
+  // One of a channel or an input that is gone waits for it.
+  for (const { id, target, spec } of samplers) {
+    if (target.kind === 'input' ? st.inputs.has(target.input) : st.channels.has(target.channel)) put(`gst/sampler/${id}`, spec);
+  }
+
   // ── channels and their runtime groups ──
   for (const [c, channel] of st.channels) {
     const plans = plansByChannel.get(c) ?? [];
@@ -404,7 +412,7 @@ function attempt(op, key, run, done) {
 }
 
 /**
- * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio })`
+ * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio, samplers })`
  * writes what changed and deletes what it wrote before and no longer wants, and returns the `events` the changed
  * statuses make (`statusEvent`); `forget(keys)` makes the next sync write them again.
  */
@@ -429,8 +437,8 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
     }
   }
 
-  async function syncNow(snapshot, mixers, activeInputs, mediaAudio) {
-    const { entries, problems } = desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, now });
+  async function syncNow(snapshot, inputs) {
+    const { entries, problems } = desiredKeys(snapshot, { ...inputs, httpUrl, platform, now });
 
     const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
     const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;
@@ -502,7 +510,7 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
   }
 
   return {
-    sync: (snapshot, { mixers, activeInputs, mediaAudio } = {}) => inOrder(() => syncNow(snapshot, mixers, activeInputs, mediaAudio)),
+    sync: (snapshot, inputs = {}) => inOrder(() => syncNow(snapshot, inputs)),
     forget: (keys) => {
       for (const key of keys) written.delete(key);
     },

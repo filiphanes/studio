@@ -62,7 +62,6 @@
   "added": "„{title}“ pridané do {rundown}",
   "noRundown": "Na pridávanie veršov zapnite rozšírenie Scenár",
   "addTyped": "Pridať do Scenára: napísané odkazy (viac cez ;), inak označené verše",
-  "addNothing": "Napíšte odkazy alebo označte verše (Alt+klik), aby ste ich pridali do Scenára",
   "addedMany": "Pasáže pridané do {rundown}: {n}",
   "notFound": "Nenájdené: {refs}",
   "perTitle": "Veršov naraz na obrazovke (ĎALEJ ukáže ďalšie; po poslednej pokračuje Scenár)",

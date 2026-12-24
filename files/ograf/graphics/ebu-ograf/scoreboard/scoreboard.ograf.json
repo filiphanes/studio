@@ -73,7 +73,7 @@
             },
             "homeColor": {
                 "type": "string",
-                "label": "Home colour",
+                "label": "Home color",
                 "gddType": "color-rrggbb",
                 "order": 5,
                 "default": "#005ca9",
@@ -81,7 +81,7 @@
             },
             "awayColor": {
                 "type": "string",
-                "label": "Away colour",
+                "label": "Away color",
                 "gddType": "color-rrggbb",
                 "order": 6,
                 "default": "#d4192c",

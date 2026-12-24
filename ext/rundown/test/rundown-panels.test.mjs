@@ -212,12 +212,12 @@ test(
     // Adding a cue is a list action: the button is the last row, not a header control.
     assert.equal(await page1.eval(`document.querySelector('.rd-adds')?.previousElementSibling?.className`), 'rd-rows');
     assert.equal(await page1.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].some((b) => b.title.includes('Add an empty cue'))`), false);
-    // The Inspector's "select a cue" hint — with diagnostics on failure: the flake this catches
-    // (seen twice under full-suite load) must name what the page actually showed.
+    // The Inspector is there and says nothing while nothing is selected — with diagnostics on failure: the flake this
+    // catches (seen twice under full-suite load) must name what the page actually showed.
     try {
       await until(
-        () => page1.eval(`[...document.querySelectorAll('.sc-empty')].some((e) => e.textContent.includes('Nothing selected'))`),
-        { timeout: 30_000, what: 'the Inspector hint' },
+        () => page1.eval(`document.querySelector('.sc-inspector')?.textContent === ''`),
+        { timeout: 30_000, what: 'the empty Inspector' },
       );
     } catch (err) {
       const diag = await page1
@@ -877,6 +877,13 @@ test(
     await until(() => page1.eval(`document.querySelector('.rd-cue.sel .rd-t')?.textContent === 'Loop'`), { what: 'the cue selected from the menu' });
     await bus.kv.put('rundown/list/check/cues/bad', { actions: [] }, { merge: true });
     await until(async () => (await page1.eval(marks))[1] === '', { what: 'the edited cue without its mark' });
+    // A reload of the page finds the cue selected; another rundown on screen lets go of it.
+    await page1.eval('window.old = true');
+    await page1.reload();
+    await until(() => page1.eval(`!window.old && document.querySelector('.rd-cue.sel .rd-t')?.textContent === 'Loop'`), { what: 'the cue selected after a reload' });
+    await bus.kv.put('rundown/active', 'show');
+    await until(() => page1.eval(`document.querySelectorAll('.rd-rows > .rd-cue').length > 2`), { what: 'the first rundown' });
+    assert.equal(await page1.eval(`document.querySelectorAll('.rd-cue.sel').length`), 0);
 
     // Best-effort, screenshots only: the OGraf Inspector on the standard /graphics layout — the
     // schema-form extraction must look exactly as it did when the editors lived in the inspector.

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { intersects, keyKind, matchKey } from '../public/keyexpr.js';
 import { Kv } from '../public/kv.js';
+import { decode, encodeJSON, JSON_ENCODING } from '../public/payload.js';
 import { NativeSession } from '../sdk/node/zenoh/session.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { CongestionControl, Locality } from '../public/zenoh-native/types.js';
@@ -110,6 +111,45 @@ test('a late keep-alive tick (sleep, blocked loop) renews the router lease inste
   const silent = fake(Date.now() - 2500); // ticking on time but nothing heard for a minute: the router is gone
   tick(silent);
   assert.equal(silent.lost, 'the router stopped answering');
+});
+
+test('a payload is read by its encoding; what is said to be JSON and is none stays what it looks like', () => {
+  const bytes = (text) => new TextEncoder().encode(text);
+  // As a browser has them, and as Node does.
+  for (const as of [(b) => b, (b) => Buffer.from(b)]) {
+    const read = (text, encoding = JSON_ENCODING) => decode(as(typeof text === 'string' ? bytes(text) : text), encoding);
+    assert.deepEqual(read('{"title":"Ó, láska 🎹","n":[1,null]}'), { title: 'Ó, láska 🎹', n: [1, null] });
+    assert.deepEqual(read('\ufeff{"a":1}'), { a: 1 }, 'a byte order mark is no part of the value');
+    assert.equal(read('lyrics'), 'lyrics');
+    assert.equal(read('12', 'text/plain'), '12');
+    assert.equal(read('12', undefined), 12);
+    assert.equal(read('', JSON_ENCODING), null);
+    assert.deepEqual([...read(new Uint8Array([0xff, 0x00]))], [0xff, 0x00], 'no text: the bytes');
+  }
+  for (const value of [null, 0, '', 'Ó 🎹', { a: [true] }]) assert.deepEqual(decode(encodeJSON(value), JSON_ENCODING), value);
+});
+
+test('each get ends at its own deadline, whatever was asked before or after it', async () => {
+  const s = new Session('test', true, 65_328, 10_000);
+  s._link = { write() {}, queued: () => 0, close() {} };
+  const t0 = performance.now();
+  const ended = [];
+  const ask = (name, timeout) =>
+    s.get(`t/${name}`, { timeout, handler: [(reply) => ended.push([name, reply.result().payload().toString()]), () => ended.push([name, performance.now() - t0])] });
+  await ask('slow', 160);
+  await ask('fast', 40);
+  await ask('also slow', 160);
+  await ask('answered', 80);
+  s._onNetwork({ type: 0x1a, rid: 3 }); // RESPONSE_FINAL
+  await ask('closed', 10_000);
+  await wait(110);
+  assert.deepEqual(ended.map(([name, what]) => (typeof what === 'string' ? `${name}: ${what}` : name)), ['answered', 'fast: Timeout', 'fast']);
+  assert.ok(ended[2][1] >= 39 && ended[2][1] < 100, `ended after ${ended[2][1]} ms`);
+  await wait(110);
+  assert.deepEqual(ended.slice(3).map(([name]) => name), ['slow', 'slow', 'also slow', 'also slow']);
+  await s.close(); // what is still open ends with the session
+  assert.deepEqual(ended.slice(7), [['closed', 'Timeout'], ['closed', ended.at(-1)[1]]]);
+  await assert.rejects(ask('late', 10), /session closed/);
 });
 
 test('key expressions intersect when they share a key, wildcards on either side', () => {

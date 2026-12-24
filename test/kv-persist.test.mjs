@@ -47,7 +47,7 @@ async function withHub(home, env, body) {
   }
 }
 
-test('the core domains are saved in core.cbor, the colour palette included', { timeout: 60_000 }, async (t) => {
+test('the core domains are saved in core.cbor, the color palette included', { timeout: 60_000 }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-persist-'));
   t.after(() => fsp.rm(home, { recursive: true, force: true }));
   const env = { STUDIO_KV_REPLICATE: '0' };

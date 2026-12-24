@@ -813,7 +813,7 @@ mod tests {
         exts.insert("media".to_string(), of("media", serde_json::json!({ "media/*/live": { "persist": false } })));
         exts.insert("lyrics".to_string(), Ephemeral::default());
         assert!(persisted("layout/worship", &exts));
-        assert!(persisted("palette/colors", &exts), "the operators' colour palette");
+        assert!(persisted("palette/colors", &exts), "the operators' color palette");
         assert!(!persisted("ext/media/agent-a", &exts), "an agent's status record");
         assert!(persisted("config/ext/media", &exts));
         assert!(persisted("media/main/file", &exts));

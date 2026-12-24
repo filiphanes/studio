@@ -114,10 +114,6 @@ int parse_loc(const char *addr, tree_loc_t *L)
         L->loc = LOC_IFACE; L->id = seg_num(&sg[1]); L->leaf = n >= 3 ? sg[2].p : "";
         return 0;
     }
-    if (seg_eq(&sg[0], "speedmaster") && n >= 2) {
-        L->loc = LOC_SPEEDMASTER; L->id = seg_num(&sg[1]); L->leaf = n >= 3 ? sg[2].p : "";
-        return 0;
-    }
     if (seg_eq(&sg[0], "timecode") && n >= 2) {
         L->loc = LOC_TC; L->leaf = sg[1].p;
         return 0;
@@ -126,6 +122,7 @@ int parse_loc(const char *addr, tree_loc_t *L)
         L->loc = LOC_MASTER;
         if (seg_eq(&sg[1], "grand")) L->leaf = "grand";
         else if (seg_eq(&sg[1], "blackout")) L->leaf = "blackout";
+        else if (seg_eq(&sg[1], "bpm")) L->leaf = "bpm";
         else L->id = seg_num(&sg[1]);
         return 0;
     }

@@ -15,7 +15,7 @@
 //!
 //! The incoming side (`b`) draws above the outgoing one (`a`) so a mix is a true cross-dissolve; the two
 //! zorders differ by two so no other layer can fall between them. `dip` fades `a` out and then `b` in over
-//! the layers below (v1 has no separate transition-colour pad; the channel background is what shows). A
+//! the layers below (v1 has no separate transition-color pad; the channel background is what shows). A
 //! `wipe` leaves both alphas at their own opacity and masks `b` in the `glshader` pass (`mixer::wipe`);
 //! `push` and `slide` move the pads and keep both opaque.
 //!

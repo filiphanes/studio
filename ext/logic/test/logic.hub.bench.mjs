@@ -1,9 +1,10 @@
 /**
  * Logic end-to-end benchmark through a real hub: a station's KV write → the router and its storage → the Logic
- * backend's watch → the rule run → the backend's KV write → the station's watch. Everything is a Zenoh client over
- * the hub's router, exactly as in production (ext/logic/test/logic\.bench.mjs measures the engine alone): the
- * backend on the Node SDK's native session (TCP; STUDIO_BUS_LINK=ws for the WebSocket), the station over the
- * router's WebSocket like a browser (BENCH_LINK=tcp: TCP instead).
+ * backend's watch → the rule run → the backend's request to the target's owner (here the station's process) → its KV
+ * write → the station's watch. Everything is a Zenoh client over the hub's router, exactly as in production
+ * (ext/logic/test/logic.bench.mjs measures the engine alone): the backend on the Node SDK's native session (TCP;
+ * STUDIO_BUS_LINK=ws for the WebSocket), the station over the router's WebSocket like a browser (BENCH_LINK=tcp: TCP
+ * instead).
  *
  *   node ext/logic/test/logic.hub.bench.mjs [--json] [--quick] [--saturate]
  *     --saturate      capacity instead of latency: unpaced writes, loop guard lifted (see saturate())
@@ -18,7 +19,7 @@
  *
  * Reported per scenario:
  *   floor     one KV hop: the station's write seen by its own watch (what any reaction costs at least)
- *   e2e       trigger → every output seen by the station (two hops plus the engine)
+ *   e2e       trigger → every output seen by the station (three hops plus the engine)
  *   loaded    e2e while the input changes every 12 ms (≈83 Hz, under the 100 runs/s loop guard)
  *   runs/s    outputs the station saw per second under that load, summed over rules
  *   cpu       backend and hub CPU (µs) per trigger under load

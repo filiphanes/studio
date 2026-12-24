@@ -362,6 +362,9 @@ export class NativeSession {
     this._syncs = new Map();
     this._syncTimer = null;
     this._onSyncTimerBound = () => this._onSyncTimer();
+    this._getsDue = Infinity; // when their timer fires
+    this._getsTimer = null;
+    this._onGetsDueBound = () => this._onGetsDue();
     this._liveGets = new Map();
     this._keyexprs = new Map(); // router's declared ExprIds → key
     this._localKeyexprs = new Map(); // our declared ExprIds → key
@@ -580,6 +583,11 @@ export class NativeSession {
       if (this._streamed) setU16le(w.buf, start, w.pos - start - 2);
       else this._datagrams.push(start, w.pos);
     }
+  }
+
+  /** Sends what waits now, instead of at the end of this turn: for a caller that knows its batch is complete. */
+  flush() {
+    if (this._w.pos > 0) this._flush();
   }
 
   _flush() {
@@ -1134,17 +1142,17 @@ export class NativeSession {
     };
   }
 
-  async get(key, opts = EMPTY_OPTS) {
-    if (this._closed) throw new Error('session closed');
+  get(key, opts = EMPTY_OPTS) {
+    if (this._closed) return Promise.reject(new Error('session closed'));
     const k = typeof key === 'string' ? key : String(key);
     const [onReply, onDone] = Array.isArray(opts.handler) ? opts.handler : [opts.handler, null];
     const timeoutMs = toMs(opts.timeout, DEFAULT_QUERY_TIMEOUT_MS);
     const rid = this._rid;
     this._rid = (this._rid + 1) >>> 0;
     const local = this._queryables.anyMatching(k);
-    const g = { onReply, onDone, local, remote: true, timer: null };
-    g.timer = setTimeout(() => this._finishGet(rid, true), timeoutMs);
-    this._gets.set(rid, g);
+    const deadline = performance.now() + timeoutMs;
+    this._gets.set(rid, { onReply, onDone, local, remote: true, deadline });
+    if (deadline < this._getsDue) this._armGets(deadline);
 
     const payload = opts.payload != null ? toBytes(opts.payload) : null;
     let encId = 0;
@@ -1169,13 +1177,31 @@ export class NativeSession {
       const msg = { parameters, payload, encId, encSchema, timeoutMs };
       queueMicrotask(() => this._dispatchQuery(rid, k, msg, true));
     }
+    return RESOLVED;
+  }
+
+  /** One timer for every get, at the earliest deadline: a timer for each would cost more than its request. */
+  _armGets(deadline) {
+    clearTimeout(this._getsTimer);
+    this._getsDue = deadline;
+    this._getsTimer = setTimeout(this._onGetsDueBound, Math.max(0, Math.ceil(deadline - performance.now())));
+  }
+
+  _onGetsDue() {
+    this._getsDue = Infinity;
+    const now = performance.now();
+    let next = Infinity;
+    for (const [rid, g] of this._gets) {
+      if (g.deadline <= now) this._finishGet(rid, true);
+      else if (g.deadline < next) next = g.deadline;
+    }
+    if (next < this._getsDue) this._armGets(next);
   }
 
   _finishGet(rid, timedOut) {
     const g = this._gets.get(rid);
     if (!g) return;
     this._gets.delete(rid);
-    clearTimeout(g.timer);
     if (timedOut) g.onReply?.(new Reply(new ReplyError(TIMEOUT_BYTES, 1)));
     g.onDone?.();
   }
@@ -1282,7 +1308,7 @@ export class NativeSession {
     this._closeReason = reason;
     this._handshake?.reject(new Error(`no Zenoh session with ${this._label}: ${reason}`));
     this._teardown();
-    for (const g of this._gets.values()) clearTimeout(g.timer);
+    clearTimeout(this._getsTimer);
     for (const [rid] of this._gets) this._finishGet(rid, true);
     for (const [id] of this._liveGets) this._finishLiveGet(id);
     for (const fn of this._closeFns) {

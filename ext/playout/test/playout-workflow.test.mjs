@@ -1,5 +1,5 @@
 /**
- * Playout end to end (first slice): a scratch hub enables `gst` and `playout`, a colour
+ * Playout end to end (first slice): a scratch hub enables `gst` and `playout`, a color
  * producer on layer 10 derives the channel graph and a producer graph, the engine reports the channel playing,
  * the layer's read-only `live` record names the picture, the mixer pad groups carry the transform and the master
  * gain, and the meter stream carries one frame of four bytes per element.
@@ -76,7 +76,7 @@ async function startHub() {
   };
 }
 
-test('playout: a colour layer reaches the engine, carries its groups and meters', { timeout: 120_000, skip: SKIP }, async (t) => {
+test('playout: a color layer reaches the engine, carries its groups and meters', { timeout: 120_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-workflow-test' }).connect();
   const offs = [];
@@ -120,7 +120,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   await bus.kv.put('config/ext/playout', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
-  // 2. A colour on layer 10: the take is a cut onto an empty layer and completes at once.
+  // 2. A color on layer 10: the take is a cut onto an empty layer and completes at once.
   const t0 = Date.now();
   await bus.kv.put('playout/main/layer/10/producer', { type: 'color', color: '#c02020' });
   const playing = await until(() => statuses.find((s) => s.at >= t0 && s.state === 'playing'), { timeout: LIMIT.playing, what: `${CHANNEL_STATUS} playing (statuses: ${JSON.stringify(statuses)})` }).catch(fail);
@@ -131,7 +131,7 @@ test('playout: a colour layer reaches the engine, carries its groups and meters'
   const live = await until(async () => {
     const v = await bus.kv.fetch('playout/main/layer/10/live');
     return v?.producer?.type === 'color' && v;
-  }, { timeout: 5000, what: 'layer live with the colour' }).catch(fail);
+  }, { timeout: 5000, what: 'layer live with the color' }).catch(fail);
   assert.equal(live.visible, true);
   const chanLive = await until(async () => {
     const v = await bus.kv.fetch('playout/main/live');
@@ -433,9 +433,99 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   t.diagnostic('media input: clip held at EOS, looped with the channel, JPEG and PNG stills frozen into live streams');
 });
 
-test('playout: a colour input is a live 16:9 source with silence and a layer can take it', { timeout: 120_000, skip: SKIP }, async (t) => {
+test('playout: a clip that loops, and a media input held at its end, keep their picture', { timeout: 120_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
-  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-colour-input-test' }).connect();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-loop-test' }).connect();
+  t.after(async () => {
+    try {
+      if (bus.status === 'online') {
+        for (const id of ['playout', 'gst']) {
+          await bus.kv.put(`config/ext/${id}`, { enabled: false }).catch(() => {});
+          await until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: `ext/${id} disabled` }).catch((err) => t.diagnostic(err.message));
+        }
+      }
+    } finally {
+      bus.close();
+      await hub.stop();
+    }
+  });
+  const fail = (err) => {
+    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-6000)}`;
+    throw err;
+  };
+
+  await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
+  await fsp.mkdir(path.join(hub.home, 'files', 'media'), { recursive: true });
+  await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'media', 'clip.mp4'));
+  // The test writes the Media channel's live record itself, as in the media input test above.
+  await bus.kv.put('config/ext/media', { enabled: false });
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch(CHANNEL_STATUS))?.state === 'playing', { timeout: LIMIT.engine, what: 'the channel playing' }).catch(fail);
+
+  // Every picture of the programme as a few pixels in a file.
+  const [WIDTH, HEIGHT] = [16, 8];
+  const SIZE = WIDTH * HEIGHT * 3;
+  const file = path.join(hub.home, 'programme.rgb');
+  const raw = { pipeline: `queue name=in_v ! videoconvert ! videoscale ! video/x-raw,format=RGB,width=${WIDTH},height=${HEIGHT} ! filesink sync=false buffer-mode=unbuffered location="${file.replaceAll('\\', '/')}"`, type: 'pipeline' };
+  await bus.kv.put('gst/main/consumer/pictures', { id: 'pictures', owner: 'test', channel: 'main', stream: 'video', kind: raw });
+  await until(() => fs.existsSync(file) && fs.statSync(file).size > 0, { timeout: LIMIT.playing, what: 'pictures of the programme' }).catch(fail);
+  /** What the programme shows in the next `ms`: how many pictures, how many of them only the layer below, how many differ from the one before. */
+  const watch = async (ms) => {
+    const from = Math.ceil(fs.statSync(file).size / SIZE) * SIZE;
+    await wait(ms);
+    const bytes = (await fsp.readFile(file)).subarray(from);
+    const pictures = Array.from({ length: Math.floor(bytes.length / SIZE) }, (_, i) => bytes.subarray(i * SIZE, (i + 1) * SIZE));
+    const green = (picture) => picture.every((value, i) => (i % 3 === 1 ? value > 200 : value < 50));
+    return { pictures: pictures.length, below: pictures.filter(green).length, changes: pictures.filter((picture, i) => i > 0 && !picture.equals(pictures[i - 1])).length };
+  };
+
+  // A green layer below, so that a clip that lets go of its picture is seen.
+  await bus.kv.put('playout/main/layer/5/producer', { type: 'color', color: '#00ff00' });
+  await until(async () => (await watch(300)).below > 0, { timeout: LIMIT.playing, what: 'the green layer' }).catch(fail);
+
+  // A layer's own clip, one second of it over and over.
+  await bus.kv.put('playout/main/layer/10/producer', { type: 'media', file: 'media/clip.mp4' });
+  await bus.kv.put('playout/main/layer/10/out', 1);
+  await bus.kv.put('playout/main/layer/10/loop', true);
+  await until(async () => (await watch(300)).below === 0, { timeout: LIMIT.playing, what: 'the clip in the programme' }).catch(fail);
+  const loop = await watch(5000);
+  assert.equal(loop.below, 0, `the layer below shows through the loop: ${JSON.stringify(loop)}`);
+  assert.ok(loop.changes > 60, `the clip moves in every pass: ${JSON.stringify(loop)}`);
+
+  // Without the loop it stops on its last picture, and plays again from the start.
+  await bus.kv.put('playout/main/layer/10/loop', false);
+  await wait(2000);
+  const ended = await watch(1000);
+  assert.deepEqual([ended.below, ended.changes], [0, 0], `an ended clip stands on its last picture: ${JSON.stringify(ended)}`);
+  await bus.kv.put('playout/main/layer/10/position', 0);
+  const again = await watch(1000);
+  assert.equal(again.below, 0, `the layer below shows through the restart: ${JSON.stringify(again)}`);
+  assert.ok(again.changes > 10, `the clip plays again: ${JSON.stringify(again)}`);
+
+  // A media input at the end of its clip, and then looping with its channel.
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
+  const live = (loop) => ({ file: '/files/media/clip.mp4', title: 'Clip', itemKind: 'video', blank: false, paused: false, position: 0, startedAt: bus.now(), start: 0, end: 1, loop, duration: 30 });
+  await bus.kv.write('channel/media/main', { name: 'Playback', order: 0 });
+  await bus.kv.write('media/main/live', live(false));
+  await bus.kv.put('playout/input/playback', { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
+  await until(async () => (await bus.kv.fetch('playout/input/playback/status'))?.state === 'live', { timeout: LIMIT.playing, what: 'the media input live' }).catch(fail);
+  await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'playback' });
+  await until(async () => (await bus.kv.fetch('gst/main/producer/in=playback/transport'))?.start > 0, { timeout: LIMIT.playing, what: 'the input at its end' }).catch(fail);
+  await wait(1000);
+  const held = await watch(2000);
+  assert.equal(held.below, 0, `an input at its end keeps its picture: ${JSON.stringify(held)}`);
+  await bus.kv.write('media/main/live', live(true));
+  await wait(500);
+  const looping = await watch(4000);
+  assert.equal(looping.below, 0, `the layer below shows through the input's loop: ${JSON.stringify(looping)}`);
+  assert.ok(looping.changes > 40, `the input moves in every pass: ${JSON.stringify(looping)}`);
+  t.diagnostic(`loop ${JSON.stringify(loop)}, ended ${JSON.stringify(ended)}, again ${JSON.stringify(again)}, input held ${JSON.stringify(held)}, looping ${JSON.stringify(looping)}`);
+});
+
+test('playout: a color input is a live 16:9 source with silence and a layer can take it', { timeout: 120_000, skip: SKIP }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-color-input-test' }).connect();
   const offs = [];
   t.after(async () => {
     for (const off of offs) off();
@@ -470,7 +560,7 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
   const playing = await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}/status`);
     return s?.state === 'playing' && s;
-  }, { timeout: LIMIT.playing, what: 'the colour input playing' }).catch(fail);
+  }, { timeout: LIMIT.playing, what: 'the color input playing' }).catch(fail);
   assert.equal(playing.state, 'playing');
 
   const spec = await bus.kv.fetch(graphKey);
@@ -485,16 +575,16 @@ test('playout: a colour input is a live 16:9 source with silence and a layer can
   const status = await until(async () => {
     const s = await bus.kv.fetch(`${inputKey}/status`);
     return s?.state === 'live' && s;
-  }, { timeout: 5000, what: 'the colour input status live' }).catch(fail);
+  }, { timeout: 5000, what: 'the color input status live' }).catch(fail);
   assert.equal(status.state, 'live');
 
   await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'slate' });
   const layerLive = await until(async () => {
     const v = await bus.kv.fetch('playout/main/layer/10/live');
     return v?.producer?.type === 'input' && v;
-  }, { timeout: 5000, what: 'the colour input on layer 10' }).catch(fail);
+  }, { timeout: 5000, what: 'the color input on layer 10' }).catch(fail);
   assert.deepEqual(layerLive.inputs, ['slate']);
-  t.diagnostic('colour input: 320×180 solid colour playing, silence on the audio branch, layer take live');
+  t.diagnostic('color input: 320×180 solid color playing, silence on the audio branch, layer take live');
 });
 
 test('playout: a PNG chosen in Media reaches a media input and stays live', { timeout: 120_000, skip: SKIP }, async (t) => {

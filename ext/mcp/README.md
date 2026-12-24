@@ -4,9 +4,6 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for agents, r
 HTTP endpoint on the hub's own port, `http://<agent>:8080/mcp`, and six tools that let an agent find
 out what the show can do and then do it.
 
-It is an extension like any other (`"http": ["/mcp"]` in the manifest), so it starts and stops with the
-hub, and an agent that can reach the hub can reach it.
-
 ## The design: describe the surface, not the show
 
 Tool descriptions stay one sentence each. Nothing here lists the extensions, commands or keys of a
@@ -40,9 +37,8 @@ Streamable HTTP, JSON replies:
 
 ## Security
 
-The hub assumes a trusted LAN and this extension inherits that: no authentication, and anyone who can
-reach the endpoint can read and write KV and run commands, exactly like any other bus client. Do not
-expose the hub's HTTP port to an untrusted network.
+There is no authentication, as anywhere on the hub: anyone who can reach the endpoint can read and write
+KV and run commands. Do not expose the hub's HTTP port to an untrusted network.
 
 ## Files
 

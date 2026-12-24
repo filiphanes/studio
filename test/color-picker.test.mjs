@@ -1,12 +1,12 @@
 /**
- * Pure tests for public/color-picker.js: what a colour field accepts, what it writes, and when it offers alpha.
+ * Pure tests for public/color-picker.js: what a color field accepts, what it writes, and when it offers alpha.
  * The playout engine parses only #RRGGBB and #RRGGBBAA, so every written value must be one of those.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { colorAlphaOf, formatColor, hsvToRgb, normalizeColor, parseColor, rgbToHsv } from '../public/color-picker.js';
 
-test('typed colours parse from hex, rgb()/rgba() and transparent', () => {
+test('typed colors parse from hex, rgb()/rgba() and transparent', () => {
   assert.deepEqual(parseColor('#fff'), { r: 255, g: 255, b: 255, a: 1 });
   assert.deepEqual(parseColor('#f008'), { r: 255, g: 0, b: 0, a: 0x88 / 255 });
   assert.deepEqual(parseColor('1e88e5'), { r: 0x1e, g: 0x88, b: 0xe5, a: 1 });

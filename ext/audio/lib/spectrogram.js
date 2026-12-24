@@ -1,5 +1,5 @@
 /**
- * What the spectrum was: a row of the picture for every tenth of a second, the newest at the top, a level as a shade of one colour.
+ * What the spectrum was: a row of the picture for every tenth of a second, the newest at the top, a level as a shade of one color.
  * It lives on the frames the Spectrum panel gets anyway. A row is drawn once, when it is complete, and the picture is moved
  * down by a copy within its own canvas, which has a pixel per band and row and is stretched to its place by the browser.
  */
@@ -76,7 +76,7 @@ export function spectrogramCanvas(ctx, about) {
   const c = el.getContext('2d');
   const history = createHistory();
   let [top, bottom] = [0, -90];
-  let colours = null; // a colour per byte
+  let colors = null; // a color per byte
   let line = null; // a row of pixels
 
   /** From the ground through the accent to the text: one hue, lighter as it gets louder. The browser mixes it, once per range. */
@@ -84,17 +84,17 @@ export function spectrogramCanvas(ctx, about) {
     const style = getComputedStyle(el);
     const ramp = new OffscreenCanvas(256, 1).getContext('2d');
     const gradient = ramp.createLinearGradient((-top / 127.5) * 256, 0, (-bottom / 127.5) * 256, 0);
-    for (const [part, colour] of [[0, style.color], [0.45, style.outlineColor], [1, style.backgroundColor]]) gradient.addColorStop(part, colour);
+    for (const [part, color] of [[0, style.color], [0.45, style.outlineColor], [1, style.backgroundColor]]) gradient.addColorStop(part, color);
     ramp.fillStyle = gradient;
     ramp.fillRect(0, 0, 256, 1);
-    colours = new Uint32Array(ramp.getImageData(0, 0, 256, 1).data.buffer);
+    colors = new Uint32Array(ramp.getImageData(0, 0, 256, 1).data.buffer);
   };
   const paint = (i) => {
     const bytes = history.ago(i);
     if (!bytes) return c.clearRect(0, i, el.width, 1);
     const pixels = new Uint32Array(line.data.buffer);
     const starts = history.starts(i);
-    for (let band = 0; band < pixels.length; band++) pixels[band] = colours[starts ? 0 : bytes[band]];
+    for (let band = 0; band < pixels.length; band++) pixels[band] = colors[starts ? 0 : bytes[band]];
     c.putImageData(line, 0, i);
   };
   const all = () => {

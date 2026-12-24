@@ -6,6 +6,15 @@
 
 export const DMX_CHANNELS = 512;
 
+/** Where a fixture is patched, as it is written on a plan: “2.15” is universe 2, address 15. */
+export const addressText = (f) => `${f.universe}.${f.address}`;
+
+/** The way back: { universe, address }, an address alone staying in `universe`; null when it is neither. */
+export function parseAddress(text, universe) {
+  const [, u, a] = /^\s*(?:(\d+)\s*[./:]\s*)?(\d+)\s*$/.exec(text) ?? [];
+  return a ? { universe: u ? Number(u) : universe, address: Number(a) } : null;
+}
+
 /** The DMX footprint of a fixture type: the highest channel it uses, the fine byte of a 16-bit channel included. */
 export function footprintOf(ft) {
   let f = 0;

@@ -1,51 +1,177 @@
 # Rundown
 
-The `rundown` extension is the show's spine: a QLab/CasparCG-style cue list where **each cue is a flat list of actions**, and an action is one **Zenoh operation** on one **wire key**: `{ op: "set"|"put"|"delete"|"get", key, value }`. The key is the address every extension shares: a state key **sets that parameter** (a `set/<key>` request its owner applies and answers: `lyrics/song`, `media/main/file`, `ograf/main/lower/playing`; a document such as `layout/…` is written directly), `<ext>/@command/<id>` **runs a command** (a get; the value is its argument: `lyrics/@command/next`), and a key with an `@` chunk **publishes** a message (`playout/main/@meter`). Files written before keys lost their `kv/` prefix and commands moved under `@` still load: `kv/lyrics/song` reads as `lyrics/song`, `command/lyrics/next` as `lyrics/@command/next`, and an older `put` on a parameter as `set`. A rundown therefore records and replays state, and any extension's new parameter is cue-able the moment it exists. Cue lists are **files**, `files/rundown/<id>.rundown.json` (the record with a `{ "format": "studio.rundown", "version": 1 }` header; `RUNDOWN_FORMAT` in `public/rundown-format.js`), mirrored in KV (one key per cue, below) so every station sees the same rundown and late joiners get it at once: KV is the show's copy, and the backend writes every change of it to the file. At start it loads only the files KV has no list for; a file that differs from KV's list (a standby's older copy, a file edited while the hub was off) is kept as `<id>.rundown.json.bak` and written again from KV, and a file older than its list's deletion (`rundown/deleted/<id>`) is only kept as the `.bak`. To replace a list with a file, upload it (or write it through the hub) while the Rundown runs. The same file plays on the server (the engine, GO) or in a graphic (the OGraf **Playlist** graphic plays its image and video cues, frame-accurate in every output window, with transitions). The backend is the engine: it owns the playhead (KV `rundown/live`) and fires cues on GO and when `rundown/cue` is written.
+The `rundown` extension is the show's spine: a cue list in the way of QLab and CasparCG, where **each cue is a flat list of
+actions**. An action is one operation on one key, `{ op: "set"|"put"|"delete"|"get", key, value }`:
 
-Every parameter, command and event: [docs/reference/rundown.md](../../docs/reference/rundown.md) (generated from the manifest). Behaviour the manifest does not describe:
+- a state key **sets that parameter**: a request its owner applies and answers (`lyrics/song`, `media/program/file`,
+  `ograf/main/lower/playing`); a document such as `layout/…` is written directly;
+- `<ext>/@command/<id>` **runs a command**, with the value as its argument (`lyrics/@command/next`);
+- a key with an `@` chunk **publishes** a message (`playout/main/@meter`).
 
-- `rundown/active`: the list id GO drives (the Rundown panel's picker, shared by every station).
-- `rundown/cue`: a write is a take: the same id again fires it again.
-- `rundown/live`: while an auto-continue waits, `followAt` is the hub time (ms) it fires and `followDuration` its wait (both `0` when none).
-- `rundown/running`: `[{ list, cue, since, of, on: { "<address>": <content> }, clock? }]`, the cues that are running, in the order they were fired ([running.js](running.js)): `since` is when it began (hub ms), `of` how many things the cue puts on air, `on` those that still are, `clock` the transport of its clip. `rundown/live` is only the playhead: the last cue fired, which says what GO fires next.
-- `rundown/groups`: `[{ list, group, cue, followAt, followDuration, paused?, left? }]`, the groups that play by themselves: the subcue each is at and when its next one goes (hub ms; `0` while it is paused, with the ms `left`, or while its clip's length is not known).
-- `rundown/planned`: `{ list, cue, at }`, the active rundown's next planned cue and when it goes (show ms); `null` when none is ahead. `rundown/hold`: `true` keeps planned cues from going; the command `hold` switches it (or takes `true`/`false`).
-- `rundown/list/<list>` holds a list's own fields and `rundown/list/<list>/cues/<cue>` each of its cues, so everything a list owns is under `rundown/list/<list>/**` ([store.js](store.js)), so two operators who edit different cues never write the same key. A list's cues are its cue keys by `order` (a number, then the id): a move writes the moved cue alone, its `order` a number between its new neighbours' (when none fits any more, the station numbers them 1, 2, 3… again). Subcues are ordered among themselves, so a group moves with one write; a group deleted takes its subcues along. An edit sends only the fields it changes (`?merge`); two operators who edit the same field of one cue: the last one wins. A cue of a list that does not exist is refused (`not-found`), and a deleted list takes its cues along. The file holds the same list as one document, its cues in order and without `order`.
-- A cue's `title` may be absent (the row derives a name from the actions). `loop`: after the last cue GO and auto-continue start again from the first. `transition` (cut, fade, dip, slide, zoom; ms in `transitionDuration`): how a picture or a clip replaces the one before it: on a cue the way into it, on a group into its cues, on the list the default (`wayInto` in `public/rundown-format.js`; 800 ms when no length is set). Where none of them says, GO cuts, and a graphic that plays the rundown file uses its own. GO hands it to the owner of what the cue takes, as its cue item declares (`transition`, below); what takes none (a song, a level) is fired as it is.
-- `go` / `back` / `reset` (requests): `go` fires the next enabled cue and advances (it replies once the cue's actions are done, or after 1 s while some still run, and fails with a reason, e.g. no rundown selected); `back` moves the playhead back without firing; `reset` moves it to the top.
-- `stop` (request): takes a running cue (its id) off air, or every one without an id, and cancels an automatic continue that waits.
-- `event/rundown/error`: an action failed (`address` names it); firing continues.
+So a rundown records and replays state, and any extension's new parameter can be put in a cue the moment it exists. The backend is
+the engine: it owns the playhead and fires cues on GO, and when `rundown/cue` is written. Every parameter, command and event:
+[docs/reference/rundown.md](../../docs/reference/rundown.md) (generated from the manifest). Below is what the reference does not
+say.
 
-- **Rundown panel:** the cue list with the **GO transport**.
-  - The header picks the active rundown (`rundown/active`) and manages the lists (new, rename, delete, and import what extensions offer as `rundown.import`: Lyrics offers its setlists); the **Add cue** row after the last cue adds an empty cue at the end. A neighbouring station's change never makes the auto-activation race overwrite the shared active list. An imported setlist becomes song cues `[lyrics/song = path, lyrics/index = 0]`. Songs, Bible verses and passages, graphics and media files can be dragged in from their panels.
-  - A row is one line: its number, the icon of its content (a picture or a clip has its thumbnail, the one the Media library shows: `@studio/media-thumb`), its name, where it goes (`→ Background`, and `+1` when the cue has another item), its duration and marks. The tooltip lists everything the cue does, with the addresses (consecutive actions of one cue item, such as a song's two writes, are one). A cue with no title shows a name derived from its content (the song's file name, the reference, the graphic id, else what it does: `Desk fader: 75%`), so cues can stay untitled; an action made with the Address editor has its declared name ("Graphics: Stop all OGraf sources"), or its address when nobody declares it. Click or ↑/↓ selects (the Inspector edits it; nothing is fired), Enter, double-click or ▶ fires that cue now (a write of `rundown/cue`); the row's context menu (right-click, a long press on touch, or the menu key) fires, renames in place, enables/disables, duplicates, toggles "continue automatically" and removes. The ▶ button stays visible (no hover needed); while the cue's clip plays it is **⏸**, and ▶ lets the paused clip go on from where it is (to start it from the beginning again: Enter, a double-click, or **Go** in the row's menu). A cue with nothing to pause (a song, a graphic, a still picture outside a slideshow) keeps ▶, which fires it again. The duration is the cue's own (or, dimmed, its media file's length, in the shared `1h2m3s` notation). Drag above/below a row or Alt+↑/↓ reorders, Delete removes, also the cue on air (one write; the next cue takes over). **Red = running, green = next, blue = selection**, and a grey mark is the last cue fired once it is over. A cue with an incomplete action shows **⚠**; an auto-continue cue shows **⟶ 2s**, and while its wait runs the next row carries a countdown sweep (every station, offset from the hub-clock schedule). The list scrolls to keep the next cue in view as the show moves.
-  - **Any number of cues run at once**, like in QLab: a cue is red from GO until what it put on air is stopped, hidden or replaced, whoever did it (a clip stopped in the Media panel ends its cue too). A running row shows how long it has been on (`12s`); a clip, or a cue with its own duration, also shows the time left (`45s / −45s`) and **fills the row's background** as it goes (paused, trimmed and looped like the picture, the same on every station). A pause, here or in the Media panel, also holds what waits for the end of the cue (**After this cue: At end**). A clip that has ended on its last frame stays red, since it is still on the screen; a sound is over at its end. A looping clip runs until it is stopped. A cue that only moves a fader or sends a command is over at once. The tooltip says when part of a cue is gone ("2 of 3 playing"). **■** on the row (or **Stop this cue** in its menu) takes that cue off air, the header's **■** (press and hold) all of them, also those of another rundown.
-  - The header **GO** button carries the next cue's title in its tooltip; ◂ steps the playhead back without playing it and ⤒ resets it to the top (press and hold). If the engine is not running, the cue list stays visible, a banner explains it, and GO is disabled until it answers again.
-  - The header **✓** is the **show check**: every enabled cue is tried with the extensions that would play it, and nothing goes on air. It is safe at any time, also during a show. A menu names every problem (choosing one selects its cue) and the cues in trouble carry **⚠** with the reason, until their actions are edited or the check runs again.
-- **Groups** ([groups.js](groups.js)): a cue with `group` holds other cues, its subcues: each an ordinary cue whose `parent` is the group's id, numbered 3.1, 3.2… under it. One level deep. **Group** in the list's last row adds one; a cue's menu puts it in a new or an existing one. As in QLab, the group's mode says how its cues run:
-  - **Step with GO** (`step`): GO goes through them one by one, then on to the cue after the group; each continues automatically as it says itself.
-  - **Plays by itself** (`playlist`): a slideshow. GO starts it, and from then on it runs beside the show: GO goes on with the cues after the group. A subcue stays for its own duration, a clip for its length, anything else for the group's **Hold each** (5 s); **Loop** goes round and round, else **After this cue: At end** goes on with the cue after the group. When the next subcue goes on, what the one before still has on air goes off. A new group of this kind fades from one to the next (**Transition in**, 0.8 s); the fade starts when the next one is due and is part of its time.
-  - **All at once** (`together`): GO fires them all, then goes on after the group.
-  - **By hand:** ▶ on a subcue fires it, whatever the mode. In a group that plays by itself the group goes on from there, and the playhead stays where the show is when the group was playing already. **‹ ›** and **⏸** in the group's row (the commands `rundown.previous`, `next`, `playPause`, with the group's id, or none for the group started last) step and hold it, and so does ⏸ on the subcue it is at; pausing pauses its clip as well (`running.pause` of the cue item).
-  - A playing group ends when it is stopped (■ on it, on the subcue it is at, or in the header) and when another cue or a panel takes the place of what its subcue put on air, so a slideshow never takes the screen back. `rundown/groups` says where each is. After a restart of the engine it waits, paused.
-  - Edits of a playing group count from its next step on: a picture added, moved, taken out or disabled needs no new GO.
-  - **Pictures from the computer:** drop picture, video or sound files on a group (the middle of its row), between two cues, or use its **+**. They are uploaded to where the cue item keeps its files (`files: { in, folder }` of the contribution; the Media item's is the media store) and become cues in the order of their names, on the channel the group's others go to. A file already there (name and size) is used again; another one of that name gets a new name. What a browser cannot show (HEIC photos) is named and left out. A clip put in a group that plays by itself gets its length as its duration.
-  - Folding (the chevron, or ←/→) is the panel's own view. A folded group is green while what GO fires next is in it. Drag a cue in or out, or Alt+↑/↓ past the end of its group; a group moves with its cues, is ungrouped or removed with them from its menu, and Delete refuses one that has any.
-- **Cue editor** (the Rundown's contribution to the shell **Inspector**, `inspect/cue.js`): the structured editor of the selected cue — the flat model with a face on it.
-  - The header has the enabled switch, **Fire** and **Add**, which opens a menu of the cue items extensions register (Lyrics Song, Bible Verse, OGraf Graphic, …) plus the generic Address item, and inserts that item's actions with their editors open — an item may insert several (a song is `lyrics/song` + `lyrics/index`). An empty cue shows the same items as one-click buttons.
-  - Every parameter is edited with the form its extension's manifest schema declares (the song path searched in the lyrics library, a media file in the media store, whose newest files a click lists, the verse number…). An action is one row, its field between the grip and the remove button, with its address in the tooltip (also on the field's label); a line divides the items of a cue that has several; an item that goes to a channel (`{channel}` in its declared address: media, graphics, playout) shows a **Channel** choice that moves all its actions at once, and the row in the list names it ("Media: walk-in.mp4 → Background"); a search for a song or a file changes nothing until a result is picked or a full path entered; and a required value still missing has **⚠** on its label. A dynamic schema (`x-ui.remote`) is fetched from its owner through `<ext>/@schema { address, actions }`: an OGraf graphic action searches the graphic library (a click lists all of it; only a picked graphic is written), and each data field the cue sets is edited with the graphic manifest's field schema (selects, colours, checkboxes). An item shows only what the cue sets; **+ Field** below it lists by name what else its extension lets a cue set there: the graphic's data fields (starting from their defaults), its **Layer** and **Position and size** (starting from where the source is now, so set it up in the Compositor first), a clip's loop and volume, a song's blanking. What a cue does not set stays as it is, and another graphic keeps the fields both have. The **Address** editor covers everything else: its autocomplete offers the registered items, every declared parameter (one per channel), every backend command (`<ext>/@command/…`) and the keys this rundown already writes, each with its name and its address, and the value is the parameter's form when it has a schema, else plain text or JSON.
-  - Timing per cue: wait for GO, **continue automatically** after a wait in ms, or go on **at its end** (after the cue's own duration: a slide, a clip) — the ⟶ toggle in the rundown row switches automatic on and off, and the cue editor picks among the three and edits the wait. A chain keeps time: each wait counts from when the cue was due, not from when its actions finished. A manual GO, take or reset cancels the pending chain.
-  - **Planned time** (`plannedTime`, stored as `HH:MM[:SS]`, shown like a duration, `9h55m`, and typed as `9h55m`, `9:55` or `955`): the cue goes by itself at that time of day, on the clock and time zone of the machine that runs the Rundown ([planned.js](planned.js)).
-    - The playhead jumps to it, past the cues before it. A cue the playhead has already passed (taken early by hand) does not go again, except in a looping rundown.
-    - A time comes every day, unless **Rundown settings…** gives the rundown a **Date**: then it goes on that day only, and a time earlier than the planned one before it is after midnight.
-    - The row shows the time, and the header counts down to the next one (`8h47m1s`). Pressing the countdown **holds** all planned cues, for when the show runs late. A time that passes on hold, or while the engine is down, is not made up for: take the cue by hand.
-  - **Rundown settings…** (the manage menu) opens the rundown's own settings in the Inspector: name, **Date**, **Loop** (also a toggle in the menu) and the transition of its cues, with its length (**Not set**: they cut).
-- **Firing a cue:** GO is one moment. The actions of one extension run in order, each awaited — a parameter write, a command's reply (up to 4 s) — so a song is loaded before its verse is taken; different extensions' actions run at once and start at one instant of the show clock. A cue for several extensions is sent `leadMs` ahead (the manifest's `config`, 30 ms by default; more for a slow link), each first request with `startAt`, so they take effect together; a cue for one extension starts as it arrives. A slow or silent extension never delays the others. When one extension must wait for another, use two cues, the first continuing automatically after 0 ms. The playhead moves as the cue fires, and a GO never waits for the cue before it: only an extension still busy with that one takes its next actions after it. An automatic continue does wait for its cue to finish. A failed action (an invalid address, a command nobody serves, its error) is an `event/rundown/error` event that every station toasts, and does not stop the show: the next action runs and the playhead still advances. GO skips disabled cues; a take of `rundown/cue` fires a disabled cue too. The engine's own commands (`rundown/@command/go` in a cue) are sent without waiting, so a cue can GO on.
-- **Cue items are contributions:** an extension declares what the Add menu offers in its manifest, `"contributes": { "rundown.cue": { "<id>": { icon?, address, value? | actions: [{ address, value, show?, required?, duration? }], targets?, running?, transition?, match?, order? } } }`, with the title in its own catalog as `contributes.rundown.cue.<id>`. `show` (`value`, `file`, `leaf`, `percent`) is how a row names the action's value, `required` marks the cue incomplete (⚠) while it is empty, and `duration: "media"` makes the length of the media file in the value the cue's duration (shown as 10h11m12s; the Inspector can set its own). `{channel}` in an address is the extension's first channel (`media/{channel}/file` → `media/main/file`); `match` (default: the first address) is the address pattern the item represents in existing cues (its icon and title). What the extension calls its channels, if not that, is `targets.channel.titleKey` (a mixing desk). Any other `{name}` in an address is a target the operator chooses in the Inspector, declared in the item's `targets`: `"audio/{channel}/{strip}/fader"` with `"targets": { "strip": { titleKey?, chunks?, pattern?, default?, unique?, suggest?, names? } }`. `unique: true` gives a second such item in one cue a free value of its own (`cue-2`), since it would replace the first. `chunks` is how many key chunks it takes (`ch/1` is 2), `pattern` what may be typed, `suggest` the keys that exist (`audio/{channel}/{strip}/fader`) and `names` the keys that name them (a text, or a record with a `name`). The Inspector offers what `suggest` finds by those names, a change moves all the item's actions with that target together, and the row names it (`Desk fader → Vocal`, `Playout: layer on → Program · Layer 10`). Without a `default` a new cue has nothing chosen: its address keeps the `{name}`, the cue is incomplete (⚠), and firing it is an error that touches nothing. Items follow the extension: disabling it removes them from the menu. `transition` says that what the item takes can come in by a transition: the action is then sent with `transition: { style, duration }` (ms) in its value; where the value is not an object, `transition: { address, value }` says what is sent in its place, `{value}` being the value (a media channel's file: `media/@command/take`), and `transition.styles` maps fade, dip, slide and zoom to the owner's names for them (Playout: `mix`, `dip`, `push`, `mix`). The Inspector shows **Transition in** only on cues and groups that have such an item. An action with no contributed item still works through the Address editor. OGraf contributes **Playlist** (`ograf/{channel}/playlist/*`: graphic, playlist file, playing), whose duration is the playlist's total length.
-- **Adding from other panels:** `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` (`parent`: the group it goes into) builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown (or inserts it at `at` in `list`), replying `{ id, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open (the `shell.cueTarget` contribution), so preparing scripture or a playlist needs only the Bible or Media panel.
-- **Making and finding rundowns:** `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` makes a new rundown of cue payloads (its file is written before the reply `{ id, name, url, n }`; it does not become the active one; the Media panel makes its playlists this way). `rundown/@suggest { q }` lists rundown files by name (`{ items: [{ value: url, label, hint }] }`) for fields that take one. `rundown/@lists { media? }` → `{ items: [{ id, name, url, cues, loop }] }` lists the rundowns with their files (`media: true`: only playlists, whose every enabled cue shows an image or video); `event/rundown/lists` says they changed. `rundown/@delete { id }` removes a list, its cues and its file (the show's active rundown is refused, `busy`). In a file every cue that shows a file carries `media` (its URL, from the cue items' `duration: "media"` declaration), computed on each write and never stored in KV; files written before are given it when the Rundown starts.
-- **The show check:** `rundown/@check { list? }` → `{ list, checked, cues: [{ cue, address, code, … }], show: [{ extension, code, … }] }` ([check.js](check.js)). A cue's writes and commands go to their owners with the parameter `check` (docs/MESH.md "Rule 1"), so the extension that would apply a value says whether it can: a song that is gone, a verse that does not exist, a media channel or a graphic nobody has, an extension that is not running. Every `/files/…` a value names must be on the hub, and a `required` value must be filled in. A message, a document and a read have no owner to ask, and a disabled cue is left out. `show` is what is wrong whatever the cues say: an extension that is not running on a machine that should run it, and what extensions check themselves (`"contributes": { "rundown.check": { "<id>": { "request": "<key>" } } }`, docs/extensions.md): Browser windows reports displays, sleep settings and full disks. The check sees the show as it is now: a cue that needs what an earlier cue sets up is judged without it.
-- **Renames follow into the cues:** a stored file renamed anywhere (`event/<ns>/file` with `op: rename`, e.g. the Media panel's Rename…) rewrites every cue value that is its `/files/…` address (or one inside a renamed folder; with or without an origin, keeping a query); a library item renamed by its owner (`event/<ext>/renamed { address, from, to, folder? }`, e.g. a song) rewrites the values of actions on that address. A cue or playlist named after what was renamed takes the new name. A renamed rundown file is the same list under its new id. A Playlist graphic already playing reads its file again when an item fails to load, so it picks up the new addresses without a new take.
-- **Presenters hand on to the show:** a presenter that runs out of content asks `rundown/@continue { address, value }`; the Rundown GOes only if the last cue fired, or one still running, wrote that value to that address (so a hand-taken passage never moves the show), and answers `{ advanced }`. The Bible uses it: NEXT after the last page of a passage taken by a cue goes to the next cue, also when other cues were fired meanwhile.
-- **External control:** run the command with a request (`curl http://studio.local:8000/rundown/@command/go`), or set the parameter (`curl -d '"cue-id"' http://studio.local:8000/set/rundown/cue`).
-- The playhead is restored after a restart; auto-continue chains are not resumed.
+## Cue lists
+
+- **A list is a file and a set of keys.** `files/rundown/<id>.rundown.json` (`{ "format": "studio.rundown", "version": 1 }` and
+  the list; `public/rundown-format.js`) holds the list as one document, its cues in order. In KV, `rundown/list/<list>` has the
+  list's own fields and `rundown/list/<list>/cues/<cue>` each cue ([store.js](store.js)), so every station sees the same rundown,
+  and two operators who edit different cues never write the same key.
+- **KV is the show's copy.** The backend writes every change of it to the file. At start it loads only the files KV has no list
+  for: a file that differs from KV's list (a standby's older copy, a file edited while the hub was off) is kept as
+  `<id>.rundown.json.bak` and written again from KV, and a file older than its list's deletion (`rundown/deleted/<id>`) is only kept
+  as the `.bak`. **To replace a list with a file, upload it while the Rundown runs.** Files written before keys lost their `kv/`
+  prefix still load (`kv/lyrics/song` reads as `lyrics/song`, `command/lyrics/next` as `lyrics/@command/next`).
+- **Order** is a number in each cue: a move writes the moved cue alone, with a number between its new neighbours' (when none fits any
+  more, the station numbers them 1, 2, 3… again). Subcues are ordered among themselves, so a group moves with one write. A deleted
+  group takes its subcues along, a deleted list its cues. A cue of a list that does not exist is refused (`not-found`).
+- **An edit sends only the fields it changes** (`merge`); of two operators who edit the same field of one cue, the last one wins.
+- **The same file plays in a graphic.** The OGraf **Playlist** graphic plays its image and video cues, frame-accurate in every output
+  window, with transitions. In the file every cue that shows a file carries `media` (its URL), computed on each write and never stored
+  in KV.
+- `rundown/active`, the list GO drives, is shared by every station. After a restart the playhead is restored; automatic continues that
+  waited are not resumed.
+
+## Firing a cue
+
+**GO is one moment.** The actions of one extension run in order, each awaited (a parameter write, a command's reply, up to 4 s), so a
+song is loaded before its verse is taken. Different extensions' actions run at once and start at one instant of the show clock.
+
+- **A cue for several extensions is sent `leadMs` ahead** (the manifest's `config`, 30 ms by default; more for a slow link), each
+  first request with `startAt`, so they take effect together. A cue for one extension starts as it arrives.
+- **A slow or silent extension never delays the others.** When one extension must wait for another, use two cues, the first
+  continuing automatically after 0 ms.
+- **A GO never waits for the cue before it:** only an extension still busy with that one takes its next actions after it. An
+  automatic continue does wait for its cue to finish.
+- **A failed action does not stop the show** (an invalid address, a command nobody serves, its error): it is an `event/rundown/error`
+  that every station shows, the next action runs, and the playhead still advances.
+- **Disabled cues:** GO skips them; ▶ or a write of `rundown/cue` fires them too. The same id written again fires the cue again.
+- **A cue can GO on:** the engine's own commands in a cue (`rundown/@command/go`) are sent without waiting.
+- The command `go` replies once the cue's actions are done, or after 1 s while some still run, and fails with a reason (no rundown
+  selected). Its keys are Space and `G`.
+
+**Timing.** A cue waits for GO, continues automatically after a wait in ms, or goes on at its end (its own duration, else its clip's
+length). A chain keeps time: each wait counts from when the cue was due, not from when its actions finished. A manual GO, a cue fired
+by hand or a reset cancels the pending chain. While a wait runs, `rundown/live` has `followAt`, the show time it fires, and
+`followDuration` (both `0` when none).
+
+**Transitions** (cut, fade, dip, slide, zoom; `transitionDuration` in ms, 800 when none is set) say how a picture or a clip replaces the
+one before it: on a cue the way into it, on a group into its cues, on the list the default. Where none of them says, GO cuts, and a
+graphic that plays the rundown file uses its own. The owner of what the cue takes carries it out; what takes no transition (a song, a
+level) is fired as it is.
+
+## What is running
+
+**Any number of cues run at once**, like in QLab. A cue runs (red) from GO until what it put on air is stopped, hidden or replaced,
+whoever did it: a clip stopped in the Media panel ends its cue too.
+
+- A clip that has ended on its last frame still runs, since it is still on the screen; a sound is over at its end. A looping clip runs
+  until it is stopped. A cue that only moves a fader or sends a command is over at once.
+- A pause, here or in the Media panel, also holds what waits for the end of the cue. The command `playPause` with a cue's id holds
+  its clip or lets it go on, and **fires a cue that has nothing to hold**. `{ cue, paused }` says which of the two is meant: a pause
+  that comes too late then puts nothing back on air.
+- `rundown/running` ([running.js](running.js)) has the cues in the order they were fired: `since` is when each began (show ms), `of` how
+  many things it puts on air, `on` those that still are (`{ "<address>": <content> }`), `clock` the transport of its clip, `pausedAt`
+  since when that is paused. `rundown/live` is only the playhead: the last cue fired, which says what GO fires next.
+- The command `stop` takes a running cue (its id) off air, or every one without an id, also those of another rundown, and cancels an
+  automatic continue that waits.
+
+## Groups
+
+A cue with `group` holds other cues, its subcues: each an ordinary cue whose `parent` is the group's id, one level deep
+([groups.js](groups.js)). As in QLab, the group's mode says how its cues run:
+
+- **Step with GO** (`step`): GO goes through them one by one, then on to the cue after the group; each continues automatically as it
+  says itself.
+- **Plays by itself** (`playlist`): a slideshow. GO starts it, and from then on it runs beside the show: GO goes on with the cues after
+  the group.
+  - A subcue stays for its own duration, a clip for its length, anything else for the group's **Hold each** (5 s). **Loop** goes round
+    and round (on in a new group), else **After this cue: At end** goes on with the cue after the group.
+  - When the next subcue goes on, what the one before still has on air goes off. A new group fades from one to the next (0.8 s); the
+    fade starts when the next one is due and is part of its time.
+  - It ends when it is stopped, and when another cue or a panel takes the place of what its subcue put on air, so a slideshow never
+    takes the screen back.
+  - After a restart it goes on by itself once the extension that shows its subcue answers, at once when that one's time is over. One
+    that was paused stays paused, and one whose subcue is no longer on air is over.
+  - Edits count from its next step on: a picture added, moved, taken out or disabled needs no new GO.
+  - `rundown/groups` says where each is: the subcue it is at and when its next one goes (show ms; `0` while it is paused, with the ms
+    `left`, or while its clip's length is not known). The commands `previous`, `next` and `playPause` take the id of the
+    group or of the subcue it is at, or none for the group started last; pausing pauses its clip as well.
+- **All at once** (`together`): GO fires them all, then goes on after the group.
+
+▶ on a subcue fires it, whatever the mode. A group that plays by itself goes on from there, and the playhead stays where the show is
+when the group was playing already.
+
+**Pictures from the computer:** drop picture, video or sound files on a group (the middle of its row), between two cues, or use its
+**+**. They are uploaded to the media store and become cues in the order of their names, on the channel the group's others go to. A
+file already there (name and size) is used again; another one of that name gets a new name. What a browser cannot show (HEIC photos) is
+named and left out. A clip put in a group that plays by itself gets its length as its duration.
+
+## Planned times
+
+A cue with a **planned time** (`plannedTime`, `HH:MM[:SS]`) goes by itself at that time of day, on the clock and time zone of the
+machine that runs the Rundown ([planned.js](planned.js)).
+
+- The playhead jumps to it, past the cues before it. A cue the playhead has already passed (taken early by hand) does not go again,
+  except in a looping rundown.
+- A time comes every day, unless **Rundown settings…** gives the rundown a **Date**: then it goes on that day only, and a time earlier
+  than the planned one before it is after midnight.
+- **A time that passes is not made up for:** on hold (`rundown/hold`, the countdown in the header or the command `hold`), while the
+  engine is down, or when the machine slept through it. A cue more than 5 s late is skipped with a warning (`planned-missed`); take it
+  by hand.
+- `rundown/planned` is the active rundown's next planned cue and when it goes (show ms); `null` when none is ahead.
+
+## The show check
+
+The header's **✓** tries every enabled cue with the extensions that would play it, and nothing goes on air. It is safe at any time,
+also during a show.
+
+- **How:** `rundown/@check { list? }` → `{ list, checked, cues: [{ cue, address, code, … }], show: [{ extension, code, … }] }`
+  ([check.js](check.js)). A cue's writes and commands go to their owners with the parameter `check` (docs/MESH.md "Rule 1"), so the
+  extension that would apply a value says whether it can: a song that is gone, a verse that does not exist, a media channel or a graphic
+  nobody has, an extension that is not running. Every `/files/…` a value names must be on the hub, and a `required` value filled in.
+- **`show`** is what is wrong whatever the cues say: an extension that is not running on a machine that should run it, and what
+  extensions check themselves (`rundown.check`, docs/extensions.md): Browser windows reports displays, sleep settings and full disks.
+- **Not checked:** a message, a document and a read have no owner to ask; a disabled cue is left out; a cue that needs what an earlier
+  cue sets up is judged without it, since the check sees the show as it is now.
+
+## Editing cues
+
+- **Every parameter is edited with the form its extension declares**, and an item that goes to a channel (media, graphics, playout) has a
+  **Channel** choice that moves all its actions at once. A search for a song or a file changes nothing until a result is picked or a full
+  path entered.
+- **An item shows only what the cue sets;** what a cue does not set stays as it is on air. **+ Field** lists what else its extension lets
+  a cue set there: a graphic's data fields (starting from their defaults), its layer, its position and size (starting from where the
+  source is now, so set it up in the Compositor first), a clip's loop and volume, a song's blanking. Another graphic keeps the fields both
+  have.
+- **The Address editor covers everything else:** its autocomplete offers every declared parameter and command and the keys this rundown
+  already writes; the value is the parameter's form when it has a schema, else plain text or JSON.
+- **A cue without a title** is named after its content. **⚠** marks a cue with an incomplete action, or one the show check found a
+  problem in, until it is edited or checked again.
+
+How extensions offer cue items (`rundown.cue`) and lists to import (`rundown.import`) is in
+[docs/extensions.md](../../docs/extensions.md) "Contributions". Lyrics offers its setlists: each becomes a rundown of song cues that
+start at their first verse (`lyrics/song`, `lyrics/index` = 1).
+
+## Requests
+
+| Request | Does |
+| --- | --- |
+| `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` in `list`, into the group `parent`. Replies `{ id, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
+| `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Media panel makes its playlists this way |
+| `rundown/@delete { id }` | removes a list, its cues and its file; the active rundown is refused (`busy`) |
+| `rundown/@lists { media? }` | `{ items: [{ id, name, url, cues, loop }] }`, the rundowns with their files; `media: true`: only playlists, whose every enabled cue shows an image or video. `event/rundown/lists` says they changed |
+| `rundown/@suggest { q }` | rundown files by name (`{ items: [{ value: url, label, hint }] }`), for fields that take one |
+| `rundown/@check { list? }` | the show check, above |
+| `rundown/@continue { address, value }` | a presenter that runs out of content hands on to the show: the Rundown GOes only if the last cue fired, or one still running, wrote that value to that address (so a hand-taken passage never moves the show), and answers `{ advanced }`. NEXT after the last page of a Bible passage taken by a cue goes to the next cue this way |
+
+**Renames follow into the cues.** A stored file renamed anywhere (`event/<ns>/file` with `op: rename`) rewrites every cue value that is its
+`/files/…` address, or one inside a renamed folder, with or without an origin and keeping a query. A library item renamed by its owner
+(`event/<ext>/renamed { address, from, to, folder? }`, a song) rewrites the values of actions on that address. A cue or playlist named
+after what was renamed takes the new name. A renamed rundown file is the same list under its new id. A Playlist graphic already playing
+reads its file again when an item fails to load, so it picks up the new addresses without a new take.
+
+**From outside:** run the command with a request (`curl http://studio.local:8000/rundown/@command/go`), or fire a cue
+(`curl -d '"cue-id"' http://studio.local:8000/set/rundown/cue`).

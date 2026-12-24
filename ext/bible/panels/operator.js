@@ -85,7 +85,7 @@ export function mount(el, ctx) {
     if (!parts.length) {
       const v = view.val;
       const s = sel.val;
-      if (!v || !s) return ctx.toast?.(msg('addNothing'), 'warn');
+      if (!v || !s) return;
       return addToRundown(refOf(v.book, v.chapter, s.from, s.to), titleOf(v, s.from, s.to));
     }
     if (!ctx.ui.canAddCue()) return ctx.toast?.(msg('noRundown'), 'warn');

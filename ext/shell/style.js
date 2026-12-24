@@ -56,51 +56,73 @@ export const CSS = String.raw`
 .bi-mon .mon-data {
   color: var(--text-dim);
 }
-.bi-kv-detail {
+.tree-row {
   display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.bi-kv-modes {
-  display: flex;
-  gap: 1px;
-  align-self: flex-start;
-  padding: 1px;
-  border: 1px solid var(--border);
-  border-radius: 0;
-}
-.bi-kv-mode {
-  all: unset;
-  padding: 1px 6px;
-  border-radius: 0;
-  font: 11px var(--sans);
-  color: var(--text-faint);
+  align-items: center;
+  height: 20px;
+  padding-inline: calc(2px + var(--depth) * 12px) 6px;
+  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.bi-kv-mode[aria-pressed='true'] {
-  background: var(--header-2);
-  color: var(--text);
+/* A long list draws only what is in view; the first screenful always draws. */
+.tree-row:nth-child(n + 80) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 20px;
 }
-.bi-kv-mode:focus-visible {
+.tree-row:hover {
+  background: var(--panel-2);
+}
+.tree-row.is-sel {
+  background: var(--select);
+}
+.tree-row:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
-.bi-kv-form .sf-form {
-  max-width: 680px;
+.tree-fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 16px;
+  color: var(--text-faint);
 }
-.bi-kv-json {
-  max-height: 320px;
-  overflow: auto;
+.tree-row:not([aria-expanded]) > .tree-fold {
+  visibility: hidden;
 }
-.kv-key {
+.tree-row[aria-expanded='true'] > .tree-fold > .sc-ico {
+  rotate: 90deg;
+}
+.tree-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-row.is-field > .tree-name {
   color: var(--accent);
 }
-.kv-rev {
+.tree-value {
+  flex: 1;
+  min-width: 0;
+  margin-left: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-faint);
-  font-size: 11px;
 }
-.kv-val {
-  color: var(--text-faint);
+.value-raw {
+  display: block;
+  width: 100%;
+  height: auto;
+  field-sizing: content;
+  min-height: 60px;
+  resize: vertical;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
 }
 .hx-status {
   display: flex;

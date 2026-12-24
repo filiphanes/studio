@@ -83,7 +83,7 @@ test('the layer machine keeps the FX name and reports the take phase for derive'
   // A take onto an empty layer completes immediately; the second take is the one the shader runs under.
   const first = stepLayer(r.state, { type: 'take', producer: color('#000000'), transition: { style: 'cut', duration: 0, easing: 'linear' } }, T);
   const next = stepLayer(first.state, { type: 'take', producer: color('#ff0000'), transition: { style: 'glitch', duration: 500, easing: 'linear' } }, T + 100);
-  assert.equal(next.mixer.phase, 'run', 'a colour takes at once');
+  assert.equal(next.mixer.phase, 'run', 'a color takes at once');
   assert.equal(next.mixer.transition.style, 'glitch');
   assert.equal(next.mixer.transition.duration, 500);
   assert.equal(next.mixer.at, T + 100);

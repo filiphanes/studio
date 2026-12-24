@@ -5,8 +5,8 @@
  *
  *   api = {
  *     show,                          the show model (model.js)
- *     selection() → [fixture id]     the fixture selection;   select(ids) replaces it
- *     groupIds(id) → [fixture id]    a group's fixtures (the engine's semantics)
+ *     selection() → [fixture id]     the fixture selection;   select(ids, parts) replaces it
+ *     parts() → { id: [part, …] }    of the selected fixtures that are not selected as a whole (selection.js)
  *     wire(universe) → Uint8Array    the mirror's frame, the base of a relative At (or null)
  *     goTarget() → cuelist id | null;  setGoTarget(id)
  *     program([[key, value], …])     programmer values in one step, by progKey (model.js); null releases
@@ -20,15 +20,17 @@
  * the console's language (Fixture, Thru, At…), like code, and stay English:
  *
  *   selection  [Fixture] 1 [Thru 5] [+ 7] [- 3] … Except <sel> · If <sel> · Group <n|name> [Thru <n>] · All
+ *              parts of a fixture: 1.2 · 1.1 Thru 1.4 · 1.1 Thru 8.4 (1 to 4 of each) · … Every <n>: each nth, from the first
  *   values     At 50 | At Full | At Off | At +10 / -10 · <ChannelType|Family> At …  ·  Full · Off · Release · Clear
  *   objects    Preset <n|name> (recall) · Cuelist <n|name> (GO target, + Go fires it) · Cue <n> (take it)
  *   playback   Go [Cue n] [Cuelist r] · Back | Go- · Goto [Cue] n · Off Cuelist <r> · Blackout (toggles)
  *   storing    Store Preset [name] · Store Group [name] · Store Cue [n] [name] · Update
  *   editing    Delete | Label | Copy <kind> <ref> [name]   (Fixture Group Preset Cuelist Cue Effect
- *              Interface FixtureType ChannelType Family SpeedMaster)
+ *              Interface FixtureType ChannelType Family)
  *   timings    Fade / Delay / Speed / Rate <s>: accepted and ignored (the programmer is immediate)
  */
-import { cueKey, cuesOf, fmtCue, get, list, cueContent, mergeCue, nextId, progKey, programmerPreset, recordKey } from './model.js';
+import { cueKey, cuesOf, fmtCue, get, list, cueContent, mergeCue, nextId, progKey, programmerPreset, recordKey, resolveLines } from './model.js';
+import { linesOf, pack } from './selection.js';
 import { cueSeq, currentOf, nextCueId, prevCueId } from './sequencer.js';
 import { duplicateFixture, incrementName } from './patch-math.js';
 
@@ -36,7 +38,7 @@ import { duplicateFixture, incrementName } from './patch-math.js';
 export const CODES = [
   'empty', 'selected', 'at', 'off', 'released', 'cleared', 'blackout', 'blackoutOff', 'preset', 'target', 'go', 'back', 'goto', 'offList',
   'storedPreset', 'storedGroup', 'storedCue', 'updated', 'deleted', 'labeled', 'copied',
-  'parser', 'storeWhat', 'needKind', 'missingRef', 'labelName', 'needRef', 'unknownAfter', 'gotoCue', 'groupRef', 'thruStart',
+  'parser', 'storeWhat', 'needKind', 'missingRef', 'labelName', 'needRef', 'unknownAfter', 'gotoCue', 'groupRef', 'thruStart', 'everyN',
   'atValue', 'atExpected', 'timing', 'unknownWord', 'ambiguous', 'noNamed', 'noGroup', 'noScope', 'noCuelists', 'noCuelist',
   'noTarget', 'emptyProgrammer', 'nothingSelected', 'presetUnfit', 'noCurrent', 'notFound', 'universeFull', 'executor',
 ];
@@ -65,7 +67,6 @@ export const KIND_WORDS = {
   fixturetype: 'fixture-type',
   channeltype: 'channel-type',
   family: 'family',
-  speedmaster: 'speed-master',
 };
 
 const ok = (code = 'empty', params = {}) => ({ ok: true, code, params });
@@ -165,16 +166,19 @@ function parseSelect(toks) {
   };
   const open = (kind) => {
     flush();
-    op = { op: kind, ids: [], lo: null };
+    op = { op: kind, lines: [], thru: false };
   };
-  const pushNum = (n) => {
+  /** For a group or all: what `-`, If or Except has just opened, else another one to add. */
+  const openNamed = () => {
+    if (!op || op.lines.length || op.all || op.group != null) open('add');
+  };
+  /** A fixture, or with `sub` a part of it, or the other end of a range. */
+  const pushFixture = (id, sub = 0) => {
     if (!op) open('add');
-    if (op.lo != null) {
-      const a = Math.min(op.lo, n);
-      const b = Math.max(op.lo, n);
-      for (let k = a; k <= b && op.ids.length < 4096; k++) op.ids.push(k);
-      op.lo = null;
-    } else op.ids.push(n);
+    const last = op.lines.at(-1);
+    if (op.thru) Object.assign(last, { thru: id !== last.from, to: id, subFrom: last.subFrom || (sub && 1), subTo: sub === last.subFrom ? 0 : sub });
+    else op.lines.push({ plus: true, target: 'fixture', from: id, thru: false, to: id, subFrom: sub, subTo: 0, every: 1 });
+    op.thru = false;
   };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
@@ -201,14 +205,14 @@ function parseSelect(toks) {
     }
     if (w === 'fixture' || w === 'fixtures') continue;
     if (w === 'all') {
-      open('add');
+      openNamed();
       op.all = true;
       continue;
     }
     if (w === 'group') {
       const refTok = toks[i + 1];
       if (!refTok) return err('groupRef', {}, t.pos);
-      open('add');
+      openNamed();
       op.group = refOf(refTok);
       i++;
       if (['thru', 'through'].includes(toks[i + 1]?.text.toLowerCase())) {
@@ -231,8 +235,16 @@ function parseSelect(toks) {
       continue;
     }
     if (w === 'thru' || w === 'through') {
-      if (!op || !op.ids.length) return err('thruStart', {}, t.pos);
-      op.lo = op.ids.pop();
+      if (!op?.lines.length) return err('thruStart', {}, t.pos);
+      op.thru = true;
+      continue;
+    }
+    if (w === 'every') {
+      const n = num(toks[i + 1]);
+      if (!op || !(op.lines.length || op.all || op.group != null) || n?.sign !== '' || !Number.isInteger(n.v) || n.v < 1) return err('everyN', {}, t.pos);
+      if (op.lines.length) op.lines.at(-1).every = n.v;
+      else op.every = n.v;
+      i++;
       continue;
     }
     if (w === '+' || w === ',') {
@@ -268,9 +280,9 @@ function parseSelect(toks) {
       i++;
       continue;
     }
-    const n = num(t);
-    if (n && n.sign === '') {
-      pushNum(n.v);
+    const [, id, sub] = /^(\d+)(?:\.(\d+))?$/.exec(t.quote ? '' : t.text) ?? [];
+    if (id) {
+      pushFixture(Number(id), Number(sub ?? 0));
       continue;
     }
     // A bare word is an attribute scope only right before "At" ("Dimmer At 50", "Red At Full").
@@ -280,7 +292,6 @@ function parseSelect(toks) {
     }
     return err('unknownWord', { word: t.text }, t.pos);
   }
-  if (op?.lo != null) op.ids.push(op.lo);
   flush();
   if (trailingGo && ast.clRef != null) ast.verb = 'clGo';
   return { ok: true, ast };
@@ -391,7 +402,10 @@ function execute(api, ast) {
   return err('unknownWord', { word: ast.verb });
 }
 
-/** Recall a preset into the programmer: every selected fixture takes the channel types it has, on all its subfixtures. */
+/** The channels of a fixture, of one selected in part those of these parts. */
+const selectedChannels = (show, id, parts) => channelsOfFixture(show, get(show, 'fixture', id)).filter((ch) => parts[id]?.includes(ch.subId ?? 0) ?? true);
+
+/** Recall a preset into the programmer: every selected fixture takes the channel types it has, on all its selected parts. */
 export function recallPreset(api, id) {
   const p = get(api.show, 'preset', id);
   if (!p) return err('notFound', { kind: 'preset', id });
@@ -400,7 +414,7 @@ export function recallPreset(api, id) {
   const values = new Map((p.values ?? []).map((v) => [v.channelType, v.value]));
   const out = [];
   for (const fid of fixtures) {
-    for (const ch of channelsOfFixture(api.show, get(api.show, 'fixture', fid))) {
+    for (const ch of selectedChannels(api.show, fid, api.parts?.() ?? {})) {
       if (values.has(ch.channelType)) out.push([progKey(fid, ch.subId ?? 0, ch.channelType), values.get(ch.channelType)]);
     }
   }
@@ -452,32 +466,18 @@ function takeCue(api, cl, ref, code) {
 }
 
 function storePreset(api, ast) {
-  const values = programmerPreset(api.show, api.selection());
+  const values = programmerPreset(api.show, api.selection(), api.parts?.());
   if (!values.length) return err('emptyProgrammer');
   const id = nextId(api.show, 'preset');
   api.put(recordKey('preset', id), { name: ast.name ?? `Preset ${id}`, values });
   return ok('storedPreset', { id });
 }
 
-/** A sorted id list as [from..to] runs (group lines). */
-export function idRuns(ids) {
-  const runs = [];
-  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
-    const last = runs[runs.length - 1];
-    if (last && last.to === id - 1) last.to = id;
-    else runs.push({ from: id, to: id });
-  }
-  return runs;
-}
-
-/** Group lines that select exactly these fixtures. */
-export const groupLines = (ids) => idRuns(ids).map((r) => ({ plus: true, target: 'fixture', from: r.from, thru: r.from !== r.to, to: r.to }));
-
 function storeGroup(api, ast) {
   const sel = api.selection();
   if (!sel.length) return err('nothingSelected');
   const id = nextId(api.show, 'group');
-  api.put(recordKey('group', id), { name: ast.name ?? `Group ${id}`, lines: groupLines(sel) });
+  api.put(recordKey('group', id), { name: ast.name ?? `Group ${id}`, lines: linesOf(api.show, sel, api.parts?.()) });
   return ok('storedGroup', { id, n: sel.length });
 }
 
@@ -566,37 +566,33 @@ function execSelect(api, ast) {
   }
 
   let targets = null;
+  let parts = api.parts?.() ?? {};
   if (ast.ops.length) {
-    const cur = [];
-    const has = new Set();
+    const cur = new Map(); // "<fixture>/<part>" → [fixture, part]
     let started = false;
     for (const op of ast.ops) {
-      let ids;
-      if (op.all) ids = list(show, 'fixture').map((f) => f.id);
+      const every = op.every ?? 1;
+      let lines = op.lines;
+      if (op.all) lines = [{ from: 1, thru: true, to: Math.max(1, ...show.rec.fixture.keys()), every }];
       else if (op.group != null) {
-        ids = [];
-        const groups = [];
-        if (op.groupThru != null) for (let g = Math.min(op.group, op.groupThru); g <= Math.max(op.group, op.groupThru); g++) groups.push(g);
-        else groups.push(op.group);
-        for (const g of groups) {
-          const r = resolveRef(api, 'group', g);
-          if (r.error) return err('noGroup', { ref: g });
-          ids.push(...api.groupIds(r.item.id));
-        }
-      } else ids = op.ids.filter((id) => show.rec.fixture.has(id));
+        const first = resolveRef(api, 'group', op.group);
+        if (first.error) return err('noGroup', { ref: op.group });
+        const { id } = first.item;
+        const last = op.groupThru ?? id;
+        for (let g = Math.min(id, last); g <= Math.max(id, last); g++) if (!show.rec.group.has(g)) return err('noGroup', { ref: g });
+        lines = [{ target: 'group', from: id, thru: last !== id, to: last, every }];
+      }
+      const named = new Map(resolveLines(show, lines).map((x) => [x.join('/'), x]));
       if (op.op === 'add') {
         started = true;
-        for (const id of ids) if (!has.has(id)) has.add(id), cur.push(id);
-      } else if (op.op === 'sub') {
-        for (const id of ids) if (has.delete(id)) cur.splice(cur.indexOf(id), 1);
-      } else {
-        const keep = new Set(ids);
-        for (const id of [...cur]) if (!keep.has(id)) has.delete(id), cur.splice(cur.indexOf(id), 1);
-      }
+        for (const [key, x] of named) if (!cur.has(key)) cur.set(key, x);
+      } else for (const key of [...cur.keys()]) if (named.has(key) === (op.op === 'sub')) cur.delete(key);
     }
     if (started) {
-      targets = cur;
-      api.select(targets);
+      const now = pack(show, [...cur.values()]);
+      targets = now.ids;
+      parts = now.parts;
+      api.select(targets, parts);
     }
   }
   const sel = targets ?? api.selection();
@@ -610,7 +606,7 @@ function execSelect(api, ast) {
     const values = [];
     for (const fid of sel) {
       const f = get(show, 'fixture', fid);
-      let chans = channelsOfFixture(show, f);
+      let chans = selectedChannels(show, fid, parts);
       if (scope) chans = chans.filter((ch) => scope.ctIds.has(ch.channelType));
       for (const ch of chans) {
         const key = progKey(fid, ch.subId ?? 0, ch.channelType);
@@ -638,7 +634,7 @@ function execSelect(api, ast) {
 // ───────────────────────── completion ─────────────────────────
 
 const TOP = ['Fixture', 'Group', 'All', 'Preset', 'Cuelist', 'Cue', 'At', 'Go', 'Goto', 'Back', 'Off', 'Release', 'Clear', 'Blackout', 'Store', 'Update', 'Delete', 'Label', 'Copy'];
-const MID = ['Fixture', 'Group', 'All', 'Preset', 'Cuelist', 'Cue', 'At', 'Thru', 'If', 'Except', '+', '-', 'Fade'];
+const MID = ['Fixture', 'Group', 'All', 'Preset', 'Cuelist', 'Cue', 'At', 'Thru', 'Every', 'If', 'Except', '+', '-', 'Fade'];
 const quote = (n) => (/\s/.test(n) ? `"${n}"` : n);
 
 /** Next-word suggestions: { items: [string], replaceLen } (replaceLen = the partial word they complete). */

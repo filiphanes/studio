@@ -3,7 +3,7 @@
     "id": "morphing-text",
     "version": "1",
     "name": "Morphing text",
-    "description": "Blurred morph between text values with a threshold filter; set any background (or transparent) and text colour. Morphs when the text is updated, never on a timer.",
+    "description": "Blurred morph between text values with a threshold filter; set any background (or transparent) and text color. Morphs when the text is updated, never on a timer.",
     "v_category": "broadcast",
     "supportsRealTime": true,
     "supportsNonRealTime": false,
@@ -36,7 +36,7 @@
             },
             "backgroundColor": {
                 "type": "string",
-                "title": "Background colour (empty = transparent)",
+                "title": "Background color (empty = transparent)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -44,7 +44,7 @@
             },
             "textColor": {
                 "type": "string",
-                "title": "Text colour",
+                "title": "Text color",
                 "default": "#ffffff",
                 "v_procue": {
                     "ftype": "color"

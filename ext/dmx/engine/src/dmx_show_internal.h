@@ -33,8 +33,8 @@
 #define CAP_CUES_PER_CL    256
 #define CAP_CUE_ENTRIES    CAP_CHANNELS
 #define CAP_EFFECTS          64
-#define CAP_SPEEDMASTERS     16                /* global rate sources (todo/06) */
 #define CAP_EFF_ROWS        256
+#define CAP_EFF_AREAS      CAP_FIXTURES
 #define CAP_PROG           CAP_CHANNELS
 #define CAP_UNI             DMX_MAX_UNIVERSES  /* universe names, indexed by universe-1 */
 #define CAP_IFACES          32                 /* DMX output interfaces (ArtNet ports) */
@@ -105,6 +105,8 @@ typedef struct {
     dmx_id_t from;
     int thru;
     dmx_id_t to;
+    int sub_from, sub_to;       /* its parts, 0: all of the fixture; to 0: only `from` */
+    int every;                  /* each nth of them, 1: all */
 } group_line_t;
 
 typedef struct {
@@ -161,22 +163,27 @@ typedef struct {
     int n_cues, cap_cues;
 } cuelist_t;
 
+/* The cells of a frame of pixels that a fixture or a group shows: the next columns x rows. */
+typedef struct {
+    int target;                 /* DMX_SEL_* */
+    dmx_id_t id;
+    int columns, rows;          /* 0: as many as it takes */
+    int reverse;                /* the last cell on the first subfixture */
+} pixel_area_t;
+
 typedef struct {
     dmx_id_t id;
     char name[64];
-    float speed_hz;             /* cycles per second without a speed master */
-    dmx_id_t master_id;         /* speed master, 0 = own speed */
+    float speed_hz;             /* cycles per second, its own speed */
+    int tempo;                  /* instead a cycle per beat of the show's tempo */
     float level;                /* what it starts with in a new engine */
     dmx_effect_row_t *rows;
     int n_rows, cap_rows;
+    pixel_area_t *areas;        /* what it shows of a frame of pixels */
+    int n_areas, cap_areas;
+    dmx_id_t pixel_types[3];    /* the red, green and blue channel type, 0 = none */
+    float gamma;                /* level = pixel ^ gamma */
 } effect_t;
-
-/* A speed master: one tempo for every effect bound to it, a beat is a cycle. */
-typedef struct {
-    dmx_id_t id;
-    char name[48];
-    float bpm;              /* beats per minute; 0 pauses its effects    */
-} speedmaster_t;
 
 /* A DMX output interface: one physical network port transmitting the
  * compiled wire buffer of ONE engine universe as a protocol stream.
@@ -200,7 +207,7 @@ typedef struct {
 struct dmx_show_s {
     /* the small fixed lists */
     fam_t      families[CAP_FAMILIES];   int n_families;
-    speedmaster_t speedmasters[CAP_SPEEDMASTERS]; int n_speedmasters;
+    float bpm;                  /* the tempo; 0 holds the effects that follow it */
     iface_t    interfaces[CAP_IFACES];  int n_ifaces;
     /* the lists that grow as used (see "caps") */
     chtype_t     *chtypes;   int n_chtypes,  cap_chtypes;
@@ -236,7 +243,6 @@ int find_group  (const dmx_show_t *s, dmx_id_t id);
 int find_preset (const dmx_show_t *s, dmx_id_t id);
 int find_cuelist(const dmx_show_t *s, dmx_id_t id);
 int find_effect (const dmx_show_t *s, dmx_id_t id);
-int find_speedmaster(const dmx_show_t *s, dmx_id_t id);
 int find_iface  (const dmx_show_t *s, dmx_id_t id);
 int find_cue    (cuelist_t *cl, float cue_id);
 
@@ -244,11 +250,14 @@ int find_cue    (cuelist_t *cl, float cue_id);
    The full live engine state the server needs across a recompile and
    to serve /runtime JSON: engine clock, grand master, wired group
    masters, per-cuelist active cue + level, per-effect level (and the
-   fade a cue has it in) + cycles. Captured by
+   fade a cue has it in) + cycles + the levels of its last frame of pixels. Captured by
    dmx_show_runtime_capture(), restored by dmx_show_runtime_restore().
    The programmer lives in the show storage and survives on its own. */
 typedef struct { dmx_id_t id; float cue; float level; } dmx_show_snap_cl_t;
-typedef struct { dmx_id_t id; float level, to; double left_us, cycles; int taken; } dmx_show_snap_eff_t;
+typedef struct {
+    dmx_id_t id; float level, to; double left_us, cycles; int taken;
+    chan_val_t *pixels; int n_pixels;   /* what it shows of the last frame, per channel */
+} dmx_show_snap_eff_t;
 typedef struct { dmx_id_t group; float level; } dmx_show_snap_gm_t;
 struct dmx_show_runtime_snap {
     uint64_t time_us;

@@ -151,9 +151,9 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
   await bus.kv.put('config/ext/playout', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
 
-  // 2. A program colour on the bus layer.
+  // 2. A program color on the bus layer.
   await bus.kv.put('playout/main/layer/10/producer', { type: 'color', color: '#c02020' });
-  await until(() => live.get('program')?.producer?.color === '#c02020', { timeout: LIMIT.playing, what: 'program colour live' }).catch(fail);
+  await until(() => live.get('program')?.producer?.color === '#c02020', { timeout: LIMIT.playing, what: 'program color live' }).catch(fail);
 
   /** Run one stinger and wait for its clip's live record; returns the command result and the take's transition. */
   async function take(record, expectedCut) {

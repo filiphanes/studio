@@ -437,16 +437,20 @@ export function rundown(ctx) {
 }
 
 export const CSS = `
-.rd-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size; }
+.rd-panel { display:flex; flex-direction:column; height:100%; min-height:0; outline:none; container-type:inline-size;
+  --rd-h:28px; --rd-thumb:46px; } /* a row's height, and the width of a 16:9 thumbnail in it */
+.rd-panel.compact { --rd-h:22px; --rd-thumb:36px; }
+.rd-panel.large { --rd-h:44px; --rd-thumb:74px; }
 .rd-scroll { flex:1; min-height:0; overflow:auto; }
 .rd-alert { display:flex; align-items:center; gap:6px; padding:5px 10px; font-size:12px; color:var(--err-text);
   background:color-mix(in srgb, var(--err) 14%, transparent); border-bottom:1px solid color-mix(in srgb, var(--err) 28%, transparent); }
 .rd-alert .sc-ico { width:12px; height:12px; }
 .rd-alert[hidden] { display:none; }
 
-/* rows: number · kind · name, target, duration · follow or warning · the row's buttons (always visible) */
-.rd-cue { position:relative; display:grid; grid-template-columns:22px 15px minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
-  padding:0 0 0 6px; min-height:28px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; background:var(--panel); }
+/* rows: number · kind · name, target, duration · follow or warning · the row's buttons (always visible).
+   --rd-cn and --rd-ci are the columns of the number and the icon; the View menu empties them. */
+.rd-cue { --rd-cn:22px; --rd-ci:15px; position:relative; display:grid; grid-template-columns:var(--rd-cn) var(--rd-ci) minmax(0,1fr) auto auto; align-items:center; column-gap:5px;
+  padding:0 0 0 6px; min-height:var(--rd-h); border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; background:var(--panel); }
 .rd-cue:hover { background:var(--panel-2); }
 .rd-cue:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .rd-cue.sel { background:var(--select); }
@@ -477,18 +481,17 @@ export const CSS = `
 .rd-cue.drop-before::after { top:-1px; }
 .rd-cue.drop-after::after { bottom:-1px; }
 .rd-cue.dragging { opacity:.4; }
-.rd-rows > .rd-cue { view-transition-name: match-element; content-visibility: auto; contain-intrinsic-size: auto 28px; scroll-margin-block: 6px; }
+.rd-rows > .rd-cue { view-transition-name: match-element; content-visibility: auto; contain-intrinsic-size: auto var(--rd-h); scroll-margin-block: 6px; }
 /* A picture or a clip has its thumbnail as its icon; the cues beside it keep its width, so the names stay in line. */
-.rd-cue.pics { grid-template-columns:22px 46px minmax(0,1fr) auto auto; }
-.rd-cue.pics .rd-ico { width:46px; height:26px; }
+.rd-cue.pics { --rd-ci:var(--rd-thumb); }
+.rd-cue.pics .rd-ico { width:var(--rd-thumb); height:calc(var(--rd-h) - 2px); }
 .rd-ico .sc-thumb { background:var(--bg-deep); }
 /* Groups: the subcues are set in under their group, with a line along them. */
-.rd-cue.sub { padding-left:20px; grid-template-columns:28px 15px minmax(0,1fr) auto auto; background:var(--panel-2); }
+.rd-cue.sub { --rd-cn:28px; padding-left:20px; background:var(--panel-2); }
 .rd-cue.sub:hover { background:color-mix(in srgb, var(--panel-2) 80%, var(--border)); }
 .rd-cue.sub.sel { background:var(--select); }
 .rd-cue.sub.onair { background:color-mix(in srgb, var(--tally) 12%, var(--panel-2)); }
 .rd-cue.sub.onair.sel { background:color-mix(in srgb, var(--tally) 14%, var(--select)); }
-.rd-cue.sub.pics { grid-template-columns:28px 46px minmax(0,1fr) auto auto; }
 .rd-cue.folded { display:none; }
 .rd-fold { width:21px; height:100%; margin-left:-3px; padding:0; color:var(--text-dim); background:transparent; }
 .rd-fold:hover { color:var(--text); }
@@ -530,8 +533,8 @@ export const CSS = `
 .rd-warn .sc-ico { width:11px; height:11px; }
 .rd-acts { display:flex; align-items:stretch; align-self:stretch; gap:1px; }
 .rd-act { width:22px; height:100%; color:var(--text-dim); background:transparent; }
-/* play: a square as tall as the row (min-height 28px), the row's main target after the row itself */
-.rd-act.fire { width:auto; min-width:28px; aspect-ratio:1; color:var(--text); }
+/* play: a square as tall as the row (--rd-h), the row's main target after the row itself */
+.rd-act.fire { width:auto; min-width:var(--rd-h); aspect-ratio:1; color:var(--text); }
 .rd-act.fire .sc-ico { width:14px; height:14px; }
 .rd-act.stop { color:var(--text); }
 .rd-act .sc-ico { width:12px; height:12px; }
@@ -539,6 +542,17 @@ export const CSS = `
 .rd-act.on { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
 .rd-act.del:hover { background:color-mix(in srgb, var(--err) 30%, transparent); color:#fff; }
 .rd-act:disabled { opacity:.3; cursor:default; }
+
+/* the View menu: larger text in large rows, and the columns it hides (a group keeps its chevron, which folds it) */
+.rd-panel.compact .rd-main { padding:0; }
+.rd-panel.large .rd-t { font-size:16px; }
+.rd-panel.large :is(.rd-to, .rd-dur, .rd-time, .rd-flags) { font-size:13px; }
+.rd-panel.large .rd-n { font-size:12px; }
+.rd-panel.large .rd-cue.sub { --rd-cn:32px; }
+.rd-panel.no-numbers .rd-cue { --rd-cn: ; }
+.rd-panel.no-icons .rd-cue:not(.group) { --rd-ci: ; }
+.rd-panel.no-icons .rd-cue.group { --rd-ci:15px; }
+.rd-panel.no-numbers .rd-n, .rd-panel.no-icons .rd-ico { display:none; }
 
 /* the promoted transport lives in the pane header: GO is the control this panel exists for */
 .tb-select.rd-picker { flex:0 1 150px; min-width:96px; max-width:150px; }

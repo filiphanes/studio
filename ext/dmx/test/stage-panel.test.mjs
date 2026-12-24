@@ -56,7 +56,7 @@ test('a cue lights the rig; selection both ways; Arrange writes the position; cl
   const q = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
   const shows = (js, what) => until(() => page.eval(js), { timeout: 15_000, interval: 50, what });
   const box = () => page.eval(`(() => { const r = ${q('.dmx-stage canvas')}.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
-  /** What the screen shows of the canvas: its mean brightness and how many pixels are clearly coloured. */
+  /** What the screen shows of the canvas: its mean brightness and how many pixels are clearly colored. */
   async function picture() {
     const clip = { ...(await box()), scale: 1 };
     const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip });

@@ -9,17 +9,14 @@ import { recallPreset } from '../lib/command.js';
 import { nextId, programmerPreset, recordKey } from '../lib/model.js';
 import { mountObjects, thumbColumn } from '../lib/objects.js';
 import { presetThumb } from '../lib/thumbs.js';
-import { commandApi, commandText, kindTitle, putRecord } from '../lib/ui.js';
+import { commandApi, kindTitle, putRecord } from '../lib/ui.js';
 
 export function mount(el, ctx) {
   mountObjects(el, ctx, ({ t, model, show, sel }) => {
     const api = commandApi(ctx, show, sel);
-    const recall = (r) => {
-      const res = recallPreset(api, r.id);
-      if (!res.ok) ctx.toast(commandText(t, res), 'warn');
-    };
+    const recall = (r) => recallPreset(api, r.id); // with no fixture it fits, it does nothing
     const store = (r) => {
-      const values = programmerPreset(model, sel.fixtures());
+      const values = programmerPreset(model, sel.fixtures(), sel.parts());
       if (!values.length) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
       putRecord(ctx, recordKey('preset', r.id), { ...model.rec.preset.get(r.id), values });
     };
@@ -38,7 +35,7 @@ export function mount(el, ctx) {
       watch: ['channel-type'],
       columns: () => [thumbColumn(t('objects.look'), (r) => presetThumb(model, r))],
       add: () => {
-        const values = programmerPreset(model, sel.fixtures());
+        const values = programmerPreset(model, sel.fixtures(), sel.parts());
         if (!values.length) return ctx.toast(t('cmd.emptyProgrammer'), 'warn');
         const id = nextId(model, 'preset');
         putRecord(ctx, recordKey('preset', id), { name: `${kindTitle(t, 'preset')} ${id}`, values });

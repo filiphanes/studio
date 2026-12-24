@@ -232,7 +232,7 @@ export function mount(container, ctx) {
   }
 
   function addOutput(kind) {
-    if (!channel) return void ctx.toast(t('outputs.noChannel'), 'warn');
+    if (!channel) return;
     const name = numberedName(records(), (n) => t('outputs.defaultName', { kind: t(`kind.${kind}`), n }));
     const id = freeId(name, outputs.keys(), 'output');
     if (!id) return void ctx.toast(t('outputs.duplicate'), 'warn');

@@ -7,7 +7,7 @@
  *   decodePacket(bytes) → [{ address, args }] | null  a message, or every message of a bundle in order
  *
  * The four types every receiver has to know are i (int32), f (float32), s (text) and b (bytes). Read are also h (int64)
- * and d (float64) as numbers, T, F and N as true, false and null, I (a bang) as true, S and c as text, r (a colour) as
+ * and d (float64) as numbers, T, F and N as true, false and null, I (a bang) as true, S and c as text, r (a color) as
  * a number, m (MIDI) as its bytes, t (a time tag) as Unix ms, and arrays. A message with any other type, or one that
  * ends too soon, is null: what follows an unknown argument cannot be read.
  *

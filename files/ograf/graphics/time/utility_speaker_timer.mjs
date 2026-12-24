@@ -2,7 +2,7 @@
 // utility_speaker_timer.mjs — speaker countdown (speaker)
 //
 // A thin subclass of the shared clock engine (_clock.mjs): the mode is
-// fixed to countdown; the engine adds the two warning colour bands and
+// fixed to countdown; the engine adds the two warning color bands and
 // the baseline speaker row on the shared timer face.
 // ===============================================================
 import ClockGraphic from '../_clock.mjs';

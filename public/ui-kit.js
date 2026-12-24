@@ -14,6 +14,7 @@
  * Viewers:   holdToken(ctx, key), viewId(ctx) — what a visible panel looks at, for its backend
  * Channels:  channelPicker(ctx, { ext, value, onChange, … })
  * Elements:  <sc-fader>  smooth broadcast fader, vertical or orientation="horizontal" (a T-bar)
+ *            <sc-knob>   the same as a rotary knob, for a level inside a row: drag up or right
  *            <sc-meter>  level meter
  *            <sc-toggle> tally-style latching or momentary button
  *            <sc-led>    status lamp
@@ -825,32 +826,37 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
  * inlineEdit(host): rename in place, no dialog. Replaces `host`'s children with an input;
  * Enter or blur commits (onCommit only when the value actually changed), Escape cancels.
  * Keys stay inside the input (stopPropagation) so row and panel handlers don't react mid-edit.
- */export function inlineEdit(host, { value = '', onCommit, placeholder = null, allowEmpty = false } = {}) {
+ * `label` names the input for a screen reader. `onEnd(byKey)` runs once the input is gone, committed or not: a list that
+ * must not be drawn again while a name is typed goes on from there; `byKey`: Enter or Escape, not a blur.
+ */
+export function inlineEdit(host, { value = '', onCommit, onEnd, label = '', placeholder = null, allowEmpty = false } = {}) {
   if (!host || host.querySelector('input')) return;
   const prev = [...host.childNodes];
   const input = document.createElement('input');
   input.className = 'inline-edit';
   input.value = value ?? '';
   if (placeholder != null) input.placeholder = placeholder;
+  if (label) input.setAttribute('aria-label', label);
   input.spellcheck = false;
   host.replaceChildren(input);
   input.focus();
   let done = false;
-  const finish = (commit) => {
+  const finish = (commit, byKey = false) => {
     if (done) return;
     done = true;
     host.replaceChildren(...prev);
     const v = input.value.trim();
     if (commit && (v || allowEmpty) && v !== value) onCommit?.(v);
+    onEnd?.(byKey);
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Enter') {
       e.preventDefault();
-      finish(true);
+      finish(true, true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      finish(false);
+      finish(false, true);
     }
   });
   input.addEventListener('blur', () => finish(true));
@@ -1316,7 +1322,7 @@ const sheet = (css) => {
   return s;
 };
 
-// ───────────────────────── <sc-fader> ─────────────────────────
+// ───────────────────────── <sc-fader>, <sc-knob> ─────────────────────────
 
 const FADER_CSS = sheet(`
 :host { --c: var(--fader-color, var(--accent, #3b82f6)); display:inline-flex; flex-direction:column; align-items:center; gap:4px;
@@ -1328,7 +1334,7 @@ const FADER_CSS = sheet(`
 .thumb { position:absolute; left:50%; bottom:calc(var(--p,0) * 100%); width:32px; height:16px; transform:translate(-50%, 50%);
   border:1px solid var(--border-strong,#4a4a4a); border-radius:0; background:var(--header-2,#303030); cursor:grab; }
 .thumb::after { content:''; position:absolute; left:4px; right:4px; top:50%; height:2px; margin-top:-1px; border-radius:0; background:var(--c); }
-.dragging .thumb { cursor:grabbing; background:var(--header,#272727); }
+:host([dragging]) .thumb { cursor:grabbing; background:var(--header,#272727); }
 :host(:focus-visible) .thumb { outline:2px solid var(--c); outline-offset:1px; }
 .readout { font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #f2f2f2); font-variant-numeric:tabular-nums; min-width:4ch; text-align:center; white-space:nowrap; }
 .label { font:600 10px/1.1 var(--sans, system-ui); letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim, #a0a0a0); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -1342,26 +1348,29 @@ const FADER_CSS = sheet(`
 :host([orientation=horizontal]) .thumb::after { left:50%; right:auto; top:4px; bottom:4px; width:2px; height:auto; margin:0 0 0 -1px; }
 `);
 
-class ScFader extends HTMLElement {
+/**
+ * What a fader and a knob share: a value of 0…1 (`value`, its text by `format`), dragged (Shift: ten times finer),
+ * stepped with the keys and, with `wheel`, the mouse wheel; a double-click sets `default`. `input` comes with every
+ * change by hand and `change` at its end, both with `detail.value` (`detail.fine`: with Shift); `step` is the least that a
+ * key moves it. An element says how a press takes hold: `grab(e, path)`
+ * → { along(e), len, at? }, the pointer's place on a travel of `len` px and the value to jump to, or null beside it.
+ */
+class ScLevel extends HTMLElement {
   static observedAttributes = ['value', 'label', 'format', 'orientation'];
   #value = 0;
   #dragging = false;
   #holdUntil = 0;
   #pending;
-  #els;
+  #readout;
+  #label;
 
-  constructor() {
+  constructor(css, html) {
     super();
     const root = this.attachShadow({ mode: 'open' });
-    root.adoptedStyleSheets = [FADER_CSS];
-    root.innerHTML = `<div class="readout" part="readout"></div><div class="tw" part="track-wrap"><div class="track" part="track"><div class="fill" part="fill"></div><div class="thumb" part="thumb"></div></div></div><div class="label" part="label"></div>`;
-    this.#els = {
-      tw: root.querySelector('.tw'),
-      track: root.querySelector('.track'),
-      thumb: root.querySelector('.thumb'),
-      readout: root.querySelector('.readout'),
-      label: root.querySelector('.label'),
-    };
+    root.adoptedStyleSheets = [css];
+    root.innerHTML = html;
+    this.#readout = root.querySelector('.readout');
+    this.#label = root.querySelector('.label');
     this.addEventListener('pointerdown', this.#onDown);
     this.addEventListener('keydown', this.#onKey);
     this.addEventListener('wheel', this.#onWheel, { passive: false });
@@ -1383,7 +1392,7 @@ class ScFader extends HTMLElement {
         this.value = v;
         return;
       case 'label':
-        this.#els.label.textContent = v ?? '';
+        this.#label.textContent = v ?? '';
         this.setAttribute('aria-label', v ?? '');
         break;
     }
@@ -1395,115 +1404,115 @@ class ScFader extends HTMLElement {
     return this.#value;
   }
 
-  /** External updates are deferred while the user is dragging (and briefly after) to avoid echo jitter. */
+  /** External updates are deferred while it is held to avoid echo jitter. */
   set value(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return;
-    if (this.#dragging || performance.now() < this.#holdUntil) {
+    if (this.held) {
       this.#pending = n;
       return;
     }
     this.#set(n, false);
   }
 
-  get #norm() {
-    return clamp(this.#value);
+  /** In the operator's hand, or just let go. */
+  get held() {
+    return this.#dragging || performance.now() < this.#holdUntil;
   }
 
-  get #horizontal() {
+  get horizontal() {
     return this.getAttribute('orientation') === 'horizontal';
   }
 
-  #set(v, emit, change = false) {
+  #set(v, emit, change = false, fine = false) {
     const clamped = clamp(v);
     if (clamped === this.#value) return;
     this.#value = clamped;
     this.#render();
-    if (emit) this.dispatchEvent(new CustomEvent('input', { detail: { value: clamped }, bubbles: true, composed: true }));
-    if (change) this.dispatchEvent(new CustomEvent('change', { detail: { value: clamped }, bubbles: true, composed: true }));
+    if (emit) this.dispatchEvent(new CustomEvent('input', { detail: { value: clamped, fine }, bubbles: true, composed: true }));
+    if (change) this.dispatchEvent(new CustomEvent('change', { detail: { value: clamped, fine }, bubbles: true, composed: true }));
   }
 
   #format() {
     switch (this.getAttribute('format')) {
       case 'pct':
-        return `${Math.round(this.#norm * 100)}%`;
+        return `${Math.round(this.#value * 100)}%`;
       default:
         return this.#value.toFixed(2);
     }
   }
 
   #render() {
-    if (!this.#els) return;
-    this.style.setProperty('--p', this.#norm.toFixed(5));
+    if (!this.#readout) return;
+    this.style.setProperty('--p', this.#value.toFixed(5));
     const text = this.#format();
-    if (this.#els.readout.textContent !== text) this.#els.readout.textContent = text;
+    if (this.#readout.textContent !== text) this.#readout.textContent = text;
     this.setAttribute('aria-valuenow', String(this.#value));
   }
 
   #renderStatic() {
     this.setAttribute('aria-valuemin', '0');
     this.setAttribute('aria-valuemax', '1');
-    this.setAttribute('aria-orientation', this.#horizontal ? 'horizontal' : 'vertical');
+    this.setAttribute('aria-orientation', this.horizontal ? 'horizontal' : 'vertical');
+  }
+
+  /** Let go: what came from outside meanwhile is shown once the echoes of the hand are over. */
+  #release() {
+    this.#holdUntil = performance.now() + 250;
+    setTimeout(() => {
+      if (this.#pending === undefined || this.held) return;
+      const v = this.#pending;
+      this.#pending = undefined;
+      this.#set(v, false);
+    }, 270);
   }
 
   #onDown = (e) => {
     if (e.button !== 0 || this.hasAttribute('disabled')) return;
-    const path = e.composedPath();
-    if (!path.includes(this.#els.tw)) return;
+    const hold = this.grab(e, e.composedPath());
+    if (!hold) return;
     e.preventDefault();
     this.focus({ preventScroll: true });
-    const rect = this.#els.track.getBoundingClientRect();
-    const horizontal = this.#horizontal;
-    const len = (horizontal ? rect.width : rect.height) || 1;
-    // the pointer's position along the track, growing toward 1 (up, or right when horizontal)
-    const along = (ev) => (horizontal ? ev.clientX : -ev.clientY);
-    let acc = this.#norm;
-    if (!path.includes(this.#els.thumb)) {
-      acc = clamp(horizontal ? (e.clientX - rect.left) / len : 1 - (e.clientY - rect.top) / len);
-      this.#set(acc, true);
-    }
+    const { along, len } = hold;
+    let acc = hold.at ?? this.#value;
+    this.#set(acc, true);
     let last = along(e);
     this.#dragging = true;
-    this.#els.tw.classList.add('dragging');
+    this.toggleAttribute('dragging', true);
     this.setPointerCapture(e.pointerId);
     const move = (ev) => {
       const delta = ((along(ev) - last) / len) * (ev.shiftKey ? 0.1 : 1);
       last = along(ev);
       acc = clamp(acc + delta);
-      this.#set(acc, true);
+      this.#set(acc, true, false, ev.shiftKey);
     };
     const up = () => {
       this.removeEventListener('pointermove', move);
       this.removeEventListener('pointerup', up);
       this.removeEventListener('pointercancel', up);
       this.#dragging = false;
-      this.#els.tw.classList.remove('dragging');
-      this.#holdUntil = performance.now() + 250;
+      this.toggleAttribute('dragging', false);
+      this.#release();
       this.dispatchEvent(new CustomEvent('change', { detail: { value: this.#value }, bubbles: true, composed: true }));
-      setTimeout(() => {
-        if (this.#pending === undefined || this.#dragging) return;
-        const v = this.#pending;
-        this.#pending = undefined;
-        this.#set(v, false);
-      }, 270);
     };
     this.addEventListener('pointermove', move);
     this.addEventListener('pointerup', up);
     this.addEventListener('pointercancel', up);
   };
 
-  #nudge(normDelta) {
-    this.#set(this.#norm + normDelta, true, true);
+  #nudge(delta, fine) {
+    if (this.hasAttribute('disabled')) return;
+    this.#release();
+    this.#set(this.#value + delta, true, true, fine);
   }
 
   #onKey = (e) => {
-    const fine = e.shiftKey ? 0.1 : 1;
-    const step = 0.01;
+    const step = Number(this.getAttribute('step')) || (e.shiftKey ? 0.001 : 0.01);
     const map = {
-      ArrowUp: step * fine,
-      ArrowRight: step * fine,
-      ArrowDown: -step * fine,
-      ArrowLeft: -step * fine,
+      ArrowUp: step,
+      ArrowRight: step,
+      ArrowDown: -step,
+      ArrowLeft: -step,
       PageUp: 0.1,
       PageDown: -0.1,
       Home: -1,
@@ -1511,14 +1520,64 @@ class ScFader extends HTMLElement {
     };
     if (!(e.key in map)) return;
     e.preventDefault();
-    this.#nudge(map[e.key]);
+    this.#nudge(map[e.key], e.shiftKey);
   };
 
   #onWheel = (e) => {
     if (!this.hasAttribute('wheel')) return;
     e.preventDefault();
-    this.#nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.002 : 0.02));
+    this.#nudge((e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 0.002 : 0.02), e.shiftKey);
   };
+}
+
+class ScFader extends ScLevel {
+  constructor() {
+    super(FADER_CSS, `<div class="readout" part="readout"></div><div class="tw" part="track-wrap"><div class="track" part="track"><div class="fill" part="fill"></div><div class="thumb" part="thumb"></div></div></div><div class="label" part="label"></div>`);
+  }
+
+  /** The thumb is dragged from where it is; a press beside it brings it there. */
+  grab(e, path) {
+    const [wrap, track, thumb] = ['.tw', '.track', '.thumb'].map((s) => this.shadowRoot.querySelector(s));
+    if (!path.includes(wrap)) return null;
+    const rect = track.getBoundingClientRect();
+    const { horizontal } = this;
+    const len = (horizontal ? rect.width : rect.height) || 1;
+    return {
+      len,
+      along: (ev) => (horizontal ? ev.clientX : -ev.clientY), // growing toward 1: up, or right when horizontal
+      at: path.includes(thumb) ? null : clamp(horizontal ? (e.clientX - rect.left) / len : 1 - (e.clientY - rect.top) / len),
+    };
+  }
+}
+
+const KNOB_CSS = sheet(`
+:host { --c: var(--fader-color, var(--accent, #3b82f6)); --size: max(20px, var(--target, 0px)); display:inline-flex; align-items:center; gap:5px; min-width:0; vertical-align:middle; user-select:none; -webkit-user-select:none; outline:none; }
+:host([disabled]) { opacity:.45; pointer-events:none; }
+svg { flex:none; width:var(--size); height:var(--size); overflow:visible; fill:none; cursor:ns-resize; touch-action:none; }
+.ring, .fill { stroke-width:3; }
+.ring { stroke:var(--border-strong,#4a4a4a); }
+.fill { stroke:var(--c); stroke-dasharray:var(--p,0) 2; }
+.cap { fill:var(--header-2,#303030); }
+.mark { stroke:var(--text,#f2f2f2); stroke-width:2; transform-origin:12px 12px; transform:rotate(calc(-135deg + var(--p,0) * 270deg)); }
+:host(:hover) .cap, :host([dragging]) .cap { fill:var(--border-strong,#4a4a4a); }
+:host(:focus-visible) svg { outline:2px solid var(--c); outline-offset:1px; }
+.readout { min-width:4ch; font:600 11px/1 var(--mono, ui-monospace, monospace); color:var(--text, #f2f2f2); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.label { font:600 10px/1.1 var(--sans, system-ui); color:var(--text-dim, #a0a0a0); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.label:empty { display:none; }
+`);
+/** Pixels of a drag over a knob's whole range: more than a row is high, for a fine hand. */
+const KNOB_TRAVEL = 160;
+
+class ScKnob extends ScLevel {
+  constructor() {
+    const arc = 'pathLength="1" d="M5.28 18.72A9.5 9.5 0 1 1 18.72 18.72"';
+    super(KNOB_CSS, `<svg viewBox="0 0 24 24" part="knob" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="transparent"/><path class="ring" ${arc}/><path class="fill" ${arc}/><circle class="cap" cx="12" cy="12" r="6.5"/><path class="mark" d="M12 10V4"/></svg><div class="readout" part="readout"></div><div class="label" part="label"></div>`);
+  }
+
+  /** Turned by a drag from where it is: a press alone changes nothing. */
+  grab(_e, path) {
+    return path.includes(this.shadowRoot.querySelector('svg')) ? { len: KNOB_TRAVEL, along: (ev) => ev.clientX - ev.clientY } : null;
+  }
 }
 
 // ───────────────────────── <sc-meter> ─────────────────────────
@@ -1641,6 +1700,7 @@ class ScLed extends HTMLElement {
 
 for (const [name, cls] of [
   ['sc-fader', ScFader],
+  ['sc-knob', ScKnob],
   ['sc-meter', ScMeter],
   ['sc-toggle', ScToggle],
   ['sc-led', ScLed],

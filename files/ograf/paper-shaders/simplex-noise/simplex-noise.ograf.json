@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Paper Simplex Noise",
-    "description": "Paper Shaders simplex noise: soft banded colour noise.",
+    "description": "Paper Shaders simplex noise: soft banded color noise.",
     "id": "paper-simplex-noise",
     "version": "1",
     "v_category": "paper-shaders",
@@ -39,7 +39,7 @@
             "colors": {
                 "type": "string",
                 "title": "Colors",
-                "description": "One colour per line or comma-separated hex values.",
+                "description": "One color per line or comma-separated hex values.",
                 "default": "#4449CF, #FFD1E0, #F94446, #FFD36B, #FFFFFF",
                 "v_procue": {
                     "ftype": "textarea"

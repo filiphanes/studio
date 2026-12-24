@@ -6,17 +6,17 @@
  *  - Tiles operate: a click runs the panel's action (select, recall, start). States are the kit's live vocabulary
  *    (`.sc-tile` is-sel / is-live / is-next / is-off), a thumbnail sits behind the label where the kind has one, and
  *    press-and-swipe selects a range where the panel enables it.
- *  - The table edits: a column per declared field of the record's schema (the manifest), edited in place with a
- *    revision check (`fieldEdit`/`fieldText` in ui.js: references are selects labelled `<id> · <name>`, lists open a
- *    form), plus the panel's read-outs and live faders. A row click selects the object for the Inspector. Row
- *    states come from the kit (`.sc-tbl-row` is-live / is-next / is-warn).
+ *  - The table edits: the shared table of records (@studio/record-table), a column per declared field and per live
+ *    parameter declared beside the record, where a reference reads as the name of its record and a picture shows
+ *    (`showTable`). A row click selects the object for the Inspector. Row states come from the kit (`.sc-tbl-row`
+ *    is-live / is-next / is-warn).
  *  - Both: ＋ in the header, the empty state, the selection highlight, and each item's context menu: the panel's own
  *    items, then edit in the Inspector (selects it), duplicate, delete (hold).
  *
  *   mountObjects(el, ctx, (api) => ({
  *     kind, views: ['tiles', 'table'] | ['table'], view: default view,
  *     rows() → records (default: every record of the kind),
- *     tile(r) → { label?, sub?, image? (default: the record's), thumb?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids) },
+ *     tile(r) → { label?, sub?, image? (default: the record's), thumb?, state?, title? },  onTile(r, e),  swipe: { base(), select(ids, { add }) },
  *     selected(r), rowClass(r), onRow(r, e), rowVersion(r) (derived columns), menu(r) → items,
  *     fields: [field order], hide: [fields], hidden: [columns off by default], cells: { field: column overrides },
  *     columns(api) → extra columns,
@@ -32,48 +32,51 @@
  *
  * Nothing here keeps state outside the panel's closure.
  */
-import { createTable } from '@studio/table';
+import { recordTable } from '@studio/record-table';
 import { segmented } from '@studio/schema-form';
-import { deref } from '@studio/schema-registry';
 import { useShow } from './store.js';
 import { list, nextId, recordKey } from './model.js';
 import { incrementName } from './patch-math.js';
-import { dmxSelection, fieldEdit, fieldText, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, thumbCanvas } from './ui.js';
-import { picture } from './pictures.js';
-import { VIEWS, columnShape, orderFields, pickView, refKinds, swipeIds, withUnit } from './views.js';
+import { dmxSelection, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, thumbCanvas } from './ui.js';
+import { imageWidget, openPictures, picture } from './pictures.js';
+import { VIEWS, pickView, refKinds, swipeIds } from './views.js';
 
 // The pure view math lives in ./views.js (Node-testable); re-exported so consumers keep importing it here.
-export { VIEWS, columnShape, orderFields, pickView, refKinds, swipeIds, withUnit };
+export { VIEWS, pickView, refKinds, swipeIds };
 
 // ───────────────────────── columns ─────────────────────────
 
 /** The `#` column. */
 export const idColumn = (cell) => ({ id: 'id', title: '#', width: '36px', align: 'right', mono: true, sortable: true, hideable: false, value: (r) => r.id, ...(cell ? { cell } : {}) });
 
+/** What a picture's column is: the picture, and its picker under the cell. */
+const PICTURE = { width: 'minmax(36px, .2fr)', align: 'center', mono: false, sortable: false };
+
 /**
- * One column per declared field of a record (its schema from the manifest), each editable in place. `keyOf(r)` is
- * the record's KV key (default `dmx/<kind>/<id>`); `cells` overrides parts of a field's column.
+ * The shared table of records (@studio/record-table) of one kind of show object: `#` first, a reference by the name of its
+ * record, a picture as the picture. `keyOf(r)` is the record's KV key (default `dmx/<kind>/<id>`), `cells` overrides parts
+ * of a column, `before` and `after` are the panel's own columns; the rest are the table's options.
  */
-export function schemaColumns(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.id), sample, fields = [], hide = [], cells = {} }) {
-  const t = ctx.t;
-  const f = formSchema(sample ?? keyOf({ id: 1 }), model);
-  const props = f?.schema?.properties ?? {};
-  return orderFields(props, fields)
-    .filter((p) => !hide.includes(p))
-    .map((prop) => {
-      const raw = props[prop];
-      const s = deref(raw, f.root);
-      const ref = s['x-ui']?.ref;
-      return {
-        id: prop,
-        title: s.titleKey ? t(s.titleKey) : prop,
-        ...columnShape(prop, s),
-        value: (r) => (s.type === 'array' ? (r[prop]?.length ?? 0) : ref ? label(model, ref, r[prop]) : r[prop]),
-        cell: s['x-ui']?.widget === 'dmxImage' ? (r) => ctx.ui.h('span', { class: 'dmx-pic-cell' }, picture(ctx, r[prop])) : (r) => withUnit(fieldText(t, model, raw, f.root, r[prop]), s['x-ui']?.unit),
-        edit: (r) => fieldEdit(ctx, model, keyOf(r), r, prop),
-        ...cells[prop],
-      };
-    });
+export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.id), before = [idColumn()], cells = {}, ...options }) {
+  const form = () => formSchema(keyOf({ id: 1 }), model);
+  const pictures = Object.entries(form()?.schema.properties ?? {}).filter(([, s]) => s['x-ui']?.widget === 'dmxImage');
+  return recordTable(ctx, {
+    keyOf,
+    form,
+    before,
+    cells: { ...cells, ...Object.fromEntries(pictures.map(([prop]) => [prop, { ...PICTURE, cell: (r) => ctx.ui.h('span', { class: 'dmx-pic-cell' }, picture(ctx, r[prop])), ...cells[prop] }])) },
+    text(s, value) {
+      const { ref, none } = s['x-ui'] ?? {};
+      if (!ref || value == null) return undefined;
+      return none && !value ? ctx.t(none) : label(model, ref, value);
+    },
+    edit(e) {
+      const ui = e.schema['x-ui'];
+      if (ui?.widget === 'dmxImage') return { open: (cell) => openPictures(ctx, cell, { value: e.value ?? '', set: ui.set, onPick: e.onCommit }) };
+      return { ...e, widgets: { dmxImage: imageWidget(ctx) } };
+    },
+    ...options,
+  });
 }
 
 /** A thumbnail column (`spec(r)` → a lib/thumbs.js spec, or null). */
@@ -86,49 +89,14 @@ export const thumbColumn = (title, spec, version = (r) => JSON.stringify(r.value
   version,
 });
 
-/**
- * A live fader per row (a group master, an effect's size, a cuelist's level): built once per row, so a re-render
- * never drops a drag; `sync()` feeds the live values in. `get(id)` and `set(id, v)` work in 0..1; `readout: false`
- * hides the fader's own percentage (a value with another unit shows it in its own column).
- */
-export function faderColumn(ctx, { id, title, width = 'minmax(80px, .8fr)', get, set, format = 'pct', readout = true, cellTitle }) {
-  const { h } = ctx.ui;
-  const faders = new Map(); // row id → its fader
-  return {
-    column: {
-      id,
-      title,
-      width,
-      value: (r) => get(r.id),
-      version: () => 0,
-      ...(cellTitle ? { cellTitle } : {}),
-      cell: (r) => {
-        const fd = h('sc-fader', { orientation: 'horizontal', format, default: '1' });
-        faders.set(r.id, fd);
-        fd.value = get(r.id);
-        fd.addEventListener('input', (e) => set(r.id, e.detail.value));
-        return h('span', { class: readout ? 'dmx-fader-cell' : 'dmx-fader-cell bare' }, fd);
-      },
-    },
-    /** Feed the live values in; `ids` (the rows shown) prunes faders of rows that went away. */
-    sync(ids = null) {
-      const keep = ids && new Set(ids);
-      for (const [rid, fd] of faders) {
-        if (keep && !keep.has(rid)) faders.delete(rid);
-        else fd.value = get(rid);
-      }
-    },
-  };
-}
-
 // ───────────────────────── tiles ─────────────────────────
 
 /**
  * A grid of `.sc-tile` buttons, updated in place by id: `set(items)` with items
- * `{ id, label, sub?, image?, thumb?, state?, title?, num? }` (`image`: an image field's value, shown instead of the thumbnail). `onClick(item, e)`, `menu(item)` → context menu items,
+ * `{ id, label, sub?, image?, thumb?, state?, title?, num? }` (`image`: an image field's value, shown instead of the thumbnail; `current`: the one that is on). `size`: the pixels a thumbnail is painted with. `onClick(item, e)`, `menu(item)` → context menu items,
  * `swipe(ids, { add })` (optional) selects the range a press-and-swipe covers.
  */
-export function createTiles(ctx, { onClick, menu = null, swipe = null, className = '' } = {}) {
+export function createTiles(ctx, { onClick, menu = null, swipe = null, className = '', size = {} } = {}) {
   const { h } = ctx.ui;
   const el = h('div', { class: `sc-tiles${swipe ? ' swipe' : ''}${className ? ` ${className}` : ''}`, role: 'group' });
   const tiles = new Map(); // id → { el, key }
@@ -141,11 +109,13 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
     return b;
   };
   const fill = (b, it) => {
-    const media = picture(ctx, it.image, 'sc-tile-thumb') ?? thumbCanvas(it.thumb, { cls: 'sc-tile-thumb' });
+    const media = picture(ctx, it.image, 'sc-tile-thumb') ?? thumbCanvas(it.thumb, { ...size, cls: 'sc-tile-thumb' });
     b.className = `sc-tile${it.state ? ` ${it.state}` : ''}`;
     b.title = it.title ?? '';
     if (it.state?.includes('is-sel')) b.setAttribute('aria-pressed', 'true');
     else b.removeAttribute('aria-pressed');
+    if (it.current) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
     b.replaceChildren(...[media, h('span', { class: 'sc-tile-num' }, String(it.num ?? it.id)), h('span', { class: 'sc-tile-label' }, it.label ?? ''), it.sub ? h('span', { class: 'sc-tile-sub' }, it.sub) : null].filter(Boolean));
   };
 
@@ -199,7 +169,7 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
       const els = list.map((it) => {
         let tile = tiles.get(it.id);
         if (!tile) tiles.set(it.id, (tile = { el: build(it), key: null }));
-        const key = JSON.stringify([it.label, it.sub, it.state, it.title, it.image, it.thumb, it.num]);
+        const key = JSON.stringify([it.label, it.sub, it.state, it.title, it.image, it.thumb, it.num, it.current]);
         if (tile.key !== key) {
           tile.key = key;
           fill(tile.el, it);
@@ -250,8 +220,8 @@ function actions(api, spec) {
 }
 
 /**
- * The table of one kind: schema columns + the spec's extras, selection, row states and menus. Returns
- * { el, render(), table, kinds } (`kinds`: what its cells show, for the panel's change filter).
+ * The table of one kind with the panel's selection, row states and menus. Returns
+ * { el, render(), kinds } (`kinds`: what its cells show, for the panel's change filter).
  */
 function objectTable(api, spec) {
   const { ctx, t, model, sel } = api;
@@ -262,13 +232,14 @@ function objectTable(api, spec) {
   const refNames = () => JSON.stringify([...kinds].filter((k) => k !== kind && model.rec[k]).map((k) => [...model.rec[k]].map(([id, r]) => [id, r.name])));
   let epoch = '';
   const rows = () => spec.rows?.() ?? list(model, kind);
-  const extra = spec.columns?.(api) ?? [];
-  const faders = extra.filter((c) => c?.column);
-  const table = createTable({
-    fill: true,
+  const table = showTable(ctx, model, {
+    kind,
+    fields: spec.fields,
+    hide: spec.hide,
+    cells: spec.cells,
+    after: spec.columns?.(api) ?? [],
     label: spec.label ?? kindTitle(t, kind),
     empty: spec.emptyText ?? t('objects.none'),
-    rowKey: (r) => String(r.id),
     rowVersion: (r) => `${JSON.stringify(r)}|${epoch}|${spec.rowVersion?.(r) ?? ''}`,
     rowSelected: spec.selected ?? ((r) => sel.isPicked(kind, r.id)),
     rowClass: spec.rowClass,
@@ -277,14 +248,11 @@ function objectTable(api, spec) {
       const own = spec.menu?.(r) ?? [];
       return [...own, ...(own.length ? ['-'] : []), ...baseMenu(api, r, acts)];
     },
-    state: ctx.state,
     store: spec.store ?? `cols.${kind}`,
     hidden: spec.hidden ?? [],
-    columns: [idColumn(), ...schemaColumns(ctx, model, { kind, fields: spec.fields, hide: spec.hide, cells: spec.cells }), ...extra.map((c) => c?.column ?? c).filter(Boolean)],
   });
   return {
     el: table.el,
-    table,
     kinds,
     acts,
     rows,
@@ -292,7 +260,6 @@ function objectTable(api, spec) {
       epoch = refNames();
       const rs = rows();
       table.setRows(rs);
-      for (const fd of faders) fd.sync(rs.map((r) => r.id));
       return rs;
     },
   };
@@ -387,7 +354,7 @@ export function mountObjects(el, ctx, configure) {
     return createTiles(ctx, {
       onClick: (it, e) => spec.onTile?.(record(it) ?? it, e),
       menu: (it) => (record(it) ? menu(record(it)) : []),
-      swipe: spec.swipe ? (ids, { add }) => spec.swipe.select(add ? [...new Set([...spec.swipe.base(), ...ids])] : ids) : null,
+      swipe: spec.swipe ? (ids, { add }) => spec.swipe.select(add ? [...new Set([...spec.swipe.base(), ...ids])] : ids, { add }) : null,
     });
   }
 

@@ -13,7 +13,7 @@
 //   dispersion  0-100  red/blue split of the refracted picture
 //   blur        0-100  frosting (CSS blur after the refraction)
 //   highlight   0-100  specular rim and inner glow
-//   tint/tintOpacity   the glass colour over the picture
+//   tint/tintOpacity   the glass color over the picture
 //
 // The filter is defined in this shadow root and referenced by
 // url(#id); the id is unique per instance (several sources can show

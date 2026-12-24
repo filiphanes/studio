@@ -1,6 +1,6 @@
 /**
  * DMX Output: the 512 channels of a universe as the local mirror computes them (~30 Hz while visible) — a bar view
- * (one bar per channel, coloured by channel type) or a grid of values. The header has a button per universe with
+ * (one bar per channel, colored by channel type) or a grid of values. The header has a button per universe with
  * patched fixtures. Hovering shows the channel, its channel type, value and fixture in the header; clicking selects
  * that fixture (Shift/Ctrl/⌘ adds). The selected fixtures, or those of the selected group, are marked.
  * The preview is the local engine fed from the show's records: with no backend it still shows what the output
@@ -55,7 +55,7 @@ export function mount(el, ctx) {
   el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), banner, errBanner, h('div', { class: 'sc-scroll' }, body)));
 
   // The universe shown: { u, cv, seen, flags, look, px }. `seen` is what the canvas shows (drawGrid's cells, or the bars'
-  // frame), `flags` the marks on the cells, `look` the grid's colours and scale, `px` the device pixels per CSS pixel.
+  // frame), `flags` the marks on the cells, `look` the grid's colors and scale, `px` the device pixels per CSS pixel.
   let view = null;
   let structure = '';
   /** The universe to show, null without patched fixtures. */

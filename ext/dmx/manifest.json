@@ -299,7 +299,10 @@
           "type": "string",
           "default": "",
           "maxLength": 80,
-          "titleKey": "schemas.name"
+          "titleKey": "schemas.name",
+          "x-ui": {
+            "own": true
+          }
         },
         "fixtureType": {
           "type": "integer",
@@ -321,7 +324,10 @@
           "titleKey": "schemas.address",
           "minimum": 1,
           "maximum": 512,
-          "default": 1
+          "default": 1,
+          "x-ui": {
+            "own": true
+          }
         },
         "position": {
           "type": "object",
@@ -425,6 +431,11 @@
         "lines": {
           "type": "array",
           "titleKey": "schemas.lines",
+          "descriptionKey": "schemas.lines.description",
+          "x-ui": {
+            "block": true,
+            "expanded": true
+          },
           "items": {
             "type": "object",
             "properties": {
@@ -440,7 +451,10 @@
                   "group"
                 ],
                 "default": "fixture",
-                "titleKey": "schemas.target"
+                "titleKey": "schemas.target",
+                "x-ui": {
+                  "widget": "select"
+                }
               },
               "from": {
                 "type": "integer",
@@ -457,6 +471,42 @@
                 "type": "integer",
                 "titleKey": "schemas.to",
                 "minimum": 1,
+                "default": 1,
+                "x-ui": {
+                  "visibleWhen": {
+                    "thru": true
+                  }
+                }
+              },
+              "subFrom": {
+                "type": "integer",
+                "titleKey": "schemas.subFrom",
+                "descriptionKey": "schemas.subFrom.description",
+                "minimum": 0,
+                "maximum": 255,
+                "default": 0
+              },
+              "subTo": {
+                "type": "integer",
+                "titleKey": "schemas.subTo",
+                "descriptionKey": "schemas.subTo.description",
+                "minimum": 0,
+                "maximum": 255,
+                "default": 0,
+                "x-ui": {
+                  "visibleWhen": {
+                    "subFrom": {
+                      "pattern": "^[1-9]"
+                    }
+                  }
+                }
+              },
+              "every": {
+                "type": "integer",
+                "titleKey": "schemas.every",
+                "descriptionKey": "schemas.every.description",
+                "minimum": 1,
+                "maximum": 2048,
                 "default": 1
               }
             },
@@ -480,7 +530,11 @@
       "titleKey": "schemas.groupMaster",
       "minimum": 0,
       "maximum": 1,
-      "default": 1
+      "default": 1,
+      "x-ui": {
+        "unit": "%",
+        "factor": 100
+      }
     },
     "dmx/preset/*": {
       "type": "object",
@@ -512,7 +566,8 @@
                 "minimum": 1,
                 "titleKey": "schemas.channelType",
                 "x-ui": {
-                  "ref": "channel-type"
+                  "ref": "channel-type",
+                  "unique": true
                 }
               },
               "value": {
@@ -520,7 +575,11 @@
                 "titleKey": "schemas.value",
                 "minimum": 0,
                 "maximum": 1,
-                "default": 0
+                "default": 0,
+                "x-ui": {
+                  "unit": "%",
+                  "factor": 100
+                }
               }
             },
             "required": [
@@ -529,8 +588,7 @@
             ]
           },
           "x-ui": {
-            "block": true,
-            "widget": "dmxPreset"
+            "block": true
           }
         }
       },
@@ -621,14 +679,21 @@
       "titleKey": "schemas.cuelistLevel",
       "minimum": 0,
       "maximum": 1,
-      "default": 1
+      "default": 1,
+      "x-ui": {
+        "unit": "%",
+        "factor": 100
+      }
     },
     "dmx/cuelist/*/current": {
       "type": "number",
       "titleKey": "schemas.current",
       "minimum": 0,
       "default": 0,
-      "descriptionKey": "schemas.current.description"
+      "descriptionKey": "schemas.current.description",
+      "x-ui": {
+        "widget": "dmxCue"
+      }
     },
     "dmx/cuelist/*/live": {
       "type": "object",
@@ -677,6 +742,15 @@
           "default": "",
           "maxLength": 80,
           "titleKey": "schemas.name"
+        },
+        "image": {
+          "type": "string",
+          "default": "",
+          "titleKey": "schemas.image",
+          "x-ui": {
+            "widget": "dmxImage",
+            "set": "preset"
+          }
         },
         "fadeSec": {
           "type": "number",
@@ -731,7 +805,8 @@
                 "minimum": 1,
                 "titleKey": "schemas.effect",
                 "x-ui": {
-                  "ref": "effect"
+                  "ref": "effect",
+                  "unique": true
                 }
               },
               "level": {
@@ -739,7 +814,11 @@
                 "titleKey": "schemas.effectLevel",
                 "minimum": 0,
                 "maximum": 1,
-                "default": 1
+                "default": 1,
+                "x-ui": {
+                  "unit": "%",
+                  "factor": 100
+                }
               }
             },
             "required": [
@@ -748,8 +827,7 @@
             ]
           },
           "x-ui": {
-            "block": true,
-            "widget": "dmxCueEffects"
+            "block": true
           }
         },
         "values": {
@@ -784,16 +862,11 @@
             "set": "effect"
           }
         },
-        "master": {
-          "type": "integer",
-          "titleKey": "schemas.master",
-          "descriptionKey": "schemas.master.description",
-          "minimum": 0,
-          "default": 0,
-          "x-ui": {
-            "ref": "speed-master",
-            "none": "schemas.master.none"
-          }
+        "tempo": {
+          "type": "boolean",
+          "titleKey": "schemas.tempo",
+          "descriptionKey": "schemas.tempo.description",
+          "default": false
         },
         "speedHz": {
           "type": "number",
@@ -806,7 +879,7 @@
             "unit": "Hz",
             "scale": "log",
             "visibleWhen": {
-              "master": 0
+              "tempo": false
             }
           }
         },
@@ -833,7 +906,8 @@
                 "minimum": 1,
                 "titleKey": "schemas.channelType",
                 "x-ui": {
-                  "ref": "channel-type"
+                  "ref": "channel-type",
+                  "own": true
                 }
               },
               "curve": {
@@ -949,7 +1023,8 @@
                 "x-ui": {
                   "unit": "°",
                   "factor": 360,
-                  "step": 0.013888888888888888
+                  "step": 0.013888888888888888,
+                  "own": true
                 }
               },
               "offset": {
@@ -1028,11 +1103,213 @@
               "swing"
             ]
           }
+        },
+        "pixels": {
+          "type": "object",
+          "titleKey": "schemas.pixels",
+          "descriptionKey": "schemas.pixels.description",
+          "properties": {
+            "source": {
+              "type": "string",
+              "titleKey": "schemas.pixels.source",
+              "descriptionKey": "schemas.pixels.source.description",
+              "default": "main",
+              "maxLength": 160,
+              "x-ui": {
+                "widget": "dmxPicture"
+              }
+            },
+            "frameRate": {
+              "type": "integer",
+              "titleKey": "schemas.pixels.frameRate",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 30,
+              "x-ui": {
+                "unit": "fps"
+              }
+            },
+            "gamma": {
+              "type": "number",
+              "titleKey": "schemas.pixels.gamma",
+              "descriptionKey": "schemas.pixels.gamma.description",
+              "minimum": 1,
+              "maximum": 3,
+              "default": 1,
+              "x-ui": {
+                "step": 0.1
+              }
+            },
+            "red": {
+              "type": "integer",
+              "titleKey": "schemas.pixels.red",
+              "minimum": 0,
+              "default": 0,
+              "x-ui": {
+                "ref": "channel-type",
+                "none": "schemas.none"
+              }
+            },
+            "green": {
+              "type": "integer",
+              "titleKey": "schemas.pixels.green",
+              "minimum": 0,
+              "default": 0,
+              "x-ui": {
+                "ref": "channel-type",
+                "none": "schemas.none"
+              }
+            },
+            "blue": {
+              "type": "integer",
+              "titleKey": "schemas.pixels.blue",
+              "minimum": 0,
+              "default": 0,
+              "x-ui": {
+                "ref": "channel-type",
+                "none": "schemas.none"
+              }
+            },
+            "areas": {
+              "type": "array",
+              "titleKey": "schemas.pixels.areas",
+              "descriptionKey": "schemas.pixels.areas.description",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fixture": {
+                    "type": "integer",
+                    "titleKey": "schemas.pixels.target",
+                    "minimum": 1,
+                    "x-ui": {
+                      "ref": "fixture",
+                      "widget": "dmxTarget"
+                    }
+                  },
+                  "group": {
+                    "type": "integer",
+                    "titleKey": "schemas.group",
+                    "descriptionKey": "schemas.pixels.group.description",
+                    "minimum": 1,
+                    "x-ui": {
+                      "ref": "group"
+                    }
+                  },
+                  "x": {
+                    "type": "number",
+                    "titleKey": "schemas.pixels.x",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "y": {
+                    "type": "number",
+                    "titleKey": "schemas.pixels.y",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "width": {
+                    "type": "number",
+                    "titleKey": "schemas.pixels.width",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "height": {
+                    "type": "number",
+                    "titleKey": "schemas.pixels.height",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0,
+                    "x-ui": {
+                      "unit": "%",
+                      "factor": 100,
+                      "step": 0.001
+                    }
+                  },
+                  "columns": {
+                    "type": "integer",
+                    "titleKey": "schemas.pixels.columns",
+                    "descriptionKey": "schemas.pixels.columns.description",
+                    "minimum": 0,
+                    "maximum": 512,
+                    "default": 0,
+                    "x-ui": {
+                      "none": "pixels.auto",
+                      "drag": "step"
+                    }
+                  },
+                  "rows": {
+                    "type": "integer",
+                    "titleKey": "schemas.pixels.rows",
+                    "descriptionKey": "schemas.pixels.rows.description",
+                    "minimum": 0,
+                    "maximum": 512,
+                    "default": 1,
+                    "x-ui": {
+                      "none": "pixels.auto",
+                      "drag": "step"
+                    }
+                  },
+                  "reverse": {
+                    "type": "boolean",
+                    "titleKey": "schemas.pixels.reverse",
+                    "descriptionKey": "schemas.pixels.reverse.description",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height",
+                  "columns",
+                  "rows",
+                  "reverse"
+                ],
+                "x-ui": {
+                  "table": true
+                }
+              },
+              "x-ui": {
+                "block": true,
+                "all": true
+              }
+            }
+          },
+          "required": [
+            "source",
+            "frameRate",
+            "gamma",
+            "red",
+            "green",
+            "blue",
+            "areas"
+          ],
+          "x-ui": {
+            "widget": "dmxPixels",
+            "block": true
+          }
         }
       },
       "required": [
         "name",
-        "master",
         "speedHz",
         "rows"
       ]
@@ -1042,7 +1319,12 @@
       "titleKey": "schemas.effectLevel",
       "minimum": 0,
       "maximum": 1,
-      "default": 0
+      "default": 0,
+      "x-ui": {
+        "unit": "%",
+        "factor": 100,
+        "reset": 1
+      }
     },
     "dmx/effect/*/live": {
       "type": "object",
@@ -1068,32 +1350,15 @@
           "x-ui": {
             "unit": "Hz"
           }
+        },
+        "cells": {
+          "type": "array",
+          "titleKey": "schemas.pixels.cells",
+          "descriptionKey": "schemas.pixels.cells.description",
+          "items": {
+            "type": "integer"
+          }
         }
-      }
-    },
-    "dmx/speed-master/*": {
-      "type": "object",
-      "titleKey": "schemas.speedMaster",
-      "properties": {
-        "name": {
-          "type": "string",
-          "default": "",
-          "maxLength": 80,
-          "titleKey": "schemas.name"
-        }
-      },
-      "required": [
-        "name"
-      ]
-    },
-    "dmx/speed-master/*/bpm": {
-      "type": "number",
-      "titleKey": "schemas.bpm",
-      "minimum": 0,
-      "maximum": 1000,
-      "default": 120,
-      "x-ui": {
-        "unit": "bpm"
       }
     },
     "dmx/interface/*": {
@@ -1187,12 +1452,32 @@
       "titleKey": "schemas.gm",
       "minimum": 0,
       "maximum": 1,
-      "default": 1
+      "default": 1,
+      "x-ui": {
+        "unit": "%",
+        "factor": 100
+      }
     },
     "dmx/blackout": {
       "type": "boolean",
       "default": false,
       "titleKey": "schemas.blackout"
+    },
+    "dmx/bpm": {
+      "type": "number",
+      "titleKey": "schemas.bpm",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 120,
+      "x-ui": {
+        "unit": "bpm",
+        "step": 1,
+        "span": [
+          0,
+          300
+        ],
+        "drag": "step"
+      }
     },
     "dmx/timecode/source": {
       "type": "string",
@@ -1380,7 +1665,6 @@
           "dmx.cuelist",
           "dmx.cue",
           "dmx.effect",
-          "dmx.speed-master",
           "dmx.universe",
           "dmx.interface"
         ],
@@ -1417,6 +1701,14 @@
           "cuelist": 1
         },
         "order": 61
+      }
+    },
+    "playout.sampler": {
+      "effect": {
+        "address": "dmx/effect/{id}",
+        "field": "pixels",
+        "on": "dmx/effect/{id}/live",
+        "frames": "dmx/effect/{id}/@rgb"
       }
     }
   }

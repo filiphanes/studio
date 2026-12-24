@@ -11,10 +11,10 @@
  * `curl -X PUT -d lyrics …/hub/ext/restart` arrives as the string it looks like.
  */
 import { Encoding } from './zenoh-native/types.js';
+import { utf8, utf8Read } from './zenoh-native/bytes.js';
 
 const td = new TextDecoder();
 const tdStrict = new TextDecoder('utf-8', { fatal: true });
-const te = new TextEncoder();
 const EMPTY = new Uint8Array(0);
 
 export const JSON_ENCODING = Encoding.APPLICATION_JSON;
@@ -25,11 +25,19 @@ export function encodePayload(value) {
   if (value === undefined || value === null) return { data: EMPTY, encoding: JSON_ENCODING };
   if (value instanceof Uint8Array) return { data: value, encoding: BYTES_ENCODING };
   if (ArrayBuffer.isView(value)) return { data: new Uint8Array(value.buffer, value.byteOffset, value.byteLength), encoding: BYTES_ENCODING };
-  return { data: te.encode(JSON.stringify(value)), encoding: JSON_ENCODING };
+  return { data: utf8(JSON.stringify(value)), encoding: JSON_ENCODING };
 }
 
 /** KV values are JSON records. */
-export const encodeJSON = (value) => te.encode(JSON.stringify(value === undefined ? null : value));
+export const encodeJSON = (value) => utf8(JSON.stringify(value === undefined ? null : value));
+
+function json(bytes) {
+  try {
+    return JSON.parse(utf8Read(bytes, 0, bytes.length));
+  } catch {
+    return lenient(bytes);
+  }
+}
 
 function lenient(bytes) {
   let text;
@@ -56,17 +64,12 @@ export function mediaType(encoding) {
 /** Payload bytes → a value. Raw bytes come back as the given view (treat it as read-only). */
 export function decode(bytes, encoding) {
   if (!bytes?.length) return null;
+  if (encoding?.id === JSON_ENCODING.id) return json(bytes); // nearly every sample
   const type = mediaType(encoding);
   if (type === 'application/octet-stream') return bytes;
   if (type.startsWith('text/') && type !== 'text/json') return td.decode(bytes);
   if (type === 'zenoh/string') return td.decode(bytes);
-  if (type === 'application/json' || type === 'text/json' || type.endsWith('+json')) {
-    try {
-      return JSON.parse(td.decode(bytes));
-    } catch {
-      return lenient(bytes);
-    }
-  }
+  if (type === 'application/json' || type === 'text/json' || type.endsWith('+json')) return json(bytes);
   return lenient(bytes);
 }
 

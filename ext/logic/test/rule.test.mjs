@@ -7,7 +7,7 @@ import test from 'node:test';
 import { compileRule, feedsItself, nameFor, renameSource, ruleProblems } from '../common.js';
 import { compileFormula, compileText } from '../formula.js';
 
-const calc = (text, values = {}) => compileFormula(text, Object.keys(values))(values);
+const calc = (text, values = {}) => compileFormula(text, Object.keys(values))(Object.values(values));
 
 test('formulas calculate, compare and choose', () => {
   assert.equal(calc('1 + 2 * 3'), 7);
@@ -33,8 +33,8 @@ test('a formula with a missing value or no finite result gives nothing', () => {
   assert.equal(calc('1 / 0'), undefined);
   assert.equal(calc('db(0)'), undefined);
   assert.equal(calc('if(a, 1, 2)', { a: undefined }), undefined);
-  assert.equal(compileText('Verse {n}', ['n'])({ n: undefined }), undefined);
-  assert.equal(compileText('Verse {n + 1} of {all}', ['n', 'all'])({ n: 1, all: 4 }), 'Verse 2 of 4');
+  assert.equal(compileText('Verse {n}', ['n'])([undefined]), undefined);
+  assert.equal(compileText('Verse {n + 1} of {all}', ['n', 'all'])([1, 4]), 'Verse 2 of 4');
 });
 
 test('formulas refuse what they do not know, and never run JavaScript', () => {
@@ -61,7 +61,7 @@ const evaluate = (rule, state) => {
   assert.deepEqual(ruleProblems(full), []);
   const plan = compileRule(full);
   const values = plan.read((key) => state[key]);
-  return { met: plan.met(values), checks: plan.checks(values), writes: plan.writes(plan.results(values)), targets: plan.targets };
+  return { met: plan.met(values), checks: plan.checks(values), writes: plan.writes(values), targets: plan.targets };
 };
 const convert = (item, a) => evaluate({ in: { a: 'x/a' }, then: [{ to: 'x/out', ...item }] }, { 'x/a': a }).writes[0];
 

@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Solid color",
-    "description": "Full-frame solid colour, for backdrops or keying.",
+    "description": "Full-frame solid color, for backdrops or keying.",
     "id": "solid-color",
     "version": "1",
     "supportsRealTime": true,

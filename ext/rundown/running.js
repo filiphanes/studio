@@ -171,13 +171,18 @@ export function createRunning({ watch, now, publish, changed: onChange = () => {
         }, SETTLE);
       });
     },
-    /** What was running when the engine stopped, from its last record: `cueOf(list, id)` is the cue, or null. */
+    /**
+     * What was running when the engine stopped, from its last record: `cueOf(list, id)` is the cue, or null. Of two cues in
+     * one place the later has it, and a cue fired since keeps its own.
+     */
     restore(record, cueOf, items) {
+      const taken = new Set(places.keys());
       for (const { list, cue: id, since, of, on, pausedAt } of Array.isArray(record) ? record : []) {
         if (pausedAt) held.set(`${list}/${id}`, pausedAt);
         const cue = cueOf(list, id);
         for (const air of cue ? onAirOf(cue, items) : []) {
-          if (places.has(air.on) || !Object.hasOwn(on ?? {}, air.on)) continue;
+          if (taken.has(air.on) || !Object.hasOwn(on ?? {}, air.on)) continue;
+          places.delete(air.on);
           places.set(air.on, { list, cue: id, of, since, settling: false, content: on[air.on], air });
         }
       }
@@ -197,12 +202,12 @@ export function createRunning({ watch, now, publish, changed: onChange = () => {
       return [...out.values()];
     },
     /**
-     * Whether a cue still has a place it took: `null` while its owners settle, else true or false. A sound that is over keeps
-     * its place until something else takes it.
+     * Whether a cue still has a place it took: `null` while its owners settle or their records are read, else true or false.
+     * A sound that is over keeps its place until something else takes it.
      */
     holds(list, id) {
       const mine = [...places.values()].filter((place) => place.list === list && place.cue === id);
-      if (mine.some((place) => place.settling)) return null;
+      if (loading || mine.some((place) => place.settling)) return null;
       return mine.some((place) => read(place.air.on) && same(read(place.air.content), place.content));
     },
     /** The seconds the first clip of a cue plays for, as its owner knows it, else 0. */

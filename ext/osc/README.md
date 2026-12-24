@@ -29,8 +29,7 @@ Send to UDP port **9000** of any machine of the show. The panel shows the ports 
   A position is a message of numbers of which one has a fraction.
 - **Bundles** are taken apart and carried out in order, on arrival: their time tag is ignored, since OSC does not say
   whose clock it is.
-- An address with characters that OSC reserves for patterns (`* ? # [ ] { }`), with a space or with an empty part is
-  ignored, with a line in the log.
+- An address with `*`, `?`, `#` or `$`, with a space or with an empty part is ignored, with a line in the log.
 
 What a message could not do (no such command, nobody owns the key, the owner refuses the value) is an error toast and
 `event/osc/error`, the same one at most every 5 s.
@@ -65,16 +64,8 @@ counts twice, so point a controller at one of them.
 The Rundown's show check (✓) reports a machine that does not listen, and a device without an address or with a name
 that cannot be found.
 
-## State and API
-
-| Key | Meaning |
-| --- | --- |
-| `config/osc/<id>` | A device: `{ name, machine, host, port, numbers }`; saved with the show, written by the panel |
-| `osc/<machine>/status` | `{ state: "listening" \| "error", port, error? }`; not saved |
-| `osc/@in/<address>` | Stream: what is received |
-| `osc/@out/<device>/<address>` | Stream: what is to be sent |
-| `osc/@command/send` | `{ device, address, args?, types? }`; replies when it is sent. `offline` when the device's machine does not answer |
-| queryable `osc/<machine>/@check` | What this machine could not do now |
+The keys and the command are in [docs/reference/osc.md](../../docs/reference/osc.md). `osc.send` replies when the
+message is sent, and with `offline` when the device's machine does not answer.
 
 ## Code
 

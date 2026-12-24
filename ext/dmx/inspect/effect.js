@@ -1,14 +1,14 @@
 /**
  * The `dmxEffect` form widget: the channels an effect moves (its rows), one form for all of them. The toggle above it
  * chooses what the form edits: every channel at once, or one of them with what is its own (its channel type and phase).
- * A field in which the chosen channels differ is marked ≠; setting it makes them equal. Add offers the channel types that
+ * A field in which the chosen channels differ shows their range or ≠; setting it makes them equal. Add offers the channel types that
  * the fixtures of the group have and the effect does not move yet.
  *
  * The picture is the engine's: one cycle of each channel's curve, and a dot for every fixture where it is in it now.
  *
  *   const { widget, dispose } = effectWidget(ctx, show, id)
  */
-import { recordForm, segmented } from '@studio/schema-form';
+import { recordForm, segmented, several } from '@studio/schema-form';
 import { channelsOf } from '../lib/model.js';
 import { effectSpec, paint } from '../lib/thumbs.js';
 
@@ -16,11 +16,8 @@ const CSS = `
 .dmx-fx { display:flex; flex-direction:column; gap:1px; }
 .dmx-fx > canvas { display:block; width:100%; height:64px; background:var(--bg-deep); }
 .dmx-fx > .sf-seg { flex-wrap:wrap; }
-.dmx-fx-ne { align-self:center; width:20px; text-align:center; color:var(--warn); font:600 12px var(--mono); }
 `;
 const ALL = 'all';
-/** What only one channel has: hidden while the form edits several. */
-const OWN = new Set(['channelType', 'phase']);
 
 export function effectWidget(ctx, show, effectId) {
   const { h, Btn, IconBtn, injectCss, openMenu } = ctx.ui;
@@ -41,6 +38,7 @@ export function effectWidget(ctx, show, effectId) {
     add.hidden = readOnly;
 
     const edited = () => (chosen === ALL ? rows.map((_, i) => i) : [chosen]);
+    const shown = () => several(edited().map((i) => rows[i]));
     const name = (ct) => model.rec['channel-type'].get(ct)?.name ?? `#${ct}`;
     const change = (next) => {
       emit(next);
@@ -53,18 +51,13 @@ export function effectWidget(ctx, show, effectId) {
     };
 
     function build() {
-      const several = chosen === ALL && rows.length > 1;
-      const first = rows[edited()[0]];
-      form = first
-        ? recordForm(item, first, {
+      form = rows.length
+        ? recordForm(item, shown(), {
+            several: chosen === ALL && rows.length > 1,
             root: item,
             t: ft,
             idPrefix: `${id}-${chosen}`,
-            hide: (key, path) => several && path.length === 1 && OWN.has(key),
-            fieldActions: (key) => {
-              if (key === 'channelType' && !readOnly) return IconBtn({ icon: 'close', title: t('effects.removeChannel'), class: 'sf-mini sf-del', onClick: () => change(rows.filter((_, i) => i !== edited()[0])) });
-              return edited().some((i) => rows[i][key] !== first[key]) ? h('span', { class: 'dmx-fx-ne', title: t('effects.mixed') }, '≠') : null;
-            },
+            fieldActions: (key) => (key === 'channelType' && !readOnly ? IconBtn({ icon: 'close', title: t('effects.removeChannel'), class: 'sf-mini sf-del', onClick: () => change(rows.filter((_, i) => i !== edited()[0])) }) : null),
             onChange: ([key], v) => {
               const at = new Set(edited());
               change(rows.map((r, i) => (at.has(i) ? { ...r, [key]: v } : r)));
@@ -94,14 +87,12 @@ export function effectWidget(ctx, show, effectId) {
       rows = Array.isArray(next) ? next : [];
       if (rows.length === 1) chosen = 0;
       else if (chosen !== ALL && chosen >= rows.length) chosen = ALL;
-      // The form stays while the operator drags a bar: it is built again when the channels, the choice or a ≠ changes.
-      const at = edited();
-      const differs = at.length > 1 ? Object.keys(rows[0]).filter((k) => at.some((i) => rows[i][k] !== rows[0][k])) : [];
-      const key = JSON.stringify([rows.map((r) => [r.group, r.channelType]), chosen, differs]);
+      // The form stays while the operator drags a bar: it is built again when the channels or the choice changes.
+      const key = JSON.stringify([rows.map((r) => [r.group, r.channelType]), chosen]);
       if (key !== built) {
         built = key;
         build();
-      } else form?.set(rows[at[0]]);
+      } else form?.set(shown());
       draw();
     }
 

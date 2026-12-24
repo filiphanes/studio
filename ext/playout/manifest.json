@@ -2,11 +2,11 @@
   "id": "playout",
   "name": "Playout",
   "version": "0.1.0",
-  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colours, clips, web pages, live inputs and other channels, with transitions, a T-bar, keys, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs, and every channel of an audio device recorded as a file of its own. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
+  "description": "A playout and mixing server in the CasparCG mould on the gst engine: channels of numbered layers that play colors, clips, web pages, live inputs and other channels, with transitions, a T-bar, transforms and audio, plus SRT/RTSP/RTMP, NDI, DeckLink, recording and custom outputs, and every channel of an audio device recorded as a file of its own. Switchers are ways of operating its layers. Needs the GStreamer engine (gst) and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "Playout",
-      "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, kľúčmi, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku a s nahrávaním každého kanála zvukového zariadenia do vlastného súboru. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí."
+      "description": "Server pre playout a mixovanie v štýle CasparCG nad enginom gst: kanály s číslovanými vrstvami, ktoré prehrávajú farby, klipy, webové stránky, živé vstupy a iné kanály, s prechodmi, T-barom, transformáciami a zvukom a s výstupmi SRT/RTSP/RTMP, NDI, DeckLink a miestnymi výstupmi na obrazovku a s nahrávaním každého kanála zvukového zariadenia do vlastného súboru. Strižne sú spôsoby ovládania jeho vrstiev. Potrebuje GStreamer engine (gst) a zostane vypnutý, kým ho operátor nepovolí."
     }
   },
   "author": "Studio",
@@ -103,6 +103,9 @@
         ],
         "module": "inspect/item.js"
       }
+    },
+    "dmx.picture": {
+      "playout": { "module": "picture.js" }
     }
   },
   "backend": "backend.js",

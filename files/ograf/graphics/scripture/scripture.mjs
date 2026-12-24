@@ -2,7 +2,7 @@
 // scripture.mjs — SCRIPTURE (the Scripture window's graphic)
 //
 // Bible verses and their reference. Layouts: full screen (over the
-// background colour, or transparent — a background cue on a lower layer
+// background color, or transparent — a background cue on a lower layer
 // shows through), full screen on white, a lower third. A second
 // translation sits in a column beside the first. The Scripture window
 // fills reference / text (+ reference2 / text2) from the Bible library

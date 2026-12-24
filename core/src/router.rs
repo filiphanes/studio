@@ -81,6 +81,10 @@ pub fn zenoh_config(cfg: &Config) -> Result<serde_json::Value> {
         // storage and the order of changes all come from one clock.
         "timestamping": { "enabled": { "router": true, "peer": true, "client": true }, "drop_future_timestamp": false },
         "adminspace": { "enabled": true, "permissions": { "read": true, "write": false } },
+        // A link sends what it has as soon as it is free. By default Zenoh holds a batch it finds in progress for up to 1 ms,
+        // which its timer makes 1 to 2 ms, on every pass of a burst through the hub. Batches still form while a write is
+        // under way, so a high rate costs no more (docs/BENCHMARKS.md).
+        "transport": { "link": { "tx": { "queue": { "batching": { "time_limit": 0 } } } } },
     });
     if let Some(path) = &cfg.zenoh_config {
         let text = std::fs::read_to_string(path).with_context(|| format!("zenoh config {}", path.display()))?;

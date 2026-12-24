@@ -85,7 +85,7 @@ test('a manifest renders its parameters, channels, commands and events', () => {
   assert.ok(!markdown.includes('| `channel/demo/*` |'), 'channel records are not repeated among the parameters');
 
   // a command: its argument from the `$ref`ed input, its keys, the catalog title and a reply
-  assert.match(line('`demo.go`'), /`command\/demo\/go`.*object: `id`: string \(required; at most 80 chars\)/);
+  assert.match(line('`demo.go`'), /`demo\/@command\/go`.*object: `id`: string \(required; at most 80 chars\)/);
   assert.match(line('`demo.go`'), /`space` \(panel scope\)/);
   assert.match(line('`demo.go`'), /\*\*Go\.\*\* Advance\. Reply: object\. \(safe\)/);
 

@@ -62,7 +62,6 @@
   "added": "“{title}” added to {rundown}",
   "noRundown": "Turn on the Rundown extension to add verses",
   "addTyped": "Add to the Rundown: the typed references (several with ;), else the selected verses",
-  "addNothing": "Type references or select verses (Alt+click) to add them to the Rundown",
   "addedMany": "{n} passages added to {rundown}",
   "notFound": "Not found: {refs}",
   "perTitle": "Verses on screen at a time (NEXT shows the next ones; after the last the Rundown goes on)",

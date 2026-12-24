@@ -23,7 +23,7 @@
  * the conditions become true (without conditions: each time a source changes).
  */
 import { keyKind } from '#keyexpr';
-import { parseLink, resolveLink } from '#link';
+import { fieldAt, parseLink } from '#link';
 import { compileFormula, compileText, contains, equal, isReserved, order, renameIn, renameInText, round, scale } from './formula.js';
 
 /** A fresh, disabled rule. */
@@ -122,24 +122,26 @@ function condition(c, names) {
     const fn = compileFormula(c.formula, names);
     return (values) => !!fn(values);
   }
-  if (c.is === 'empty') return (values) => isEmpty(values[c.value]);
+  const at = names.indexOf(c.value);
+  if (c.is === 'empty') return (values) => isEmpty(values[at]);
   const compare = COMPARE[c.is];
-  return (values) => values[c.value] !== undefined && compare(values[c.value], c.to);
+  return (values) => values[at] !== undefined && compare(values[at], c.to);
 }
 
 function conversion(item, names) {
+  const at = names.indexOf(item.from);
   switch (conversionOf(item)) {
     case 'scale': {
       const { in: from, out: to, digits } = item.scale;
       return (values) => {
-        const v = values[item.from];
+        const v = values[at];
         const x = v == null || v === '' ? NaN : scale(Number(v), ...from, ...to);
         return Number.isFinite(x) ? (Number.isFinite(digits) ? round(x, digits) : x) : undefined;
       };
     }
     case 'table':
       return (values) => {
-        const v = values[item.from];
+        const v = values[at];
         if (v === undefined) return undefined;
         const row = item.table.find(([from]) => equal(v, from));
         return row ? row[1] : item.else;
@@ -151,64 +153,71 @@ function conversion(item, names) {
     case 'value':
       return () => item.value;
     default:
-      return (values) => values[item.from];
+      return (values) => values[at];
   }
 }
 
+/** What a target gets: its line's result, or a command's argument put together from the lines that fill its fields. */
+function valueOf(parts) {
+  if (parts.length === 1 && !parts[0].path) return parts[0].line;
+  return (values) => {
+    let value;
+    for (const { line, path } of parts) {
+      const part = line(values);
+      if (part === undefined) return undefined; // half a command is no command
+      value = path ? merged(value, atPath(path, part)) : part;
+    }
+    return value;
+  };
+}
+
+/** A source's value from the value of its key (undefined: none). */
+export const valueIn = (source, value) => {
+  const v = source.fields ? fieldAt(value, source.fields) : value;
+  return v === undefined ? source.def : v;
+};
+
 /**
- * A rule without problems, ready to evaluate:
+ * A rule without problems, ready to evaluate. `values` are its sources' values, in the order of `sources`:
  *
- *   sources               [{ name, key, path, kind, hasDefault, def }]
- *   read(get)             { <name>: value } from get(key), the value of a key (undefined: none)
+ *   sources               [{ name, key, path, fields, kind, hasDefault, def }]; fields: the path, split
+ *   read(get)             the values from get(key), the value of a key (undefined: none)
  *   checks(values)        each condition's result; met(values): whether the rule applies
  *   results(values)       what each `then` line gives (undefined: nothing to write)
- *   targets               [{ to, key, path, kind }]: what is written, and writes(results) the value of each.
+ *   targets               [{ to, key, path, kind }]: what is written, and writes(values) the value of each.
  *                         Lines that fill fields of one command are one target: a single call
  */
 export function compileRule(rule) {
   const names = Object.keys(rule.in ?? {});
   const sources = Object.entries(rule.in ?? {}).map(([name, spec]) => {
     const { address, hasDefault, def } = sourceOf(spec);
-    return { name, ...addressOf(address), hasDefault, def };
+    const at = addressOf(address);
+    return { name, ...at, fields: at?.path ? at.path.split('.') : null, hasDefault, def };
   });
   const { any, list } = conditionsOf(rule);
   const conditions = list.map((c) => condition(c, names));
   const lines = rule.then.map((item) => conversion(item, names));
   const targets = [];
   const parts = []; // target → [{ line, path }]
-  rule.then.forEach((item, line) => {
+  rule.then.forEach((item, i) => {
     const { key, path, kind } = addressOf(item.to, { target: true });
+    const line = lines[i];
     const at = kind === 'command' && path ? targets.findLastIndex((t) => t.key === key) : -1;
     if (at >= 0) return parts[at].push({ line, path });
     targets.push({ to: kind === 'command' ? key : item.to, key, path: kind === 'command' ? '' : path, kind });
     parts.push([{ line, path: kind === 'command' ? path : '' }]);
   });
-  const checks = (values) => conditions.map((test) => test(values));
+  const writers = parts.map(valueOf);
   return {
     once: !!rule.once,
     conditional: conditions.length > 0,
     sources,
     targets,
-    read: (get) =>
-      Object.fromEntries(
-        sources.map((s) => {
-          const v = resolveLink(get(s.key), s.path);
-          return [s.name, v === undefined ? s.def : v];
-        }),
-      ),
-    checks,
-    met: (values) => !conditions.length || (any ? checks(values).some(Boolean) : checks(values).every(Boolean)),
+    read: (get) => sources.map((s) => valueIn(s, get(s.key))),
+    checks: (values) => conditions.map((test) => test(values)),
+    met: (values) => (any && conditions.length ? conditions.some((test) => test(values)) : conditions.every((test) => test(values))),
     results: (values) => lines.map((line) => line(values)),
-    writes: (results) =>
-      parts.map((list) => {
-        let value;
-        for (const { line, path } of list) {
-          const part = results[line];
-          if (part === undefined) return undefined; // half a command is no command
-          value = path ? merged(value, atPath(path, part)) : part;
-        }
-        return value;
-      }),
+    writes: (values) => writers.map((write) => write(values)),
   };
 }
 

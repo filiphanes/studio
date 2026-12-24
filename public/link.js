@@ -36,12 +36,14 @@ export function parseLink(text) {
 export const formatLink = (key, path = '') => (path ? `${key}#${path}` : key);
 
 /** The value a link takes from its key's value: the whole value, or the dot path into a record (undefined if absent). */
-export function resolveLink(value, path = '') {
-  if (!path) return value;
+export const resolveLink = (value, path = '') => (path ? fieldAt(value, path.split('.')) : value);
+
+/** The value at a path (its parts) inside a record, undefined if absent. */
+export function fieldAt(value, parts) {
   let v = value;
-  for (const part of path.split('.')) {
+  for (let i = 0; i < parts.length; i++) {
     if (v == null || typeof v !== 'object') return undefined;
-    v = v[part];
+    v = v[parts[i]];
   }
   return v;
 }

@@ -160,7 +160,7 @@ test('the panel: the waveforms before and while recording, and the recordings', 
   const shows = (js, what) => until(() => page.eval(js), { ...WAIT, what });
   const button = (label) => `[...document.querySelectorAll('.tb-btn')].find((b) => b.offsetParent && b.textContent.trim() === '${label}')`;
   /** Whether row `n` has a pixel where `test` of its red, green and blue holds. */
-  const has = (n, colour) => `(() => { const c = document.querySelector('[data-track="${n}"] canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) { const [r, g, b, a] = d.subarray(i, i + 4); if (a > 200 && (${colour})) return true; } return false; })()`;
+  const has = (n, color) => `(() => { const c = document.querySelector('[data-track="${n}"] canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) { const [r, g, b, a] = d.subarray(i, i + 4); if (a > 200 && (${color})) return true; } return false; })()`;
   const [red, grey, yellow] = ['r > 200 && g < 110', 'Math.abs(r - g) < 20 && r > 100', 'r > 200 && g > 130 && b < 60'];
 
   await state((s) => s.state === 'open', 'open while the panel shows it');

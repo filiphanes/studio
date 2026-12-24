@@ -15,6 +15,7 @@
  *                  sub: the engine hands it to its rules itself), or a command run with the value as its
  *                  argument (never kept for later: a cue that comes late is worse than none). onError gets a refusal;
  *                  close() on a state writer once nothing writes with it
+ *   flush()        send what was written now, not at the end of the next event-loop turn: the engine's batch is done
  *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a stream a rule publishes)
  *   now()          the hub clock
  *
@@ -112,50 +113,51 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       .catch(() => null);
   };
 
-  /** A request to whoever serves `key`: a set request's owner, a command's extension. */
-  const ask = (key, value, { parameters = '', timeout = GET_TIMEOUT_MS, onError }) =>
-    new Promise((done) => {
-      const refused = (message) => onError?.(new Error(`${key}: ${message}`));
-      const { data, encoding } = value == null ? {} : encodePayload(value);
-      let answered = false;
-      session
-        .get(key, {
-          payload: data,
-          encoding,
-          parameters,
-          target: QueryTarget.ALL,
-          consolidation: ConsolidationMode.NONE,
-          timeout,
-          handler: [
-            (reply) => {
-              answered = true;
-              const r = reply.result();
-              if (typeof r.keyexpr === 'function') return;
-              const v = decode(r.payload().toBytes(), r.encoding());
-              refused(typeof v?.message === 'string' ? v.message : String(v));
-            },
-            () => {
-              if (!answered) refused('nobody answers');
-              done();
-            },
-          ],
-        })
-        .catch((err) => {
-          refused(err?.message ?? err);
-          done();
-        });
-    });
+  /** A request to whoever serves `key` (a set request's owner, a command's extension); `done` after the last answer. */
+  const ask = (key, value, { parameters = '', timeout = GET_TIMEOUT_MS, onError }, done) => {
+    const refused = (message) => onError?.(new Error(`${key}: ${message}`));
+    const { data, encoding } = value == null ? {} : encodePayload(value);
+    let answered = false;
+    session
+      .get(key, {
+        payload: data,
+        encoding,
+        parameters,
+        target: QueryTarget.ALL,
+        consolidation: ConsolidationMode.NONE,
+        timeout,
+        handler: [
+          (reply) => {
+            answered = true;
+            const r = reply.result();
+            if (typeof r.keyexpr === 'function') return;
+            const v = decode(r.payload().toBytes(), r.encoding());
+            refused(typeof v?.message === 'string' ? v.message : String(v));
+          },
+          () => {
+            if (!answered) refused('nobody answers');
+            done?.();
+          },
+        ],
+      })
+      .catch((err) => {
+        refused(err?.message ?? err);
+        done?.();
+      });
+  };
 
-  /** Latest wins: while a write is in flight, or there is no session, only the newest value waits. */
+  /** Latest wins: `send(value, done)` one at a time; until `done`, or without a session, only the newest value waits. */
   const latest = (send) => {
     let busy = false;
     let waiting = false;
     let next;
-    const pump = async () => {
-      if (busy || !waiting || !session) return;
+    const pump = () => {
+      if (busy || !waiting || !session || session.isClosed) return;
       busy = true;
       waiting = false;
-      await send(next);
+      send(next, done);
+    };
+    const done = () => {
       busy = false;
       pump();
     };
@@ -215,12 +217,20 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       if (isCommandKey(key)) return (value) => (session ? ask(key, value, { timeout: COMMAND_TIMEOUT_MS, onError }) : onError?.(new Error(`${key}: offline`)));
       const put = (value, congestionControl, allowedDestination) => {
         const { data, encoding } = encodePayload(value);
-        return session.put(key, data, { encoding, congestionControl, allowedDestination })?.catch?.((err) => onError?.(err));
+        session?.put(key, data, { encoding, congestionControl, allowedDestination }).catch((err) => onError?.(err));
       };
-      if (!isKv(key)) return (value) => session && put(value, CongestionControl.DROP, Locality.REMOTE);
-      if (ownerOf(key) != null) return latest((value) => ask(setKey(key), path ? atPath(path, value) : value, { parameters: path ? 'merge' : '', onError }));
-      return latest(async (value) => put(path ? mergePatch(await this.get(key), atPath(path, value)) : value, CongestionControl.BLOCK));
+      if (!isKv(key)) return (value) => put(value, CongestionControl.DROP, Locality.REMOTE);
+      if (ownerOf(key) != null) {
+        const request = { parameters: path ? 'merge' : '', onError };
+        return latest((value, done) => ask(setKey(key), path ? atPath(path, value) : value, request, done));
+      }
+      return latest(async (value, done) => {
+        put(path ? mergePatch(await this.get(key), atPath(path, value)) : value, CongestionControl.BLOCK);
+        done();
+      });
     },
+
+    flush: () => session?.flush(),
 
     serve(key, fn) {
       if (isKv(key)) return () => {}; // the storage answers a get on a KV key

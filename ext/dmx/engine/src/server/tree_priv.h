@@ -210,20 +210,6 @@ static inline int tree_ensure_iface(tree_ctx_t *ctx, dmx_id_t id,
     tree_mark_dirty(ctx);
     return find_iface(S, id);
 }
-/* Speed masters are rate sources only — like interfaces, creating one must
-   not touch the compiled engine (rows rebind on their next compile; the
-   `master` leaf write retargets live). */
-static inline int tree_ensure_speedmaster(tree_ctx_t *ctx, dmx_id_t id,
-                                          char *err, size_t errcap)
-{
-    dmx_show_t *S = ctx->show;
-    int mi = find_speedmaster(S, id);
-    if (mi >= 0) return mi;
-    if (dmx_show_add_speedmaster(S, id, "", 120.0f) == DMX_ID_NONE)
-        { snprintf(err, errcap, "%s", dmx_show_error(S) ? dmx_show_error(S) : "add speed master failed"); return -1; }
-    tree_mark_dirty(ctx);
-    return find_speedmaster(S, id);
-}
 
 /* ── path location ─────────────────────────────────────────────────── */
 typedef struct { const char *p; int len; } seg_t;
@@ -234,7 +220,6 @@ typedef enum {
     LOC_PRE, LOC_PRE_VAL,
     LOC_CL, LOC_CUE, LOC_CUE_VAL,
     LOC_EFF, LOC_EFF_ROW,
-    LOC_SPEEDMASTER,
     LOC_PROG, LOC_PROG_VAL,
     LOC_UNI, LOC_IFACE, LOC_MASTER, LOC_TC
 } loc_t;

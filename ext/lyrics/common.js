@@ -118,7 +118,7 @@ export function lyrics(ctx) {
     save: (song) => ctx.bus.request('lyrics/@save', song), // { path, text, base, force? } → the song as open() gives it
     /** Edit a song in the Inspector, at a verse; `create`: a new song, whose file the first save makes. */
     edit: (path, { verse = null, create = false } = {}) => {
-      ctx.selection.set({ kind: SONG_KIND, id: path, verse, create, asked: performance.now() });
+      ctx.selection.set({ kind: SONG_KIND, id: path, verse, create, asked: Date.now() });
       const missing = () => ctx.toast?.(ctx.t('editor.noInspector'), 'warn');
       if (!ctx.commands.run('open.shell/inspector')) return missing(); // a panel page has no other panels
       setTimeout(() => document.querySelector('.lyr-ed') ?? missing(), 3000); // a locked layout adds none

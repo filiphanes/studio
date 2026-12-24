@@ -6,13 +6,26 @@
  * An item is a plain object `{ kind, channel?, id?, ids?, … }`. `kind` is namespaced by the owning extension
  * (`ograf.source`, `playout.layer`, `rundown.cue`, `media.channel`); `channel` and `id` name the thing within it;
  * `ids` carries a multi-selection; any other field is the owner's own (a layer's `focus`). An item that names one
- * KV record may also carry `address` (the key), which lets generic tools edit it from its declared schema.
+ * KV record may also carry `address` (the key) and `path` (the names down to a field inside the value), which lets generic
+ * tools edit it from its declared schema.
  *
- * The store keeps the current item and, per extension, the last item it selected: picking a graphic source
- * makes it current without dropping the rundown's cue (`get('rundown')` still has it).
+ * The store keeps the current item, the last one of every extension and the last one of every kind: picking a graphic
+ * source makes it current without dropping the rundown's cue (`get('rundown')` still has it), and a lighting cue leaves
+ * the fixtures picked (`get('dmx.fixture')`).
  *
- * View state only: never in KV, never shared between stations.
+ * View state only: never in KV, never shared between stations. It is kept in the browser tab (sessionStorage), so a reload
+ * of the page finds it again. Panels start with it before the show has arrived: an item that is not there yet is no reason
+ * to clear it.
  */
+
+const STORAGE = 'studio.selection.';
+const storage = () => {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null; // blocked by the browser: kept while the page is open
+  }
+};
 
 const EMPTY = Object.freeze({ kind: null, channel: null, id: null });
 
@@ -24,11 +37,26 @@ const freeze = (item) => {
   return Object.freeze({ channel: null, id: null, ...item, ...(Array.isArray(item.ids) ? { ids: Object.freeze([...item.ids]) } : {}) });
 };
 
-function createSelection() {
+/** Whether a remembered name (an extension or a kind) belongs to `target`, one of the two. */
+const within = (name, target) => name === target || name.startsWith(`${target}.`);
+
+function createSelection(scope) {
   let current = EMPTY;
-  const byExt = new Map(); // ext → its last item
+  const last = new Map(); // an extension or a kind → its last item
   const subs = new Set();
+  try {
+    const kept = JSON.parse(storage()?.getItem(STORAGE + scope) ?? '{}');
+    current = freeze(kept.current);
+    for (const [name, item] of kept.last ?? []) if (freeze(item) !== EMPTY) last.set(name, freeze(item));
+  } catch {
+    /* unreadable: nothing is selected */
+  }
   const emit = (ext) => {
+    try {
+      storage()?.setItem(STORAGE + scope, JSON.stringify({ current, last: [...last] }));
+    } catch {
+      /* storage full or blocked */
+    }
     for (const fn of [...subs]) {
       try {
         fn(current, { ext });
@@ -37,32 +65,40 @@ function createSelection() {
       }
     }
   };
+  const remember = (item) => {
+    last.set(extOfKind(item.kind), item);
+    last.set(item.kind, item);
+  };
   return {
-    /** The current item, or (with an extension id) that extension's last item; an empty item when none. */
-    get(ext) {
-      if (ext == null) return current;
-      return byExt.get(ext) ?? EMPTY;
-    },
-    /** Select one item: it becomes current and its extension's last item. A null/kind-less item clears. */
-    set(item) {
-      const next = freeze(item);
-      if (next === EMPTY) return this.clear();
-      const ext = extOfKind(next.kind);
-      current = next;
-      byExt.set(ext, next);
-      emit(ext);
+    /** The current item, or the last one of an extension (`dmx`) or of a kind (`dmx.fixture`); an empty item when none. */
+    get(of) {
+      return of == null ? current : (last.get(of) ?? EMPTY);
     },
     /**
-     * Clear. With an extension id only that extension's item goes (and the current one, if it is that
-     * extension's); without, the current item goes and its extension's memory with it.
+     * Select one item: it becomes current and the last one of its extension and kind. `beside` is an item of another kind that
+     * comes with it (the fixtures of a picked area): remembered, not current. A null/kind-less item clears.
      */
-    clear(ext) {
-      const target = ext ?? extOfKind(current.kind);
+    set(item, beside = null) {
+      const next = freeze(item);
+      if (next === EMPTY) return this.clear();
+      if (beside) remember(freeze(beside));
+      remember(next);
+      current = next;
+      emit(extOfKind(next.kind));
+    },
+    /**
+     * Clear. With an extension or a kind only what was selected of it goes (and the current item, if it is one of them);
+     * without, the current item goes and its extension's memory with it.
+     */
+    clear(of) {
+      const target = of ?? extOfKind(current.kind);
       if (!target) return;
-      const had = byExt.delete(target);
-      const wasCurrent = extOfKind(current.kind) === target;
+      const ext = extOfKind(target);
+      let had = false;
+      for (const [name, item] of [...last]) if (within(name, target) || within(item.kind, target)) had = last.delete(name) || had;
+      const wasCurrent = current !== EMPTY && within(current.kind, target);
       if (wasCurrent) current = EMPTY;
-      if (had || wasCurrent) emit(target);
+      if (had || wasCurrent) emit(ext);
     },
     /** Whether the item matches a kind and, when given, a channel and id. */
     is(item, kind, channel, id) {
@@ -78,11 +114,11 @@ function createSelection() {
 
 const scopes = new Map(); // scope id (a layout id, or a panel page's own) → store
 
-/** The selection store of one scope, created on first use and kept for the page's lifetime. */
+/** The selection store of one scope, created on first use with what the tab kept of it. */
 export function selectionFor(scope = 'page') {
   const id = String(scope || 'page');
   let store = scopes.get(id);
-  if (!store) scopes.set(id, (store = createSelection()));
+  if (!store) scopes.set(id, (store = createSelection(id)));
   return store;
 }
 
@@ -92,9 +128,9 @@ export function selectionFor(scope = 'page') {
  */
 export function scopedSelection(store, addDisposer) {
   return {
-    get: (ext) => store.get(ext),
-    set: (item) => store.set(item),
-    clear: (ext) => store.clear(ext),
+    get: (of) => store.get(of),
+    set: (item, beside) => store.set(item, beside),
+    clear: (of) => store.clear(of),
     is: (item, kind, channel, id) => store.is(item, kind, channel, id),
     on(fn) {
       const off = store.on(fn);

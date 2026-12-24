@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Paper Perlin Noise",
-    "description": "Paper Shaders Perlin noise: cloudy, organic colour.",
+    "description": "Paper Shaders Perlin noise: cloudy, organic color.",
     "id": "paper-perlin-noise",
     "version": "1",
     "v_category": "paper-shaders",

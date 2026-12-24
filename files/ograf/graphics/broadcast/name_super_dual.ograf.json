@@ -59,7 +59,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "Accent colour",
+                "title": "Accent color",
                 "default": "#e8a317",
                 "v_procue": {
                     "ftype": "color"

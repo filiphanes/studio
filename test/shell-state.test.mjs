@@ -374,12 +374,12 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   await page.eval(`document.querySelector('.picker:not(.ac)')?.hidePopover()`);
   await wait(250);
 
-  // Right-clicking a custom layout tab offers Rename, Duplicate, Restore built-ins and Delete; all are off while locked.
+  // Right-clicking a custom layout tab offers Rename, Duplicate and Delete; all are off while locked.
   await page.eval(`document.querySelector('.ltab[data-layout="shell-test"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
   await until(() => page.eval(`!!document.querySelector('.picker:popover-open')`), { what: 'the layout tab context menu' });
   const tabMenu = await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => ({ label: b.textContent.trim(), disabled: b.disabled }))`);
-  assert.equal(tabMenu.length, 4, 'Rename, Duplicate, Restore built-ins and Delete in the layout tab menu');
-  assert.deepEqual(tabMenu.map((m) => m.disabled), [true, true, true, true], 'layout edits are disabled while locked');
+  assert.equal(tabMenu.length, 3, 'Rename, Duplicate and Delete in the layout tab menu');
+  assert.deepEqual(tabMenu.map((m) => m.disabled), [true, true, true], 'layout edits are disabled while locked');
   assert.ok(tabMenu.every((m) => m.label), 'every context menu item is labelled');
   await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
   await wait(250);
@@ -424,7 +424,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     { what: 'the built-in layout menu' },
   );
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim())`);
-  assert.equal(builtInMenu.length, 5, 'Rename, Duplicate, Reset, Restore built-ins and Delete for a built-in layout');
+  assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
   // Destructive menu items hold (no dialog): press the item and keep it pressed until it fires.
   await page.eval(`(() => {
     const item = document.querySelectorAll('.picker:popover-open .picker-item')[2];

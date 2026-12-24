@@ -136,7 +136,7 @@ export function ruleBuilder(ctx, { get, edit }) {
     const checks = plan.checks(values);
     const results = plan.results(values);
     const seen = {
-      values,
+      source: (name) => values[plan.sources.findIndex((s) => s.name === name)],
       met: plan.met(values),
       check: (i) => checks[conditions.indexOf(i)],
       result: (i) => ({ done: lines.includes(i), value: results[lines.indexOf(i)] }),
@@ -389,10 +389,10 @@ export function ruleBuilder(ctx, { get, edit }) {
       },
     });
     const value = span({ class: 'lg-live' });
-    paints.push(({ values }) => {
+    paints.push(({ source }) => {
       const v = resolveLink(live.get(parseLink(address)?.key), parseLink(address)?.path);
-      value.textContent = preview(values[name]);
-      value.title = v === undefined && hasDefault ? t('fallbackUsed') : preview(values[name]);
+      value.textContent = preview(source(name));
+      value.title = v === undefined && hasDefault ? t('fallbackUsed') : preview(source(name));
       value.classList.toggle('none', v === undefined);
     });
     return div(

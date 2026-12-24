@@ -1,16 +1,14 @@
 /**
- * Types: what the rig is made of, one table at a time, chosen in the header: fixture types (image, gobos, channels,
- * footprint, how many fixtures use each), channel types or families; ＋ adds one of the kind shown. Every declared
- * field edits in place; a type's channel list opens as a form from its cell or in the Inspector. The header adds
- * the standard types the show lacks (lib/library.js) and imports a GDTF file as a fixture type (the backend parses
- * it and extracts its artwork into files/dmx/media/). Built on lib/objects.js.
+ * Types: what the rig is made of, one table at a time, chosen in the header: fixture types (image, gobos, channels),
+ * channel types or families; ＋ adds one of the kind shown. Every declared field edits in place; a type's channel list
+ * opens as a form from its cell or in the Inspector. The header adds the standard types the show lacks
+ * (lib/library.js) and imports a GDTF file as a fixture type (the backend parses it and extracts its artwork into
+ * files/dmx/media/). Built on lib/objects.js.
  */
 export const icon = 'database'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
 import { mergeLibrary } from '../lib/library.js';
-import { list } from '../lib/model.js';
 import { mountObjects } from '../lib/objects.js';
-import { footprintOf } from '../lib/patch-math.js';
 import { picture } from '../lib/pictures.js';
 import { typeImage } from '../lib/thumbs.js';
 import { importGdtf } from '../lib/ui.js';
@@ -18,7 +16,6 @@ import { importGdtf } from '../lib/ui.js';
 export function mount(el, ctx) {
   mountObjects(el, ctx, (api) => {
     const { t, h, model, sel } = api;
-    const fixtures = () => list(model, 'fixture');
 
     /** Add the standard families, channel types and fixture types the show lacks, kind by kind so each reference
      *  exists before the records that name it. */
@@ -60,12 +57,6 @@ export function mount(el, ctx) {
       },
       fields: ['name', 'image', 'channels', 'gobos'],
       cells: { image: { cell: (r) => h('span', { class: 'dmx-pic-cell' }, picture(ctx, typeImage(model, r.id))) } },
-      watch: ['fixture'],
-      rowVersion: (r) => fixtures().filter((f) => f.fixtureType === r.id).length,
-      columns: () => [
-        { id: 'footprint', title: t('fixtures.footprint'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => footprintOf(r) },
-        { id: 'used', title: t('types.used'), width: 'minmax(40px, .25fr)', align: 'right', mono: true, sortable: true, value: (r) => fixtures().filter((f) => f.fixtureType === r.id).length },
-      ],
     };
     return [
       fixtureTypes,

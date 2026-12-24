@@ -22,7 +22,7 @@ import { LABELS, VCA, abilityOf, hasStrip, parseStrip, sendOf, stripLabel, strip
 import { SHARE_CSS, shareMix } from '../lib/share.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
 import { vcaEditor } from '../lib/vca-edit.js';
-import { createWriter, deskPanel, followDesk, pickButton, remembered, sceneMenu, stripColour, stripName, watchMeters } from '../lib/ui.js';
+import { createWriter, deskPanel, followDesk, pickButton, remembered, sceneMenu, stripColor, stripName, watchMeters } from '../lib/ui.js';
 
 /** Faders one screen holds; a kind with more is cut into banks. */
 const BANK = 16;
@@ -187,7 +187,7 @@ function openDesk(container, ctx, deskId) {
     mixer.classList.toggle('sending', !!target);
     if (target) {
       banner.textContent = t('mixer.sending', { target: stripName(desk, ...target) });
-      for (const el of [banner, mixer]) el.style.setProperty('--wm-to', stripColour(desk, ...target));
+      for (const el of [banner, mixer]) el.style.setProperty('--wm-to', stripColor(desk, ...target));
     }
     for (const v of views) v.update();
   }

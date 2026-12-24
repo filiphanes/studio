@@ -99,7 +99,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "Label colour",
+                "title": "Label color",
                 "default": "#d0021b",
                 "v_procue": {
                     "ftype": "color"

@@ -1,7 +1,7 @@
 /**
  * Browser-level test of schema-driven table editing: double-click starts an editable cell only when the
  * record's declared schema says the field is writable, scalar fields use the schema controls inline, and
- * objects/arrays open the record form in a popover. Covers the KV Browser and the playout tables.
+ * objects/arrays open the record form in a popover. Covers the playout tables.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -38,7 +38,6 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     { id: 't-in', panel: 'playout/inputs' },
     { id: 't-out', panel: 'playout/outputs', state: { channel: 'main' } },
     { id: 't-layers', panel: 'playout/layers' },
-    { id: 't-kv', panel: 'shell/kv-browser' },
   ]);
   await writeState(home, {
     [`layout/${layoutId}`]: { id: layoutId, name: 'Schema edit', order: 9, tree },
@@ -96,43 +95,26 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   // The owners answer set requests once they run: the edits below go to rundown and playout.
   for (const id of ['rundown', 'playout']) await until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 20_000, what: `${id} running` });
 
-  // ── KV Browser: a scalar schema field edits inline through the schema control ──
-  await activate('shell/kv-browser');
-  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'rundown/active')`), { timeout: 20_000, what: 'the KV rows' });
-  await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'rundown/active');
-    row.querySelector('.kv-val').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+  // ── A whole record as one cell: its form in a popover; one that is read-only opens nothing ──
+  await page.eval(`(async () => {
+    const [{ createTable }, { formOf, valueEdit }] = await Promise.all([import('@studio/table'), import('@studio/schemas')]);
+    const { bus } = await import('/bus-client.js');
+    const box = document.createElement('div');
+    box.id = 'probe';
+    box.style.cssText = 'position:fixed;left:200px;top:200px;width:700px;height:120px;z-index:9;background:#000';
+    document.body.append(box);
+    const keys = ['channel/playout/main', 'playout/input/cam/status'];
+    const rows = await Promise.all(keys.map(async (key) => ({ key, value: await bus.kv.fetch(key) })));
+    if (!formOf(keys[1])) throw new Error('the status is not declared');
+    const table = createTable({ rowKey: (r) => r.key, columns: [{ id: 'value', title: 'Value', value: (r) => r.key, cell: (r) => r.key, edit: (r) => valueEdit(r.key, r.value, (next) => bus.kv.put(r.key, next)) }] });
+    box.append(table.el);
+    table.setRows(rows);
   })()`);
-  await until(() => page.eval(`!!document.querySelector('.bi-kv .kv-val input')`), { what: 'the scalar schema editor' });
-  await page.eval(`(() => {
-    const input = document.querySelector('.bi-kv .kv-val input');
-    input.value = 'next-list';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  })()`);
-  await until(async () => (await valueOf('rundown/active')) === 'next-list', { what: 'the scalar schema write' });
-
-  // A read-only declared value is not an edit target at all (no pencil, no editor on double-click).
-  await until(() => page.eval(`[...document.querySelectorAll('.bi-kv .sc-tbl-row')].some((r) => r.querySelector('.kv-key')?.textContent === 'playout/input/cam/status')`), {
-    what: 'the read-only KV row',
-  });
-  const readOnlyCell = await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'playout/input/cam/status');
-    const cell = row?.querySelector('.kv-val');
-    if (!cell) return null;
-    const editable = cell.classList.contains('sc-edit');
-    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    return editable;
-  })()`);
-  assert.equal(readOnlyCell, false, 'a read-only schema value is not editable');
+  const openCell = (i) => page.eval(`(() => { const cell = document.querySelectorAll('#probe .sc-tbl-body [data-col="value"]')[${i}]; cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); })()`);
+  await openCell(1);
   await wait(250);
-  assert.equal(await page.eval(`!!document.querySelector('.bi-kv .kv-val input')`), false, 'no editor opens for a read-only value');
-
-  // ── KV Browser: an object opens the schema record form in a popover ──
-  await page.eval(`(() => {
-    const row = [...document.querySelectorAll('.bi-kv .sc-tbl-row')].find((r) => r.querySelector('.kv-key')?.textContent === 'channel/playout/main');
-    row.querySelector('.kv-val').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-  })()`);
+  assert.equal(await page.eval(`!!document.querySelector('.sc-tbl-edit-pop:popover-open, #probe input')`), false, 'no editor opens for a read-only value');
+  await openCell(0);
   await until(() => page.eval(`!!document.querySelector('.sc-tbl-edit-pop:popover-open .sf-form input[id$="-name"]')`), { what: 'the record form popover' });
   await page.eval(`(() => {
     const input = document.querySelector('.sc-tbl-edit-pop:popover-open .sf-form input[id$="-name"]');
@@ -141,12 +123,13 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     document.querySelector('.sc-tbl-edit-pop:popover-open .sc-tbl-edit-actions .sc-btn-primary').click();
   })()`);
   await until(async () => (await valueOf('channel/playout/main'))?.name === 'Program A', { what: 'the record form write' });
+  await page.eval(`document.getElementById('probe').remove()`);
 
   // ── Channels: a text cell and a numeric cell inline edit from their schemas ──
   await activate('playout/channels');
-  await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .ch-name')].some((e) => e.textContent === 'Program A')`), { timeout: 20_000, what: 'the channel row' });
+  await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl [data-col="name"]')].some((e) => e.textContent === 'Program A')`), { timeout: 20_000, what: 'the channel row' });
   await page.eval(`(() => {
-    const name = [...document.querySelectorAll('.ch-tbl .ch-name')].find((e) => e.textContent === 'Program A');
+    const name = [...document.querySelectorAll('.ch-tbl [data-col="name"]')].find((e) => e.textContent === 'Program A');
     name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
   })()`);
   await until(() => page.eval(`!!document.querySelector('.ch-tbl .sc-cell-main input')`), { what: 'the channel name editor' });
@@ -158,9 +141,9 @@ test('schema table editing: inline scalars, record form popover and writable-onl
   })()`);
   await until(async () => (await valueOf('channel/playout/main'))?.name === 'Program B', { what: 'the channel name write' });
 
-  await until(() => page.eval(`!!document.querySelector('.ch-tbl [data-channel-width]')`), { what: 'the channel width cell' });
+  await until(() => page.eval(`!!document.querySelector('.ch-tbl .sc-tbl-body [data-col="width"]')`), { what: 'the channel width cell' });
   await page.eval(`(() => {
-    const cell = document.querySelector('.ch-tbl [data-channel-width]').closest('.sc-cell');
+    const cell = document.querySelector('.ch-tbl .sc-tbl-body [data-col="width"]');
     cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
   })()`);
   await until(() => page.eval(`!!document.querySelector('.ch-tbl .sc-cell-main input[type="number"]')`), { what: 'the channel width editor' });

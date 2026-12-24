@@ -11,5 +11,5 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `dmx-files.load` (`command/dmx-files/load`) | object: `name`: string (required; pattern `^[A-Za-z0-9 _.-]{1,64}$`) | — | **Load show.** Replace the show with a saved one. |
-| `dmx-files.save` (`command/dmx-files/save`) | object: `name`: string (required; pattern `^[A-Za-z0-9 _.-]{1,64}$`) | — | **Save show.** Write the show to files/dmx/shows/. |
+| `dmx-files.load` (`dmx-files/@command/load`) | object: `name`: string (required; pattern `^[A-Za-z0-9 _.-]{1,64}$`) | — | **Load show.** Replace the show with a saved one. |
+| `dmx-files.save` (`dmx-files/@command/save`) | object: `name`: string (required; pattern `^[A-Za-z0-9 _.-]{1,64}$`) | — | **Save show.** Write the show to files/dmx/shows/. |

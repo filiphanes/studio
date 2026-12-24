@@ -8,11 +8,9 @@ It is off until somebody enables it in the **Extensions** panel.
 
 ## Using it
 
-1. Plug the device into any machine of the show that runs the extension. It appears in the **MIDI** panel under
-   *Available*; press **Use**.
-2. Press the key or move the control: it appears under *Received*.
-3. In **Logic**, make a rule, add a source, press **Learn** and then the key or the control. (⧉ under *Received* copies
-   the key for typing it in.) Then:
+1. Plug the device into any machine of the show that runs the extension, and press **Use** beside it in the **MIDI**
+   panel.
+2. In **Logic**, make a rule, add a source, press **Learn** and then the key or the control. Then:
    - a button: **Act once**, on the condition that its value is above 0, with a command as the target, such as
      `lyrics/@command/next`. The condition is there because a key sends one message when it is pressed and another when
      it is let go. A program change needs none;
@@ -63,7 +61,7 @@ no message is refused, with an error event for a rule and an answer for a cue.
   cue does not wait.
 - **A device that comes back** has forgotten its lights and faders. It is told again the last note, controller and bend
   of each kind it was sent, also what changed while it was away. Programs, start and stop are not repeated.
-- **Colours of pads** are usually the velocity of the note or its channel: see the maker's table. Surfaces that want
+- **Colors of pads** are usually the velocity of the note or its channel: see the maker's table. Surfaces that want
   system exclusive first, or for their displays, are not served.
 
 ## Timecode

@@ -2,11 +2,11 @@
   "id": "gst",
   "name": "GStreamer Engine",
   "version": "0.1.0",
-  "description": "The GStreamer engine of the playout server: a declarative pipeline host behind the gst/* keys. Desired graphs and element properties are written as parameters and the engine reconciles its running pipelines to them, reporting status, devices and streams. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
+  "description": "The GStreamer engine of the playout server: it builds and runs the producers, channels, consumers, captures and samplers written to its gst/* keys, and reports their status and the machine's capture devices. The Rust backend gst-host needs GStreamer 1.24+ and stays off until an operator enables it.",
   "i18n": {
     "sk": {
       "name": "GStreamer engine",
-      "description": "GStreamer engine playout servera: deklaratívny hostiteľ pipeline za kľúčmi gst/*. Žiadané grafy a vlastnosti prvkov sa zapisujú ako parametre a engine ich premieta do bežiacich pipeline, pričom hlási stav, zariadenia a prúdy. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
+      "description": "GStreamer engine playout servera: zostavuje a spúšťa zdroje, kanály, výstupy, nahrávania a vzorkovače zapísané do jeho kľúčov gst/* a hlási ich stav a záznamové zariadenia počítača. Rustový backend gst-host potrebuje GStreamer 1.24+ a zostane vypnutý, kým ho operátor nepovolí."
     }
   },
   "author": "Studio",
@@ -757,6 +757,99 @@
         "source"
       ]
     },
+    "samplerSpec": {
+      "type": "object",
+      "titleKey": "schemas.sampler",
+      "descriptionKey": "schemas.sampler.description",
+      "properties": {
+        "owner": {
+          "type": "string",
+          "titleKey": "schemas.producer.owner"
+        },
+        "id": {
+          "type": "string",
+          "titleKey": "schemas.sampler.id"
+        },
+        "source": {
+          "type": "string",
+          "titleKey": "schemas.sampler.source",
+          "descriptionKey": "schemas.sampler.source.description"
+        },
+        "frames": {
+          "type": "string",
+          "titleKey": "schemas.sampler.frames",
+          "descriptionKey": "schemas.sampler.frames.description"
+        },
+        "rate": {
+          "type": "number",
+          "titleKey": "schemas.sampler.rate",
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "default": 30,
+          "x-ui": {
+            "unit": "fps"
+          }
+        },
+        "areas": {
+          "type": "array",
+          "titleKey": "schemas.sampler.areas",
+          "descriptionKey": "schemas.sampler.areas.description",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "titleKey": "schemas.sampler.x",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "titleKey": "schemas.sampler.y",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "titleKey": "schemas.sampler.width",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              },
+              "height": {
+                "type": "number",
+                "titleKey": "schemas.sampler.height",
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0
+              },
+              "columns": {
+                "type": "integer",
+                "titleKey": "schemas.sampler.columns",
+                "minimum": 1,
+                "default": 1
+              },
+              "rows": {
+                "type": "integer",
+                "titleKey": "schemas.sampler.rows",
+                "minimum": 1,
+                "default": 1
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "frames",
+        "areas"
+      ]
+    },
     "prefetch": {
       "type": "object",
       "titleKey": "schemas.prefetch",
@@ -879,6 +972,15 @@
       "persist": false
     },
     "gst/*/capture/*/status": {
+      "$ref": "#/$defs/graphStatus",
+      "persist": false,
+      "readOnly": true
+    },
+    "gst/*/sampler/*": {
+      "$ref": "#/$defs/samplerSpec",
+      "persist": false
+    },
+    "gst/*/sampler/*/status": {
       "$ref": "#/$defs/graphStatus",
       "persist": false,
       "readOnly": true

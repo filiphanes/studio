@@ -44,7 +44,7 @@ export function mount(el, ctx) {
   const show = useShow(ctx);
   const sel = dmxSelection(ctx, show);
   const pb = playback(ctx, show);
-  const cmd = commandLine(ctx, show, sel, { placeholder: t('cmd.placeholder') });
+  const cmd = commandLine(ctx, show, sel);
 
   const gm = ctx.header.addText('', { mono: true, title: t('playback.gm') });
 

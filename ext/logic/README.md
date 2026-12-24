@@ -35,7 +35,7 @@ formula language.
 
 - **`in`: the sources.** `name: "<address>"`, or `name: ["<address>", value]` with the value to use while there is none.
   An address is a key, or `<key>#<field path>` for a field inside its record: stored state or, with an `@` chunk, a
-  stream (`public/keyexpr.js` `keyKind`). A name is letters, digits and `_`, and no word of the formula language.
+  stream (`public/keyexpr.js` `keyKind`). A name is letters, digits and `_`, begins with no digit, and is no word of the formula language.
 - **`when`: the conditions** (optional), `all` or `any` of `{ value: "<name>", is, to }` and `{ formula }`. `is` is one of
   `= != > >= < <= contains empty filled`. A source without a value meets no condition but `empty`.
 - **`then`: the targets**, each `to` an address and one conversion:
@@ -60,8 +60,8 @@ formula language.
 - **Follow** (the default): the targets are written when the conditions start to hold, and then whenever a result
   changes, until they no longer hold; the targets then keep their last value.
 - **Act once** (`once: true`): everything in `then` is written each time the conditions *become* true; without
-  conditions, each time a stored source changes and at every message of a stream, also when it says the same again
-  (a button pressed twice). With conditions the same message again changes nothing: `cue = 3` was true already, so a
+  conditions, each time a stored source changes (`<key>#<field>` only when that field does) and at every message of a
+  stream, also when it says the same again (a button pressed twice). With conditions the same message again changes nothing: `cue = 3` was true already, so a
   trigger that repeats belongs in the address (`osc/@in/cue/3`), not in a condition. Only such a rule can run a command, `<ext>/@command/<id>`: `value` is the
   command's argument, and `<ext>/@command/<id>#<field>` fills one field of it. Lines for one command are one call.
 - **Nothing fires by itself:** the first look after a start, or after the rule was edited or enabled, only notes where
@@ -70,8 +70,9 @@ formula language.
 
 ## How it runs
 
-- Changes are batched: every due rule runs once on the next event-loop turn (`config.debounceMs`, 0, waits that long
-  instead), and a rule fed by another rule's target runs in the same batch.
+- Changes are batched: what arrives together is taken in first, then every rule with a source that changed runs once, in
+  the same event-loop turn (`config.debounceMs`, 0, waits that long instead). A rule fed by another rule's target runs in
+  the same batch, and what the batch wrote is sent together.
 - A stored target is a `set` request to the key's owner, the newest value waiting while one is in flight; what the owner
   refuses is the rule's error. A stream target is a publish, and the backend answers a get on that key with the last
   value.
@@ -87,7 +88,6 @@ formula language.
 
 | Key | Meaning |
 | --- | --- |
-| `logic/rule/<id>` | `{ name, enabled, in, when?, once?, then }` (and `link` for a parameter link) |
 | `logic/@command/run` | `{ id }`: write the targets now, whatever the conditions say, also for a disabled rule; returns `{ ok, met, outputs: [{ to, value }] }` |
 | `logic/@command/test` | `{ id }`: the same, writing nothing |
 | queryable `logic/@eval/<id>` | `{ <name or address>: value }`: a dry run with those sources over the current values; returns `{ met, outputs }` |
@@ -98,20 +98,13 @@ formula language.
 mistake), `draft` (unfinished and disabled), `format` (old). Errors are also published as `event/logic/error`. Nothing
 about a run is written to KV, so a busy rule cannot flood persistence.
 
-## Panel
+## Behaviour worth knowing
 
-- One list of rules: the enabled dot, the name, what feeds what, the status and **Run**; clicking the name opens the
-  rule. **Duplicate** and **Delete** (held) are beside Run.
-- The open rule (`builder.js`) is three lists. **Sources** and targets take an address with suggestions from everything the
-  studio holds and declares, each with its value now; a new source is named after its address, and renaming it renames
-  it in every condition and formula. **Conditions** show a dot that is lit while each holds. **Targets** show what would
-  be written; a fixed value and a command's argument are edited with the form their extension declares.
-- **Learn**, on a source's line while an extension offers it (OSC, MIDI), takes the source from a device: press it, then
-  press the key or move the control. It chooses 0.4 s after the first message, and the control that sent the most wins
-  (`learn.js`); Esc or a second press ends it, and so do 30 s without a message. The gesture is a real one: other rules
-  that use that control act on it.
-- Edits save themselves with revision checks; a competing edit from another station offers **Reload** or **Overwrite**.
-  An enabled rule is saved only while it has no mistakes, so the version that runs is never a half-typed one.
+- **Learn** takes a source from a device (OSC, MIDI). It chooses 0.4 s after the first message, and the control that sent
+  the most wins (`learn.js`); 30 s without a message ends it. The gesture is a real one: other rules that use that
+  control act on it.
+- **An enabled rule is saved only while it has no mistakes,** so the version that runs is never a half-typed one. When
+  another station has changed the rule meanwhile, the panel offers **Reload** or **Overwrite**.
 
 ## Throughput
 
@@ -122,20 +115,16 @@ What limits a rule:
 2. **A hot KV key is coalesced.** KV keeps one value per key, so a rule sees the newest value, not every one. Use
    a stream (a key with an `@` chunk, `probe/@level`) when every message matters: a rule that acts once takes them one
    by one, in order. A rule that follows takes the newest.
-3. **Output writes.** Each output is one put on the backend's Zenoh session; the engine itself costs a few
-   microseconds per rule.
+3. **Output writes.** Each stored target is a request to the key's owner, and its answer. Evaluating a rule costs
+   about a microsecond.
 
 Beneath 100 Hz none of this matters.
 
-## Benchmark
+## Tests and measurements
 
-`node ext/logic/test/logic.bench.mjs` runs the engine against an in-memory transport (no hub), reporting
-trigger→output latency, runs/s and CPU per trigger. `node ext/logic/test/logic.hub.bench.mjs` measures the whole
-path through a real scratch hub (only the shell and logic extensions): a station's KV write, the router and its
-storage, the backend's subscriber, the run, the backend's put and the station's watch, next to the one-hop floor of
-a plain write seen by a watch, with backend and hub CPU per trigger (`SCENARIO=…` picks scenarios,
-`PROFILE_DIR=…` writes a CPU profile of the backend). `--saturate` measures capacity instead: unpaced writes with
-the loop guard lifted, at several offered rates (`SWEEP=rules,outputs,rate|inf,kv|bus` runs one). Pace a load
-generator with `setImmediate`, not `setTimeout(1)`: that is ~1.4 ms on macOS and sends in bursts that KV
-coalesces. `ext/logic/test/logic.test.mjs` covers the behaviour through a real hub, `rule.test.mjs` the format and the
-formulas, `logic-panel.test.mjs` the panel in a browser.
+`ext/logic/test/logic.test.mjs` covers the behaviour through a real hub, `rule.test.mjs` the format and the formulas,
+`logic-panel.test.mjs` the panel in a browser. `node ext/logic/test/logic.bench.mjs` measures the engine alone,
+`node ext/logic/test/logic.hub.bench.mjs` the whole path through a scratch hub; results are in
+[docs/BENCHMARKS.md](../../docs/BENCHMARKS.md). `--saturate` measures capacity instead of latency: unpaced writes with the
+loop guard lifted, at several offered rates (`SWEEP=rules,outputs,rate|inf,kv|bus` runs one). Pace a load generator with
+`setImmediate`, not `setTimeout(1)`: that is ~1.4 ms on macOS and sends in bursts that KV coalesces.

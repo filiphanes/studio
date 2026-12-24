@@ -87,6 +87,10 @@
             {
               "id": "lx-dmx-t1",
               "panel": "dmx/stage"
+            },
+            {
+              "id": "lx-dmx-t2",
+              "panel": "dmx/pixels"
             }
           ],
           "activePanel": "lx-dmx-t0"
@@ -116,10 +120,6 @@
             {
               "id": "lx-pool-t3",
               "panel": "dmx/effects"
-            },
-            {
-              "id": "lx-pool-t4",
-              "panel": "dmx/speed-masters"
             }
           ],
           "activePanel": "lx-pool-t0"

@@ -7,7 +7,7 @@
  * applied, or the refusal { message, code }.
  *
  * dmx/@program sets and releases many programmer values in one request (a
- * preset recalled, a colour on every cell of the rig): { values: { "<fixture>/
+ * preset recalled, a color on every cell of the rig): { values: { "<fixture>/
  * <sub>/<channelType>": 0..1 or null } } → { count }, or one refusal and
  * nothing changed.
  *

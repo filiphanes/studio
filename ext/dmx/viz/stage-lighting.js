@@ -63,7 +63,7 @@ const GUIDE_RING = 32;
 const GUIDE_FLOOR = 0.25; // guide brightness of a beam at intensity 0
 
 // Adds beam light to a surface the main pass drew unlit (albedo × ambient, tone-mapped and
-// encoded): computes the lit colour the same way in one go and outputs only the difference, so
+// encoded): computes the lit color the same way in one go and outputs only the difference, so
 // light from many beams sums in linear space and goes through the tone curve once
 const LIT_GLSL = /* glsl */`
 uniform float uAmbient;
@@ -442,7 +442,7 @@ class StageLighting {
 
   /**
    * Registers a surface lit by beams. Its main material shows it unlit; the albedo material shows
-   * its unlit, unshaded colour and is drawn into the lighting prepass.
+   * its unlit, unshaded color and is drawn into the lighting prepass.
    *
    * @public
    * @param {THREE.Mesh} mesh Lit surface
@@ -590,7 +590,7 @@ class StageLighting {
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
     renderer.autoClear = false;
-    // Light buffers clear to black (the main pass leaves the scene background as clear colour)
+    // Light buffers clear to black (the main pass leaves the scene background as clear color)
     renderer.setClearColor(0x000000, 0);
     if (this.beamState.count) {
       if (this._level === QUALITY_LEVELS.LOW) {

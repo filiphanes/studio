@@ -29,20 +29,30 @@
  * A whole record is one form: nested objects become field groups, arrays become repeaters, and `x-ui.widget`
  * names a control the panel supplies (unknown widgets fall back to the schema type; a widget that returns
  * `group: true` spans the form instead of sitting in a label row, and its `addButton` joins the label of a block; one with
- * a `column`, a grid track, takes a place in the rows of a list).
+ * a `column`, a grid track, takes a place in the rows of a list). It gets the `record` that its field is of, as `set` does
+ * after the value.
  * `x-ui.visibleWhen: { "<sibling>": value | [values] | { "pattern": "^srt:" } }` shows a field only while its siblings
  * hold those values, or match that pattern, in any case (a missing sibling counts as its `default`); a list of such
  * conditions asks for any one of them. The
  * consumer's `hide(key, path, schema)` leaves out fields it shows elsewhere (the value keeps them). `x-ui.block: true`
  * puts a field's label above a full-width control (a list of records, whose Add then sits on the label row). For lists the consumer may pass
  * `addItem(path, { anchor, insert, event })` (its own Add — a menu, several items at once: return true and call
- * `insert([...items])`). A list of records marked `x-ui.expanded: true` shows every item's form in its row, beside the
+ * `insert([...items])`), or only `newItem(path, item, { schema, list })`, which fills in a new item and returns it (null:
+ * there is none). A column with `x-ui.unique: true` holds each of its options once: Add is a menu of those that are not
+ * in the list yet, and the selects of the rows do not offer one that another row has. A list of records marked `x-ui.expanded: true` shows every item's form in its row, beside the
  * grip and the remove button, with no summary line to repeat it; `divide(path, i, list)` returns true for a row
  * that begins a new group (a line above it). A text field whose schema
  * names a search endpoint (`"x-ui": { "suggest": "<ext>/<op>" }`) autocompletes from it when the consumer passes
  * `suggest(endpoint, query)` → Promise<[{ value, label?, hint?, title?, icon? }]> (`suggestFrom(ctx)` builds one): the
  * owner of the value answers, so no consumer knows what a song or a file is. Validation is soft: the
  * form displays `schema.*` messages and blocks only writes that break type/range/enum/pattern rules.
+ *
+ * One form can edit several records at once: `recordForm(schema, several(records), { several: true })`. A field in which
+ * they differ shows the range of its numbers, or ≠, and setting it sets them all: `onChange(segments, value)` is for every
+ * one of them. Lists, widgets and what belongs to one record (`x-ui.own`: a name, an address) are left out. A table of
+ * records with `x-ui.all: true` begins with such a row for all its items, or for the picked ones while they are several:
+ * `picked(path)` → [numbers] and `onPick(path, i)` tie its rows to a picture of the items (`form.refresh()` when that
+ * changes).
  *
  * `onChange(key, value)` (schemaEditor) and `onChange(segments, value)` (recordForm) fire on every change;
  * debounce upstream, like the panels do. The sf-* classes are styled in public/styles.css.
@@ -55,6 +65,19 @@ import { sortable } from './reorder.js';
 import { fold, formatDuration, formatTimeOfDay, isObj, parseDuration, parseTimeOfDay } from './util.js';
 
 export { formatDuration, formatLength, formatRunningTime, formatTimeOfDay, parseDuration, parseTimeOfDay } from './util.js';
+
+/** Values that differ, for one control (see `several`). */
+class Several {
+  constructor(values) {
+    this.values = values;
+  }
+}
+const same = (a, b) => Object.is(a, b) || (isObj(a) && isObj(b) && JSON.stringify(a) === JSON.stringify(b)) || (Array.isArray(a) && Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b));
+/** The value of a control that stands for several: the one they all have, or all of them, which it shows as a range or ≠. */
+export const several = (values) => (values.every((v) => same(v, values[0])) ? values[0] : new Several(values));
+const valuesOf = (v) => (v instanceof Several ? v.values : [v]);
+const mapValue = (v, fn) => (v instanceof Several ? several(v.values.map(fn)) : fn(v));
+const fieldOf = (v, key) => mapValue(v, (x) => (isObj(x) ? x[key] : undefined));
 
 /** What a text typed into a field is: the number it reads as where the type takes numbers and texts, else the text. */
 export const typedValue = (p, text) =>
@@ -98,6 +121,9 @@ const optionsOf = (p, t = null) => {
     return { value: v, label: label ?? String(v) };
   });
 };
+
+/** What one option of a field is called, as its select shows it. */
+export const optionLabel = (p, value, t = null) => optionsOf(p.enum ? { ...p, enum: [value] } : p, t).find((o) => o.value === value)?.label ?? String(value);
 
 const words = (s) =>
   String(s ?? '')
@@ -229,6 +255,102 @@ function placesFor(d, fixed) {
   return Number(d.toFixed(fixed)) === exact ? d.toFixed(fixed) : String(exact);
 }
 
+const numOr = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+
+/**
+ * How a number stands on a bar or a knob and how it reads (paramSlider's options): `frac(v)` is its place (0…1), `fromFrac`
+ * the way back, `clampV(v, snap)` keeps it within its limits and on the steps of a drag, `format(v)` is its text.
+ */
+function numberScale({ min = null, max = null, span = null, step = null, integer = false, unit = null, scale = 'linear', factor = 1, none = null, formatValue = null }) {
+  const lo = numOr(min);
+  const hi = numOr(max);
+  const bounded = lo != null && hi != null && hi > lo;
+  const [from, to] = bounded && Array.isArray(span) ? span : [lo, hi]; // the ends of the bar
+  const log = bounded && scale === 'log' && from > 0;
+  const k = Number(factor) > 0 ? Number(factor) : 1;
+  const explicitStep = Number(step) > 0 ? Number(step) : null;
+  // Per key press (and per pixel when unbounded): the step, else a whole number, else 1% of the range, else a
+  // size that suits the unit (a millisecond, a tenth of a dB, a hundredth of a plain value).
+  const unitStep =
+    explicitStep ?? (integer ? 1 : bounded ? (to - from) / 100 : ['ms', 'px', 'Hz'].includes(unit) ? 1 : ['dB', 's', '°', 'LU', 'LUFS'].includes(unit) ? 0.1 : 0.01);
+
+  const frac = (v) => {
+    if (!bounded) return 0;
+    const f = log ? Math.log(v / from) / Math.log(to / from) : (v - from) / (to - from);
+    return Math.min(1, Math.max(0, f));
+  };
+  const fromFrac = (f) => (log ? from * Math.pow(to / from, f) : from + f * (to - from));
+  /** `snap`: to the steps of a drag; a part of one (Shift) where no step is declared. */
+  const clampV = (v, snap = 0) => {
+    let n = v;
+    if (integer) n = Math.round(n);
+    else if (snap && log) n = Number(n.toPrecision(3));
+    else if (snap) n = Math.round(n / (explicitStep ?? unitStep * snap)) * (explicitStep ?? unitStep * snap);
+    if (!integer) n = Number(n.toFixed(10)); // keep 0.1 + 0.2 from showing its float error
+    if (lo != null) n = Math.max(lo, n);
+    if (hi != null) n = Math.min(hi, n);
+    return n;
+  };
+
+  const shownNumber = (v) => {
+    const d = v * k;
+    if (unit === 'Hz' && Math.abs(d) >= 1000) return placesFor(d / 1000, 2).replace(/\.?0+$/, '');
+    if (integer && k === 1) return String(Math.round(d));
+    if (k === 100 || unit === '%') return String(Number(d.toFixed(1))); // 12.5 as it was set, 40 without its .0
+    if (log) return placesFor(d, Math.abs(d) < 10 ? 2 : Math.abs(d) < 100 ? 1 : 0);
+    if (bounded) {
+      const wide = (to - from) * k;
+      return placesFor(d, wide <= 2 ? 2 : wide <= 100 ? 1 : 0);
+    }
+    return String(Number(d.toFixed(2)));
+  };
+  const shownUnit = (v) => (unit === 'Hz' && Math.abs(v * k) >= 1000 ? 'kHz' : unit);
+  const format = (v) => {
+    if (numOr(v) == null) return '—';
+    if (none != null && Number(v) === 0) return none;
+    if (formatValue) return formatValue(Number(v));
+    const u = shownUnit(Number(v));
+    const n = shownNumber(Number(v));
+    return u ? `${n}${TIGHT_UNITS.has(u) ? '' : ' '}${u}` : n;
+  };
+  return { lo, hi, from, to, bounded, log, k, explicitStep, unitStep, frac, fromFrac, clampV, format };
+}
+
+/** How long after a change by hand a control lets values from elsewhere wait: they may be older ones of the same drag. */
+const ECHO_MS = 250;
+
+/**
+ * `set` of a control that a hand and the show both move. A value from elsewhere waits while the control is `held()` and
+ * ECHO_MS after its last change (`touched()`, which forgets what waited); then the newest one shows. `settle()`: it was let go.
+ */
+function waitingSetter(held, show) {
+  let touchedAt = -Infinity;
+  let waiting = null; // [value]
+  let timer = 0;
+  const settle = () => {
+    if (!waiting || held()) return;
+    const rest = touchedAt + ECHO_MS - performance.now();
+    if (rest > 0) {
+      timer ||= setTimeout(() => ((timer = 0), settle()), rest);
+      return;
+    }
+    const [v] = waiting;
+    waiting = null;
+    show(v);
+  };
+  return {
+    settle,
+    touched() {
+      touchedAt = performance.now();
+      waiting = null;
+    },
+    set(v) {
+      waiting = [v];
+      settle();
+    },
+  };
+}
+
 /**
  * A parameter bar in the manner of a VJ mixer's parameter rows: one flat rectangle whose fill shows the value,
  * with the number (and its unit) drawn inside.
@@ -236,6 +358,7 @@ function placesFor(d, fixed) {
  *  - The fill runs from the origin to the value: 0 when the range holds 0 (a bipolar bar: gain −24…24 fills
  *    from the centre, a threshold −60…0 from the right), else the minimum; `origin` overrides it. A tick marks
  *    an origin inside the bar. An unbounded value shows its number only.
+ *  - `span: [from, to]` is the part of the range the bar covers (a tempo of 0–300 out of 1000); typing takes all of it.
  *  - `scale: 'log'` maps a positive range logarithmically (frequency, Q, speed): equal drags are equal ratios.
  *  - `unit` is shown after the value and accepted when typed; `factor` scales the shown number (a 0…1 value
  *    with factor 100 and unit % shows 50%). Hz shows as kHz from 1000 up; "1.2k" types 1200.
@@ -245,7 +368,13 @@ function placesFor(d, fixed) {
  *    focus. Enter or blur commits, Escape cancels; an entry that does not parse stays open, marked invalid, and
  *    leaving an entry as it was opened changes nothing.
  *    Typed values are clamped to the range but not snapped. A double-click resets to `defaultValue`.
- *  - Keys: ←/→ (↓/↑) step, Shift ×10, Home/End min/max, Enter/F2 types, Delete resets.
+ *  - Keys: ←/→ (↓/↑) step, Shift ×10, Home/End the ends of the bar, Enter/F2 types, Delete resets.
+ *  - `set` may come as often as the value changes elsewhere: it waits while the bar is held or typed into, and a moment
+ *    more, when it may still be an older value of the same drag.
+ *
+ * Given several values that differ (`several`), the bar stands at the highest and shows their range, each end as
+ * `shortValue` writes it; entering a value, that one too, sets them all. `none` is the text of 0 where that means no
+ * number of its own ("auto"). `byStep: true` drags one step a pixel, for a range so wide that a pixel would skip some.
  *
  * `confirm: true` is for a bar that also shows a value from elsewhere (an engine's output): entering that same value
  * (Enter, a key, a double-click) reports it, for the caller to take over.
@@ -259,6 +388,7 @@ export function paramSlider({
   value = null,
   min = null,
   max = null,
+  span = null,
   step = null,
   integer = false,
   defaultValue = undefined,
@@ -271,29 +401,14 @@ export function paramSlider({
   formatValue = null,
   parseText = null,
   editValue = null,
+  shortValue = null,
+  none = null,
+  byStep = false,
   level = null,
   confirm = false,
 } = {}) {
-  const numOr = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
-  const lo = numOr(min);
-  const hi = numOr(max);
-  const bounded = lo != null && hi != null && hi > lo;
-  const log = bounded && scale === 'log' && lo > 0;
-  const k = Number(factor) > 0 ? Number(factor) : 1;
-  const explicitStep = Number(step) > 0 ? Number(step) : null;
-  // Per key press (and per pixel when unbounded): the step, else a whole number, else 1% of the range, else a
-  // size that suits the unit (a millisecond, a tenth of a dB, a hundredth of a plain value).
-  const unitStep =
-    explicitStep ?? (integer ? 1 : bounded ? (hi - lo) / 100 : ['ms', 'px', 'Hz'].includes(unit) ? 1 : ['dB', 's', '°', 'LU', 'LUFS'].includes(unit) ? 0.1 : 0.01);
-
-  // value ↔ position along the bar (0…1)
-  const frac = (v) => {
-    if (!bounded) return 0;
-    const f = log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo);
-    return Math.min(1, Math.max(0, f));
-  };
-  const fromFrac = (f) => (log ? lo * Math.pow(hi / lo, f) : lo + f * (hi - lo));
-  const o = bounded ? Math.min(hi, Math.max(lo, numOr(origin) ?? (lo <= 0 && hi >= 0 ? 0 : lo))) : null;
+  const { lo, hi, from, to, bounded, log, k, unitStep, frac, fromFrac, clampV, format } = numberScale({ min, max, span, step, integer, unit, scale, factor, none, formatValue });
+  const o = bounded ? Math.min(to, Math.max(from, numOr(origin) ?? (from <= 0 && to >= 0 ? 0 : from))) : null;
 
   const fill = el('span', { class: 'sf-slider-fill' });
   const tick = el('span', { class: 'sf-slider-origin', hidden: true });
@@ -302,39 +417,48 @@ export function paramSlider({
   const edit = el('input', { class: 'sf-slider-edit', type: 'text', inputmode: 'decimal', spellcheck: false, autocomplete: 'off', tabindex: '-1', hidden: true });
   const bar = el('div', { class: `sf-slider${bounded ? '' : ' unbounded'}${log ? ' log' : ''}`, role: 'slider', tabindex: '0', ...(label ? { 'aria-label': label } : {}) }, fill, tick, text, edit, input);
   if (bounded && typeof level === 'function') levelStrip(bar, level, frac, () => numOr(current));
-  let current = value;
+  let range = null; // [lowest, highest] while it stands for several values that differ
+  const take = (v) => {
+    if (!(v instanceof Several)) return (range = null), v;
+    const all = v.values.map(numOr).filter((n) => n != null);
+    range = [Math.min(...all), Math.max(...all)];
+    return range[1];
+  };
+  let current = take(value);
   let editing = false;
   let editOpened = null; // the text the editor opened with; null when a typed character replaced it
   let editOpenedAt = 0;
   let drag = null;
+  const outside = waitingSetter(
+    () => editing || !!drag,
+    (v) => {
+      current = take(v);
+      paint();
+    },
+  );
 
   const locked = () => input.disabled || input.readOnly;
   const has = () => numOr(current) != null;
 
   // ── text ──
-  const shownNumber = (v) => {
+  /** An end of a range: shorter than the value alone, without its unit. */
+  const short = (v, places = null) => {
+    if (none != null && v === 0) return none;
+    if (shortValue ?? formatValue) return (shortValue ?? formatValue)(v);
     const d = v * k;
-    if (unit === 'Hz' && Math.abs(d) >= 1000) return placesFor(d / 1000, 2).replace(/\.?0+$/, '');
-    if (integer && k === 1) return String(Math.round(d));
-    if (log) return placesFor(d, Math.abs(d) < 10 ? 2 : Math.abs(d) < 100 ? 1 : 0);
-    if (bounded) {
-      const span = (hi - lo) * k;
-      return placesFor(d, unit === '%' ? 0 : span <= 2 ? 2 : span <= 100 ? 1 : 0);
-    }
-    return String(Number(d.toFixed(2)));
+    return String(Number(d.toFixed(places ?? (Math.abs(d) >= 10 ? 0 : Math.abs(d) >= 1 ? 1 : 2))));
   };
-  const shownUnit = (v) => (unit === 'Hz' && Math.abs(v * k) >= 1000 ? 'kHz' : unit);
-  const format = (v) => {
-    if (numOr(v) == null) return '—';
-    if (formatValue) return formatValue(Number(v));
-    const u = shownUnit(Number(v));
-    const n = shownNumber(Number(v));
-    return u ? `${n}${TIGHT_UNITS.has(u) ? '' : ' '}${u}` : n;
+  const shown = () => {
+    if (!range) return format(current);
+    const [a, b] = range.map((v) => short(v));
+    if (a !== b) return `${a}–${b}`;
+    return range[0] < range[1] ? range.map((v) => short(v, 3)).join('–') : '≠'; // one has the value, another has none
   };
   /** The exact value as typed text (display units, no rounding beyond float noise). */
   const exactText = (v) => (numOr(v) == null ? '' : editValue ? editValue(Number(v)) : String(Number((Number(v) * k).toFixed(10))));
   /** Typed text → value: "−6", "-6 dB", "1,5", "1.2k", "2 kHz", "1.5s" for a ms field, "250ms" for an s field. */
   const parse = (raw) => {
+    if (none != null && fold(raw).trim() === fold(none)) return 0;
     if (parseText) return parseText(raw);
     const s = String(raw).trim().replace(/−/g, '-').replace(/,/g, '.').replace(/\s+/g, '');
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-zA-Zµ%°×]*)$/i.exec(s);
@@ -352,19 +476,9 @@ export function paramSlider({
   };
 
   // ── values ──
-  const clampV = (v, snap = false) => {
-    let n = v;
-    if (integer) n = Math.round(n);
-    else if (snap && log) n = Number(n.toPrecision(3));
-    else if (snap) n = Math.round(n / unitStep) * unitStep;
-    if (!integer) n = Number(n.toFixed(10)); // keep 0.1 + 0.2 from showing its float error
-    if (lo != null) n = Math.max(lo, n);
-    if (hi != null) n = Math.min(hi, n);
-    return n;
-  };
   const paint = () => {
     const n = numOr(current);
-    text.textContent = format(current);
+    text.textContent = shown();
     if (!editing) input.value = n == null ? '' : String(n);
     if (bounded && n != null) {
       const a = frac(o);
@@ -375,16 +489,18 @@ export function paramSlider({
     tick.hidden = !(bounded && frac(o) > 0 && frac(o) < 1);
     if (!tick.hidden) tick.style.left = `${frac(o) * 100}%`;
     bar.setAttribute('aria-valuenow', n == null ? '' : String(n));
-    bar.setAttribute('aria-valuetext', format(current));
+    bar.setAttribute('aria-valuetext', shown());
     if (lo != null) bar.setAttribute('aria-valuemin', String(lo));
     if (hi != null) bar.setAttribute('aria-valuemax', String(hi));
     bar.classList.toggle('locked', locked());
     bar.setAttribute('aria-disabled', String(locked()));
   };
-  const commit = (v, snap = false) => {
+  const commit = (v, snap = 0) => {
     const n = clampV(v, snap);
-    if (n === numOr(current) && !(confirm && !snap)) return paint();
+    if (n === numOr(current) && !((confirm || range) && !snap)) return paint();
+    range = null;
     current = n;
+    outside.touched();
     paint();
     onChange?.(n);
   };
@@ -399,7 +515,7 @@ export function paramSlider({
     bar.classList.add('editing');
     edit.classList.remove('invalid');
     edit.hidden = false;
-    edit.value = seed ?? exactText(current);
+    edit.value = seed ?? (range ? '' : exactText(current));
     editOpened = seed == null ? edit.value : null;
     edit.placeholder = unit ?? '';
     edit.focus();
@@ -425,6 +541,7 @@ export function paramSlider({
     bar.classList.remove('editing');
     if (save && v != null) commit(v);
     else paint();
+    outside.settle();
     if (refocus) bar.focus();
     return true;
   };
@@ -457,8 +574,8 @@ export function paramSlider({
     drag.moved = true;
     bar.classList.add('dragging');
     const fine = e.shiftKey ? 0.1 : 1;
-    if (bounded) commit(fromFrac(Math.min(1, Math.max(0, frac(drag.start) + (dx / drag.width) * fine))), true);
-    else commit(drag.start + dx * unitStep * fine, true);
+    if (bounded && !byStep) commit(fromFrac(Math.min(1, Math.max(0, frac(drag.start) + (dx / drag.width) * fine))), fine);
+    else commit(drag.start + dx * unitStep * fine, fine);
   });
   const endDrag = (e) => {
     if (!drag) return;
@@ -466,6 +583,7 @@ export function paramSlider({
     drag = null;
     bar.classList.remove('dragging');
     if (clicked) beginEdit(); // a click types an exact value
+    else outside.settle();
   };
   bar.addEventListener('pointerup', endDrag);
   bar.addEventListener('pointercancel', endDrag);
@@ -481,11 +599,11 @@ export function paramSlider({
   bar.addEventListener('keydown', (e) => {
     if (editing || locked()) return;
     const big = e.shiftKey ? 10 : 1;
-    const nudge = (dir) => (log ? commit(fromFrac(Math.min(1, Math.max(0, frac(start()) + dir * 0.01 * big))), true) : commit(start() + dir * unitStep * big));
+    const nudge = (dir) => (log ? commit(fromFrac(Math.min(1, Math.max(0, frac(start()) + dir * 0.01 * big))), 1) : commit(start() + dir * unitStep * big));
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') nudge(1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nudge(-1);
-    else if (e.key === 'Home' && lo != null) commit(lo);
-    else if (e.key === 'End' && hi != null) commit(hi);
+    else if (e.key === 'Home' && from != null) commit(from);
+    else if (e.key === 'End' && to != null) commit(to);
     else if (e.key === 'Enter' || e.key === 'F2') beginEdit();
     else if (e.key === 'Delete' || e.key === 'Backspace') reset();
     else if (/^[0-9.,+-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) beginEdit(e.key); // type to replace
@@ -497,13 +615,46 @@ export function paramSlider({
   // attributes): repaint the bar when they do.
   new MutationObserver(paint).observe(input, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
 
-  const set = (v) => {
-    if (editing || drag) return;
-    current = v;
-    paint();
-  };
   paint();
-  return { el: bar, set, input };
+  return { el: bar, set: outside.set, input };
+}
+
+/**
+ * The same number as a turn knob with its text beside it, for the cell of a table (paramSlider's options, without the ones
+ * for typing): an exact value is typed in the cell's own editor, which a double-click on the text opens. Returns { el, set(value) }.
+ */
+export function paramKnob({ id = null, value = null, defaultValue = undefined, onChange = null, label = null, ...of } = {}) {
+  const { from, to, explicitStep, frac, fromFrac, clampV, format } = numberScale(of);
+  const knob = el('sc-knob', {
+    id,
+    ...(label ? { 'aria-label': label } : {}),
+    ...(defaultValue === undefined ? {} : { default: String(frac(defaultValue)) }),
+    ...(explicitStep ? { step: String(explicitStep / (to - from)) } : {}),
+  });
+  const text = el('span', { class: 'sf-knob-val' });
+  let current = null;
+  const show = (v) => {
+    current = numOr(v);
+    text.textContent = format(v);
+    knob.setAttribute('aria-valuetext', text.textContent);
+  };
+  const outside = waitingSetter(
+    () => knob.hasAttribute('dragging'),
+    (v) => {
+      show(v);
+      knob.value = frac(current ?? from);
+    },
+  );
+  knob.addEventListener('input', (e) => {
+    const v = clampV(fromFrac(e.detail.value), e.detail.fine ? 0.1 : 1);
+    outside.touched();
+    if (v === current) return;
+    show(v);
+    onChange?.(v);
+  });
+  knob.addEventListener('change', outside.settle);
+  outside.set(value);
+  return { el: el('span', { class: 'sf-knob' }, knob, text), set: outside.set };
 }
 
 // ───────────────────────── durations ─────────────────────────
@@ -552,6 +703,7 @@ export function segmented({ id = null, options = [], value = null, onChange = nu
     btns.forEach((b, j) => {
       b.setAttribute('aria-checked', String(j === i));
       b.classList.toggle('on', j === i);
+      b.classList.toggle('some', current instanceof Several && current.values.some((v) => String(v) === String(options[j].value)));
       b.tabIndex = j === (i >= 0 ? i : 0) ? 0 : -1;
       b.disabled = locked();
     });
@@ -604,7 +756,6 @@ export function segmented({ id = null, options = [], value = null, onChange = nu
  * Returns { el, setA(v), setB(v) }; `onChange(which, value)` reports one side ('a' or 'b').
  */
 export function pairEditor({ kind = 'range', a, b, editor, onChange, aspect = null, t = null, level = null } = {}) {
-  const numOr = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
   let repaint = () => {};
   const typed = (which) => (v) => {
     if (which === 'a') va = v;
@@ -882,8 +1033,30 @@ function pickField(attrs, { emit, labelOf = () => null, accept = () => false }) 
   };
 }
 
-/** One schema property as an editable control. Returns { el, set(value), id }. */
-export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false, suggest = null, labelOf = null, slider = true, segmentedEnums = true, level = null } = {}) {
+/**
+ * `set` of a control, also for several values that differ: a bar shows their range, a toggle which ones there are and a
+ * select ≠; the others are empty, with ≠ in the place of a value.
+ */
+function severalSetter(node, set, t) {
+  const own = node.matches('.sf-slider, .sf-seg, select');
+  const texts = own ? [] : (node.matches('input, textarea') ? [node] : [...node.querySelectorAll('input, textarea')]).filter((c) => c.type !== 'checkbox').map((c) => [c, c.placeholder]);
+  let was = false;
+  return (v) => {
+    const now = v instanceof Several;
+    if (now !== was) {
+      was = now;
+      node.classList.toggle('sf-several', now);
+      if (now) node.title = t ? t('schema.several') : 'They differ: setting it sets them all';
+      else node.removeAttribute('title');
+      for (const [c, placeholder] of texts) c.placeholder = now ? '≠' : placeholder;
+    }
+    set(now && !own ? undefined : v);
+    if (node.type === 'checkbox') node.indeterminate = now;
+  };
+}
+
+/** One schema property as an editable control. `knob: true` makes a number of a declared range a turn knob (paramKnob). Returns { el, set(value), id }. */
+export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', filePicker = null, browseTitle = 'Browse', placeholder = '', t = null, disabled = false, suggest = null, labelOf = null, slider = true, knob = false, segmentedEnums = true, level = null } = {}) {
   const cls = { input: 'sc-input', color: 'sc-input color', inline: 'sf-inline', mini: 'sf-mini sc-btn sc-btn-xs' };
   // ids keep dots and dashes (valid in HTML ids, as the old inline ids did); only whitespace is unsafe
   const id = `${idPrefix}-${String(key).replace(/\s+/g, '_')}`;
@@ -942,14 +1115,21 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
       { id, class: cls.input, onchange: (e) => emit(opts.find((o) => String(o.value) === e.target.value)?.value ?? e.target.value) },
       opts.map((o) => el('option', { value: String(o.value) }, o.label)),
     );
-    set = (v) => (node.value = String(v ?? ''));
+    const other = el('option', { disabled: true, hidden: true }); // what is not offered: several values, or a record that is gone
+    set = (v) => {
+      const text = v instanceof Several ? '≠' : v == null || v === '' || opts.some((o) => String(o.value) === String(v)) ? '' : `${v} ?`;
+      other.value = other.textContent = text;
+      if (text) node.append(other);
+      else other.remove();
+      node.value = text || String(v ?? '');
+    };
   } else if (kind === 'checkbox') {
     // Grid items stretch: a stretched checkbox input centers its tiny square and carries a 4px UA margin,
     // so it would float mid-form instead of sitting at the shared left indent. Pin it to its natural size.
     node = el('input', { id, type: 'checkbox', class: 'sf-check', style: 'justify-self:start; margin:0', onchange: (e) => emit(p.type === 'string' ? String(e.target.checked) : e.target.checked) });
     set = (v) => (node.checked = v === true || v === 'true' || v === 1 || v === '1');
   } else if (kind === 'color') {
-    // A swatch that opens the picker (palette, recent colours, alpha where the schema takes it) and the hex text.
+    // A swatch that opens the picker (palette, recent colors, alpha where the schema takes it) and the hex text.
     const c = colorField({ id, value, alpha: colorAlphaOf(p), onChange: emit, t: t ?? undefined });
     node = c.el;
     set = c.set;
@@ -958,34 +1138,41 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     // A duration (x-ui.widget "duration", a GDD duration-ms, or an unbounded number of seconds) types and shows
     // as 1h2m3s; every other number is a parameter bar.
     const duration = ui.widget === 'duration' || p.gddType === 'duration-ms' || (unit === 's' && p.maximum == null);
-    const s = (duration ? durationSlider : paramSlider)({
+    const s = (duration ? durationSlider : knob && p.minimum != null && p.maximum != null ? paramKnob : paramSlider)({
       id,
       value,
       min: p.minimum,
       max: p.maximum,
+      span: ui.span,
       step: p.multipleOf ?? ui.step,
       integer: p.type === 'integer',
-      defaultValue: p.default,
+      defaultValue: ui.reset ?? p.default,
+      label: knob ? shortFieldLabel(p, key, t) : null,
       unit: duration ? (unit === 's' ? 's' : 'ms') : unit,
       scale: ui.scale,
       origin: ui.origin,
       factor: ui.factor,
+      none: ui.none && t ? t(ui.none) : null,
+      byStep: ui.drag === 'step',
       level: ui.meter === true ? level : null, // x-ui.meter: the form's live level drawn under the value
       onChange: (n) => emit(p.type === 'string' ? String(n) : n),
     });
     node = s.el;
     set = s.set;
   } else if (kind === 'number') {
+    // Typed in the units it shows, within its limits, as on a bar: 40 of a level in percent is 0.4.
+    const { k, lo, hi, clampV } = numberScale({ min: p.minimum, max: p.maximum, integer: p.type === 'integer', factor: ui.factor });
+    const typed = (v) => (numOr(v) == null ? '' : String(Number((Number(v) * k).toFixed(10))));
     node = el('input', {
       id,
       class: cls.input,
       type: 'number',
       step: p.type === 'integer' ? 1 : 'any',
-      min: p.minimum ?? '',
-      max: p.maximum ?? '',
-      oninput: (e) => e.target.value !== '' && emit(p.type === 'string' ? e.target.value : Number(e.target.value)),
+      min: typed(lo),
+      max: typed(hi),
+      oninput: (e) => e.target.value !== '' && emit(p.type === 'string' ? e.target.value : clampV(Number(e.target.value) / k)),
     });
-    set = (v) => document.activeElement !== node && (node.value = v ?? '');
+    set = (v) => document.activeElement !== node && (node.value = typed(v));
   } else if (kind === 'textarea' || kind === 'json' || kind === 'filelist') {
     const json = kind === 'json';
     node = el('textarea', {
@@ -1041,6 +1228,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     node = text.el;
     set = text.set;
   }
+  set = severalSetter(node, set, t);
   set(value);
   if (disabled || isReadOnly(p)) {
     const controls = node.matches('input, select, textarea, button') ? [node] : [...node.querySelectorAll('input, select, textarea, button')];
@@ -1316,7 +1504,9 @@ const pathId = (path) => (path.length ? path.map((p) => String(p).replace(/[^a-z
  * `level` (subscribe: level(cb) → off) is a live signal level shown under the fields marked `x-ui.meter`.
  * `link(path)` returns a field's link bag (public/param-links.js `bag`) or null: the row then has the ⇠/ƒ badge
  * and, unless `fieldActions` is given, a ⌁ menu (`copy` copies the field's address).
- * Returns { el, set(value), showErrors(errors) }.
+ * `readOnly: true`: every field is shown, none can be edited (a record that only its owner writes); lists still unfold.
+ * `several: true`: the value is `several(records)`, and an edit is for all of them (see the top of this file).
+ * Returns { el, set(value), showErrors(errors), refresh() }.
  */
 export function recordForm(schema, value, opts = {}) {
   const root = opts.root ?? schema;
@@ -1324,6 +1514,7 @@ export function recordForm(schema, value, opts = {}) {
   const idPrefix = opts.idPrefix ?? 'sf';
   const widgets = opts.widgets ?? {};
   const emitTo = opts.onChange ?? (() => {});
+  const fixed = (s) => opts.readOnly === true || isReadOnly(s);
   const form = el('div', { class: 'sf-form' });
   const rootError = el('div', { class: 'sf-err', role: 'status' });
   const rowErrors = new Map();
@@ -1357,15 +1548,16 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   const emit = (path, v) => {
-    const next = applyAtPath(current, path, v);
+    const next = mapValue(current, (x) => applyAtPath(x, path, v));
     if (!path.length) validator.clear(); // a whole-value replace may reuse a mutated object
-    const errors = validator.validate(next, path);
+    const errors = valuesOf(next).flatMap((x) => validator.validate(x, path));
     showErrors(errors);
     // A wrong type/range/pattern would corrupt the record for its consumers; required and length
     // warnings are shown but do not stop an edit mid-way (typing, clearing a field to replace it).
     if (errors.some((e) => BLOCKING_RULES.has(e.rule) && pathStarts(e.path, path))) return;
     current = next;
     if (conditional.length) refreshVisibility();
+    for (const paint of allRows) paint();
     emitTo(path, v);
   };
 
@@ -1373,23 +1565,23 @@ export function recordForm(schema, value, opts = {}) {
   const hide = opts.hide ?? null;
   // Fields shown only while their siblings hold given values (x-ui.visibleWhen): re-checked on every edit and set().
   const conditional = []; // [{ el, path, s, when }]
+  const allRows = []; // paint() of the lists' rows for all items (x-ui.all) and of what is picked in them
   const valueAt = (v, path) => path.reduce((o, k) => (o == null ? undefined : o[k]), v);
   const refreshVisibility = () => {
     for (const c of conditional) {
-      const obj = valueAt(current, c.path) ?? {};
-      const holds = ([k, want]) => {
+      const holdsIn = (obj) => ([k, want]) => {
         const v = obj[k] ?? deref(c.s.properties?.[k] ?? {}, root)?.default;
         if (want?.pattern) return new RegExp(want.pattern, 'i').test(String(v ?? ''));
         return Array.isArray(want) ? want.includes(v) : want === v;
       };
-      c.el.hidden = ![c.when].flat().some((when) => Object.entries(when).every(holds));
+      c.el.hidden = !valuesOf(current).some((v) => [c.when].flat().some((when) => Object.entries(when).every(holdsIn(valueAt(v, c.path) ?? {}))));
     }
   };
   const row = (key, p, node, path, required, { label = null, alsoPath = null } = {}) => {
     const errEl = el('div', { class: 'sf-err' });
     rowErrors.set(pathKey(path), errEl);
     if (alsoPath) rowErrors.set(pathKey(alsoPath), errEl);
-    const link = !alsoPath && opts.link && !isReadOnly(p) ? opts.link(path, p) : null;
+    const link = !alsoPath && opts.link && !fixed(p) ? opts.link(path, p) : null;
     const actions = fieldActions ? fieldActions(key, path, node) : link ? linkActionButton(link, { copy: opts.copy ?? null, t: t ?? ((k) => k) }) : null;
     return fieldRow(key, p, node, { t, required, label, error: errEl, link, actions }).el;
   };
@@ -1403,7 +1595,7 @@ export function recordForm(schema, value, opts = {}) {
     const ui = p?.['x-ui'] ?? {};
     const kind = typeof ui.rangeEnd === 'string' ? 'range' : typeof ui.xy === 'string' ? 'xy' : null;
     const other = kind === 'range' ? ui.rangeEnd : kind === 'xy' ? ui.xy : null;
-    if (!kind || !props.some(([k]) => k === other)) return null;
+    if (!kind || opts.several || !props.some(([k]) => k === other)) return null;
     return { kind, other };
   };
   const buildPair = (kind, key, p, other, q, obj, path) => {
@@ -1419,7 +1611,7 @@ export function recordForm(schema, value, opts = {}) {
           onChange: (_k, next) => onValue(next),
           idPrefix: `${idPrefix}-${pathId(path)}`,
           t,
-          disabled: isReadOnly(s),
+          disabled: fixed(s),
           level: opts.level ?? null,
         }),
       level: opts.level && (p['x-ui']?.meter === true || q['x-ui']?.meter === true) ? opts.level : null,
@@ -1430,17 +1622,17 @@ export function recordForm(schema, value, opts = {}) {
     return { pair, label, pathA, pathB };
   };
 
-  const buildScalar = (s, v, path) => {
+  const buildScalar = (s, v, path, send = (next) => emit(path, next)) => {
     const key = path.length ? String(path[path.length - 1]) : 'value';
-    const shown = (x) => (x === undefined ? s.default : x); // a missing value shows its default (enabled: true)
+    const shown = (v) => mapValue(v, (x) => (x === undefined ? s.default : x)); // a missing value shows its default (enabled: true)
     const ed = schemaEditor(key, s, shown(v), {
-      onChange: (_k, next) => emit(path, next),
+      onChange: (_k, next) => send(next),
       idPrefix: `${idPrefix}-${pathId(path.slice(0, -1))}`,
       filePicker: opts.filePicker,
       browseTitle: opts.browseTitle,
       placeholder: opts.placeholder,
       t,
-      disabled: isReadOnly(s),
+      disabled: fixed(s),
       suggest: opts.suggest,
       labelOf: opts.labelOf,
       level: opts.level ?? null,
@@ -1448,15 +1640,16 @@ export function recordForm(schema, value, opts = {}) {
     return { el: ed.el, set: (x) => ed.set(shown(x)), id: ed.id, scalar: true };
   };
 
-  const buildWidget = (name, s, v, path) => {
+  const buildWidget = (name, s, v, path, record) => {
     const id = `${idPrefix}-${pathId(path)}`;
     const w = widgets[name]({
       schema: s,
       value: v,
+      record,
       path,
       id,
       t,
-      readOnly: isReadOnly(s),
+      readOnly: fixed(s),
       emit: (next) => emit(path, next),
     });
     const node = w?.el ?? w;
@@ -1465,6 +1658,7 @@ export function recordForm(schema, value, opts = {}) {
 
   const buildObject = (s, v, path) => {
     const obj = v != null && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    const one = (p) => p['x-ui']?.own === true || widgetOf(p) || p.type === 'array' || p.items; // what several records cannot share a control for
     const box = el('div', { class: path.length ? 'sf-group' : 'sf-fields' });
     // A group is headed when it is titled; a derived catalog key (schema-registry) counts only when it resolves.
     if (path.length && typeof path[path.length - 1] === 'string' && ((s.titleKey && !s.titleKeyDerived) || titleOf(s, t))) {
@@ -1479,7 +1673,7 @@ export function recordForm(schema, value, opts = {}) {
     for (const [key, raw] of props) {
       if (paired.has(key)) continue;
       const p = deref(raw, root);
-      if (hide?.(key, [...path, key], p)) continue;
+      if (hide?.(key, [...path, key], p) || (opts.several && one(p))) continue;
       const pr = pairOf(p, props);
       if (pr && !paired.has(pr.other) && fieldKind(p) === 'number') {
         const q = deref(s.properties[pr.other], root);
@@ -1493,7 +1687,7 @@ export function recordForm(schema, value, opts = {}) {
           continue;
         }
       }
-      const node = buildNode(p, obj[key], [...path, key]);
+      const node = buildNode(p, fieldOf(obj, key), [...path, key], obj);
       nodes.set(key, node);
       const shown = node.group
         ? node.el
@@ -1515,35 +1709,40 @@ export function recordForm(schema, value, opts = {}) {
       group: path.length > 0,
       fields: path.length === 0,
       set(next) {
-        const o = next != null && typeof next === 'object' && !Array.isArray(next) ? next : {};
-        for (const [k, n] of nodes) n.set(o[k]);
+        for (const [k, n] of nodes) n.set(fieldOf(next, k), next);
       },
     };
   };
 
   /**
    * Lists (`type: array`), in the most compact form their items allow:
-   *  - table: items are records of 2–6 plain fields (text, number, select, checkbox, colour) — one header row of
-   *    labels, one row of controls per item (EQ bands, cue points);
+   *  - table: items are records of 2–6 plain fields (text, number, select, checkbox, color), or of more where the item
+   *    says `x-ui.table: true` (its columns are narrower) — one header row of labels, one row of controls per item (EQ bands, cue points);
    *  - folded: other records — one summary line per item ("Name · Field value · …"); a click opens its form,
    *    one item at a time (a new item opens);
    *  - inline: plain values (strings, numbers) — the control itself is the row.
+   * A table with `x-ui.all: true` begins with a row that sets a field of all items, or of the picked ones (`opts.picked`).
    * Every row has a drag grip (Alt+↑/↓ from the keyboard, public/reorder.js) and a remove button; edits act on
    * the form's live value, so a reorder after an edit keeps the edit.
    */
   const TABLE_KINDS = new Set(['text', 'number', 'select', 'checkbox', 'color']);
   const SUMMARY_KEYS = ['name', 'title', 'label', 'id', 'address', 'type', 'kind'];
+  const NARROW = { checkbox: '30px', color: '30px', number: 'minmax(34px, 1fr)', select: 'minmax(58px, 1.4fr)', text: 'minmax(60px, 2fr)' };
   const COLUMN = { checkbox: '50px', color: '46px', number: 'minmax(52px, 1fr)', select: 'minmax(70px, 1.2fr)', text: 'minmax(80px, 2fr)' };
   /** A field a widget draws has a place in the row when the widget says how wide it is (`widget.column`, a grid track). */
   const widgetOf = (p) => widgets[p['x-ui']?.widget];
-  const tableColumns = (item) => {
+  const tableColumns = (item, path) => {
     if (!(item?.type === 'object' || (!item?.type && item?.properties))) return null;
     if (item['x-ui']?.widget && widgets[item['x-ui'].widget]) return null; // the panel draws each item: fold them
-    const cols = Object.entries(item.properties ?? {}).map(([key, raw]) => {
-      const p = deref(raw, root);
-      return { key, p, kind: fieldKind(p), track: widgetOf(p) ? widgetOf(p).column : COLUMN[fieldKind(p)] };
+    const fields = Object.entries(item.properties ?? {}).filter(([key, raw]) => !hide?.(key, [...path, 0, key], deref(raw, root)));
+    const many = fields.length > 6;
+    const cols = fields.map(([key, raw]) => {
+      const own = deref(raw, root);
+      const unit = many && !/^m?s$/.test(unitOf(own, t) ?? '') ? unitOf(own, t) : null; // no room for it in the cells: the head's hint has it
+      const p = unit ? { ...own, 'x-ui': { ...own['x-ui'], unit: '' } } : own;
+      return { key, p, unit, kind: fieldKind(p), track: widgetOf(p) ? widgetOf(p).column : (many ? NARROW : COLUMN)[fieldKind(p)] };
     });
-    if (cols.length < 2 || cols.length > 6) return null;
+    if (cols.length < 2 || (cols.length > 6 && item['x-ui']?.table !== true)) return null;
     if (cols.some((c) => !TABLE_KINDS.has(c.kind) || !c.track)) return null;
     return cols;
   };
@@ -1564,14 +1763,14 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   const buildArray = (s, v, path) => {
-    const isRO = isReadOnly(s);
+    const isRO = fixed(s);
     const itemSchema = deref(s.items ?? {}, root);
-    const cols = tableColumns(itemSchema);
+    const cols = tableColumns(itemSchema, path);
     const isRecord = !cols && (itemSchema?.type === 'object' || (!itemSchema?.type && !!itemSchema?.properties));
     const expanded = isRecord && s['x-ui']?.expanded === true; // every item's form open in its row (x-ui.expanded)
     const mode = cols ? 'table' : isRecord && !expanded ? 'folded' : 'inline';
     const template = cols ? ['14px', ...cols.map((c) => c.track), '22px'].join(' ') : '';
-    const wrap = el('div', { class: `sf-rep-wrap sf-rep-${mode}` });
+    const wrap = el('div', { class: `sf-rep-wrap sf-rep-${mode}${cols?.length > 6 ? ' wide' : ''}` });
     const head = cols
       ? el(
           'div',
@@ -1579,14 +1778,15 @@ export function recordForm(schema, value, opts = {}) {
           el('span'),
           cols.map((c) => {
             const label = shortFieldLabel(c.p, c.key, t);
-            return el('span', { class: `sf-tbl-label sf-tbl-${c.kind}`, title: fieldInfo(c.p, c.key, t) || label }, label);
+            return el('span', { class: `sf-tbl-label sf-tbl-${c.kind}`, title: `${fieldInfo(c.p, c.key, t) || label}${c.unit ? ` (${c.unit})` : ''}` }, label);
           }),
           el('span'),
         )
       : null;
     const rows = el('div', { class: 'sf-rep' });
     const add = el('button', { class: 'sf-add sc-btn sc-btn-xs', type: 'button' }, iconEl('plus', { size: 10 }), ` ${t ? t('schema.add') : 'Add'}`);
-    wrap.append(...[head, rows, add].filter(Boolean));
+    const allBox = cols && s['x-ui']?.all === true ? el('div', { class: 'sf-tbl-all' }) : null;
+    wrap.append(...[head, allBox, rows, add].filter(Boolean));
     let arr = Array.isArray(v) ? v : [];
     let nodes = [];
     let open = -1; // the folded item whose form is shown
@@ -1596,6 +1796,59 @@ export function recordForm(schema, value, opts = {}) {
       for (const k of path) o = o?.[k];
       return Array.isArray(o) ? o : arr;
     };
+    // ── the row for all items, and what is picked ──
+    const picked = () => (opts.picked?.(path) ?? []).filter((i) => i < live().length);
+    let all = null; // [{ key, node }]
+    let allName = null;
+    const buildAll = () => {
+      if (!allBox) return;
+      allBox.replaceChildren();
+      all = null;
+      if (arr.length < 2 || isRO) return;
+      all = [];
+      const setAll = (x) => (value) => {
+        const at = new Set(picked());
+        emit(path, live().map((item, i) => (at.size < 2 || at.has(i) ? applyAtPath(item, [cols[x].key], value) : item)));
+        const now = live();
+        nodes.forEach((n, i) => n.setCell(now[i], x));
+      };
+      allName = el('b', { class: 'sf-tbl-name' });
+      let named = false;
+      const cells = cols.map((c, x) => {
+        if (c.p['x-ui']?.own === true || widgetOf(c.p)) return named ? el('span') : ((named = true), allName);
+        const node = buildScalar(c.p, null, [...path, 'all', c.key], setAll(x));
+        all.push({ key: c.key, node });
+        return el('div', { class: `sf-cell sf-cell-${c.kind}`, title: shortFieldLabel(c.p, c.key, t) }, node.el);
+      });
+      allBox.append(el('div', { class: 'sf-tbl-row', style: `grid-template-columns:${template}` }, el('span', { class: 'sf-grip-gap' }), cells, el('span')));
+    };
+    let marked = '';
+    const paintAll = () => {
+      const at = picked();
+      if (all) {
+        const list = live();
+        const items = at.length > 1 ? at.map((i) => list[i]) : list;
+        allName.textContent = at.length > 1 ? (t ? t('schema.picked', { n: at.length }) : `${at.length} picked`) : t ? t('schema.all') : 'All';
+        for (const { key, node } of all) node.set(several(items.map((x) => x?.[key])));
+      }
+      if (!opts.picked) return;
+      const on = new Set(at);
+      nodes.forEach(({ row }, i) => row.classList.toggle('picked', on.has(i)));
+      // What is picked elsewhere comes into view; a row that is being edited stays where it is.
+      if (marked !== (marked = at.join()) && at.length && !wrap.contains(document.activeElement)) requestAnimationFrame(() => nodes[at[0]]?.row.scrollIntoView({ block: 'nearest', inline: 'nearest' })); // the form may not be on the page yet
+    };
+    if (allBox || (cols && opts.picked)) allRows.push(paintAll);
+    // ── a column that holds each of its options once ──
+    const unique = cols?.findIndex((c) => c.kind === 'select' && c.p['x-ui']?.unique === true) ?? -1;
+    const takenOf = (list) => list.map((item) => String(item?.[cols[unique].key]));
+    let taken = ''; // what the selects were painted for
+    const paintTaken = () => {
+      const now = takenOf(live());
+      if (taken === (taken = now.join('\n'))) return;
+      const all = new Set(now);
+      nodes.forEach((n, i) => [...n.cells[unique].el.options].forEach((o) => !o.hidden && (o.disabled = all.has(o.value) && o.value !== now[i])));
+    };
+    if (unique >= 0) allRows.push(paintTaken);
     const moveLabel = t ? t('schema.move') : 'Drag to reorder (Alt+↑/↓)';
     const removeLabel = t ? t('schema.remove') : 'Remove';
 
@@ -1609,7 +1862,7 @@ export function recordForm(schema, value, opts = {}) {
             : el('button', { class: 'sf-grip', type: 'button', title: moveLabel, 'aria-label': moveLabel }, iconEl('grip', { size: 11 }));
         const del = isRO ? el('span') : el('button', { class: 'sf-mini sf-del sc-btn sc-btn-xs', type: 'button', title: removeLabel, 'aria-label': removeLabel, onclick: () => remove(i) }, iconEl('close', { size: 10 }));
         if (cols) {
-          const cells = cols.map((c) => buildNode(c.p, item?.[c.key], [...path, i, c.key]));
+          const cells = cols.map((c) => buildNode(c.p, item?.[c.key], [...path, i, c.key], item));
           const row = el(
             'div',
             { class: 'sf-rep-row sf-tbl-row', style: `grid-template-columns:${template}` },
@@ -1617,7 +1870,13 @@ export function recordForm(schema, value, opts = {}) {
             cells.map((n, x) => el('div', { class: `sf-cell sf-cell-${cols[x].kind}`, title: shortFieldLabel(cols[x].p, cols[x].key, t) }, n.el)),
             del,
           );
-          return { row, set: (val) => cells.forEach((n, x) => n.set(val?.[cols[x].key])) };
+          if (opts.onPick) {
+            const enter = () => ((now) => (now.length !== 1 || now[0] !== i) && opts.onPick(path, i))(picked());
+            row.addEventListener('focusin', enter);
+            row.addEventListener('pointerdown', (e) => !e.target.closest('.sf-del, .sf-grip') && enter()); // Safari does not focus a button that is clicked
+          }
+          const setCell = (val, x) => cells[x].set(val?.[cols[x].key], val);
+          return { row, cells, setCell, set: (val) => cells.forEach((_, x) => setCell(val, x)) };
         }
         const node = buildNode(itemSchema, item, [...path, i]);
         if (mode === 'inline') {
@@ -1642,10 +1901,12 @@ export function recordForm(schema, value, opts = {}) {
           },
         };
       });
+      taken = '';
       rows.replaceChildren(...nodes.map((n) => n.row));
       add.hidden = isRO || (typeof s.maxItems === 'number' && arr.length >= s.maxItems);
       rows.hidden = !arr.length;
       if (head) head.hidden = !arr.length;
+      buildAll();
     };
     const setOpen = (i) => {
       open = i;
@@ -1682,12 +1943,29 @@ export function recordForm(schema, value, opts = {}) {
       const list = live();
       if (mode === 'folded') open = list.length; // the (first) new item opens for editing
       commit([...list, ...items]);
+      // The first control of the new item gets the focus; not the one that was just picked in the menu.
       const first = rows.children[list.length];
-      (first?.querySelector('.sf-fold-body input, .sf-fold-body select, .sf-fold-body textarea') ?? first?.querySelector('input, select, textarea, button:not(.sf-grip)'))?.focus();
+      const at = (unique >= 0 && first?.querySelectorAll('.sf-cell')[unique ? 0 : 1]) || first?.querySelector('.sf-fold-body') || first;
+      at?.querySelector('.sf-slider, input, select, textarea, button:not(.sf-grip)')?.focus();
+    };
+    const insertNew = (picked = null) => {
+      const item = emptyValue(itemSchema, root);
+      const made = picked ? { ...item, ...picked } : item;
+      const filled = opts.newItem ? opts.newItem(path, made, { schema: itemSchema, list: live() }) : made;
+      if (filled != null) insert([filled]);
+    };
+    const uniqueMenu = async (options, event) => {
+      const { openMenu } = await import('./ui-kit.js');
+      const there = new Set(takenOf(live()));
+      const free = options.filter((o) => !there.has(String(o.value)));
+      const items = free.map((o) => ({ label: o.label, onClick: () => insertNew({ [cols[unique].key]: o.value }) }));
+      openMenu(add, items.length ? items : [{ label: t ? t('schema.allHere') : 'Everything is already here', disabled: true }], { fromKeyboard: event.detail === 0, search: free.length > 12 });
     };
     add.onclick = (event) => {
       if (opts.addItem?.(path, { anchor: add, insert, schema: itemSchema, event })) return; // the consumer's own Add (a menu)
-      insert([emptyValue(itemSchema, root)]);
+      const options = unique >= 0 ? optionsOf(cols[unique].p, t) : [];
+      if (options.length) uniqueMenu(options, event);
+      else insertNew();
     };
     buildRows(arr);
     return {
@@ -1703,10 +1981,10 @@ export function recordForm(schema, value, opts = {}) {
     };
   };
 
-  const buildNode = (schemaIn, v, path) => {
+  const buildNode = (schemaIn, v, path, record = null) => {
     const s = deref(schemaIn, root);
     const widget = s?.['x-ui']?.widget;
-    if (widget && widgets[widget]) return buildWidget(widget, s, v, path);
+    if (widget && widgets[widget]) return buildWidget(widget, s, v, path, record);
     // An object that may also be null or a short form (a command's argument): its fields, unless it holds the short form.
     const mayBeObject = Array.isArray(s?.type) && s.type.includes('object') && s.properties && (v == null || isObj(v));
     if (s?.type === 'object' || (!s?.type && s?.properties) || mayBeObject) return buildObject(s, v, path);
@@ -1717,17 +1995,20 @@ export function recordForm(schema, value, opts = {}) {
   // An object is drawn with its empty fields; a single value that is not set stays unset (a level shows "—", not 0).
   const single = () => isObj(root) && !root.properties && !root.items && !['object', 'array'].includes(root.type) && !Object.hasOwn(root, 'default');
   const drawn = (v) => v ?? (single() ? null : emptyValue(root, root));
-  const errorsOf = (v) => (v == null ? [] : validator.validate(v));
+  const errorsOf = (v) => (v == null ? [] : valuesOf(v).flatMap((x) => validator.validate(x)));
   rootNode = buildNode(root, drawn(current), []);
   // A titled scalar or widget root is one labelled row; a record's fields are the form itself (its title is the
   // host's heading), so they never sit in a row whose label column would take a third of the width.
   form.append(rootNode.group || rootNode.repeater || rootNode.fields || !(root?.titleKey || root?.title) ? rootNode.el : row(opts.name ?? 'value', deref(root, root), rootNode, [], false));
   showErrors(errorsOf(drawn(current)));
   refreshVisibility();
+  const refresh = () => allRows.forEach((paint) => paint());
+  refresh();
 
   return {
     el: form,
     showErrors,
+    refresh,
     set(next) {
       current = next;
       const concrete = drawn(next);
@@ -1735,6 +2016,7 @@ export function recordForm(schema, value, opts = {}) {
       validator.clear(); // an external value may have been mutated in place
       showErrors(errorsOf(concrete));
       refreshVisibility();
+      refresh();
     },
   };
 }

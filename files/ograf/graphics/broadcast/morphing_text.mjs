@@ -15,8 +15,8 @@
 // (a cue, a source-link from lyrics/Bible, or a write to the field's bus
 // address). Without a new text there is no animation at all.
 //
-// An empty background colour means transparent, so the graphic keys over
-// video; set it to white (and the text colour to black) for the pen's
+// An empty background color means transparent, so the graphic keys over
+// video; set it to white (and the text color to black) for the pen's
 // original dark-on-light look. No font is fetched: the theme's font
 // family is used, so this works with the LAN offline.
 // ===============================================================
@@ -181,7 +181,7 @@ class Graphic extends BroadcastGraphic {
     root.classList.toggle('mtx-upper', this.flag('uppercase', false));
     this.__morphTime = this.num('morphTime', 1, 0.1, 10);
     const text = this.parseText();
-    if (text === this.__target) return; // a colour/timing edit is not a text update
+    if (text === this.__target) return; // a color/timing edit is not a text update
     this.__target = text;
     this.morphTo(text);
   }

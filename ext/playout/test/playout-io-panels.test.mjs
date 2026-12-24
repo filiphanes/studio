@@ -109,12 +109,12 @@ test(
 
     // Another kind is refused while the field it needs is empty; filling that field in saves both.
     await page.eval(`(() => { const s = document.querySelector('.px [data-inspector-record^="playout/input/"] select[id$="-kind"]'); s.value = 'color'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await until(async () => (await shown()).includes('color'), { what: 'the colour field' });
-    assert.ok(!(await shown()).some((id) => ['uri', 'stream', 'bandwidth'].includes(id)), 'a colour shows no stream fields');
+    await until(async () => (await shown()).includes('color'), { what: 'the color field' });
+    assert.ok(!(await shown()).some((id) => ['uri', 'stream', 'bandwidth'].includes(id)), 'a color shows no stream fields');
     await wait(600); // the refused write
     assert.equal((await bus.kv.fetch(inputKey)).kind, 'stream');
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-color"]'); i.value = '#00ff00'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await until(async () => { const r = await bus.kv.fetch(inputKey); return r?.kind === 'color' && r.color === '#00ff00'; }, { timeout: 5000, what: 'the kind and the colour together' });
+    await until(async () => { const r = await bus.kv.fetch(inputKey); return r?.kind === 'color' && r.color === '#00ff00'; }, { timeout: 5000, what: 'the kind and the color together' });
 
     // ── a text input: the kind defaults and the textarea in the Inspector ──
     await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed

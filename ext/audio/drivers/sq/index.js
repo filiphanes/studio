@@ -1,6 +1,6 @@
 /**
  * Allen & Heath SQ-5, SQ-6, SQ-7: MIDI over TCP, from "SQ MIDI Protocol" issue 5 (firmware 1.5). It covers mutes, levels, pan,
- * assignments and scenes by number, and nothing else: no names, colours, meters, solo, preamps or processing.
+ * assignments and scenes by number, and nothing else: no names, colors, meters, solo, preamps or processing.
  *
  * Two settings on the desk change what the messages mean, and neither can be asked for. So both are found out:
  *   the MIDI channel      a question is sent on all sixteen, and the desk answers on its own

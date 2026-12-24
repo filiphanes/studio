@@ -238,7 +238,7 @@ const CSS = `
 
   .sb[data-step="pre-match"] .sb__clock { display: none; }
 
-  /* Step-specific clock colours */
+  /* Step-specific clock colors */
   .sb[data-step="live"] .sb__clock-time,
   .sb[data-step="second-half"] .sb__clock-time { color: #ef4444; }
   .sb[data-step="half-time"] .sb__clock-time   { color: #f59e0b; }

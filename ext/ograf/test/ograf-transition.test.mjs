@@ -15,7 +15,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { CHROME, ROOT, cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
-/** `/<colour>-<w>x<h>[-<ms>].svg`: a picture of one colour, sent after `ms`. */
+/** `/<color>-<w>x<h>[-<ms>].svg`: a picture of one color, sent after `ms`. */
 const PICTURE = /^\/([a-f0-9]{6})-(\d+)x(\d+)(?:-(\d+))?\.svg$/;
 
 async function serve(clip) {
@@ -23,13 +23,13 @@ async function serve(clip) {
   const page = `<!doctype html><script type="importmap">${importmap}</script><style>html,body{margin:0;height:100%;background:#000}</style>`;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x').pathname;
-    const [, colour, w, h, ms] = PICTURE.exec(url) ?? [];
+    const [, color, w, h, ms] = PICTURE.exec(url) ?? [];
     try {
       if (ms) await wait(Number(ms));
       const [type, body] = url === '/'
         ? ['text/html', page]
-        : colour
-          ? ['image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#${colour}"/></svg>`]
+        : color
+          ? ['image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#${color}"/></svg>`]
           : url === '/clip.webm'
             ? ['video/webm', await fsp.readFile(clip)]
             : [/\.m?js$/.test(url) ? 'text/javascript' : 'application/octet-stream', await fsp.readFile(path.join(ROOT, url.startsWith('/files/') ? '' : 'public', url))];
@@ -62,8 +62,8 @@ test('a media graphic crossfades from one file to the next', { skip: !CHROME && 
   await page.navigate(`http://127.0.0.1:${server.address().port}/`);
   await until(() => page.eval(`location.pathname === '/' && document.readyState === 'complete' && !!document.body`), { what: 'the page' });
 
-  /** The colour in the middle and near the left edge, with every transition held at `at` (0…1) of its way. */
-  const colours = async (at = null) => {
+  /** The color in the middle and near the left edge, with every transition held at `at` (0…1) of its way. */
+  const colors = async (at = null) => {
     if (at != null) await page.eval(`for (const a of graphic.shadowRoot.getAnimations()) { a.pause(); a.currentTime = ${at} * a.effect.getComputedTiming().endTime; }`);
     const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
     return page.eval(`(async () => {
@@ -88,39 +88,39 @@ test('a media graphic crossfades from one file to the next', { skip: !CHROME && 
     await graphic.load({ renderType: 'realtime', data: { file: '/ff0000-800x400.svg', fileTransition: ${JSON.stringify(long)} } });
     await graphic.playAction({ skipAnimation: true });
   })()`);
-  await until(async () => (await colours())[0][0] > 200, { what: 'the first picture' });
+  await until(async () => (await colors())[0][0] > 200, { what: 'the first picture' });
   assert.equal(await page.eval(`graphic.shadowRoot.getAnimations().length`), 0, 'a page that opens shows what is on air');
 
   await t.test('halfway there is half of each, and what a smaller picture leaves free fades out', async () => {
     await take('/0000ff-400x400.svg', long);
     await moving();
-    near((await colours(0.5))[0], [128, 0, 128], 'the middle');
-    near((await colours(0.5))[1], [128, 0, 0], 'the edge');
+    near((await colors(0.5))[0], [128, 0, 128], 'the middle');
+    near((await colors(0.5))[1], [128, 0, 0], 'the edge');
     await page.eval(`for (const a of graphic.shadowRoot.getAnimations()) a.play()`);
-    // The same colour on both sides stays what it is.
+    // The same color on both sides stays what it is.
     await take('/ffffff-800x400.svg');
     await take('/ffffff-800x401.svg', long);
     await moving();
-    near((await colours(0.5))[0], [255, 255, 255], 'white to white');
+    near((await colors(0.5))[0], [255, 255, 255], 'white to white');
   });
 
   await t.test('without a transition it is a cut, also in the middle of one', async () => {
     await take('/00ff00-800x400.svg');
     assert.equal(await elements(), 1);
-    await until(async () => (await colours())[0][1] > 200, { what: 'green' });
-    near((await colours())[0], [0, 255, 0], 'the cut');
+    await until(async () => (await colors())[0][1] > 200, { what: 'green' });
+    near((await colors())[0], [0, 255, 0], 'the cut');
   });
 
   await t.test('the old picture stays until the new one is there; a take meanwhile replaces the one that is late', async () => {
     await take('/0000ff-800x400-900.svg', { style: 'fade', duration: 200 });
     await wait(300);
-    near((await colours())[0], [0, 255, 0], 'still the old one');
+    near((await colors())[0], [0, 255, 0], 'still the old one');
     assert.equal(await elements(), 2);
     await take('/ff0000-800x401.svg', { style: 'dip', duration: 300 });
     await settled();
-    near((await colours())[0], [255, 0, 0], 'the last one taken');
+    near((await colors())[0], [255, 0, 0], 'the last one taken');
     await wait(900);
-    near((await colours())[0], [255, 0, 0], 'the late one does not come back');
+    near((await colors())[0], [255, 0, 0], 'the late one does not come back');
   });
 
   await t.test('each style ends with the new picture alone', async () => {
@@ -128,7 +128,7 @@ test('a media graphic crossfades from one file to the next', { skip: !CHROME && 
       await take(`/${i % 2 ? 'ff0000' : '0000ff'}-800x40${i}.svg`, { style, duration: 250 });
       await moving();
       await settled();
-      near((await colours())[0], i % 2 ? [255, 0, 0] : [0, 0, 255], style);
+      near((await colors())[0], i % 2 ? [255, 0, 0] : [0, 0, 255], style);
     }
   });
 
@@ -139,21 +139,21 @@ test('a media graphic crossfades from one file to the next', { skip: !CHROME && 
     await moving();
     assert.equal(await elements(), 1);
     await until(async () => (await page.eval(`getComputedStyle(graphic.stage).opacity`)) === '1', { what: 'the stage' });
-    near((await colours(0.5))[0], [128, 128, 128], 'half of white');
+    near((await colors(0.5))[0], [128, 128, 128], 'half of white');
   });
 
   await t.test('a picture to a clip and back: the clip plays, its sound goes with it', { skip: !hasClip && 'no ffmpeg' }, async () => {
     await take('/ff0000-800x400.svg');
     await take('/clip.webm', long);
     await moving();
-    near((await colours(0.5))[0], [128, 128, 0], 'halfway');
+    near((await colors(0.5))[0], [128, 128, 0], 'halfway');
     assert.ok(await page.eval(`graphic.mediaEl().volume < 1 && !graphic.mediaEl().paused`));
     await page.eval(`graphic.updateAction({ data: { volume: 40 } }).then(() => {})`);
     assert.ok(await page.eval(`graphic.mediaEl().volume < 0.3`), 'a volume set meanwhile does not jump');
     await take('/ff0000-800x402.svg', { style: 'fade', duration: 300 });
     assert.equal(await page.eval(`graphic.mediaEl()`), null, 'the clip that leaves is nobody\'s to steer');
     await settled();
-    near((await colours())[0], [255, 0, 0], 'the picture');
+    near((await colors())[0], [255, 0, 0], 'the picture');
     await take('/clip.webm', { style: 'fade', duration: 200 });
     await settled();
     await until(() => page.eval(`Math.abs(graphic.mediaEl().volume - 0.4) < 0.01`), { what: 'the volume that was set' });

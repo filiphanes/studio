@@ -5,10 +5,11 @@
  *  - Below it, inside a folder, its path: a folder icon opens the top level, each segment its folder.
  *  - Without a query: one level at a time, its folders (folder icon, song count) then its songs, with no headings.
  *  - With a query: the matching songs, each with the folder it lives in.
- *  - Click loads the song into the Song panel; double-click loads it and goes live; the pencil edits it; + adds it to the end of the
+ *  - Click loads the song into the Song panel; double-click loads it and goes live; + adds it to the end of the
  *    Rundown open in this layout (the same cue a drag makes). The row's context menu (right-click, a long press)
- *    offers the same three, then Edit lyrics… (the Inspector's song editor), Rename… (the title; the file keeps its
- *    format and folder) and Delete (hold); a folder's opens, renames or deletes it. Rundown cues of a renamed song follow it.
+ *    offers those two, then Edit lyrics… (the Inspector's song editor), Rename (the title, in its row: Enter or
+ *    leaving the field renames, Escape leaves it as it was; the file keeps its format and folder) and Delete (hold).
+ *    A folder's menu renames or deletes it. Rundown cues of a renamed song follow it.
  *  - New song (header, or an empty folder) asks for a title and opens the editor; the first save makes the file.
  *  - Upload (files dropped on the list, or the button of an empty folder) adds .txt/.md/.xml/.json song files to
  *    the open folder; a file of the same name is replaced. The backend checks that each file reads as verses.
@@ -45,12 +46,17 @@ export function mount(el, ctx) {
   };
   const arr = (res, fallback = []) => (Array.isArray(res) ? res : fallback);
   const error = van.state(null); // a backend error while loading (a bus outage shows as offline instead)
+  let naming = false; // a name is typed in its row: drawing the list again would take the field away
+  let stale = false; // what came meanwhile is loaded when it is done
   const load = async (fn, set) => {
     try {
-      set(arr(await fn()));
+      const list = arr(await fn());
+      if (naming) return void (stale = true);
+      set(list);
       error.val = null;
     } catch (err) {
-      if (answered(err)) error.val = err.message;
+      if (naming) stale = true;
+      else if (answered(err)) error.val = err.message;
     }
   };
   const loadFolders = () => load(() => L.folders(), (v) => (folders.val = v));
@@ -103,43 +109,69 @@ export function mount(el, ctx) {
     ctx.state.set({ query: q });
     if (!q.trim()) return void (results.val = null);
     try {
-      results.val = await L.search(q, 120);
+      const found = await L.search(q, 120);
+      if (naming) return void (stale = true);
+      results.val = found;
       error.val = null;
     } catch (err) {
+      if (naming) return void (stale = true);
       if (answered(err)) error.val = err.message;
       results.val = { results: [], indexed: 0, total: 0 };
     }
   }, 140);
 
   /** A row's context menu: right-click, a long press on touch, or the menu key (ui-kit contextMenu). */
-  const withMenu = (row, items) => (ctx.ui.contextMenu(row, items), row);
+  const withMenu = (row, items) => (ctx.ui.contextMenu(row, () => (isNaming(row) ? [] : items())), row);
+  /** Whether the row's name is being typed: a press in it then neither opens, loads nor takes anything live. */
+  const isNaming = (row) => !!row.querySelector('.inline-edit');
+  /** A press beside the field, in its own row, leaves it open; one anywhere else ends it (its blur). */
+  const keepNaming = (e) => isNaming(e.currentTarget) && !e.target.closest('input') && e.preventDefault();
   const Folder = (f) => {
     const row = div(
       {
         class: 'lyr-folder',
         tabindex: '0',
-        onclick: () => openLevel(f.path),
+        onmousedown: keepNaming,
+        onclick: () => isNaming(row) || openLevel(f.path),
         onkeydown: (e) => e.key === 'Enter' && openLevel(f.path),
       },
       span({ class: 'lyr-fico' }, ctx.ui.iconEl('folder', { size: 12 })),
       span({ class: 'lyr-fname' }, f.name),
       span({ class: 'lyr-fcount' }, String(f.count)),
     );
-    return withMenu(row, () => [{ icon: 'folder', label: t('songs.open'), onClick: () => openLevel(f.path) }, ...manage(row, { path: f.path, name: f.name, folder: true })]);
+    return withMenu(row, () => manage(row, '.lyr-fname', { path: f.path, name: f.name, folder: true }));
   };
 
   // ── rename and delete (the backend keeps both inside the song library) ──
   const failed = (err) => ctx.toast?.(t('songs.failed', { error: err.message }), 'error');
-  const rename = async (anchor, item) => {
-    const typed = await ctx.ui.promptPopover(anchor, { label: t(item.folder ? 'songs.renameFolder' : 'songs.renameSong'), value: item.name, okLabel: t('songs.renameOk'), cancelLabel: t('songs.cancel') });
-    const name = String(typed ?? '').trim();
-    if (!name || name === item.name) return;
+  /** Rename in the row itself: `host` is the element with its name. */
+  const rename = (row, host, item) => {
+    naming = true;
+    ctx.ui.inlineEdit(host, {
+      value: item.name,
+      label: t(item.folder ? 'songs.renameFolder' : 'songs.renameSong'),
+      onCommit: (name) => {
+        host.textContent = name; // until the list is loaded again
+        saveName(item, name).then((ok) => ok || (host.textContent = item.name));
+      },
+      onEnd: (byKey) => {
+        naming = false;
+        if (byKey) row.focus();
+        if (stale) reload();
+        stale = false;
+      },
+    });
+    host.querySelector('input').select();
+  };
+  const saveName = async (item, name) => {
     try {
       const res = await L.rename(item.path, name);
       if (item.folder && level.val && (level.val === item.path || level.val.startsWith(`${item.path}/`))) openLevel(res.path + level.val.slice(item.path.length));
       reload();
+      return true;
     } catch (err) {
       failed(err);
+      return false;
     }
   };
   const remove = async (item) => {
@@ -150,9 +182,8 @@ export function mount(el, ctx) {
       failed(err);
     }
   };
-  const manage = (row, item) => [
-    '-',
-    { icon: 'edit', label: t('songs.rename'), onClick: () => rename(row, item) },
+  const manage = (row, name, item) => [
+    { icon: 'edit', label: t('songs.rename'), onClick: () => rename(row, row.querySelector(name), item) },
     { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), hold: true, onClick: () => remove(item) },
   ];
 
@@ -177,19 +208,6 @@ export function mount(el, ctx) {
     else if (!ctx.ui.canAddCue()) ctx.toast?.(t('songs.noRundown'), 'warn');
   };
 
-  /** A button in a song's row: pressing it does not load the song, and a quick second press does not take it live. */
-  const RowBtn = ({ icon, title, run }) =>
-    ctx.ui.IconBtn({
-      class: 'lyr-add',
-      icon,
-      title,
-      ondblclick: (e) => e.stopPropagation(),
-      onClick: (e) => {
-        e.stopPropagation();
-        run();
-      },
-    });
-
   /** One song row. `folder` adds the song's folder line (search results span folders; a folder view does not). */
   const Song = (s, { folder = false } = {}) => {
     const row = div(
@@ -197,9 +215,10 @@ export function mount(el, ctx) {
         class: 'lyr-song',
         tabindex: '0',
         draggable: 'true', // drag into the Rundown to make it a cue
-        ondragstart: (e) => ctx.ui.cueDrag(e, { item: 'lyrics.song', value: s.path, title: s.title }),
-        onclick: () => L.load(s.path),
-        ondblclick: () => L.loadAndGo(s.path),
+        ondragstart: (e) => (isNaming(row) ? e.preventDefault() : ctx.ui.cueDrag(e, { item: 'lyrics.song', value: s.path, title: s.title })), // typing a name: a drag selects its text
+        onmousedown: keepNaming,
+        onclick: () => isNaming(row) || L.load(s.path),
+        ondblclick: () => isNaming(row) || L.loadAndGo(s.path),
         onkeydown: (e) => e.target === e.currentTarget && e.key === 'Enter' && L.load(s.path),
       },
       div(
@@ -208,16 +227,24 @@ export function mount(el, ctx) {
         s.snippet ? div({ class: 'lyr-snip' }, `“${s.snippet}”`) : null,
         folder && s.folder ? div({ class: 'lyr-f' }, s.folder) : null,
       ),
-      RowBtn({ icon: 'edit', title: t('songs.edit'), run: () => L.edit(s.path) }),
-      RowBtn({ icon: 'plus', title: t('songs.addToRundown'), run: () => addToRundown(s) }),
+      // Pressing it does not load the song, and a quick second press does not take it live.
+      ctx.ui.IconBtn({
+        class: 'lyr-add',
+        icon: 'plus',
+        title: t('songs.addToRundown'),
+        ondblclick: (e) => e.stopPropagation(),
+        onClick: (e) => {
+          e.stopPropagation();
+          addToRundown(s);
+        },
+      }),
     );
     return withMenu(row, () => [
-      { icon: 'lyrics', label: t('songs.load'), onClick: () => L.load(s.path) },
       { icon: 'play', label: t('songs.loadAndGo'), onClick: () => L.loadAndGo(s.path) },
       { icon: 'plus', label: t('songs.addToRundown'), onClick: () => addToRundown(s) },
       '-',
       { icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(s.path) },
-      ...manage(row, { path: s.path, name: s.title }).slice(1),
+      ...manage(row, '.lyr-t', { path: s.path, name: s.title }),
     ]);
   };
 

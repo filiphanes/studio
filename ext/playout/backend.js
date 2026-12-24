@@ -35,6 +35,7 @@ import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, isOverlayPage, layoutCe
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
+import { createSamplers } from './server/samplers.js';
 import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
@@ -105,6 +106,7 @@ export async function activate(ctx) {
   const stingerGenerations = new Map(); // channel id → the newest command's generation (a slow start cannot win)
 
   const tracks = createTracks({ bus, kv: ctx.kv, params, log, warn }); // on every node's keys, not only this one's
+  const samplers = createSamplers({ kv, onChange: () => scheduleSync() });
   let derive;
   let stopped = false;
   // No derive before the parameter replay is in: a sync on a partial snapshot would tell the engine a channel
@@ -420,7 +422,7 @@ export async function activate(ctx) {
 
   /**
    * An input runs while a layer references it, when its record says it must (`always`, a stream that waits for its sender),
-   * or while a WHEP viewer watches it directly (the Inputs multiview).
+   * while a WHEP viewer watches it directly (the Inputs multiview), or while a sampler reads its colors.
    */
   function activeInputs() {
     const active = new Set();
@@ -435,7 +437,7 @@ export async function activate(ctx) {
       const rec = entry.value;
       if (rec.always === true || isListening(rec)) active.add(id);
     }
-    for (const id of whep?.activeInputs?.() ?? []) if (isObj(snapshotValue(`playout/input/${id}`))) active.add(id);
+    for (const id of [...(whep?.activeInputs?.() ?? []), ...samplers.inputs()]) if (isObj(snapshotValue(`playout/input/${id}`))) active.add(id);
     return active;
   }
 
@@ -613,7 +615,7 @@ export async function activate(ctx) {
         mixers.set(k, machines.get(k).mixer);
       }
     }
-    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio });
+    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio, samplers: samplers.running() });
     reportProblems(res.problems);
     for (const f of res.failed) warn(`playout: ${f.op} ${f.key} failed: ${f.error}`);
     for (const ev of res.events) bus.publish(ev.key, ev.payload);
@@ -923,6 +925,7 @@ export async function activate(ctx) {
     kv.watch('channel/media/*', (key, value, meta) => setSnapshot(key, value, finite(meta?.updated) ?? now())),
     // A media input follows a Media channel's live record (a key outside playout): keep it in the snapshot.
     kv.watch('media/*/live', mediaLive),
+    samplers.watch(),
   ];
   await Promise.all(offs.map((off) => off.ready ?? Promise.resolve()));
 
@@ -1072,7 +1075,7 @@ export async function activate(ctx) {
       if (mode) return mode.width / mode.height;
     }
     if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
-    // A colour input is a 16:9 frame (the graph's capsfilter), live or not.
+    // A color input is a 16:9 frame (the graph's capsfilter), live or not.
     if (record.kind === 'color') return 16 / 9;
     if ((record.kind === 'page' || record.kind === 'text') && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0) {
       return record.width / record.height;

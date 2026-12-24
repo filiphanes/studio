@@ -20,7 +20,7 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `osc.send` (`command/osc/send`) | object: `address`: string (required; pattern `^/`); `args`: array of number or string or boolean; `device`: string (required; at least 1 char); `types`: string (pattern `^[ifshdTFNI]*$`) | — | **Send an OSC message.** To a device of the OSC panel, by the machine that reaches it; fails when it could not be sent. |
+| `osc.send` (`osc/@command/send`) | object: `address`: string (required; pattern `^/`); `args`: array of number or string or boolean; `device`: string (required; at least 1 char); `types`: string (pattern `^[ifshdTFNI]*$`) | — | **Send an OSC message.** To a device of the OSC panel, by the machine that reaches it; fails when it could not be sent. |
 
 ## Events
 

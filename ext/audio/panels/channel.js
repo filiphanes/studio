@@ -15,7 +15,7 @@ import { partOf } from '../lib/parts.js';
 import { SPECTRUM_CSS, spectrumBehind } from '../lib/spectrum.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
 import { LABELS, VCA, abilityOf, dbToPosition, formatDb, positionToDb, stripLabel, stripsOf } from '../lib/model.js';
-import { deskPanel, followDesk, remembered, stateButton, stripColour, stripName, stripTitle, watchMeters } from '../lib/ui.js';
+import { deskPanel, followDesk, remembered, stateButton, stripColor, stripName, stripTitle, watchMeters } from '../lib/ui.js';
 import { UNIT_CSS, nameOf, openUnit, unitForm } from '../lib/unit.js';
 import { vcasOf } from '../lib/vca.js';
 
@@ -291,7 +291,7 @@ function openDesk(container, ctx, deskId) {
   }
 
   /** One way out of the strip: its switch, level and tap point, as far as the desk has them. */
-  function route(path, title, colour) {
+  function route(path, title, color) {
     const level = unit.def[`${path}/level`] && `${path}/level`;
     const tap = unit.def[`${path}/tap`] && `${path}/tap`;
     const on = unit.def[`${path}/on`] && stateButton(ctx, { labels: { on: t('send.on'), off: t('send.off') }, title: t('send.title'), tone: 'send', onPress: (next) => send(`${path}/on`, next) });
@@ -317,7 +317,7 @@ function openDesk(container, ctx, deskId) {
       el,
       update() {
         name.textContent = title();
-        el.style.setProperty('--wm-c', colour());
+        el.style.setProperty('--wm-c', color());
         on?.set({ on: get(`${path}/on`) === true, disabled: !desk.usable || get(`${path}/on`) === undefined || busy(`${path}/on`) });
         if (slider) {
           slider.input.disabled = !desk.usable || get(level) === undefined;
@@ -338,7 +338,7 @@ function openDesk(container, ctx, deskId) {
     const order = ['main', ...Object.keys(LABELS).filter((kind) => kind !== 'main')];
     const paths = [...new Set(Object.keys(unit.def).map((leaf) => /^send\/\w+\/\d+/.exec(leaf)?.[0]).filter(Boolean))].map((path) => [path, ...path.split('/').slice(1)]);
     paths.sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]) || a[2] - b[2]);
-    const rows = paths.map(([path, to, n]) => route(path, () => stripTitle(desk, to, n), () => stripColour(desk, to, n)));
+    const rows = paths.map(([path, to, n]) => route(path, () => stripTitle(desk, to, n), () => stripColor(desk, to, n)));
     if (!rows.length) return null;
     const linked = h('div', { class: 'sc-hint' });
     return {

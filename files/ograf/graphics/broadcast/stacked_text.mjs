@@ -12,7 +12,7 @@
 //   update   only the lines whose text changed fall out and drop back in
 //   stop     every line falls out, bottom line first, then the stage hides
 //
-// Transparent by default, so it keys over video; set a background colour
+// Transparent by default, so it keys over video; set a background color
 // for the pen's blue card. No font is fetched: the theme's family is used,
 // so the graphic works on the LAN offline.
 // ===============================================================

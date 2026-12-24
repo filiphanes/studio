@@ -54,7 +54,7 @@ export const TRANSFORM_DEFAULTS = Object.freeze({
   opacity: 1,
 });
 
-/** The resting transition of a layer: `a` only, a cut, black dip colour (the engine's defaults). */
+/** The resting transition of a layer: `a` only, a cut, black dip color (the engine's defaults). */
 export const TRANSITION_DEFAULTS = Object.freeze({ style: 'cut', position: 0, color: '#000000' });
 
 /** The defaults of a wipe (manifest `$defs.transition.wipe`): SMPTE pattern 1, hard edge, no border. */
@@ -145,7 +145,7 @@ export function visibilityGroup(on, fade, writtenAt) {
  * default, which only says how the next take goes): `{ style, position, color?, wipe?, duration?, easing? }`.
  * `position` is where `transition-position` goes (0 = a only, 1 = b only): a take writes 1 with its `duration`
  * and `easing` from `writtenAt` (the hub ms of the take), a `mix` write sets it directly (no duration).
- * Missing state is the resting layer: a cut at 0 with a black dip colour.
+ * Missing state is the resting layer: a cut at 0 with a black dip color.
  */
 export function transitionGroup(transition, writtenAt) {
   const t = isObj(transition) ? transition : {};

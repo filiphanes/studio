@@ -291,17 +291,27 @@ export function watchRendererState(kv, rid, fn, { delay = 16 } = {}) {
 /** The renderer list [{ id, …config }], ordered by `order`, then id. */
 export const rendererList = (map) => [...map].map(([id, c]) => ({ ...c, id }));
 
-/** Follow every renderer: fn([{ id, …config }]) (coalesced). */
+/** Follow every renderer: fn([{ id, …config }], complete) (coalesced); `complete`: these are all there are, not the first to arrive. */
 export function watchRenderers(kv, fn, { delay = 0 } = {}) {
   const map = new Map();
   let timer = 0;
+  let complete = false;
+  let disposed = false;
+  const report = () => {
+    if (!timer && !disposed) timer = setTimeout(() => ((timer = 0), fn(rendererList(map), complete)), delay);
+  };
   const off = kv.watch('channel/ograf/*', (key, value) => {
     const id = key.slice('channel/ograf/'.length);
     if (value === undefined) map.delete(id);
     else map.set(id, value);
-    if (!timer) timer = setTimeout(() => ((timer = 0), fn(rendererList(map))), delay);
+    report();
   });
+  Promise.resolve(off.ready).then(() => {
+    complete = true;
+    report();
+  }, () => {});
   return () => {
+    disposed = true;
     clearTimeout(timer);
     off();
   };

@@ -51,7 +51,7 @@ fn the_mixed_picture_leaves_without_the_clock_and_the_sound_with_it() {
 }
 
 #[test]
-fn a_channel_hot_plugs_and_releases_colour_branches() {
+fn a_channel_hot_plugs_and_releases_color_branches() {
     gst::init().unwrap();
     let spec = channel_spec(serde_json::json!([
         color(1, "a", "#ff0000"),
@@ -514,6 +514,106 @@ fn a_channel_resumes_when_the_replaced_producer_had_reached_eos() {
     );
 }
 
+/// A clip above a green layer, played over and over and then left at its end: its picture never gives way to the layer
+/// below, a later pass is seen, and the mixer does not wait for a clip that has ended.
+#[test]
+fn a_clip_that_loops_or_ends_keeps_its_picture() {
+    use crate::producer::{Producer, ProducerSpec};
+    use gstreamer_app as gst_app;
+
+    const PASS: gst::ClockTime = gst::ClockTime::from_mseconds(300);
+
+    gst::init().unwrap();
+    let id = format!("ly=loop-{}", std::process::id());
+    let mut clip = serde_json::json!({ "layer": 2, "front": "a" });
+    clip["a"] = serde_json::json!({ "source": format!("prod={id}"), "audio": false });
+    let spec = channel_spec(serde_json::json!([color(1, "a", "#00ff00"), clip]));
+    let channel = Channel::new(&spec).unwrap();
+    if let Err(err) = channel.start() {
+        eprintln!("SKIPPED: the channel cannot start here: {err:#}");
+        return;
+    }
+    let producer: ProducerSpec = serde_json::from_value(serde_json::json!({
+        "id": id,
+        "pipeline": "videotestsrc name=src pattern=solid-color foreground-color=0xffff0000 ! video/x-raw,width=160,height=90,framerate=25/1 ! queue",
+        "has_video": true,
+        "has_audio": false
+    }))
+    .unwrap();
+    let producer = Producer::spawn(&producer).unwrap();
+    let clip = producer.pipeline().clone();
+    let screen = gst::parse::launch(
+        "intersrc producer-name=ch=main=v ! queue ! appsink name=sink sync=false caps=video/x-raw,format=RGBA",
+    )
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    // The color of every picture of the programme: the strongest of R, G and B in its middle, or black.
+    let colors = Arc::new(Mutex::new(String::new()));
+    let seen = colors.clone();
+    screen
+        .by_name("sink")
+        .unwrap()
+        .downcast::<gst_app::AppSink>()
+        .unwrap()
+        .set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let picture = sample.buffer().unwrap().map_readable().unwrap();
+                    let middle = (90 * 320 + 160) * 4;
+                    let strongest = (0..3).max_by_key(|i| picture[middle + i]).unwrap();
+                    let black = picture[middle + strongest] < 64;
+                    seen.lock().unwrap().push(if black { '.' } else { ['r', 'g', 'b'][strongest] });
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+    screen.set_state(gst::State::Playing).unwrap();
+    clip.set_state(gst::State::Paused).unwrap();
+    let _ = clip.state(gst::ClockTime::from_seconds(5));
+    let play = || {
+        let now = clip
+            .clock()
+            .zip(clip.base_time())
+            .map_or(0, |(clock, base)| clock.time().nseconds() as i64 - base.nseconds() as i64);
+        crate::transport::set_offset(&clip, now + 100_000_000);
+        clip.seek(
+            1.0,
+            gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+            gst::SeekType::Set,
+            gst::ClockTime::ZERO,
+            gst::SeekType::Set,
+            PASS,
+        )
+        .unwrap();
+        clip.set_state(gst::State::Playing).unwrap();
+        let end = clip
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos]);
+        assert!(end.is_some(), "the clip reaches its end");
+    };
+    for _ in 0..5 {
+        play();
+    }
+    // The last pass is blue, and then the clip rests.
+    clip.by_name("src").unwrap().set_property("foreground-color", 0xff00_00ffu32);
+    play();
+    std::thread::sleep(Duration::from_millis(600));
+    let queue = mixer_queue(&channel.mix, &channel.branches[&(2, Side::A)].video.as_ref().unwrap().mixer_pad).unwrap();
+    let waiting = queue.peek_buffer().and_then(|frame| frame.pts());
+    let colors = colors.lock().unwrap().clone();
+    screen.set_state(gst::State::Null).unwrap();
+    clip.set_state(gst::State::Null).unwrap();
+    channel.set_state(gst::State::Null).unwrap();
+
+    let clip = colors.trim_start_matches(['.', 'g']);
+    assert!(clip.starts_with('r') && clip.ends_with("bbbbbbbbbb"), "the clip plays and its last pass stays: {colors}");
+    assert!(!clip.contains(['.', 'g']), "the layer below shows through: {colors}");
+    assert_eq!(waiting, Some(NEVER), "the ended clip keeps its mixer pad busy");
+}
+
 /// The channel branch of a replaced producer is recreated: a branch left waiting by the old producer's
 /// hold/EOS gets a fresh `intersrc`, so the new producer's frames reach the mixer (the media-input case).
 #[test]
@@ -753,7 +853,7 @@ fn sources_are_validated_before_anything_is_built() {
     }];
     assert!(spec.validate().is_err());
     spec.layers[0].a = Some(LayerSideSpec {
-        source: "color=not-a-colour".into(),
+        source: "color=not-a-color".into(),
         audio: true,
     });
     assert!(spec.validate().is_err());

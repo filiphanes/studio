@@ -1,13 +1,14 @@
 /**
- * Colours for forms: parsing and formatting, the colour field (swatch + hex text) and its picker popover.
+ * Colors: parsing and formatting, the picker, and the color field of forms (swatch + hex text) that opens it in a popover.
  *
- *  - Values are hex strings: "#rrggbb", or "#rrggbbaa" when the field takes alpha and the colour is not opaque
+ *  - Values are hex strings: "#rrggbb", or "#rrggbbaa" when the field takes alpha and the color is not opaque
  *    (`alpha: 'always'` keeps the eight digits, as a GDD `color-rrggbbaa` field expects). Typed text may be any of
  *    #rgb, #rgba, #rrggbb, #rrggbbaa, rgb()/rgba() or "transparent"; it is normalized before it is written.
- *  - The picker is one flat popover: a saturation/value square, a hue bar, an alpha bar (alpha fields only), the
- *    hex text, the studio palette and this browser's recent colours. Every change applies live.
+ *  - The picker is a saturation/value square, a hue bar, an alpha bar (alpha fields only), the hex text, the studio
+ *    palette and this browser's recent colors. Every change applies live. It stands in a panel (DMX Color) as in the
+ *    popover of a field.
  *  - The palette is shared by every operator (KV `palette/colors`, an array of hex strings): "+" adds the current
- *    colour, a right-click on a swatch removes it. Until anyone edits it, a default broadcast set is shown.
+ *    color, a right-click on a swatch removes it. Until anyone edits it, a default broadcast set is shown.
  *    The store is installed once per page by the panel context (`setPaletteStore`); without one (Node tests) the
  *    default set is used read-only.
  *
@@ -23,7 +24,7 @@ const RECENT_MAX = 8;
 
 const hex2 = (n) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0');
 
-/** Any supported colour text → { r, g, b, a } (channels 0–255, a 0–1), or null. */
+/** Any supported color text → { r, g, b, a } (channels 0–255, a 0–1), or null. */
 export function parseColor(text) {
   const s = String(text ?? '').trim().toLowerCase();
   if (!s) return null;
@@ -52,13 +53,13 @@ export function formatColor(c, { alpha = false } = {}) {
   return alpha === 'always' || a < 1 ? `${base}${hex2(a * 255)}` : base;
 }
 
-/** Typed text → the value to write (normalized hex), or null when it is not a colour. */
+/** Typed text → the value to write (normalized hex), or null when it is not a color. */
 export function normalizeColor(text, { alpha = false } = {}) {
   const c = parseColor(text);
   return c ? formatColor(c, { alpha }) : null;
 }
 
-/** Whether a colour property takes alpha: `x-ui.alpha`, a GDD `color-rrggbbaa`, or a pattern that accepts 8 digits. */
+/** Whether a color property takes alpha: `x-ui.alpha`, a GDD `color-rrggbbaa`, or a pattern that accepts 8 digits. */
 export function colorAlphaOf(p = {}) {
   const ui = p['x-ui'] ?? {};
   if (typeof ui.alpha === 'boolean') return ui.alpha;
@@ -99,7 +100,7 @@ export function hsvToRgb({ h, s, v }) {
   return { r: (r + m) * 255, g: (g + m) * 255, b: (b + m) * 255 };
 }
 
-/** CSS for a colour over the transparency checkerboard (a swatch). */
+/** CSS for a color over the transparency checkerboard (a swatch). */
 const swatchBg = (hex) => `linear-gradient(${hex}, ${hex}), var(--sf-checker)`;
 
 // ───────────────────────── palette ─────────────────────────
@@ -151,7 +152,7 @@ const el = (tag, attrs = {}, ...children) => {
  * Drag on a surface with the main button: fn(fx, fy) with the pointer's position inside it (0…1), on press and while
  * dragging. A Ctrl-click is a Mac's right-click.
  */
-export function dragSurface(surface, fn) {
+function dragSurface(surface, fn) {
   const at = (e) => {
     const r = surface.getBoundingClientRect();
     fn(clamp((e.clientX - r.left) / (r.width || 1)), clamp((e.clientY - r.top) / (r.height || 1)));
@@ -173,14 +174,19 @@ export function dragSurface(surface, fn) {
   });
 }
 
-// ───────────────────────── picker popover ─────────────────────────
+// ───────────────────────── the picker ─────────────────────────
+
+/** Text that is a whole color while it is typed: not the #rgb on the way to #rrggbb, which Enter takes. */
+const WHOLE = /^#?([0-9a-f]{6}|[0-9a-f]{8})$|\)$|^transparent$/i;
 
 /**
- * The picker, anchored to `anchor`. `onInput(hex)` runs on every change (one per frame); `onClose(hex)` once when
- * it closes. Returns { close }.
+ * The picker as an element. `onInput(hex, { r, g, b, a })` runs on every change by hand, one per frame, with the color
+ * unrounded beside it. `colors: { label, list }` are swatches of the caller's own, above the palette. `onEnter`: Enter or
+ * Escape in the hex text. A color that was picked joins the recent ones when the focus leaves the picker. Returns
+ * { el, value(), set(color), focus(), done(), dispose() }: `set` shows a color from elsewhere (text or { r, g, b, a }),
+ * `done()` ends a choice as leaving does.
  */
-export async function openColorPicker(anchor, { value = '#000000', alpha = false, onInput = null, onClose = null, t = (k) => k } = {}) {
-  const { placePicker } = await import('./ui-kit.js'); // lazily: ui-kit needs the browser's import map
+export function colorPicker({ value = '#000000', alpha = false, colors = null, onInput = null, onEnter = null, t = (k) => k } = {}) {
   const start = parseColor(value) ?? { r: 0, g: 0, b: 0, a: 1 };
   let hsv = rgbToHsv(start);
   let a = alpha ? (start.a ?? 1) : 1;
@@ -198,13 +204,18 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
   const paletteBox = el('div', { class: 'sf-cpick-swatches', role: 'listbox', 'aria-label': t('color.palette') });
   const recentBox = el('div', { class: 'sf-cpick-swatches recent', role: 'listbox', 'aria-label': t('color.recent') });
   const addBtn = el('button', { type: 'button', class: 'sf-cpick-add', title: t('color.addToPalette'), 'aria-label': t('color.addToPalette') }, '+');
-  const pop = el(
+  const own = colors && [
+    el('div', { class: 'sf-cpick-h' }, el('span', {}, colors.label)),
+    el('div', { class: 'sf-cpick-swatches', role: 'listbox', 'aria-label': colors.label }, colors.list.map((hex) => swatch(hex))),
+  ];
+  const box = el(
     'div',
-    { class: 'picker sf-cpick', popover: 'auto' },
+    { class: 'sf-cpick' },
     sv,
     hue,
     alphaBar,
     el('div', { class: 'sf-cpick-row' }, preview, hexIn),
+    own,
     el('div', { class: 'sf-cpick-h' }, el('span', {}, t('color.palette')), addBtn),
     paletteBox,
     el('div', { class: 'sf-cpick-h' }, el('span', {}, t('color.recent'))),
@@ -217,7 +228,7 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      onInput?.(current());
+      onInput?.(current(), { ...hsvToRgb(hsv), a });
     });
   };
   const paint = ({ fromHex = false } = {}) => {
@@ -236,14 +247,17 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
     }
     preview.style.background = swatchBg(hexNow);
     if (!fromHex && document.activeElement !== hexIn) hexIn.value = hexNow;
-    for (const s of pop.querySelectorAll('.sf-cpick-sw')) s.classList.toggle('on', s.dataset.color === hexNow);
+    for (const s of box.querySelectorAll('.sf-cpick-sw')) s.classList.toggle('on', s.dataset.color === hexNow);
   };
-  const setFrom = (c, { fromHex = false } = {}) => {
+  const show = (c, { fromHex = false } = {}) => {
     const next = rgbToHsv(c);
     // Keep the hue of a grey (its hue is undefined) so the square does not jump to red.
     hsv = next.s === 0 || next.v === 0 ? { ...next, h: hsv.h } : next;
     if (alpha) a = c.a ?? 1;
     paint({ fromHex });
+  };
+  const setFrom = (c, how) => {
+    show(c, how);
     emit();
   };
 
@@ -287,15 +301,26 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
   hexIn.addEventListener('input', () => {
     const c = parseColor(hexIn.value);
     hexIn.classList.toggle('invalid', !c);
-    if (c) setFrom(c, { fromHex: true });
+    if (c && WHOLE.test(hexIn.value.trim())) setFrom(c, { fromHex: true });
   });
+  /** What was typed is taken, a short form (#f80) too, and written out; what is no color goes. */
+  const takeText = () => {
+    const c = parseColor(hexIn.value);
+    if (c && formatColor(c, { alpha }) !== current()) setFrom(c);
+    hexIn.classList.remove('invalid');
+    hexIn.value = current();
+  };
+  hexIn.addEventListener('change', takeText);
   hexIn.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') (e.preventDefault(), pop.hidePopover());
-    else if (e.key === 'Escape') (e.preventDefault(), pop.hidePopover());
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    if (e.key === 'Enter') takeText();
+    else hexIn.value = current();
+    onEnter?.();
   });
 
-  const swatch = (hex, { removable = false } = {}) => {
+  function swatch(hex, { removable = false } = {}) {
     const c = parseColor(hex);
     const shown = c ? formatColor(c, { alpha }) : hex;
     const b = el('button', {
@@ -314,7 +339,7 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
     b.dataset.color = shown;
     b.style.background = swatchBg(hex);
     return b;
-  };
+  }
   const renderSwatches = () => {
     paletteBox.replaceChildren(...paletteColors().map((hex) => swatch(hex, { removable: true })));
     const recent = recentColors();
@@ -324,30 +349,60 @@ export async function openColorPicker(anchor, { value = '#000000', alpha = false
     paint();
   };
   addBtn.addEventListener('click', () => savePalette([...paletteColors(), current()]));
-  const offPalette = (paletteListeners.add(renderSwatches), () => paletteListeners.delete(renderSwatches));
+  paletteListeners.add(renderSwatches);
+  let settled = formatColor(start, { alpha }); // what it stood at before the choice being made
+  const done = () => {
+    const hex = current();
+    if (hex === settled) return;
+    settled = hex;
+    pushRecent(hex);
+    renderSwatches();
+  };
+  box.addEventListener('focusout', (e) => !box.contains(e.relatedTarget) && done());
+  renderSwatches();
+  return {
+    el: box,
+    value: current,
+    set(color) {
+      const c = typeof color === 'string' ? parseColor(color) : color;
+      if (!c) return;
+      show(c);
+      settled = current();
+    },
+    focus: () => sv.focus(),
+    done,
+    dispose: () => paletteListeners.delete(renderSwatches),
+  };
+}
 
+/**
+ * The picker in a popover at `anchor`. `onInput(hex)` runs on every change (one per frame); `onClose(hex)` once when
+ * it closes. Returns { close }.
+ */
+export async function openColorPicker(anchor, { onClose = null, ...opts } = {}) {
+  const { placePicker } = await import('./ui-kit.js'); // lazily: ui-kit needs the browser's import map
+  const picker = colorPicker({ ...opts, onEnter: () => pop.hidePopover() });
+  const pop = el('div', { class: 'picker sf-cpick-pop', popover: 'auto' }, picker.el);
   pop.addEventListener('toggle', (e) => {
     if (e.newState !== 'closed') return;
-    offPalette();
-    const hex = current();
-    if (hex !== formatColor(start, { alpha })) pushRecent(hex);
-    onClose?.(hex);
+    picker.done();
+    picker.dispose();
+    onClose?.(picker.value());
     setTimeout(() => pop.remove(), 200);
   });
-  renderSwatches();
   document.body.append(pop);
   pop.showPopover({ source: anchor });
   placePicker(anchor, pop);
-  sv.focus();
+  picker.focus();
   return { close: () => pop.hidePopover() };
 }
 
 // ───────────────────────── the field ─────────────────────────
 
 /**
- * A colour field: a swatch (the colour over a checkerboard; a click opens the picker) beside the hex text.
+ * A color field: a swatch (the color over a checkerboard; a click opens the picker) beside the hex text.
  * `alpha` as for formatColor. Text is written once it parses (live while typing, normalized on blur or Enter);
- * text that is not a colour is marked and not written. Locking the text (readOnly/disabled) disables the swatch
+ * text that is not a color is marked and not written. Locking the text (readOnly/disabled) disables the swatch
  * too. Returns { el, set(value) }.
  */
 export function colorField({ id = null, value = '', alpha = false, onChange = null, t = (k) => k, placeholder = '' } = {}) {

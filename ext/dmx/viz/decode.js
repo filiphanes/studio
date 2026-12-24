@@ -1,8 +1,8 @@
 /*
  * What a fixture's DMX bytes make it do, for the 3D view (pure: no three.js, no DOM).
  * Written for Studio Hub on 2026-12-23 after the channel decoding of ASLS Studio
- * (https://github.com/ASLS-org/studio), src/plugins/visualizer/geometry_fixture.js at 886d4b3, whose emitter colours,
- * colour rules and constants it keeps; copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
+ * (https://github.com/ASLS-org/studio), src/plugins/visualizer/geometry_fixture.js at 886d4b3, whose emitter colors,
+ * color rules and constants it keeps; copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
  *
  * ASLS reads a fixture profile (capability ranges, wheels, lens data). Our show model has only channels with a named
  * channel type, so a channel's job is read from that name (the names GDTF import writes, and the usual ones typed by
@@ -29,7 +29,7 @@ export const ASSUMED = {
 const DEAD = 0.03; // a strobe, prism or gobo channel this low is off
 const MIN_IRIS = 0.05;
 
-/** Linear RGB of the emitters, by the palette index of lib/render.js's colour rules. */
+/** Linear RGB of the emitters, by the palette index of lib/render.js's color rules. */
 const EMITTERS = {
   1: [1, 1, 1],
   2: [1, 0, 0],
@@ -71,7 +71,7 @@ export function jobOf(name) {
 
 /**
  * A fixture type compiled for decoding. Each sub-fixture that makes light of its own is a cell. Channels of
- * sub-fixture 0 act on the whole fixture (a master dimmer, pan and tilt), except its colours when the other cells
+ * sub-fixture 0 act on the whole fixture (a master dimmer, pan and tilt), except its colors when the other cells
  * have their own: then 0 is a cell too.
  */
 export function compileType(type, nameOf) {
@@ -123,7 +123,7 @@ const WHITE = [1, 1, 1];
 const warm = [1, 1, 1];
 const native = [1, 1, 1];
 
-/** Linear RGB of a colour temperature, written into `out`. */
+/** Linear RGB of a color temperature, written into `out`. */
 function kelvinInto(kelvin, out) {
   const t = kelvin / 100;
   const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
@@ -231,9 +231,9 @@ function apply(ch, v, c, compiled, slotLayer) {
   }
 }
 
-/** The cell's colour (its brightest channel at most 1) and intensity from what its channels gave it. */
+/** The cell's color (its brightest channel at most 1) and intensity from what its channels gave it. */
 function finish(c, mixing, lit) {
-  const base = mixing ? c.add : WHITE; // a fixture that mixes its colour is dark with the mix at 0
+  const base = mixing ? c.add : WHITE; // a fixture that mixes its color is dark with the mix at 0
   warm[0] = warm[1] = warm[2] = 1;
   if (c.cto > 0) {
     kelvinInto(ASSUMED.lamp + (ASSUMED.warm - ASSUMED.lamp) * c.cto, warm);

@@ -7,9 +7,11 @@
  *   show.on(fn)                              fn(change) after each batch of KV changes (coalesced per frame):
  *                                            change = { all, structural, kinds: Set, keys: Set }
  *   show.onFrame(fn)                         fn() at ~30 Hz after the mirror ticked, while this panel is visible
- *   show.wire(u)  show.groupIds(id)  show.index()  show.maps()  show.universes()
+ *   show.wire(u)  show.groupIds(id)  show.groupSelection(id) → { ids, parts } (selection.js pack)  show.index()  show.maps()  show.universes()
+ *   show.pixels(id)                          the last frame of an effect's pixels (RGB bytes), or null; frames come
+ *                                            only while the effect runs and some panel that draws frames is visible
  *   show.mirrorState                         { ready, built, error }
- *   show.fixtureSel / goTarget / history     the page's command-line session (see below)
+ *   show.goTarget / history                  the page's command-line session (see below)
  *
  * Why a shared instance and not one per panel: a mirror is a compiled engine plus a watch on every show record;
  * five panels each holding their own would compile five engines and tick them five times per frame, and their
@@ -22,13 +24,12 @@
  * runs only while some panel that draws frames is visible. The engine advances by elapsed hub time
  * (`bus.now()`), so after a pause one step catches up with fades and effect phases.
  *
- * The command-line session (selected fixtures for the programmer, the GO target, the history) is page state for
- * the same reason: the Programmer and the Keypad type into one session. The fixture selection itself lives in
- * the layout's `ctx.selection` (`dmx.fixture` with `ids`); `fixtureSel` only remembers the last one while another
- * DMX object (a cue in the Inspector) is selected.
+ * The command-line session (the GO target, the history) is page state for the same reason: the Programmer and the
+ * Keypad type into one session. The selected fixtures are the layout's `ctx.selection` (`dmxSelection` in ui.js).
  */
 import { bus as pageBus } from '@studio/bus';
-import { applyChange, channelIndex, createShow, resolveGroup, structuralKey, toMirrorManifest, universesOf } from './model.js';
+import { applyChange, channelIndex, createShow, resolveParts, structuralKey, toMirrorManifest, universesOf } from './model.js';
+import { pack } from './selection.js';
 import { MAX_TICK_US, WasmMirror } from './mirror.js';
 import { universeMaps } from './render.js';
 
@@ -37,7 +38,7 @@ const GRACE_MS = 3000;
 const FRAME_MS = 1000 / 30;
 const REBUILD_MS = 30;
 /** Record kinds the engine compiles (a change may need a rebuild). */
-const COMPILED = new Set(['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'cuelist', 'cue', 'effect', 'speed-master']);
+const COMPILED = new Set(['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'cuelist', 'cue', 'effect']);
 /** Record kinds that change the wire views' maps and universes. */
 const PATCH = new Set(['channel-type', 'fixture-type', 'fixture']);
 
@@ -69,11 +70,11 @@ function createStore(bus) {
   let loopFrame = 0;
   let lastFrame = 0;
   let lastHub = 0;
+  const pixels = new Map(); // effect id → { off, rgb }: the frames of the running effects that show pixels
 
   const store = {
     disposed: false,
     model,
-    fixtureSel: [],
     goTarget: null,
     history: [],
     attach,
@@ -87,9 +88,10 @@ function createStore(bus) {
     for (const [id, v] of L.groupMaster) mirror.groupMaster(id, v);
     for (const id of model.rec.cuelist.keys()) mirror.cuelistLevel(id, L.level.get(id) ?? 1);
     for (const [id, cue] of L.current) if (cue > 0) mirror.cuelistSnap(id, cue);
-    for (const [id, bpm] of L.bpm) mirror.speedMasterBpm(id, bpm);
+    mirror.bpm(L.bpm);
     for (const [id, v] of L.effectLevel) mirror.effectLevel(id, v);
     for (const id of L.effectLive.keys()) seekEffect(id);
+    for (const [id, p] of pixels) if (p.rgb) mirror.effectPixels(id, p.rgb);
     for (const [k, v] of L.programmer) {
       const [f, s, ct] = k.split('/').map(Number);
       mirror.programmerSet(f, s, ct, v);
@@ -101,6 +103,26 @@ function createStore(bus) {
     if (!e?.running) return;
     lastHub ||= bus.now();
     mirror.effectSeek(id, e.cycles + ((lastHub - e.at) / 1000) * e.speedHz);
+  }
+  /** Take the frames of the effects that show pixels now, while someone draws them: no viewer, no traffic. */
+  function followPixels() {
+    const wanted = new Set();
+    if (wantsFrames() && !store.disposed) for (const [id, live] of model.live.effectLive) if (live.running && model.rec.effect.get(id)?.pixels?.areas?.length) wanted.add(id);
+    for (const [id, p] of pixels) {
+      if (wanted.has(id)) continue;
+      p.off();
+      pixels.delete(id);
+    }
+    for (const id of wanted) {
+      if (pixels.has(id)) continue;
+      const p = { rgb: null };
+      p.off = scope.subscribe(`dmx/effect/${id}/@rgb`, (rgb) => {
+        if (!(rgb instanceof Uint8Array)) return;
+        p.rgb = rgb;
+        mirror?.effectPixels(id, rgb);
+      });
+      pixels.set(id, p);
+    }
   }
   function rebuild() {
     rebuildTimer = null;
@@ -150,11 +172,11 @@ function createStore(bus) {
       return;
     }
     if (k.kind === 'gm' || k.kind === 'blackout') return mirror.grandMaster(effectiveGm());
+    if (k.kind === 'bpm') return mirror.bpm(L.bpm);
     if (k.part === 'master') return mirror.groupMaster(k.id, L.groupMaster.get(k.id) ?? 1);
     if (k.kind === 'effect' && k.part === 'level') return mirror.effectLevel(k.id, L.effectLevel.get(k.id) ?? 0);
     if (k.part === 'level') return mirror.cuelistLevel(k.id, L.level.get(k.id) ?? 1);
     if (k.kind === 'effect' && k.part === 'live') return seekEffect(k.id);
-    if (k.part === 'bpm') return mirror.speedMasterBpm(k.id, L.bpm.get(k.id) ?? 120);
     if (k.part === 'current') {
       const cue = L.current.get(k.id) ?? 0;
       // A replayed value is where the show already is (snap); a write is a take (crossfade).
@@ -172,9 +194,12 @@ function createStore(bus) {
       if (PATCH.has(kind)) patchRev++;
       if (COMPILED.has(kind)) scheduleRebuild();
     } else applyLive(k, !!meta?.initial);
+    if (kind === 'effect') followPixels();
     queue({ kind, key });
   });
   store.ready = offWatch.ready ?? Promise.resolve();
+
+  const groupParts = (id) => (mirror?.built ? mirror.groupParts(id) : null) ?? resolveParts(model, id);
 
   // ── change batches ──
   function queue({ kind = null, key = null, structural = false, all = false } = {}) {
@@ -208,6 +233,7 @@ function createStore(bus) {
   // ── the tick ──
   const wantsFrames = () => [...consumers].some((c) => !c.suspended && c.frameFns.size);
   function updateLoop() {
+    followPixels();
     const want = mirror?.built && wantsFrames() && !store.disposed;
     if (want && !loopFrame) {
       lastHub ||= bus.now();
@@ -251,6 +277,7 @@ function createStore(bus) {
     clearTimeout(rebuildTimer);
     if (loopFrame) caf(loopFrame);
     if (batchFrame) caf(batchFrame);
+    pixels.clear();
     scope.dispose();
     mirror = null;
     if (stores.get(bus) === store) stores.delete(bus);
@@ -297,16 +324,12 @@ function createStore(bus) {
       wire: (u) => (mirror?.built ? mirror.wire(u) : null),
       /** A row of an effect for drawing (mirror.js effectLook), or null. */
       effectLook: (id, row) => (mirror?.built ? mirror.effectLook(id, row) : null),
-      groupIds: (id) => (mirror?.built ? mirror.groupFixtureIds(id) : null) ?? resolveGroup(model, id),
+      pixels: (id) => pixels.get(id)?.rgb ?? null,
+      groupIds: (id) => pack(model, groupParts(id)).ids,
+      groupSelection: (id) => pack(model, groupParts(id)),
       index: () => (derive().index ??= channelIndex(model)),
       maps: () => (derive().maps ??= universeMaps(model)),
       universes: () => (derive().universes ??= universesOf(model)),
-      get fixtureSel() {
-        return store.fixtureSel;
-      },
-      set fixtureSel(ids) {
-        store.fixtureSel = ids;
-      },
       get goTarget() {
         return store.goTarget;
       },

@@ -7,7 +7,7 @@
 import { paramSlider } from '@studio/schema-form';
 import { FADER_CSS, createFader } from './fader.js';
 import { VCA, has, sendOf, stripLabel } from './model.js';
-import { CSS, levelButton, stateButton, stripColour, stripTitle } from './ui.js';
+import { CSS, levelButton, stateButton, stripColor, stripTitle } from './ui.js';
 import { LINKS, vcasOf } from './vca.js';
 
 const STRIP_CSS = `
@@ -95,7 +95,7 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
       name.textContent = title;
       small.textContent = title === code ? '' : code;
     }
-    el.style.setProperty('--wm-c', stripColour(desk, kind, n));
+    el.style.setProperty('--wm-c', stripColor(desk, kind, n));
     el.classList.toggle('none', !reachable);
     el.classList.toggle('is-sel', ctx.selection.is(ctx.selection.get('audio'), 'audio.strip', desk.id, base));
     const on = get(`${base}/solo`) === true;

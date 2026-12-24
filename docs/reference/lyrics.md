@@ -23,10 +23,10 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `lyrics.blank` (`command/lyrics/blank`) | boolean or null | `h` | **Hide / show lyrics (blank).** Blank the live output without losing your place; run it again to bring the verse back. |
-| `lyrics.clear` (`command/lyrics/clear`) | none | `escape` (panel scope) | **Clear output** (idempotent) |
-| `lyrics.next` (`command/lyrics/next`) | none | `arrowright`, `arrowdown`, `pagedown`, `space` (panel scope) | **Next verse** |
-| `lyrics.prev` (`command/lyrics/prev`) | none | `arrowleft`, `arrowup`, `pageup` (panel scope) | **Previous verse** |
+| `lyrics.blank` (`lyrics/@command/blank`) | boolean or null | `h` | **Hide / show lyrics (blank).** Blank the live output without losing your place; run it again to bring the verse back. |
+| `lyrics.clear` (`lyrics/@command/clear`) | none | `escape` (panel scope) | **Clear output** (idempotent) |
+| `lyrics.next` (`lyrics/@command/next`) | none | `arrowright`, `arrowdown`, `pagedown`, `space` (panel scope) | **Next verse** |
+| `lyrics.prev` (`lyrics/@command/prev`) | none | `arrowleft`, `arrowup`, `pageup` (panel scope) | **Previous verse** |
 
 ## Events
 

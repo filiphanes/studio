@@ -13,7 +13,7 @@ import { CHROME, cdp, freePort, startHub, until, wait } from './helpers/browser-
 
 const pane = (id, ...panels) => ({ type: 'pane', id, tabs: panels.map((panel, i) => ({ id: `${id}-t${i}`, panel, state: { channel: id } })), activePanel: `${id}-t0` });
 const split = (id, direction, ratio, a, b) => ({ type: 'split', id, direction, ratio, a, b });
-const tree = () => split('s1', 'horizontal', 0.3, pane('p1', 'shell/clock'), split('s2', 'vertical', 0.6, pane('p2', 'shell/commands', 'shell/channels'), pane('p3', 'shell/kv-browser')));
+const tree = () => split('s1', 'horizontal', 0.3, pane('p1', 'shell/clock'), split('s2', 'vertical', 0.6, pane('p2', 'shell/commands', 'shell/channels'), pane('p3', 'shell/tree')));
 
 test('undo of a closed pane or tab: the shared layout, a changed one, another layout open', { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const seed = { 'layout/one': { id: 'one', name: 'One', order: 0, tree: tree() }, 'layout/two': { id: 'two', name: 'Two', order: 1, tree: pane('q1', 'shell/clock') } };
@@ -72,7 +72,7 @@ test('undo of a closed pane or tab: the shared layout, a changed one, another la
     await close('p3');
     await until(async () => (await shown()) === 'p1 p2', { what: 'the pane gone' });
     await until(async () => !JSON.stringify(await stored('one')).includes('p3'), { what: 'the pane gone from the shared layout' });
-    assert.match(await page.eval(`[...document.querySelectorAll('.toast-msg')].at(-1).textContent`), /^KV Browser closed for every station$/);
+    assert.match(await page.eval(`[...document.querySelectorAll('.toast-msg')].at(-1).textContent`), /^Tree closed for every station$/);
     assert.equal(await undo(), 'Undo');
     await same('one', before, 'the same tree: place, size and the panel’s own state');
     assert.equal(await shown(), 'p1 p2 p3');

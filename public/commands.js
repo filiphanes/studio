@@ -154,6 +154,10 @@ const restingSelect = (el) => {
     return false; // a browser without :open: it may be open, so its keys stay its own
   }
 };
+/** What keeps the focus after the pointer: marked with `data-pointer` until it loses it (install). */
+const KEEPS_FOCUS = /^(SELECT|SC-FADER|SC-KNOB)$/;
+/** A level reached with the keyboard keeps the keys that move it. One that was dragged with the pointer leaves them to the shortcuts (NEXT). */
+const levelKey = (el, key) => /^SC-(FADER|KNOB)$/.test(el?.tagName) && !('pointer' in el.dataset) && /^(Arrow|Page|Home$|End$)/.test(key);
 const typingTarget = (el) => el && ((/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !restingSelect(el)) || el.isContentEditable);
 
 const panelOf = (el) => el?.closest?.('.panel-root') ?? null;
@@ -233,13 +237,13 @@ export function install() {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.target?.tagName === 'SELECT') e.target.dataset.pointer = '';
+      if (KEEPS_FOCUS.test(e.target?.tagName)) e.target.dataset.pointer = '';
       markUsed(panelOf(e.target));
       for (const element of customElements.keys()) if (element.contains(e.target)) lastUsed.set(element, performance.now());
     },
     true,
   );
-  window.addEventListener('focusout', (e) => e.target?.tagName === 'SELECT' && delete e.target.dataset.pointer, true);
+  window.addEventListener('focusout', (e) => KEEPS_FOCUS.test(e.target?.tagName) && delete e.target.dataset.pointer, true);
   // Tabbing into a panel makes it the current one too (keyboard-only operation).
   window.addEventListener('focusin', (e) => markUsed(panelOf(e.target)), true);
   window.addEventListener(
@@ -250,7 +254,7 @@ export function install() {
       // While typing, only chorded shortcuts (Ctrl/Alt/Meta) apply; never while a menu is open (a context menu
       // leaves the focus on its item, and its Esc and arrows are the menu's). One that only follows the pointer
       // (the list of problems) takes no keys.
-      if ((typingTarget(t) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker') || document.querySelector?.('.picker:popover-open:not(.on-hover)')) return;
+      if (((typingTarget(t) || levelKey(t, e.key)) && !e.ctrlKey && !e.altKey && !e.metaKey) || t?.closest?.('.picker') || document.querySelector?.('.picker:popover-open:not(.on-hover)')) return;
       // A key held on a button or a row presses it once, not at the keyboard's repeat rate.
       if (e.repeat && e.key === 'Enter') {
         e.preventDefault();

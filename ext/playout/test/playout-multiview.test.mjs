@@ -254,7 +254,7 @@ test('backend grid: cells become layers 1…n with labels, transforms and the ov
       crop: { left: 0.1, top: 0, right: 0, bottom: 0 },
       opacity: 1,
     });
-    // Cell 2 was a colour: a null cell clears every key, not just the producer.
+    // Cell 2 was a color: a null cell clears every key, not just the producer.
     assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false);
     assert.equal(b.kv.store.has('playout/main/layer/2/label'), false);
     // Cell 3 is a route, labelled with the routed channel's name; cell 4 falls back to the producer type.
@@ -510,23 +510,23 @@ test('backend grid: a 3x3 layout fills nine cells and clears the ones left out',
   }
 });
 
-const colour = (value) => ({ type: 'color', color: value });
+const color = (value) => ({ type: 'color', color: value });
 
 test('backend grid: routes on the cells the grid replaces do not count against the final assignment', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
     // Layer 1 currently reads layer 2. The grid replaces both cells, so that old edge must not take part in
-    // the cycle walk: the final assignment (layer 2 reads layer 1, layer 1 is a colour) is acyclic.
-    await b.write('playout/main/layer/2/producer', colour('#222222'));
+    // the cycle walk: the final assignment (layer 2 reads layer 1, layer 1 is a color) is acyclic.
+    await b.write('playout/main/layer/2/producer', color('#222222'));
     await b.write('playout/main/layer/1/producer', { type: 'route', channel: 'main', layer: 2 });
     const result = await b.run('grid', {
       channel: 'main',
       layout: '2x2',
-      cells: [colour('#ff0000'), { type: 'route', channel: 'main', layer: 1 }],
+      cells: [color('#ff0000'), { type: 'route', channel: 'main', layer: 1 }],
       overlay: false,
     });
     assert.equal(result.layers, 4);
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#ff0000'));
+    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#ff0000'));
     assert.deepEqual(b.kv.store.get('playout/main/layer/2/producer'), { type: 'route', channel: 'main', layer: 1 });
     // Each completed take flips the layer's front side, so the route may sit on either side; it must read layer 1.
     const layer2 = b.kv.store.get('gst/main/channel/main').layers.find((l) => l.layer === 2);
@@ -546,13 +546,13 @@ test('backend grid: concurrent commands run one at a time on the serial queue', 
   };
   try {
     const [first, second] = await Promise.all([
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [colour('#aa0000'), colour('#00aa00')], overlay: false }),
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [colour('#0000aa')], overlay: false }),
+      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#aa0000'), color('#00aa00')], overlay: false }),
+      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000aa')], overlay: false }),
     ]);
     assert.equal(first.layers, 4);
     assert.equal(second.layers, 4);
     // The second command ran after the first: its single cell and its clear of cell 2 are both visible.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#0000aa'));
+    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#0000aa'));
     assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the second grid cleared cell 2');
   } finally {
     b.kv.write = put;
@@ -573,13 +573,13 @@ test('backend grid: a failed command rejects and the command queued behind it st
   };
   try {
     const [bad, good] = await Promise.allSettled([
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [colour('#ff0000'), colour('#00ff00')], overlay: false }),
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [colour('#0000ff')], overlay: false }),
+      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#ff0000'), color('#00ff00')], overlay: false }),
+      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000ff')], overlay: false }),
     ]);
     assert.equal(bad.status, 'rejected');
     assert.equal(bad.reason?.code, 'write-failed');
     assert.equal(good.status, 'fulfilled', 'the queue recovered after the failed command');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), colour('#0000ff'));
+    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#0000ff'));
     assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the queued grid completed');
   } finally {
     b.kv.write = put;

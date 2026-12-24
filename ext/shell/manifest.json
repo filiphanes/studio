@@ -2,11 +2,11 @@
   "id": "shell",
   "name": "Shell",
   "version": "1.0.0",
-  "description": "The shell's own tools as panels: clock and on-air timer, bus monitor, KV browser, system health, extensions, web pages and commands.",
+  "description": "The shell's own tools as panels: clock and on-air timer, bus monitor, a tree of all state, system health, extensions, web pages and commands.",
   "i18n": {
     "sk": {
       "name": "Shell",
-      "description": "Vlastné nástroje shellu ako panely: hodiny a časovač vysielania, monitor zbernice, prehliadač KV, stav systému, rozšírenia, webové stránky a príkazy."
+      "description": "Vlastné nástroje shellu ako panely: hodiny a časovač vysielania, monitor zbernice, strom celého stavu, stav systému, rozšírenia, webové stránky a príkazy."
     }
   },
   "author": "Studio"

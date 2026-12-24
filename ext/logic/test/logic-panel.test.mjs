@@ -217,5 +217,13 @@ test('logic panel: a rule is built from sources, conditions and targets, and sho
   await wait(700);
   assert.equal((await bus.kv.fetch('logic/rule/old')).enabled, false);
 
+  // The open rule is part of the layout: it is still open when the page loads again, whichever rule arrives first.
+  await until(async () => JSON.stringify(await bus.kv.fetch(`layout/${layoutId}`)).includes('"open":"old"'), { what: 'the open rule in the layout' });
+  await page.reload();
+  await until(async () => (await count('.lg-fn')) === 4, { what: 'the rules after a reload', timeout: 30_000 });
+  await wait(300);
+  assert.equal(await js(() => document.querySelector('.lg-fn.open .lg-fn-body')?.id), 'lg-body-old');
+  assert.equal(await count('.lg-builder'), 1);
+
   assert.deepEqual(page.errors(), [], 'no page errors');
 });

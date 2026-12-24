@@ -353,12 +353,12 @@ export function mount(el, ctx) {
   }
 
   function take(producer) {
-    if (!model.target.channel) return void ctx.toast(t('multiview.noTarget'), 'warn');
+    if (!model.target.channel) return;
     ctx.kv.write(targetKey('next'), clone(producer), { message: t('multiview.writeError') });
   }
 
   function cut() {
-    if (!model.target.channel) return void ctx.toast(t('multiview.noTarget'), 'warn');
+    if (!model.target.channel) return;
     const ok = ctx.commands.run('playout.cut', { channel: model.target.channel, layer: model.target.layer });
     if (!ok) ctx.toast(t('multiview.notRunning'), 'warn');
   }
@@ -368,7 +368,7 @@ export function mount(el, ctx) {
    * a cell's scale, rotation or crop, which makes a switched input small or deformed; this restores full frame.
    */
   function resetTargetTransform() {
-    if (!model.target.channel) return void ctx.toast(t('multiview.noTarget'), 'warn');
+    if (!model.target.channel) return;
     ctx.kv.write(targetKey('transform'), clone(FULL_FRAME), { message: t('multiview.writeError') });
   }
 
@@ -384,7 +384,7 @@ export function mount(el, ctx) {
 
   /** Contain the target producer in the whole target frame, preserving its aspect (pillarbox/letterbox). */
   function fitTargetToSource() {
-    if (!model.target.channel) return void ctx.toast(t('multiview.noTarget'), 'warn');
+    if (!model.target.channel) return;
     const aspect = sourceAspect(targetValues.get('producer'));
     if (!aspect) return void ctx.toast(t('multiview.noAspect'), 'warn');
     const channel = channels.get(model.target.channel);

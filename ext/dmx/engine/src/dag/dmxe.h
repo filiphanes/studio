@@ -161,6 +161,14 @@ enum {
 };
 int dmxe_node_effect    (dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
                          uint32_t count, uint8_t curve_id, dmxe_buf_t params);
+/* Levels of its own for every slot of a selection, in place. For each k < count:
+
+     dst_base[index[k]] += (to[k] - dst_base[index[k]]) * level
+
+   `sel` holds the count indices followed by the count levels `to`, which the
+   caller may rewrite between ticks; `level` is one live float, 0 costs nothing. */
+int dmxe_node_mix       (dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
+                         uint32_t count, dmxe_buf_t level);
 /* A form at phase t (0..1) of the first cycle, at place 0. */
 float dmxe_form_at      (const dmxe_engine_t *e, uint8_t curve_id, float t,
                          float swing, float width, float seed);

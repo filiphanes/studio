@@ -224,6 +224,8 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             if (rc) { snprintf(err, errcap, rc == -1 ? "group lines cap" : "out of memory"); return -1; }
             g->lines[g->n_lines].plus = 1;
             g->lines[g->n_lines].target = DMX_SEL_FIXTURE;
+            g->lines[g->n_lines].sub_from = g->lines[g->n_lines].sub_to = 0;
+            g->lines[g->n_lines].every = 1;
             g->n_lines++;
             struct_dirty(ctx);
         }
@@ -242,6 +244,12 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
         } else if (!strcmp(L->leaf, "to")) {
             if (!is_i(a)) return -1;
             ln->to = (dmx_id_t)a->i;
+        } else if (!strcmp(L->leaf, "subFrom") || !strcmp(L->leaf, "subTo")) {
+            if (!is_i(a) || a->i < 0 || a->i > 255) return -1;
+            *(strcmp(L->leaf, "subTo") ? &ln->sub_from : &ln->sub_to) = (int)a->i;
+        } else if (!strcmp(L->leaf, "every")) {
+            if (!is_i(a) || a->i < 0) return -1;
+            ln->every = a->i > 1 ? (int)a->i : 1;
         } else { snprintf(err, errcap, "unknown leaf"); return -1; }
         struct_dirty(ctx);
         return 0;
@@ -401,9 +409,9 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             e->speed_hz = fa;
             dmx_show_apply_effects(ctx->engine);
             return 0;                       /* live */
-        } else if (!strcmp(L->leaf, "master")) {
-            if (!is_i(a) || a->i < 0) return -1;
-            e->master_id = (dmx_id_t)a->i;
+        } else if (!strcmp(L->leaf, "tempo")) {
+            if (!need_TF(a)) return -1;
+            e->tempo = is_T(a) ? 1 : 0;
             dmx_show_apply_effects(ctx->engine);
             return 0;                       /* live */
         } else if (!strcmp(L->leaf, "level")) {
@@ -523,23 +531,6 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
         return 0;
     }
 
-    case LOC_SPEEDMASTER: {
-        int mi = tree_ensure_speedmaster(ctx, (dmx_id_t)L->id, err, errcap);
-        if (mi < 0) return -1;
-        speedmaster_t *sm = &S->speedmasters[mi];
-        if (!strcmp(L->leaf, "name"))
-            return set_name(ctx, sm->name, sizeof sm->name, a);
-        else if (!strcmp(L->leaf, "bpm")) {
-            if (farg(a, &fa) < 0) return -1;
-            /* clamp like the model (0 pauses its effects, 1000 cap). */
-            if (!(fa >= 0.0f)) fa = 0.0f;
-            if (fa > 1000.0f) fa = 1000.0f;
-            sm->bpm = fa;
-            dmx_show_apply_effects(ctx->engine);
-            return 0;                       /* live */
-        } else { snprintf(err, errcap, "unknown leaf"); return -1; }
-    }
-
     case LOC_TC: {
         tc_clock_t *tc = &ctx->tc;
         if (!strcmp(L->leaf, "source")) {
@@ -616,6 +607,12 @@ int apply_leaf(tree_ctx_t *ctx, const tree_loc_t *L, const tree_val_t *a,
             tree_apply_masters(ctx);
             return 0;
         }
+        if (!strcmp(L->leaf, "bpm")) {
+            if (farg(a, &fa) < 0) return -1;
+            dmx_show_set_bpm(S, fa);
+            dmx_show_apply_effects(ctx->engine);
+            return 0;
+        }
         if (L->id > 0) {
             if (farg(a, &fa) < 0) return -1;
             float *lv = tree_group_master(ctx, (dmx_id_t)L->id);
@@ -674,14 +671,6 @@ int do_delete(tree_ctx_t *ctx, const tree_loc_t *L, char *err, size_t errcap)
         if (!root) goto bad;
         if (dmx_show_delete_interface(S, (dmx_id_t)L->id) != 0)
             { snprintf(err, errcap, "%s", dmx_show_error(S) ? dmx_show_error(S) : "delete failed"); return -1; }
-        tree_mark_dirty(ctx);
-        return 0;
-    case LOC_SPEEDMASTER:
-        /* no engine recompile: its effects go on at their own speed */
-        if (!root) goto bad;
-        if (dmx_show_delete_speedmaster(S, (dmx_id_t)L->id) != 0)
-            { snprintf(err, errcap, "%s", dmx_show_error(S) ? dmx_show_error(S) : "delete failed"); return -1; }
-        dmx_show_apply_effects(ctx->engine);
         tree_mark_dirty(ctx);
         return 0;
     case LOC_UNI:

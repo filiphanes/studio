@@ -107,7 +107,7 @@ test('a picture is chosen in one picker: from a table cell, in the Inspector, fo
   // ── A preset: its picture replaces the thumbnail on the tile ──
   const preset = demo.find(([k]) => k.startsWith('preset/'))[0];
   const tile = `${paneOf(3)}.querySelector('.sc-tile')`;
-  await sees(`!!${tile}.querySelector('canvas')`, 'the colours of the preset');
+  await sees(`!!${tile}.querySelector('canvas')`, 'the colors of the preset');
   await bus.kv.put(`dmx/${preset}`, { ...demo.find(([k]) => k === preset)[1], image: 'icon:sunset' });
   await sees(`!!${tile}.querySelector('svg.sc-tile-thumb') && !${tile}.querySelector('canvas')`, 'its picture');
   await page.shot('pictures-end');

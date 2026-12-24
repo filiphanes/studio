@@ -109,7 +109,7 @@ typedef uint32_t dmx_id_t;
 /* Blend priority of a ChannelType (§BK 3.4). GrandMA3 "HTP/LTP";
    ChamSys "LTP/HTP". */
 typedef enum {
-    DMX_BLEND_LTP  = 0,   /* latest takes precedence (positions, colours) */
+    DMX_BLEND_LTP  = 0,   /* latest takes precedence (positions, colors) */
     DMX_BLEND_HTP  = 1,   /* highest takes precedence  (intensities)       */
     DMX_BLEND_MIN  = 2,   /* minimum                                       */
     DMX_BLEND_MULT = 3    /* multiply                                       */
@@ -145,7 +145,7 @@ typedef enum {
     DMX_EFF_RELATIVE  = 0,   /* value + (c - origin) * size                    */
     DMX_EFF_ABSOLUTE  = 1,   /* origin + (c - origin) * size                   */
     DMX_EFF_ATTRACTED = 2,   /* from the value to c, by size                   */
-    DMX_EFF_SCALE     = 3    /* value * c, by size: a dimmer for colours       */
+    DMX_EFF_SCALE     = 3    /* value * c, by size: a dimmer for colors       */
 } dmx_eff_mode_t;
 
 /* Which way an effect row runs through time. */
@@ -243,7 +243,9 @@ dmx_id_t dmx_show_add_fixture(dmx_show_t *s, dmx_id_t id, const char *name,
 
 /* ── Groups (stored selections) ────────────────────────────────────────
    A Group is an ordered list of selection lines (§BK 5.1). Each line adds
-   ("+") or removes ("-") a fixture range / group range to the running set.
+   ("+") or removes ("-") a fixture range / group range to the running
+   selection, a range from its first end to its other one (8 thru 1 counts
+   down). The order is what waves and pixels run along.
    Resolved at compile time. v0 supports fixtures, groups and thru ranges
    (no pattern/bbw/layout filters — those are additive on top later). */
 
@@ -255,15 +257,22 @@ int dmx_show_group_add_line(dmx_show_t *s, dmx_id_t group_id,
                             dmx_sel_target_t target,   /* fixture or group ids */
                             dmx_id_t from, int thru, dmx_id_t to);
 
-/* Resolve `group_id` to the fixture ids it selects, in fixture order,
-   using the SAME semantics dmx_show_compile() applies: lines in order, a
-   range by id whether or not its ends exist, groups of groups at any depth
-   (a group that leads back to itself adds nothing there). Returns the count
-   written to `out_ids` (capped at `cap`). UI clients (the operator
-   console's group expansion) call this instead of re-deriving selection
-   rules in JS. */
-int dmx_show_group_fixture_ids(const dmx_show_t *s, dmx_id_t group_id,
-                               dmx_id_t *out_ids, int cap);
+/* Make the line added last select only parts of its fixtures: the subfixtures
+   from `sub_from` to `sub_to` (8 to 1 counts down; `sub_to` 0: only sub_from;
+   `sub_from` 0: the whole fixtures), and of what it names then only each
+   `every`-th from the first on: of the parts of each fixture where it names
+   parts, else of the fixtures. */
+int dmx_show_group_line_parts(dmx_show_t *s, dmx_id_t group_id, int sub_from, int sub_to, int every);
+
+/* Resolve `group_id` to the parts it selects, in its order, using the SAME
+   semantics dmx_show_compile() applies: lines in order, a range by id whether
+   or not its ends exist, groups of groups at any depth (a group that leads back
+   to itself adds nothing there). A part is a fixture id and a subfixture; a
+   whole fixture is all its subfixtures (0 where it has no channels). Writes at
+   most `cap` pairs to `out` and returns how many. UI clients (the operator
+   console's group expansion) call this instead of re-deriving selection rules
+   in JS. */
+int dmx_show_group_parts(const dmx_show_t *s, dmx_id_t group_id, dmx_id_t *out, int cap);
 
 /* ── Presets (stored channel values = MA3 Preset / ChamSys Palette) ───
    §BK 5.2. A preset is a named set of (subfixture → channelType → value)
@@ -314,9 +323,9 @@ int dmx_show_cue_add_effect(dmx_show_t *s, dmx_id_t cl_id, float cue_id,
 
 /* ── Effects (MA3 Effect / ChamSys Shape) ──────────────────────────────
    An effect moves channels in a cycle: `speed_hz` cycles per second, or one per
-   beat of its speed master. Each row moves one channel type of one group along
+   beat of the show's tempo. Each row moves one channel type of one group along
    a curve. The wave of a row runs over the subfixtures that the effect moves in
-   its group, in show order: they are split into blocks of `buddying` that move
+   its group, in its order: they are split into blocks of `buddying` that move
    together, and the blocks into `wings` parts, every second one mirrored. A
    subfixture's place in its part, 0..1, times `offset` is how much of a cycle
    it is behind the first. */
@@ -338,8 +347,26 @@ typedef struct {
 } dmx_effect_row_t;
 
 dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
-                             float speed_hz, dmx_id_t master_id, float level);
+                             float speed_hz, int tempo, float level);
 int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id, const dmx_effect_row_t *row);
+
+/* The most cells of a frame of pixels: what one sampler of ext/gst reads. */
+#define DMX_PIXELS_MAX 4096
+/* An effect can also show frames of pixels (dmx_show_effect_pixels) on the red,
+   green and blue channels of fixtures, below the programmer and before its rows.
+   A frame is a list of cells, 3 bytes (RGB) each. Every area takes the next
+   columns x rows of them, row by row, for a fixture or a group (`target`:
+   DMX_SEL_*), and spreads them over the subfixtures there that have a color:
+   the fixtures of a group in its order, each by number (`reverse`: from the
+   last). Subfixture 0 is left out where others of its fixture have a color.
+   0 columns, or rows, are as many as it takes to give each a cell of its own;
+   with both given, each shows the cell in the middle of its part.
+   Setting the channel types (0 = none) and gamma (level = pixel ^ gamma) removes
+   the areas there were. */
+int dmx_show_effect_set_pixels(dmx_show_t *s, dmx_id_t eff_id, dmx_id_t red, dmx_id_t green,
+                               dmx_id_t blue, float gamma);
+int dmx_show_effect_add_area(dmx_show_t *s, dmx_id_t eff_id, int target, dmx_id_t id,
+                             int columns, int rows, int reverse);
 
 /* ── Programmer ────────────────────────────────────────────────────────
    The live programmer (§BK 8.5 / 7.8) is the always-on input path. In
@@ -411,9 +438,13 @@ uint32_t dmx_show_program_len(const dmx_show_engine_t *se);
 int   dmx_show_engine_cuelist(const dmx_show_engine_t *se, dmx_id_t cl_id,
                               float *current_cue, float *level);
 /* The i-th effect of the engine and where it is: `cycles` run since it started,
-   at `speed` cycles per second. 0, or -1 when there are no more. */
-typedef struct { dmx_id_t id; int running; float speed; double cycles; } dmx_effect_run_t;
+   at `speed` cycles per second. `cut` is another number when the areas that the
+   engine cuts itself (0 columns or rows) have other cells, 0 without such areas.
+   0, or -1 when there are no more. */
+typedef struct { dmx_id_t id; int running; float speed; double cycles; uint32_t cut; } dmx_effect_run_t;
 int   dmx_show_effect_run(const dmx_show_engine_t *se, int i, dmx_effect_run_t *out);
+/* How many cells of a frame area k of an effect takes, or -1. */
+int   dmx_show_effect_cells(const dmx_show_engine_t *se, dmx_id_t eff_id, int k);
 /* A row for drawing: `points` levels over one cycle of its curve into `form`,
    and the phase (0..1) of each channel it moves into `phases` (up to `cap`).
    Returns how many channels it moves, -1 for an unknown row. */
@@ -431,7 +462,7 @@ void dmx_show_cuelist_snap(dmx_show_engine_t *se, dmx_id_t cl_id, float cue_id);
 /* ── live-state preservation across recompiles ────────────────────────
    The compiled engine owns the live playback state (engine clock,
    grand master, group masters, active cue + fade progress, cuelist
-   levels, effect sizes and cycles). A recompile builds a fresh engine, so the
+   levels, effect sizes, cycles and pixels). A recompile builds a fresh engine, so the
    server captures the runtime state before compiling and re-applies it
    afterwards — otherwise a model edit would reset the running show.
    The programmer lives in the show model and survives compile on its
@@ -469,9 +500,15 @@ void dmx_show_effect_level(dmx_show_engine_t *se, dmx_id_t eff_id, float level);
 int dmx_show_effect_taken(dmx_show_engine_t *se, int i, dmx_id_t *id, float *level);
 /* Put a running effect `cycles` from its start: where another engine has it. */
 void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles);
+/* The next frame of an effect's pixels, `len` bytes of RGB. -1 when it is not
+   taken: the effect does not run or has no areas, or the frame is for others than
+   it has. The last frame stays until the next; an effect that starts shows
+   nothing before its first one. */
+int dmx_show_effect_pixels(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t *rgb, uint32_t len);
 /* Take over the speeds of all effects, and the levels of their rows, from the
-   (mutated) show: speed, speed master and its BPM, and a row's size, origin,
-   rate, phase, offset, swing, seed and width need no recompile. */
+   (mutated) show: speed, whether it follows the tempo and the BPM, a row's size, origin, rate,
+   phase, offset, swing, seed and width, and of pixels the gamma and the columns,
+   rows and direction of the areas need no recompile. */
 void dmx_show_apply_effects(dmx_show_engine_t *se);
 
 /* Cuelist default fade / off-fade (live, no recompile): read at the next
@@ -512,12 +549,9 @@ int dmx_show_delete_cuelist(dmx_show_t *s, dmx_id_t id);
 int dmx_show_delete_effect(dmx_show_t *s, dmx_id_t id);
 int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id);
 
-/* ── Speed masters: one tempo for several effects ─────────────────────
-   An effect names one as its `master_id` (0 = its own speed) and runs a cycle
-   per beat. One that is gone leaves its effects on their own speed. */
-dmx_id_t dmx_show_add_speedmaster(dmx_show_t *s, dmx_id_t id,
-                                  const char *name, float bpm);
-int dmx_show_delete_speedmaster(dmx_show_t *s, dmx_id_t id);
+/* The tempo of the show, 0..1000 beats per minute (120 at first): an effect with
+   `tempo` runs a cycle per beat. 0 holds them. */
+void dmx_show_set_bpm(dmx_show_t *s, float bpm);
 
 int dmx_show_ft_del_channel(dmx_show_t *s, dmx_id_t ft_id, int slot);
 int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot);

@@ -1729,13 +1729,10 @@
         }
       ]
     },
-    "speed-master/1": {
-      "name": "Main"
-    },
-    "speed-master/1/bpm": 120,
+    "bpm": 120,
     "effect/1": {
       "name": "Sine",
-      "master": 1,
+      "tempo": true,
       "speedHz": 0.5,
       "rows": [
         {
@@ -1760,7 +1757,7 @@
     "effect/1/level": 0,
     "effect/2": {
       "name": "Random steps",
-      "master": 0,
+      "tempo": false,
       "speedHz": 0.5,
       "rows": [
         {

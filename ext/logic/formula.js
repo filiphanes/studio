@@ -2,7 +2,8 @@
  * The formula language of a Logic rule: one expression over the rule's sources, `if(live, volume * 0.2, volume)`.
  * No JavaScript runs: a formula is parsed here into closures, by the backend and by the panel's live preview.
  *
- *   compileFormula(text, names)  → (values) => result; throws a FormulaError ({ key, params } for a translated text)
+ *   compileFormula(text, names)  → (values) => result, `values` in the order of `names`; throws a FormulaError
+ *                                ({ key, params } for a translated text)
  *   renameIn(text, from, to)     the text with one source renamed
  *   compileText(text, names)     a template, "Verse {index + 1}": every {…} is a formula
  *   renameInText(text, from, to)
@@ -112,7 +113,6 @@ const LEVELS = [
 
 export function compileFormula(source, names = []) {
   const list = tokens(String(source ?? ''));
-  const has = new Set(names);
   let i = 0;
   const peek = () => list[i];
   const is = (value) => (peek().type === 'op' || peek().type === 'name') && peek().value === value;
@@ -169,8 +169,9 @@ export function compileFormula(source, names = []) {
       return call(name);
     }
     if (name === 'true' || name === 'false' || name === 'null') return () => ({ true: true, false: false, null: null })[name];
-    if (!has.has(name)) throw new FormulaError('name', `no source is named "${name}"`, { name });
-    return (v) => v[name];
+    const at = names.indexOf(name);
+    if (at < 0) throw new FormulaError('name', `no source is named "${name}"`, { name });
+    return (v) => v[at];
   };
 
   const binary = (level) => {

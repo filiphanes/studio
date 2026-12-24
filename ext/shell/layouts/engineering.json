@@ -89,7 +89,7 @@
           },
           {
             "id": "en-bus-t1",
-            "panel": "shell/kv-browser"
+            "panel": "shell/tree"
           },
           {
             "id": "en-bus-t2",

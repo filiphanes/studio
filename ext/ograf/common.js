@@ -183,8 +183,8 @@ export function ograf(ctx) {
      *  instances (channel/ograf/<id>; the watch replays them, so no separate initial fetch is needed). The
      *  selection's renderer is kept valid: it names the channel that owns the selected source. */
     onRenderers: (fn) =>
-      watchRenderers(ctx.kv, (list) => {
-        if (list.length && !list.some((c) => c.id === selection.get().renderer)) selection.set({ renderer: list[0].id });
+      watchRenderers(ctx.kv, (list, complete) => {
+        if (complete && list.length && !list.some((c) => c.id === selection.get().renderer)) selection.set({ renderer: list[0].id });
         fn(list);
       }),
     /** Add or edit a channel (an instance record), or remove it (cfg null). */

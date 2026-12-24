@@ -2,7 +2,7 @@
 // quote_card.mjs — QUOTE CARD (broadcast pack)
 //
 // A quotation, its attribution and an optional portrait: full screen
-// over a background colour, or a lower panel inside the title-safe area.
+// over a background color, or a lower panel inside the title-safe area.
 // ===============================================================
 import BroadcastGraphic from '../_broadcast.mjs';
 

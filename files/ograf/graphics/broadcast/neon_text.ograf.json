@@ -85,7 +85,7 @@
             },
             "color1": {
                 "type": "string",
-                "title": "Colour 1 (empty = look preset)",
+                "title": "Color 1 (empty = look preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -93,7 +93,7 @@
             },
             "color2": {
                 "type": "string",
-                "title": "Colour 2 (empty = look preset)",
+                "title": "Color 2 (empty = look preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -101,7 +101,7 @@
             },
             "color3": {
                 "type": "string",
-                "title": "Colour 3 (empty = look preset)",
+                "title": "Color 3 (empty = look preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -109,7 +109,7 @@
             },
             "glow": {
                 "type": "string",
-                "title": "Shimmer colour (empty = look preset)",
+                "title": "Shimmer color (empty = look preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"

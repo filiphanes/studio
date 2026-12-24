@@ -26,7 +26,7 @@ const SURFACE_KNEE = 4;
 
 // Highlight rolloff shared by the air beams and the lens glows: the brightest channel is
 // compressed (hue kept) and what goes past the knee bleeds toward white, so a saturating beam pales
-// where it is brightest, as on camera, instead of clipping in its colour
+// where it is brightest, as on camera, instead of clipping in its color
 export const ROLLOFF_GLSL = /* glsl */`
 vec3 rolloff(vec3 c) {
   float peak = max(max(c.r, c.g), c.b);

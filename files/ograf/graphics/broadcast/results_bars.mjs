@@ -2,7 +2,7 @@
 // results_bars.mjs — RESULTS BARS (broadcast pack)
 //
 // Poll / election results: a title and a horizontal bar per row. Rows
-// are "Label | value | colour" per line, or a JSON list of
+// are "Label | value | color" per line, or a JSON list of
 // { label, value, color }. Percent, or absolute against a maximum
 // (0 = the largest value); optionally sorted.
 //

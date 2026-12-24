@@ -376,9 +376,6 @@
     "playSelected": {
       "input": {
         "type": "object",
-        "required": [
-          "renderer"
-        ],
         "properties": {
           "renderer": {
             "type": "string",
@@ -413,9 +410,6 @@
     "nextStep": {
       "input": {
         "type": "object",
-        "required": [
-          "renderer"
-        ],
         "properties": {
           "renderer": {
             "type": "string",
@@ -447,9 +441,6 @@
     "prevStep": {
       "input": {
         "type": "object",
-        "required": [
-          "renderer"
-        ],
         "properties": {
           "renderer": {
             "type": "string",

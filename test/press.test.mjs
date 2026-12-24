@@ -14,7 +14,7 @@ import { CHROME, cdp, freePort, startHub, until, wait } from './helpers/browser-
 const pane = (id, ...panels) => ({ type: 'pane', id, tabs: panels.map((panel, i) => ({ id: `${id}-t${i}`, panel, state: {} })), activePanel: `${id}-t0` });
 const split = (id, ratio, a, b) => ({ type: 'split', id, direction: 'horizontal', ratio, a, b });
 const layout = (tree) => ({ id: 'one', name: 'One', order: 0, tree });
-const tree = () => split('s1', 0.4, pane('p1', 'shell/kv-browser', 'shell/clock'), pane('p2', 'shell/clock', 'shell/channels'));
+const tree = () => split('s1', 0.4, pane('p1', 'shell/extensions', 'shell/clock'), pane('p2', 'shell/clock', 'shell/channels'));
 
 test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const seed = { 'layout/one': layout(tree()), 'config/ext/playout': { enabled: true }, 'config/ext/dmx': { enabled: true } };
@@ -108,7 +108,7 @@ test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME
     // The split goes away under the pointer: the drag ends, and nothing is saved over the other station's layout.
     const [x2, y2] = await at('.splitter');
     await press(x2, y2, { button: 'left' });
-    await put('layout/one', layout(pane('p1', 'shell/kv-browser')));
+    await put('layout/one', layout(pane('p1', 'shell/extensions')));
     await until(() => page.eval(`!document.querySelector('.splitter')`), { what: 'one pane' });
     assert.equal(await page.eval(`document.body.classList.contains('resizing')`), false);
     await mouse('mouseReleased', x2, y2, { button: 'left' });
@@ -187,10 +187,49 @@ test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME
     await page.eval(`document.getElementById('probe').remove()`);
   });
 
-  await t.test('the colour area of the lights takes the main button only', async () => {
+  await t.test('a knob turns by a drag, and its keys are its own only when the keyboard went to it', async () => {
+    await page.eval(`(async () => {
+      const box = document.createElement('div');
+      box.id = 'probe';
+      box.style.cssText = 'position:fixed;left:300px;top:300px;z-index:99;background:#000';
+      box.innerHTML = '<button>before</button><sc-knob format="pct" default="0.25" style="display:flex"></sc-knob>';
+      document.body.append(box);
+      window.knob = box.lastChild;
+      knob.value = 0.5;
+      window.heard = [];
+      for (const type of ['input', 'change']) knob.addEventListener(type, (e) => heard.push(type + ' ' + e.detail.value.toFixed(2)));
+      const commands = await import('@studio/commands');
+      commands.define({ id: 'probe.next', keys: ['arrowright'] });
+      window.offProbe = commands.handle('probe.next', () => heard.push('next'));
+    })()`);
+    const heard = () => page.eval('heard.splice(0).join()');
+    const value = () => page.eval('Number(knob.value.toFixed(3))');
+    const [x, y] = await page.eval(`(() => { const r = knob.shadowRoot.querySelector('svg').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await press(x + 6, y + 6, { button: 'left' });
+    assert.equal(await value(), 0.5, 'a press alone does not turn it');
+    await mouse('mouseMoved', x + 6, y - 10, { button: 'left', buttons: 1 });
+    assert.equal(await value(), 0.6, 'up turns it on');
+    await page.eval('knob.value = 0.1');
+    assert.equal(await value(), 0.6, 'nobody turns it out of the hand');
+    await page.shot('knob');
+    await mouse('mouseReleased', x + 6, y - 10, { button: 'left' });
+    assert.match(await heard(), /^input 0.60,change 0.60$/);
+    await until(async () => (await value()) === 0.1, { what: 'what came from outside meanwhile' });
+    await page.key('ArrowRight');
+    assert.equal(await heard(), 'next', 'after a drag the arrows are the shortcuts');
+    await page.eval(`document.querySelector('#probe button').focus()`);
+    await page.key('Tab');
+    await page.key('ArrowRight');
+    assert.deepEqual([await heard(), await value()], ['input 0.11,change 0.11', 0.11], 'reached with the keyboard, they turn it');
+    await page.eval(`knob.dispatchEvent(new MouseEvent('dblclick'))`);
+    assert.equal(await value(), 0.25, 'its default');
+    await page.eval(`offProbe(); document.getElementById('probe').remove()`);
+  });
+
+  await t.test('the color area of the lights takes the main button only', async () => {
     await page.navigate(`${origin}/panel.html?panel=dmx/color`);
-    const [x, y, w] = await at('.dmx-col-sv');
-    const dot = () => page.eval(`document.querySelector('.dmx-col-dot').style.cssText`);
+    const [x, y, w] = await at('.sf-cpick-sv');
+    const dot = () => page.eval(`document.querySelector('.sf-cpick-dot').style.cssText`);
     const before = await dot();
     await press(x + w / 2, y);
     await mouse('mouseMoved', x + w / 4, y - 20);

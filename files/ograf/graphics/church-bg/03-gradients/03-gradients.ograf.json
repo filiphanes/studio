@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Gradient blobs BG",
-    "description": "Worship background: two slow colour blobs from the cool/warm palette.",
+    "description": "Worship background: two slow color blobs from the cool/warm palette.",
     "id": "church-bg-gradients",
     "version": "1",
     "supportsRealTime": true,

@@ -31,7 +31,7 @@ import { fieldKind, recordForm, schemaEditor } from './schema-form.js';
 import { applyAtPath, deref, isReadOnly } from './schema-registry.js';
 import { Btn, contextMenu, cx, h, iconEl, inlineEdit, markPickerDismissed, pickerDismissed, placePicker } from './ui-kit.js';
 
-const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"], sc-toggle, sc-fader, sc-meter';
+const IGNORE_CLICK = 'button, a, input, select, textarea, label, [contenteditable="true"], sc-toggle, sc-fader, sc-knob, sc-meter';
 
 // A reorder that moves most of the rows is cheaper as one replaceChildren than as n pairwise moves.
 const BULK_REORDER_MIN = 16;
@@ -136,8 +136,8 @@ export function createTable(options = {}) {
     columns.push({
       id: actionsDef.id ?? '$actions',
       title: actionsDef.title ?? L.actions,
-      // On touch the buttons are larger (--target, styles.css): room for as many as a row has.
-      width: `max(${actionsDef.width ?? '7em'}, var(--sc-acts, 0px))`,
+      // As wide as the buttons of the row that has the most of them (actionsCell), and no wider.
+      width: actionsDef.width ?? 'var(--sc-acts, 0px)',
       sortable: false,
       hideable: actionsDef.hideable === true,
       pinned: true,
@@ -267,7 +267,7 @@ export function createTable(options = {}) {
     root.style.setProperty('--sc-cols', visible.map(trackOf).join(' ') || '1fr');
     // Rows must be at least as wide as the tracks they lay out: paint containment (content-visibility
     // on rows) clips anything beyond the row's own box, which made scrolled-in columns blank.
-    const least = visible.map((col) => (widths.has(col.id) ? `${widths.get(col.id)}px` : /^max\(/.test(col.width) ? col.width : `${minTrackPx(col.width)}px`));
+    const least = visible.map((col) => (widths.has(col.id) ? `${widths.get(col.id)}px` : /^var\(/.test(col.width) ? col.width : `${minTrackPx(col.width)}px`));
     root.style.setProperty('--sc-min-w', least.length ? `calc(${least.join(' + ')})` : '0px');
   }
 
@@ -571,13 +571,14 @@ export function createTable(options = {}) {
     return content != null && content !== '';
   }
 
-  let mostActions = 0;
+  let mostActions = -1;
   function actionsCell(row, cell) {
     const list = (cell?.(row) ?? []).filter(Boolean);
-    const count = list.filter((a) => a !== '-').length;
-    if (count > mostActions) {
-      mostActions = count;
-      root.style.setProperty('--sc-acts', `calc(${count} * var(--target, 0px) + 16px)`);
+    const lines = list.filter((a) => a === '-').length;
+    const px = (list.length - lines) * 23 + lines * 2; // which row needs the most; the size on touch is in --sc-act
+    if (px > mostActions) {
+      mostActions = px;
+      root.style.setProperty('--sc-acts', `calc(${list.length - lines} * (var(--sc-act) + 1px) + ${lines * 2}px + 7px)`);
     }
     return h('div', { class: 'sc-row-actions' }, ...list.map((a) => {
       if (a === '-') return h('span', { class: 'sc-act-sep', 'aria-hidden': 'true' });
@@ -627,7 +628,7 @@ export function createTable(options = {}) {
       });
     }
     for (const col of visibleColumns()) {
-      const cell = h('div', { class: 'sc-cell', role: 'cell' });
+      const cell = h('div', { class: 'sc-cell', role: 'cell', 'data-col': col.id });
       attachCell(cell, key, col);
       el.append(cell);
       view.cells.set(col.id, cell);

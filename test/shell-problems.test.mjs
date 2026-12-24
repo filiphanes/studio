@@ -77,7 +77,7 @@ test('a held key, the current pane and the problems of the show', { timeout: 60_
       const r = document.querySelector('.pane[data-pane="p3"]').getBoundingClientRect();
       return [[r.left - 1.5, r.top + r.height / 2], [r.right + 1.5, r.top + r.height / 2], [r.left + r.width / 2, r.top - 1.5], [r.left + r.width / 2, r.bottom + 1.5]].map(([x, y]) => [...c.getImageData(Math.floor(x), Math.floor(y), 1, 1).data].slice(0, 3));
     })()`);
-    // --accent, give or take the screen's colour profile
+    // --accent, give or take the screen's color profile
     for (const [i, rgb] of sides.entries()) assert.ok([59, 130, 246].every((v, k) => Math.abs(v - rgb[k]) < 12), `${['left', 'right', 'top', 'bottom'][i]}: ${rgb}`);
   });
 

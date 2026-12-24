@@ -64,7 +64,7 @@
             },
             "lineColor": {
                 "type": "string",
-                "title": "Line colour",
+                "title": "Line color",
                 "default": "#00e5ff",
                 "v_procue": {
                     "ftype": "color"

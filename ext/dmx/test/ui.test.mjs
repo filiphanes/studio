@@ -7,18 +7,21 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { applyChange, createShow, cueContent, cueKey, effectsByHand, get, list, mergeCue, nextId, parseKey, programmerPreset, programmerValues, resolveGroup, structuralKey, toMirrorManifest, universesOf } from '../lib/model.js';
-import { duplicateFixture, footprintOf, incrementName, nextFreeAddress, occupiedRanges, overlaps } from '../lib/patch-math.js';
+import { applyChange, createShow, cueContent, cueKey, effectsByHand, get, list, mergeCue, nextId, parseKey, programmerPreset, programmerValues, resolveGroup, resolveLines, resolveParts, structuralKey, toMirrorManifest, universesOf } from '../lib/model.js';
+import { addressText, duplicateFixture, footprintOf, incrementName, nextFreeAddress, occupiedRanges, overlaps, parseAddress } from '../lib/patch-math.js';
 import { editLevel, formatLevel, LEVEL_RANGES, levelRange, levelStep, parseLevel } from '../lib/levels.js';
 import { currentOf, nextCueId, prevCueId } from '../lib/sequencer.js';
 import { addChannel, addFixture, replaceChannel, replaceFixture, setValues, sheetOf, valueIndex } from '../lib/values.js';
-import { columnShape, orderFields, pickView, refKinds, swipeIds, withUnit } from '../lib/views.js';
+import { pickView, refKinds, swipeIds } from '../lib/views.js';
 import { CODES, executeCommand, KIND_WORDS, parseCommand, suggest } from '../lib/command.js';
+import { linesOf, pack, runsText, selectionCommand, selectionText, unpack } from '../lib/selection.js';
+import { cutOf, lightsOf } from '../lib/pixels.js';
 import { WasmMirror } from '../lib/mirror.js';
 import { tapTempo } from '../lib/tap.js';
 import { EFFECTS, effectOf } from '../lib/effects.js';
+import { colorIndex, colorRule } from '../lib/render.js';
 import { SETS, goboUrl, symbolOf } from '../lib/icons.js';
-import { effectSpec, typeImage } from '../lib/thumbs.js';
+import { cueColors, cueThumb, cueWire, effectSpec, mixLight, presetThumb, typeImage } from '../lib/thumbs.js';
 import { CHANNEL_TYPES, FAMILIES, FIXTURE_TYPES, mergeLibrary } from '../lib/library.js';
 import { coerce, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
 
@@ -37,6 +40,7 @@ function demoShow() {
 function fakeApi(show = demoShow()) {
   const writes = [];
   let selection = [];
+  let parts = {};
   let target = null;
   const apply = (key, value) => {
     writes.push([key, value]);
@@ -46,8 +50,8 @@ function fakeApi(show = demoShow()) {
     writes,
     show,
     selection: () => selection,
-    select: (ids) => (selection = [...ids]),
-    groupIds: (id) => resolveGroup(show, id),
+    parts: () => parts,
+    select: (ids, some = {}) => ([selection, parts] = [[...ids], some]),
     wire: () => null,
     goTarget: () => target,
     setGoTarget: (id) => (target = id),
@@ -83,7 +87,7 @@ test('applyChange keeps records, cues and live values; a delete removes them', (
   assert.equal(list(show, 'fixture').length, 6);
   assert.equal(get(show, 'fixture', 3).name, '3 - RGB Spot');
   assert.equal(show.cues.get(1).size, 7);
-  assert.equal(show.live.bpm.get(1), 120);
+  assert.equal(show.live.bpm, 120);
   applyChange(show, 'dmx/programmer/1/0/1', 0.5);
   assert.deepEqual(programmerValues(show), [{ fixtureId: 1, subId: 0, channelType: 1, value: 0.5 }]);
   applyChange(show, 'dmx/fixture/3', undefined);
@@ -95,7 +99,7 @@ test('applyChange keeps records, cues and live values; a delete removes them', (
 
 test('records map to the engine manifest with integer enums and the live values folded in', () => {
   const show = demoShow();
-  applyChange(show, 'dmx/speed-master/1/bpm', 90);
+  applyChange(show, 'dmx/bpm', 90);
   applyChange(show, 'dmx/effect/1/level', 0.5);
   const m = toMirrorManifest(show);
   assert.equal(m.fixtures.length, 6);
@@ -106,7 +110,7 @@ test('records map to the engine manifest with integer enums and the live values 
   assert.equal(cl.mode, 0); // normal
   assert.equal(cl.cues.length, 7);
   assert.deepEqual(cl.cues.map((c) => c.cueId), [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(m.speedMasters.find((s) => s.id === 1).bpm, 90);
+  assert.deepEqual([m.bpm, m.effects.find((e) => e.id === 1).tempo], [90, 1]);
   const fx = m.effects.find((e) => e.id === 1);
   assert.equal(fx.level, 0.5);
   assert.equal(fx.rows[0].curve, 2); // sine
@@ -121,7 +125,37 @@ test('groups resolve their lines (thru ranges, minus lines, nested groups)', () 
   assert.deepEqual(resolveGroup(show, 1), [1, 2, 3, 4, 5, 6]);
   applyChange(show, 'dmx/group/3', { name: 'Not 4', lines: [{ plus: true, target: 'group', from: 2, thru: false, to: 2 }, { plus: false, target: 'fixture', from: 4, thru: false, to: 4 }] });
   assert.deepEqual(resolveGroup(show, 3), [3, 5, 6]);
+  applyChange(show, 'dmx/group/4', { name: 'Order', lines: [{ plus: true, target: 'fixture', from: 6, thru: true, to: 5 }, { plus: true, target: 'fixture', from: 1, thru: true, to: 6 }] });
+  assert.deepEqual(resolveGroup(show, 4), [6, 5, 1, 2, 3, 4], 'a group has an order: that of its lines, each from its first end');
+  const order = [5, 4, 3, 9, 1, 2, 4, 7];
+  assert.equal(runsText(order), '5–3, 9, 1–2, 7');
+  applyChange(show, 'dmx/group/5', { name: 'Stored', lines: linesOf(show, [6, 5, 4, 1, 3]) });
+  assert.deepEqual(resolveGroup(show, 5), [6, 5, 4, 1, 3], 'a stored selection keeps the order it was made in');
   assert.deepEqual(swipeIds([5, 1, 3, 2], 3, 1), [1, 3, 2]); // positions, either direction
+});
+
+test('parts of a fixture and every nth: what lines select, and the lines that select it again', () => {
+  const show = demoShow(); // fixture 6 is a bar of 18 cells, the others have only part 0
+  const line = (more) => ({ plus: true, target: 'fixture', from: 6, thru: false, to: 6, ...more });
+  const cells = (more) => resolveLines(show, [line(more)]).map(([, part]) => part);
+  assert.deepEqual(cells({ subFrom: 1, subTo: 4 }), [1, 2, 3, 4]);
+  assert.deepEqual(cells({ subFrom: 4, subTo: 1 }), [4, 3, 2, 1]);
+  assert.deepEqual(cells({ subFrom: 3 }), [3]);
+  assert.deepEqual(cells({ subFrom: 1, subTo: 18, every: 5 }), [1, 6, 11, 16]);
+  assert.deepEqual(cells({ subFrom: 40 }), []);
+  assert.deepEqual([...new Set(resolveLines(show, [line({ from: 1, thru: true, every: 2 })]).map(([id]) => id))], [1, 3, 5], 'fixtures, where no part is named');
+  let seed = 5;
+  const any = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
+  for (let k = 0; k < 300; k++) {
+    const all = unpack(show, [1, 2, 3, 4, 5, 6]);
+    const list = Array.from({ length: 1 + any(12) }, () => all[any(all.length)]);
+    const { ids, parts } = pack(show, [...new Map(list.map((x) => [String(x), x])).values()]);
+    // the parts that belong to a whole fixture come with it, in the engine's order
+    if (parts[6]?.includes(0)) parts[6].sort((a, b) => a - b);
+    assert.deepEqual(resolveLines(show, linesOf(show, ids, parts)), unpack(show, ids, parts), selectionText(ids, parts));
+  }
+  assert.equal(linesOf(show, [6], { 6: [1, 3, 5, 7] }).length, 1, 'every second one is one line');
+  assert.equal(selectionText([1, 2, 6], { 6: [1, 2, 3, 9] }), '1–2, 6.1–3, 9');
 });
 
 // ───────────────────────── mirror ─────────────────────────
@@ -132,15 +166,15 @@ test('an effect joins where the host has it, whenever the page opens and whateve
   const wasm = fs.readFileSync(path.join(DIR, 'lib', 'show.wasm'));
   const [host, page] = [await new WasmMirror().load(wasm), await new WasmMirror().load(wasm)];
   const show = demoShow();
-  const m = toMirrorManifest(show); // effect 1: a sine over all intensities, led by speed master 1 at 120 BPM
+  const m = toMirrorManifest(show); // effect 1: a sine over all intensities, at the tempo of 120 BPM
   for (const x of [host, page]) assert.ok(x.build(m), x.readError());
   host.tick(7_000_000);
   host.effectLevel(1, 1); // starts from the beginning here
   for (let i = 0; i < 40; i++) host.tick(25_000);
-  host.speedMasterBpm(1, 45);
+  host.bpm(45);
   for (let i = 0; i < 40; i++) host.tick(25_000);
   page.effectLevel(1, 1);
-  page.speedMasterBpm(1, 45);
+  page.bpm(45);
   page.effectSeek(1, 1 * 2 + 1 * 0.75);
   page.tick(300_000);
   host.tick(300_000);
@@ -186,6 +220,44 @@ test('every curve has its own shape, and the numbers in model.js are the engine\
     if (shapes[curve]) assert.ok(at.every((v, k) => Math.abs(v - shapes[curve][k]) < 0.01), `${curve}: ${at}`);
     assert.ok(forms[i].every((v) => v >= 0 && v <= 1), `${curve} stays between 0 and 1`);
   }
+});
+
+test('the browser shows an effect of pixels like the host, and compiles again only for another map', async () => {
+  const show = demoShow();
+  const [fixture] = [...show.rec.fixture].find(([, f]) => (show.rec['fixture-type'].get(f.fixtureType)?.channels ?? []).some((c) => c.channelType === 2));
+  const area = { fixture, x: 0, y: 0, width: 0.5, height: 1, columns: 2, rows: 1, reverse: false };
+  const effect = (more, own) => ({ name: 'px', master: 0, speedHz: 1, rows: [], pixels: { source: 'main', frameRate: 30, gamma: 1, red: 2, green: 3, blue: 4, areas: [{ ...area, ...own }], ...more } });
+  const keyOf = (e) => (applyChange(show, 'dmx/effect/9', e), structuralKey(toMirrorManifest(show)));
+  const key = keyOf(effect());
+  assert.equal(keyOf(effect({ source: 'input/cam', frameRate: 10 }, { x: 0.3, width: 0.1 })), key, 'where the areas are is not the engine’s');
+  for (const other of [effect({}, { reverse: true }), effect({}, { columns: 3 }), effect({ gamma: 2.2 }), effect({ red: 3 }), effect({}, { fixture: undefined, group: 1 })]) assert.notEqual(keyOf(other), key);
+  keyOf(effect());
+  const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
+  assert.ok(m.build(toMirrorManifest(show)), m.readError());
+  const { address, universe, fixtureType } = show.rec.fixture.get(fixture);
+  const slots = [2, 3, 4].map((ct) => address - 1 + show.rec['fixture-type'].get(fixtureType).channels.find((c) => c.channelType === ct).dmxChannel - 1);
+  const lit = () => (m.tick(25_000), slots.map((s) => m.wire(universe)[s]));
+  const before = lit();
+  m.effectPixels(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
+  assert.deepEqual(lit(), before, 'stopped');
+  m.effectLevel(9, 1);
+  m.effectPixels(9, Uint8Array.of(1, 2, 3, 40, 50, 60));
+  assert.deepEqual(lit(), [40, 50, 60]);
+  m.effectPixels(9, new Uint8Array(900)); // another map's: more than the buffer held, and not taken
+  assert.deepEqual(lit(), [40, 50, 60]);
+
+  // the panel counts the cells of open areas as the engine does, whatever the groups hold
+  const types = { red: 2, green: 3, blue: 4 };
+  applyChange(show, 'dmx/group/90', { name: 'All', lines: [{ plus: true, target: 'fixture', from: 1, thru: true, to: 500 }] });
+  const groups = [...show.rec.group.keys()];
+  const open = [[0, 1], [1, 0], [3, 0], [0, 4], [0, 0]].flatMap(([columns, rows]) => groups.map((group) => ({ ...area, fixture: undefined, group, columns, rows })));
+  const left = 4096 - cutOf(open, (a) => lightsOf(show, a, types)).reduce((n, a) => n + a.columns * a.rows, 0);
+  open.push({ ...area, columns: left - 3 }, { ...area, fixture: undefined, group: 90, columns: 0 }); // no room for all of the last one
+  keyOf(effect({ areas: open }));
+  assert.ok(m.build(toMirrorManifest(show)), m.readError());
+  const cut = cutOf(open, (a) => lightsOf(show, a, types)).map((a) => a.columns * a.rows);
+  assert.deepEqual(open.map((_, k) => m.m.wasm_effect_cells(9, k)), cut);
+  assert.ok(new Set(cut).size > 3 && cut.at(-1) === 3 && cut.at(-1) < cut[groups.length - 1], String(cut));
 });
 
 test('a cue stores the programmer and the effects the operator runs, and the engine runs the effects of the cue', async () => {
@@ -290,7 +362,7 @@ test('every ready-made effect moves the fixtures it is offered for, and only the
   }
 });
 
-test('a group selects the same fixtures in the engine and in the model', async () => {
+test('a group selects the same parts in the engine and in the model', async () => {
   const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
   let seed = 11;
   const any = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
@@ -300,10 +372,10 @@ test('a group selects the same fixtures in the engine and in the model', async (
     for (let g = 1; g <= 6; g++) {
       // a group names only lower ones, so none leads back to itself
       const line = () => (g > 1 && any(3) === 0 ? { target: 'group', from: 1 + any(g - 1), to: 1 + any(g - 1) } : { target: 'fixture', from: 1 + any(6), to: 1 + any(6) });
-      applyChange(show, `dmx/group/${g}`, { name: `G${g}`, lines: Array.from({ length: 1 + any(3) }, () => ({ plus: any(4) > 0, thru: any(2) > 0, ...line() })) });
+      applyChange(show, `dmx/group/${g}`, { name: `G${g}`, lines: Array.from({ length: 1 + any(3) }, () => ({ plus: any(4) > 0, thru: any(2) > 0, ...line(), ...(any(2) ? { subFrom: any(20), subTo: any(20) } : {}), every: any(4) })) });
     }
     assert.equal(m.build(toMirrorManifest(show)), true, m.readError());
-    for (let g = 1; g <= 6; g++) assert.deepEqual([...m.groupFixtureIds(g)], resolveGroup(show, g).sort((a, b) => a - b), JSON.stringify([...show.rec.group.values()]));
+    for (let g = 1; g <= 6; g++) assert.deepEqual(m.groupParts(g), resolveParts(show, g), JSON.stringify([...show.rec.group.values()]));
   }
 });
 
@@ -322,7 +394,7 @@ test('the WASM mirror compiles the demo show and previews cues and the programme
   m.grandMaster(0);
   m.tick(1000);
   assert.equal(m.wire(1)[1], 0);
-  assert.deepEqual([...m.groupFixtureIds(2)], resolveGroup(show, 2));
+  assert.deepEqual(m.groupParts(2), resolveParts(show, 2));
 });
 
 // ───────────────────────── sequencer ─────────────────────────
@@ -350,6 +422,12 @@ test('GO and BACK walk the cue order; the end stops unless the cuelist is a chas
 
 // ───────────────────────── patch math ─────────────────────────
 
+test('an address is written as universe.address', () => {
+  assert.equal(addressText({ universe: 2, address: 15 }), '2.15');
+  for (const [text, universe, address] of [['2.15', 2, 15], [' 2 / 15 ', 2, 15], ['2:15', 2, 15], ['15', 7, 15], ['1.100', 1, 100]]) assert.deepEqual(parseAddress(text, 7), { universe, address }, text);
+  for (const text of ['', '2.', '.15', 'a', '1.2.3', '-1']) assert.equal(parseAddress(text, 7), null, text);
+});
+
 test('patch math: footprints, free addresses, overlaps, duplicates', () => {
   const show = demoShow();
   const types = show.rec['fixture-type'];
@@ -375,30 +453,18 @@ test('patch math: footprints, free addresses, overlaps, duplicates', () => {
 
 // ───────────────────────── object views ─────────────────────────
 
-test('object views: the remembered view, column order and shape, swipe ranges', () => {
+test('object views: the remembered view, referenced kinds, swipe ranges', () => {
   assert.equal(pickView(undefined), 'tiles');
   assert.equal(pickView('table'), 'table');
   assert.equal(pickView('nope', ['tiles', 'table'], 'table'), 'table');
   assert.equal(pickView('nope', ['table'], 'tiles'), 'table', 'a fallback the panel does not offer is skipped');
-  // fields first, then name, then x-ui.order, then declaration order (the manifest serves sorted keys).
-  const props = { a: {}, c: { 'x-ui': { order: -1 } }, name: {}, b: {} };
-  assert.deepEqual(orderFields(props, ['b']), ['b', 'name', 'c', 'a']);
-  assert.deepEqual(columnShape('name', { type: 'string' }), { width: 'minmax(80px, 1fr)', align: 'left', mono: false, sortable: true });
-  assert.deepEqual(columnShape('address', { type: 'integer' }), { width: 'minmax(44px, .25fr)', align: 'right', mono: true, sortable: true });
-  assert.equal(columnShape('fixtureType', { type: 'integer', 'x-ui': { ref: 'fixture-type' } }).width, 'minmax(80px, 1fr)', 'a reference stretches');
-  assert.equal(columnShape('fadeSec', { type: 'number', 'x-ui': { unit: 's' } }).width, 'minmax(56px, .25fr)', 'a unit takes room');
-  assert.equal(columnShape('image', { type: 'string', 'x-ui': { widget: 'dmxImage' } }).align, 'center');
-  assert.equal(columnShape('values', { type: 'array' }).sortable, false);
-  assert.equal(columnShape('enabled', { type: 'boolean' }).width, 'minmax(36px, .2fr)');
-  assert.equal(withUnit('1', 'Hz'), '1 Hz');
-  assert.equal(withUnit('', 'Hz'), '');
   assert.deepEqual([...refKinds({ a: { 'x-ui': { ref: 'group' } }, b: [{ items: { 'x-ui': { ref: 'fixture' } } }] })].sort(), ['fixture', 'group']);
   // The shared definitions count where a record uses them: no form lists its own kind, so none is built again for its own name.
   const { $defs, properties } = readJson('manifest.json');
   const refsOf = (kind) => [...refKinds({ ...properties[kind === 'cue' ? 'dmx/cue/*/*' : `dmx/${kind}/*`], $defs })].sort().join();
   assert.equal(refsOf('fixture'), 'fixture-type');
   assert.equal(refsOf('cue'), 'channel-type,effect,fixture');
-  for (const kind of ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'effect', 'cuelist', 'cue', 'speed-master', 'interface']) assert.ok(!refsOf(kind).split(',').includes(kind), kind);
+  for (const kind of ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'effect', 'cuelist', 'cue', 'interface']) assert.ok(!refsOf(kind).split(',').includes(kind), kind);
   // Positions in the record's id order, either direction, clamped; `add` extends the base selection.
   const order = [5, 3, 8, 1];
   assert.deepEqual(swipeIds(order, 1, 3), [3, 8, 1]);
@@ -460,6 +526,57 @@ test('the executor selects fixtures, programs values and stores', () => {
   for (const res of [r, executeCommand(api, 'Fixture 1 Florp'), executeCommand(api, 'Store')]) assert.ok(CODES.includes(res.error.code), res.error.code);
 });
 
+test('a selection as a command selects the same again', () => {
+  const api = fakeApi();
+  const { show } = api;
+  assert.equal(selectionCommand(show, []), '');
+  assert.equal(selectionCommand(show, [3, 4, 5, 1]), 'Fixture 3 Thru 5 + 1');
+  assert.equal(selectionCommand(show, [1, 2, 6], { 6: [1, 2, 3, 9] }), 'Fixture 1 Thru 2 + 6.1 Thru 6.3 + 6.9');
+  assert.equal(selectionCommand(show, [6], { 6: [1, 3, 5, 7] }), 'Fixture 6.1 Thru 6.7 Every 2');
+  let seed = 9;
+  const any = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % n;
+  for (let k = 0; k < 300; k++) {
+    const all = unpack(show, [1, 2, 3, 4, 5, 6]);
+    const some = Array.from({ length: 1 + any(12) }, () => all[any(all.length)]);
+    const { ids, parts } = pack(show, [...new Map(some.map((x) => [String(x), x])).values()]);
+    if (parts[6]?.includes(0)) parts[6].sort((a, b) => a - b);
+    const text = selectionCommand(show, ids, parts);
+    assert.equal(executeCommand(api, text).ok, true, text);
+    assert.deepEqual(unpack(show, api.selection(), api.parts()), unpack(show, ids, parts), text);
+  }
+});
+
+test('the command line selects parts and every nth, and writes only them', () => {
+  const api = fakeApi();
+  const run = (text) => {
+    const r = executeCommand(api, text);
+    assert.equal(r.ok, true, `${text}: ${JSON.stringify(r)}`);
+    return selectionText(api.selection(), api.parts());
+  };
+  assert.equal(run('6.1 Thru 6.4'), '6.1–4');
+  assert.equal(run('6.4 Thru 6.1 At 50'), '6.4–1');
+  assert.deepEqual([...new Set([...api.show.live.programmer.keys()].map((k) => k.split('/').slice(0, 2).join('/')))].sort(), ['6/1', '6/2', '6/3', '6/4']);
+  assert.equal(run('Store Group "Four"'), '6.4–1');
+  const id = Math.max(...api.show.rec.group.keys());
+  assert.equal(run('Fixture 1'), '1');
+  assert.equal(run(`Group ${id}`), '6.4–1', 'a stored group keeps the parts and their order');
+  assert.equal(run(`Group ${id} Every 3`), '6.4–1', 'it is one fixture');
+  assert.equal(run('6.1 Thru 6.18 Every 6'), '6.1, 7, 13');
+  assert.equal(run('1 Thru 6 Every 2'), '1, 3, 5');
+  assert.equal(run('Fixture 1 + 6.2'), '1, 6.2');
+  assert.equal(run('All Every 5'), '1, 6');
+  assert.equal(run('All'), '1–6');
+  assert.equal(run('All - Group 2'), '1–2'); // it is 3 thru 6
+  assert.equal(run('2 Thru 4 If Group 2'), '3–4');
+  assert.equal(run('Group 1 Except Group 2'), '1–2');
+  assert.equal(run('Group 2 + Group 1'), '3–6, 1–2');
+  assert.equal(run('6 - 6.2 Thru 6.18'), '6.1');
+  assert.equal(run('Clear'), '6.1');
+  assert.equal(run('Fixture 6.2 Full'), '6.2');
+  assert.deepEqual([...new Set(programmerPreset(api.show, [6], { 6: [3] }))], [], 'part 3 has no value');
+  for (const bad of ['Every 2', '1 Every', '1 Every 0', '1 Every x']) assert.equal(executeCommand(api, bad).error?.code, 'everyN', bad);
+});
+
 test('completion suggests the console words', () => {
   const api = fakeApi();
   const s = suggest(api, 'Fix');
@@ -504,7 +621,7 @@ test('a preset is one value per channel type: stored from what the bars show, re
   api.select([]);
   assert.equal(executeCommand(api, 'Preset 9').error.code, 'nothingSelected');
   api.select([1]);
-  assert.equal(executeCommand(api, 'Preset 9').error.code, 'presetUnfit', 'a dimmer has no colour');
+  assert.equal(executeCommand(api, 'Preset 9').error.code, 'presetUnfit', 'a dimmer has no color');
   assert.equal(show.live.programmer.size, 0);
   api.select([3, 6]);
   assert.deepEqual(executeCommand(api, 'Preset 9').params, { id: 9, n: 2 + 2 * 18 }, 'every cell of the bar');
@@ -521,6 +638,14 @@ test('the universes of a show are the numbers its fixtures are patched to', () =
   applyChange(show, 'dmx/interface/1', { name: 'Out', universe: 2 });
   applyChange(show, 'dmx/fixture/3', { name: 'C', fixtureType: 1, universe: 4, address: 9 });
   assert.deepEqual(universesOf(show), [1, 4]);
+});
+
+test('one rule says which channel is red, green or blue', () => {
+  const primary = (name) => colorRule(name)?.primary ?? null;
+  assert.deepEqual(['R', 'g', ' B '].map(primary), ['r', 'g', 'b']);
+  assert.deepEqual(['Red', 'Green 2', 'Blue1', 'Red_Fine', 'ColorAdd_R', 'ColorAdd_G', 'ColorAdd_B'].map(primary), ['r', 'g', 'b', 'r', 'r', 'g', 'b']);
+  assert.deepEqual(['Infrared', 'Gobo', 'RGB', 'White', 'Amber', 'Dimmer', '', null].map(primary), Array(8).fill(null));
+  assert.deepEqual(['R', 'White', 'Dimmer', 'Infrared'].map(colorIndex), [2, 1, 1, 0]);
 });
 
 test('the values of a cue as a sheet: a row per fixture, a column per channel type', () => {
@@ -555,7 +680,7 @@ test('fixtures and channel types come into a list of values and change places', 
   assert.deepEqual(addFixture(show, red, 5), [...red, v(5, 0, 2, 0.9), v(5, 0, 3, 0.1)]);
   assert.deepEqual(of(addFixture(show, red, 6), 6).filter((x) => x.channelType === 2).map((x) => [x.subId, x.value]), Array.from({ length: 18 }, (_, i) => [i + 1, 0.9]));
   assert.deepEqual(addFixture(show, red, 1), [...red, v(1, 0, 1, 0)], 'nothing in common: its own first family');
-  assert.deepEqual(addFixture(show, [], 3).map((x) => x.channelType), [2, 3, 4], 'the colours of an RGB spot');
+  assert.deepEqual(addFixture(show, [], 3).map((x) => x.channelType), [2, 3, 4], 'the colors of an RGB spot');
   // Another fixture in the same place.
   assert.deepEqual(replaceFixture(show, red, 3, 5), [red[0], v(5, 0, 2, 0.4), v(5, 0, 3, 0.1)]);
   assert.deepEqual(replaceFixture(show, red, 4, 1), [v(1, 0, 1, 0), red[1], red[2]]);
@@ -651,7 +776,7 @@ test('pictures: every symbol and gobo has its drawing and both labels, and nothi
     if (o?.['x-ui']?.widget === 'dmxImage') sets.push(o['x-ui'].set);
     else if (o && typeof o === 'object') Object.values(o).forEach(walk);
   })(readJson('manifest.json'));
-  assert.deepEqual(sets.sort(), ['effect', 'fixture', 'gobo', 'group', 'preset']);
+  assert.deepEqual(sets.sort(), ['effect', 'fixture', 'gobo', 'group', 'preset', 'preset']);
 });
 
 test('a fixture type without a picture shows a symbol of what it is', () => {
@@ -662,12 +787,67 @@ test('a fixture type without a picture shows a symbol of what it is', () => {
     return typeImage(show, 1);
   };
   assert.equal(of([1]), 'icon:par');
-  assert.equal(of([1, 2, 4]), 'icon:led-par', 'a colour lamp that can strobe is not a strobe');
-  assert.equal(of([1, 2, 2]), 'icon:led-bar', 'a colour per cell');
+  assert.equal(of([1, 2, 4]), 'icon:led-par', 'a color lamp that can strobe is not a strobe');
+  assert.equal(of([1, 2, 2]), 'icon:led-bar', 'a color per cell');
   assert.equal(of([1, 2, 3]), 'icon:moving-spot');
   assert.equal(of([1, 4]), 'icon:strobe');
   assert.equal(of([5, 6]), 'icon:hazer');
   assert.equal(of([6]), 'icon:bulb');
   assert.equal(of([1], 'gobo:star'), 'gobo:star', 'its own picture wins');
   assert.equal(typeImage(show, 9), '');
+});
+
+// ───────────────────────── the look of a cue ─────────────────────────
+
+test('mixed light: emitters add up, filters take away, a level is no color', () => {
+  const names = { 1: 'Intensity', 2: 'Red', 3: 'Green', 4: 'Blue', 5: 'White', 6: 'Cyan', 7: 'Magenta', 8: 'Yellow', 9: 'Pan' };
+  const mix = (values) => mixLight(Object.entries(values).map(([ct, value]) => ({ channelType: Number(ct), value })), names);
+  assert.deepEqual(mix({ 2: 1, 3: 0.5, 4: 0 }), { rgb: [1, 0.5, 0], level: null, colors: true });
+  assert.deepEqual(mix({ 2: 1, 3: 1, 4: 1 }).rgb, [1, 1, 1], 'all three are white, not gray');
+  assert.deepEqual(mix({ 2: 1, 5: 1 }).rgb, [1, 0.5, 0.5], 'white over red is pink');
+  assert.deepEqual(mix({ 6: 1, 7: 0, 8: 1 }).rgb, [0, 1, 0], 'cyan and yellow leave green');
+  assert.deepEqual(mix({ 1: 0.4 }), { rgb: [1, 1, 1], level: 0.4, colors: false });
+  assert.equal(mix({ 9: 0.5 }), null, 'a position is no light');
+});
+
+test('a cue looks like the colors it makes, from the left of the stage to the right', () => {
+  const show = demoShow();
+  const value = (fixtureId, channelType, v, subId = 0) => ({ fixtureId, subId, channelType, value: v });
+  const colors = (values) => cueColors(show, { values });
+  const type = (name) => [...show.rec['channel-type']].find(([, c]) => c.name === name)[0];
+  const [INT, R, G, B] = ['Intensity', 'Red', 'Green', 'Blue'].map(type);
+  // Its level left alone, a color is at full; the spots agree, so there is one band.
+  assert.deepEqual(colors([value(3, R, 1), value(3, B, 0.6), value(4, R, 1), value(4, B, 0.6)]), [[1, 0, 0.6, 2]]);
+  // Two colors in halves, ordered by where the fixtures hang and not by their number.
+  const two = [value(3, R, 1), value(4, B, 1)];
+  assert.deepEqual(colors(two), [[1, 0, 0, 1], [0, 0, 1, 1]]);
+  show.rec.fixture.set(3, { ...show.rec.fixture.get(3), position: { x: 40, y: 0, z: 4 } });
+  assert.deepEqual(colors(two), [[0, 0, 1, 1], [1, 0, 0, 1]]);
+  // A bar is one fixture, however many cells it has: half of it green is half a band.
+  const bar = Array.from({ length: 18 }, (_, i) => value(6, i < 9 ? G : R, 1, i + 1));
+  assert.deepEqual(colors([...bar, value(1, INT, 1)]).map((b) => b[3]).sort(), [0.5, 0.5, 1]);
+  assert.deepEqual(colors([value(1, INT, 0)]), [], 'a dark cue is a dark picture');
+  assert.deepEqual(colors([value(1, INT, 0.25)]), [[0.5, 0.5, 0.5, 1]], 'a level looks brighter than its number');
+  assert.equal(colors([]), null);
+  assert.equal(cueThumb(show, { values: [] }), null);
+  assert.deepEqual(presetThumb(show, { values: [{ channelType: R, value: 1 }, { channelType: G, value: 1 }, { channelType: B, value: 1 }] }), { kind: 'colors', bands: [[1, 1, 1, 1]] });
+});
+
+test('the wires of a cue by itself: its values, defaults elsewhere, a level it leaves alone at full', () => {
+  const show = createShow();
+  const put = (key, v) => applyChange(show, `dmx/${key}`, v);
+  const ch = (channelType, dmxChannel, more = {}) => ({ channelType, subId: 0, dmxChannel, res: '8bit', invert: false, defaultValue: 0, ...more });
+  put('channel-type/1', { name: 'Dimmer', family: 1, defaultValue: 0 });
+  put('channel-type/2', { name: 'Red', family: 1, defaultValue: 0 });
+  put('channel-type/3', { name: 'Pan', family: 1, defaultValue: 0.5 });
+  put('fixture-type/1', { name: 'Head', channels: [ch(1, 1), ch(2, 2, { invert: true }), ch(3, 3, { res: '16bit' })] });
+  put('fixture/1', { name: 'A', fixtureType: 1, universe: 1, address: 1 });
+  put('fixture/2', { name: 'B', fixtureType: 1, universe: 2, address: 11 });
+  const wire = (values) => cueWire(show, { values });
+  const bytes = (w, universe, from) => [...w(universe).slice(from - 1, from + 3)];
+  const red = wire([{ fixtureId: 1, subId: 0, channelType: 2, value: 1 }]);
+  assert.deepEqual(bytes(red, 1, 1), [255, 0, 128, 0], 'red (inverted) at full level, pan centered');
+  assert.deepEqual(bytes(red, 2, 11), [0, 255, 128, 0], 'a fixture of no value stays dark');
+  assert.deepEqual(bytes(wire([{ fixtureId: 1, subId: 0, channelType: 2, value: 1 }, { fixtureId: 1, subId: 0, channelType: 1, value: 0.2 }]), 1, 1)[0], 51, 'its own level counts');
+  assert.equal(red(9).length, 512, 'a universe without fixtures is dark');
 });

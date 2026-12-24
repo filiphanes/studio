@@ -52,7 +52,7 @@ const members = (count) => ({
 });
 const on = { type: 'i', ...flag };
 const mute = { type: 'i', ...muted };
-const colour = { type: 'i', schema: { type: 'integer', minimum: 0, maximum: 15 }, from: (raw) => raw, to: (value) => value };
+const color = { type: 'i', schema: { type: 'integer', minimum: 0, maximum: 15 }, from: (raw) => raw, to: (value) => value };
 
 // ── processors ──
 
@@ -108,10 +108,10 @@ const insert = (effects, position) => [
   ['insert/effect', 'insert/sel', choice(effects)],
   ...(position ? [['insert/position', 'insert/pos', choice(['PRE', 'POST'])]] : []),
 ];
-/** Name, colour, level: what every strip has. A DCA keeps its fader and switch beside its name, the others under `mix/`. */
+/** Name, color, level: what every strip has. A DCA keeps its fader and switch beside its name, the others under `mix/`. */
 const strip = (max, mix = 'mix/') => [
   ['name', 'config/name', text(max)],
-  ['color', 'config/color', colour],
+  ['color', 'config/color', color],
   ['fader', `${mix}fader`, level],
   ['mute', `${mix}on`, mute],
 ];
@@ -121,13 +121,13 @@ const groups = (dcas, mutes) => [
   ['mutegroups', 'grp/mute', members(mutes)],
 ];
 
-const COLOURS = ['#5b6470', '#c8413b', '#3f9d4b', '#d0b52c', '#3b7dd8', '#b04fa8', '#25a5a5', '#c9d1d9'];
+const COLORS = ['#5b6470', '#c8413b', '#3f9d4b', '#d0b52c', '#3b7dd8', '#b04fa8', '#25a5a5', '#c9d1d9'];
 const NAMED = ['name', 'color', 'fader', 'mute', 'solo'];
 const FULL = [...NAMED, 'pan'];
 /** With the effect a strip has inserted, so an effect can tell where it is heard. */
 const INSERTS = [...FULL, 'insert/effect'];
 
-const describe = (type, strips, { effects, patches, scenes, rta }) => ({ type, rta, colors: [...COLOURS, ...COLOURS], scenes: { ...scenes, names: true }, strips, effects: { count: effects, names: MODEL_NAMES, takes: createReductions(type).names }, patches });
+const describe = (type, strips, { effects, patches, scenes, rta }) => ({ type, rta, colors: [...COLORS, ...COLORS], scenes: { ...scenes, names: true }, strips, effects: { count: effects, names: MODEL_NAMES, takes: createReductions(type).names }, patches });
 
 // ── effects ──
 

@@ -17,6 +17,7 @@ import { FUNCTION_NAMES } from '../formula.js';
 import { REVEAL_CHANNEL, ruleKey } from '@studio/link-rule';
 
 const SAVE_MS = 450;
+const collator = new Intl.Collator(undefined, { numeric: true }); // one for every comparison: localeCompare reads its options each time
 
 const same = (a, b) => {
   try {
@@ -24,6 +25,11 @@ const same = (a, b) => {
   } catch {
     return a === b;
   }
+};
+
+/** Write a node's property where it differs: every row's status is looked at each second. */
+const put = (node, prop, value) => {
+  if (node && node[prop] !== value) node[prop] = value;
 };
 
 export function mount(el, ctx) {
@@ -294,7 +300,7 @@ export function mount(el, ctx) {
         const hay = `${rule?.name ?? ''} ${keys.join(' ')}`.toLowerCase();
         return hay.includes(filter);
       })
-      .sort(([a, x], [b, y]) => String(x?.name ?? a).localeCompare(String(y?.name ?? b), undefined, { numeric: true }));
+      .sort(([a, x], [b, y]) => collator.compare(x?.name ?? a, y?.name ?? b));
 
   const rowStatus = (id) => {
     if (id === openId && draft) {
@@ -309,17 +315,17 @@ export function mount(el, ctx) {
     const source = id === openId && draft ? draft : rules.get(id);
     if (!view || !source) return;
     const name = source.name ?? id;
-    if (view.nameEl) view.nameEl.textContent = name;
-    if (view.nameInput && document.activeElement !== view.nameInput) view.nameInput.value = name;
-    if (view.flowEl) view.flowEl.textContent = flowOf(source);
+    put(view.nameEl, 'textContent', name);
+    if (document.activeElement !== view.nameInput) put(view.nameInput, 'value', name);
+    if (view.flowEl) put(view.flowEl, 'textContent', flowOf(source));
     view.root.classList.toggle('off', !source.enabled);
     toggleClass(view.enBtn, source.enabled);
-    view.enBtn.setAttribute('aria-pressed', String(!!source.enabled));
-    view.enBtn.title = t(source.enabled ? 'disable' : 'enable');
+    put(view.enBtn, 'ariaPressed', String(!!source.enabled));
+    put(view.enBtn, 'title', t(source.enabled ? 'disable' : 'enable'));
     const info = rowStatus(id);
-    view.statusEl.textContent = info.text;
-    view.statusEl.className = `lg-fn-status ${info.cls}`;
-    view.statusEl.title = info.title;
+    put(view.statusEl, 'textContent', info.text);
+    put(view.statusEl, 'className', `lg-fn-status ${info.cls}`);
+    put(view.statusEl, 'title', info.title);
   };
 
   /** What feeds what, in a line: "lyrics/live#index → dmx/scene". */
@@ -397,7 +403,7 @@ export function mount(el, ctx) {
         : [
             { icon: 'play', label: t('run'), onClick: () => runRule(id) },
             { icon: isOpen ? 'chevronDown' : 'chevronRight', label: t(isOpen ? 'collapse' : 'open'), onClick: () => toggleOpen(id) },
-            { icon: 'dot', label: t((id === openId && draft ? draft.enabled : rule.enabled) ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
+            { icon: 'dot', label: t((id === openId && draft ? draft : rules.get(id))?.enabled ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
             { icon: 'copy', label: t('duplicate'), onClick: () => duplicate(id) },
             '-',
             { icon: 'trash', label: t('delete'), hold: true, onClick: () => remove(id) },
@@ -470,6 +476,9 @@ export function mount(el, ctx) {
       countText.set(filter ? `${shown.length}/${rules.size}` : '');
     }
   };
+
+  // A folder of rules arrives one by one: the list is built once for all of them.
+  const renderListSoon = ctx.ui.rafThrottle(() => renderList());
 
   const renderStatusAll = () => {
     for (const id of rowViews.keys()) updateHeader(id);
@@ -575,7 +584,7 @@ export function mount(el, ctx) {
       }
     }
     if (id === openId) updateHeader(id);
-    renderList();
+    renderListSoon();
   });
 
   const loadStatus = async () => {

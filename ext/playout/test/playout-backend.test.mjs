@@ -209,7 +209,7 @@ test('backend: a producer on a layer writes the channel graph, the producer grap
     assert.deepEqual(ch.layers[0].b, { source: 'color=#102030', audio: false });
     assert.deepEqual(store.get('gst/main/channel/main/layer/10').pads.mix.sink_21.identity.values, { layer: 10, side: 'a' });
     assert.equal(store.get('gst/main/channel/main/layer/10').pads.mix.sink_21.transform.values.width, 1);
-    // A colour has no graph of its own: it lives in the channel graph.
+    // A color has no graph of its own: it lives in the channel graph.
     assert.equal(store.has('gst/main/producer/ly=main=10=a'), false);
     // The layer live record names the picture.
     const live = store.get('playout/main/layer/10/live');
@@ -307,7 +307,7 @@ test('backend: layer and master gains reach the volume elements as linear values
     await b.write('playout/main/master', -3);
     const master = b.kv.store.get('gst/main/channel/main/master').elements.master.audio;
     assert.ok(Math.abs(master.values.volume - 10 ** (-3 / 20)) < 1e-9);
-    // A colour has no audio, so its take writes no volume group.
+    // A color has no audio, so its take writes no volume group.
     await b.write('playout/main/layer/10/producer', color('#202020'));
     assert.equal(b.kv.store.get('gst/main/channel/main/layer/10')?.elements.vol_10_b, undefined);
     await b.write('playout/main/layer/10/next', media('media/clip.mp4'));
@@ -400,7 +400,7 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
     const refused = (word) => (err) => err.code === 'invalid' && (word ? new RegExp(word).test(err.message) : true);
     await assert.rejects(b.request('playout/pip/layer/1/producer', { type: 'route', channel: 'main', layer: 10 }), refused('cycle'), 'a cycle is refused');
     assert.deepEqual(b.kv.store.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused value is never written');
-    assert.equal(b.kv.store.get('gst/main/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its colour, not main');
+    assert.equal(b.kv.store.get('gst/main/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its color, not main');
 
     await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'route', channel: 'main' }), refused('cycle'), 'a direct route to its own channel is refused');
     assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'route', channel: 'pip' });

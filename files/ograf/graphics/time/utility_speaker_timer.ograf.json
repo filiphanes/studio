@@ -1,7 +1,7 @@
 {
     "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
     "name": "Speaker timer",
-    "description": "Speaker countdown with two warning colours.",
+    "description": "Speaker countdown with two warning colors.",
     "id": "utility-speaker-timer",
     "version": "1",
     "supportsRealTime": true,

@@ -19,8 +19,8 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `logic.run` (`command/logic/run`) | object: `id`: string (required; 1–80 chars) | — | **Run rule.** Write a rule's targets now, whatever its conditions say and also when it is disabled. Reply: object. |
-| `logic.test` (`command/logic/test`) | object: `id`: string (required; 1–80 chars) | — | **Test rule.** What a rule would write now, writing nothing. Reply: object. (safe, idempotent) |
+| `logic.run` (`logic/@command/run`) | object: `id`: string (required; 1–80 chars) | — | **Run rule.** Write a rule's targets now, whatever its conditions say and also when it is disabled. Reply: object. |
+| `logic.test` (`logic/@command/test`) | object: `id`: string (required; 1–80 chars) | — | **Test rule.** What a rule would write now, writing nothing. Reply: object. (safe, idempotent) |
 
 ## Events
 

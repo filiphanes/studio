@@ -1,25 +1,73 @@
 # Media
 
-The `media` extension puts a friendly switcher in front of the existing OGraf media graphics. It owns **media channels**, not sources: you create the output sources in OGraf, connect their media fields once, and the panel switches what they play.
+The `media` extension is a switcher for OGraf's media graphics. It owns **media channels**, not sources: you connect a channel to a
+graphics source once, and the panel (or a cue, or any client) switches what it plays. Every parameter, command and event:
+[docs/reference/media.md](../../docs/reference/media.md) (generated from the manifest).
 
-- **Channels:** user-named players with a kind (**Image**, **Video**, **Audio** or **Mixed**) — for example **Program** and **Background**, or one per screen. Add, rename, change the kind and remove them from the panel header. Each channel is an instance, KV `channel/media/<channel>` = `{ name, kind, order? }` (persisted; any client can add or remove one by writing or deleting the key), so every station sees the same list. A channel's state is its read-only live record `media/<channel>/live`, derived by the backend from the channel's parameters.
-- **Control is independent of sources:** the panel only drives the channel; it never reads OGraf state and never cares whether a source is connected. In OGraf → Inspector, the user separately links a source made with an existing media graphic (Image, Video, Audio, Lower clip, Media from URL, the URL variants…) to **Media · <channel> · File**; link **Loop**, **Volume**, **Speed**, **Start**, **End** and **Position** too if those controls are wanted. The existing media graphics expose them (the file-based video/audio/lower clip gained `currentTime`, `speed`, `start`, `end`; lower-clip also gained `loop`).
-  - On the OGraf side, play/pause/stop is automatic: when a source is linked, the channel shows the compatible sources (image → image sources, video → video sources) and hides the others. Several sources can follow one channel (Program and Stage, or an image/video alternative); they share the file and transport. Sources on different layers stay independent, so a Background channel and a Program channel can run together; the normal exclusive layer numbers still apply inside a layer. Pause is part of the channel's state (`paused` in its live record), not a linkable value: every source linked to the channel's file freezes and resumes with it.
-- **Library:** images, videos and audio from the shared media store `files/ograf/media/` (`/files/ograf/media/…`), the folder the Inspector's media picker also uses. Recordings by track are in its folder `recordings`. Using that content folder is not OGraf state: the panel never reads renderer/source state. Folders, search, upload, drag-and-drop and card thumbnails (`@studio/media-thumb`, the Rundown's too: images directly, a frame of a video decoded in the browser once its card is in view, audio lengths probed from metadata; no ffmpeg). Click a card to take it on the selected channel. The live card is red; a loaded-but-stopped item is outlined. On the OGraf side, whatever source is linked to the channel simply receives that `/files/ograf/media/…` URL in its media field. A file's or folder's menu has **Rename…** (the name only: a file keeps its extension and its folder) and **Delete** (hold); the panel offers them only for paths inside `media/`, and the hub keeps a rename in its folder. The listing holds every agent's files: one only another agent has plays from there and says so in its tooltip; a rename or delete reaches every agent with that version of the file. Cues and playlists that name a renamed file follow it (see Rundown).
-- **Playlists** (slideshows of images, videos or both) are **rundowns**: each cue a Media cue on the channel that goes on **at its end**, the list looping. They head the library's top level as cards: the playlist service an extension declares (`media.playlists`; the bundled Rundown) lists them (`list`, every enabled cue shows an image or video) with their files, and says when they change (its `event`); the panel never reads or writes rundown records. Deleting a playlist (hold) asks that service (`remove`). A folder's menu **Make a playlist** makes one of its images and videos in name order (`create`); the header's playlist button does the same for the files in view, and a file's menu adds it to a playlist (or a new one). Drop library files on a playlist card to append them (`append`). The Media panel has no playlist editor: a playlist's cues (order, lengths, transitions, loop) are edited like any rundown's, in the Rundown panel, the cue editor and Rundown settings. Making or adding to a playlist never changes the show's active rundown. A playlist's menu **Add to the Rundown** (or Enter, or a drag) makes a Playlist cue (the OGraf **Playlist** graphic playing the rundown file). An `.m3u` file in the library is a card that **imports as a playlist** (click), or plays as it is from a Playlist cue (drag); the hub serves `.m3u` with an M3U type.
-- **Transport:** play/pause and stop, a full-width timeline with draggable **Start** and **End** trim markers and a playhead, loop, mute/volume and speed (0.25–4×). Click or drag anywhere on the timeline to seek inside the trimmed range; drag a marker to trim (arrow keys move it by 0.1 s, Shift by 1 s, Home/End jump to the edges), and its time is shown beside it. The playhead is not reported by the players: the live record stores the moment playback began (`startedAt`, hub clock ms) and the base `position`, and the panel, every renderer and even a freshly opened output page compute elapsed as `position + (now − startedAt) × speed`. There is no feedback stream, so two windows stay together and a refresh lands at the same frame; each renderer page aligns its media elements to that shared clock on every animation frame (a one-shot seek when the channel's playhead is moved — a parameter write, a fresh page, a re-shown source — and a small `playbackRate` nudge for the remaining drift, so the decoder is never restarted every frame), so several output windows stay within about one source frame of each other once converged. **Pause** freezes the item while it stays on air (the origin is re-anchored to the frozen position); **Stop** takes it off air and captures the current position, so Play resumes where it stopped. The playhead holds at the trim out point or the file's duration, and a looped item wraps there; a finished item shows Play as **restart** and Play starts it again from **Start**. Only an explicit `position` write moves the playhead.
-- **No transcoding:** the browser decides which files play; MP4/H.264 and WebM are the safe choices. The channel's volume starts at 100%; the browser's autoplay policy can block unmuted playback in a normal tab, so use the volume/mute button (OBS browser sources normally allow it). A renderer page refreshed without user activation starts a blocked element muted and restores its previous mute state as soon as playback is running, so an on-air clip keeps playing instead of holding a frozen frame; a Preview that was muted stays muted.
-- **External control is state:** any client (a rundown cue, a control surface, `curl -d '"/files/ograf/media/clip.mp4"' http://studio.local:8000/set/media/program/file`) writes the channel's parameters, KV `media/<channel>/<param>`; the backend applies every write (a write is a take: writing the same file again restarts it) and keeps `media/<channel>/live` consistent. A parameter is the last write; the live record is the state.
+## Setting it up
 
-  Every parameter, command and event: [docs/reference/media.md](../../docs/reference/media.md) (generated from the manifest). Behaviour the manifest does not describe:
+1. **Channels** are players with a name and a kind (**Image**, **Video**, **Audio** or **Mixed**), e.g. **Program** and **Background**, or one
+   per screen: `channel/media/<channel>` = `{ name, kind, order? }`, managed in the panel's header. The first start makes `program`.
+2. **In OGraf,** add a source with a media graphic (Image, Video, Audio, Lower clip, Media from URL…) and link its media field to
+   **Media · <channel> · File**. Link **Loop**, **Volume**, **Speed**, **Start**, **End** and **Position** too if those controls are wanted.
 
-  - `file`: take it: play from the beginning, unblank, unpause, reset the trim (title and kind come from the file name). A plain write is a cut.
-  - `media.take { channel, file, transition? }`: the same with a way in, `transition: { style, duration }` (`fade`, `dip`, `slide`, `zoom`; ms). It stands in the live record as `transition` (null for a cut), and a source linked to the channel's file gets it along with the file, with no link of its own. A Rundown cue takes this way when it, its group or its rundown has a transition. A picture fades into a clip only in one source that shows both (**Media from URL**): an Image and a Video source side by side are two sources, and the one hides as the other shows.
-  - `paused`: pause commits the position; resume re-anchors `startedAt` (at the out point: restart from the in point).
-  - `blank`: `true` stops (off air, position kept); `false` plays.
-  - `speed`: a change keeps the visible playhead.
+- **The panel only drives the channel.** It never reads OGraf's state, so it does not say whether a source is connected.
+- **Several sources can follow one channel** (Program and Stage, or an image and a video source): they share the file and the transport,
+  and only those whose kind matches the item are shown. Play, pause and stop need no link of their own.
+- **Sources on different layers stay independent,** so a Background and a Program channel run together; the exclusive layer numbers of
+  OGraf apply as always.
 
-  Values are checked against the manifest schema: out-of-range numbers are clamped (the reply carries the value written), and an invalid set request is refused (`invalid`) with nothing written. **Commands** (requests, argument `{ channel }` or the channel id): `media.playPause`, `media.stop`, `media.restart` (seek to the in point and play). The Rundown's **Media** cue item writes `media/program/file`; its field lists the newest files on a click (without the recordings, which would fill the list) and searches the media store by file and folder name through `media/@suggest { q, limit?, address? }` (a channel that plays one kind is offered only that kind), listed by the hub, so files of every agent are found.
-  - Playback has no feedback stream. `media/<channel>/live` carries `position` (the base at the last re-anchor) and `startedAt` (hub ms when that base began); every consumer derives elapsed from those and the shared clock.
-- **Commands and rundown:** the Commands panel lists **Play / pause the media channel** (`K` by default), **Stop the media channel** (`Shift+K`) and **Restart the media item**; the backend serves them, and a Media panel supplies the channel it is showing, so the effect is the same for every station. Everything else is a parameter write, which a rundown cue records directly, e.g. `media/program/file` with a file URL.
-- **State:** channel names/kinds and the live records (including `position` and `startedAt`) persist in `data/state/`; the source links are OGraf parameters, `ograf/<renderer>/<source>/link/<field>` (`"media/<channel>/live#file"`). The panel keeps only its channel and folder as panel view state.
+## The library
+
+Images, videos and audio in the media store `files/ograf/media/`, the folder the Inspector's media picker also uses. Recordings by
+track are in its folder `recordings`.
+
+- **The listing holds every agent's files:** one only another agent has plays from there and says so in its tooltip. A rename or delete
+  reaches every agent with that version of the file. Cues and playlists that name a renamed file follow it.
+- **Rename and Delete** (hold) work only for paths inside `media/`; a renamed file keeps its extension and its folder.
+- **No transcoding:** the browser decides which files play; MP4/H.264 and WebM are the safe choices. (A web page in Playout plays no H.264:
+  see [ext/gst](../gst/README.md) "Web pages".)
+- **Thumbnails** are made in the browser (`@studio/media-thumb`: a frame of a video, once its card is in view); there is no ffmpeg.
+
+**Playlists** (slideshows of images, videos or both) are **rundowns**: each cue a Media cue on the channel that goes on **at its end**, the list
+looping. The panel makes them (a folder's menu, the files in view, files dropped on a playlist's card) and shows them as cards; their
+order, lengths and transitions are edited like any rundown's, in the Rundown panel. Making or adding to one never changes the show's
+active rundown. The panel knows no rundown records: it uses the service an extension declares as `media.playlists`
+([docs/extensions.md](../../docs/extensions.md) "Contributions"). A playlist dragged to a rundown makes a Playlist cue, which plays the
+rundown file in the OGraf **Playlist** graphic. An `.m3u` file is imported as a playlist (click), or plays as it is from a Playlist cue
+(drag).
+
+## Playing
+
+- **The playhead is not reported by the players.** `media/<channel>/live` stores the moment playback began (`startedAt`, hub clock ms) and
+  the base `position`; the panel, every renderer and a freshly opened output page compute the elapsed time as
+  `position + (now − startedAt) × speed`. So two windows stay together, and a refresh lands at the same frame. Only an explicit
+  `position` write moves the playhead.
+- **Pause** freezes the item while it stays on air; **Stop** takes it off air and keeps the position, so Play resumes where it stopped. The
+  playhead holds at the trim out point or the file's duration, and a looped item wraps there. Play on a finished item starts it again from
+  **Start**.
+- **Sound in a browser tab:** the volume starts at 100 %, but the browser's autoplay policy can block sound in a normal tab until somebody
+  clicks (OBS browser sources normally allow it). A renderer page refreshed without a click starts a blocked element muted and gives it
+  its sound back as soon as playback runs, so an on-air clip keeps playing instead of holding a frozen frame.
+
+## From outside
+
+Any client writes the channel's parameters, `media/<channel>/<param>`:
+`curl -d '"/files/ograf/media/clip.mp4"' http://studio.local:8000/set/media/program/file`. A parameter is the last write; the live record is
+the state. Out-of-range numbers are clamped (the reply carries the value written).
+
+- **`file`** is a take: play from the beginning, unblank, unpause, reset the trim (title and kind come from the file name). The same file
+  again restarts it. A plain write is a cut.
+- **`media.take { channel, file, transition? }`** is the same with a way in, `transition: { style, duration }` (`fade`, `dip`, `slide`, `zoom`;
+  ms); a Rundown cue uses it when it, its group or its rundown has a transition. The live record carries it (null for a cut), and a source
+  linked to the channel's file gets it along with the file. **A picture fades into a clip only in one source that shows both** (**Media from
+  URL**): an Image and a Video source side by side are two sources, and the one hides as the other shows.
+- **`paused`** commits the position; resuming goes on from it (at the out point: restart from the in point). It is not a linkable value:
+  every source linked to the channel's file freezes and resumes with it.
+- **`blank`**: `true` stops (off air, position kept), `false` plays.
+- **`in`**, **`out`**, **`duration`**, **`loop`**, **`volume`** and **`speed`**: `speed` takes 0.25 to 4 (the panel offers up to 2×), and a change
+  keeps the visible playhead.
+- **Commands** take `{ channel }` or the channel id: `media.playPause` (`K`), `media.stop` (`Shift+K`) and `media.restart` (seek to the in point
+  and play). From the keyboard they act on the channel the Media panel shows.
+- **`media/@suggest { q, limit?, address? }`** searches the media store of every agent by file and folder name; a channel that plays one kind is
+  offered only that kind. Without a text it lists the newest files, without the recordings, which would fill the list.

@@ -3,7 +3,7 @@
  *   make test      builds it with AddressSanitizer and runs it; the exit code is the failure count.
  *
  * Covers: lists that grow as used (past the first allocation, up to a cap), deletes that free inner lists,
- * value lists of a full show, groups (ranges, nesting, cycles), effects (modes, programmer, wave, tempo, cells), compile → tick →
+ * value lists of a full show, fixtures on shared addresses, groups (ranges, nesting, cycles), effects (modes, programmer, wave, tempo, cells, pixels), compile → tick →
  * wire bytes, and E1.31 data and discovery packet layout. */
 
 #include "dmx_show.h"
@@ -75,7 +75,7 @@ static void test_compile_wire(void)
     CHECK(dmx_show_add_group(s, 1, "all") == 1);
     CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 4) == 0);
     dmx_id_t ids[8];
-    CHECK(dmx_show_group_fixture_ids(s, 1, ids, 8) == 4 && ids[0] == 1 && ids[3] == 4);
+    CHECK(dmx_show_group_parts(s, 1, ids, 8) == 4 && ids[0] == 1 && ids[6] == 4);
     CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
     CHECK(dmx_show_cuelist_add_cue(s, 1, 1.0f, "full", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
     CHECK(dmx_show_cue_set(s, 1, 1.0f, 2, 0, 1, 1.0f) == 0);
@@ -100,6 +100,31 @@ static void test_compile_wire(void)
 }
 
 /* A cue and the programmer hold every channel of the show, stay sorted and name a channel once. */
+/* Fixtures on the same addresses compile, and the highest id drives what they share. */
+static void test_shared_addresses(void)
+{
+    dmx_show_t *s = rig(2);
+    CHECK(dmx_show_add_fixture_type(s, 2, "Pair") == 2);
+    for (int c = 1; c <= 2; c++) CHECK(dmx_show_ft_add_channel(s, 2, 1, c, c, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    CHECK(dmx_show_add_fixture(s, 9, "over 2", 2, 1, 2) == 9);      /* 2 and 3 */
+    CHECK(dmx_show_add_fixture(s, 5, "same as 1", 1, 1, 1) == 5);
+    CHECK(dmx_show_add_fixture(s, 3, "patched last", 1, 1, 1) == 3);
+    const struct { dmx_id_t fix; int sub; float value; } set[] = { { 1, 0, 1.0f }, { 3, 0, 0.8f }, { 5, 0, 0.2f }, { 2, 0, 1.0f }, { 9, 1, 0.4f }, { 9, 2, 0.6f } };
+    for (int i = 0; i < 6; i++) CHECK(dmx_show_programmer_set(s, set[i].fix, set[i].sub, 1, set[i].value, 0) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (se) {
+        uint8_t wire[512];
+        dmx_show_apply_programmer(se);
+        dmx_show_grand_master(se, 1.0f);
+        for (int i = 0; i < 5; i++) dmx_show_tick(se, 25000);
+        CHECK(dmx_show_wire_u8(se, 1, wire) == 0);
+        CHECK(wire[0] == 51 && wire[1] == 102 && wire[2] == 153);
+        dmx_show_engine_destroy(se);
+    }
+    dmx_show_destroy(s);
+}
+
 static void test_values(void)
 {
     dmx_show_t *s = rig(0);
@@ -127,10 +152,13 @@ static void test_values(void)
 
 static int ids_are(const dmx_show_t *s, dmx_id_t group, const char *want)
 {
-    dmx_id_t ids[64];
-    char got[256] = "";
-    int n = dmx_show_group_fixture_ids(s, group, ids, 64);
-    for (int i = 0; i < n; i++) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%u", i ? " " : "", ids[i]);
+    dmx_id_t ids[128];
+    char got[512] = "";
+    int n = dmx_show_group_parts(s, group, ids, 64);
+    for (int i = 0; i < n; i++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s%u", i ? " " : "", ids[2 * i]);
+        if (ids[2 * i + 1]) snprintf(got + strlen(got), sizeof got - strlen(got), ".%u", ids[2 * i + 1]);
+    }
     if (strcmp(got, want)) fprintf(stderr, "group %u: \"%s\", not \"%s\"\n", group, got, want);
     return !strcmp(got, want);
 }
@@ -150,14 +178,14 @@ static void test_groups(void)
     dmx_show_group_add_line(s, 6, 1, DMX_SEL_FIXTURE, 1, 1, 100);
     dmx_show_group_add_line(s, 6, 0, DMX_SEL_GROUP, 1, 0, 0);      /* all but group 1 */
     dmx_show_group_add_line(s, 7, 1, DMX_SEL_GROUP, 1, 1, 7);      /* a range with itself in it */
-    CHECK(ids_are(s, 2, "1 4 5 6"));
-    CHECK(ids_are(s, 1, "1 3 4 6"));
+    CHECK(ids_are(s, 2, "6 5 4 1"));
+    CHECK(ids_are(s, 1, "6 4 1 3"));
     CHECK(ids_are(s, 4, "7") && ids_are(s, 5, "7"));
     CHECK(ids_are(s, 6, "2 5 7 8"));
-    CHECK(ids_are(s, 7, "1 2 3 4 5 6 7 8"));
+    CHECK(ids_are(s, 7, "6 4 1 3 5 7 2 8"));                        /* where each came first */
     /* the ends of a range need not exist */
     CHECK(dmx_show_delete_fixture(s, 1) == 0 && dmx_show_delete_fixture(s, 6) == 0);
-    CHECK(ids_are(s, 2, "4 5"));
+    CHECK(ids_are(s, 2, "5 4"));
     dmx_show_destroy(s);
 }
 
@@ -302,22 +330,22 @@ static void test_effect_wave(void)
     dmx_show_destroy(s);
 }
 
-/* Speeds change without a jump, a speed master leads its effects, a recompile and a seek keep the place. */
+/* Speeds change without a jump, the tempo leads the effects that follow it, a recompile and a seek keep the place. */
 static void test_effect_time(void)
 {
     dmx_effect_row_t r = ROW;
     r.mode = DMX_EFF_ABSOLUTE;
     dmx_show_t *s = fx_rig(1, 1.0f, 1.0f, r);
-    CHECK(dmx_show_add_speedmaster(s, 1, "main", 60.0f) == 1);
+    dmx_show_set_bpm(s, 60.0f);
     dmx_show_engine_t *se = dmx_show_compile(s);
     CHECK(se != NULL && WIRE(se, 1000.2, 20));
     s->effects[0].speed_hz = 2.0f; dmx_show_apply_effects(se);
     CHECK(WIRE(se, 0.0, 20) && WIRE(se, 0.1, 40));
-    s->effects[0].master_id = 1; dmx_show_apply_effects(se);
+    s->effects[0].tempo = 1; dmx_show_apply_effects(se);
     CHECK(WIRE(se, 0.1, 50));
-    s->speedmasters[0].bpm = 0.0f; dmx_show_apply_effects(se);
+    dmx_show_set_bpm(s, -1.0f); dmx_show_apply_effects(se);
     CHECK(WIRE(se, 7.0, 50));                           /* 0 BPM holds */
-    s->effects[0].rows[0].rate = 0.5f; s->speedmasters[0].bpm = 120.0f;
+    s->effects[0].rows[0].rate = 0.5f; dmx_show_set_bpm(s, 120.0f);
     dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
     dmx_show_engine_destroy(se);
     se = dmx_show_compile(s);
@@ -465,6 +493,270 @@ static void test_effect_cells(void)
     dmx_show_destroy(s);
 }
 
+/* A dimmer in the show of rig(), and RGB fixtures 1.. of `cells` cells each (0: one color of the whole fixture) from slot 1;
+   effect 1 shows pixels on them. */
+static dmx_show_t *px_rig(int n, int cells, float gamma)
+{
+    dmx_show_t *s = rig(0);
+    for (int c = 0; c < 3; c++) CHECK(dmx_show_add_channel_type(s, (dmx_id_t)(2 + c), 1, "RGB", DMX_BLEND_HTP, 1, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_add_fixture_type(s, 2, "Bar") == 2);
+    int per = cells ? 3 * cells : 3;
+    for (int i = 0; i < per; i++) CHECK(dmx_show_ft_add_channel(s, 2, (dmx_id_t)(2 + i % 3), cells ? i / 3 + 1 : 0, i + 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    for (int i = 0; i < n; i++) CHECK(dmx_show_add_fixture(s, (dmx_id_t)(i + 1), "bar", 2, 1, 1 + i * per) == (dmx_id_t)(i + 1));
+    CHECK(dmx_show_add_effect(s, 1, "px", 1.0f, 0, 0.0f) == 1);
+    CHECK(dmx_show_effect_set_pixels(s, 1, 2, 3, 4, gamma) == 0);
+    return s;
+}
+
+/* Frames of pixels on fixtures: from the first frame to the stop, with the level, the programmer, rows on top, gamma and a
+   recompile. */
+static void test_effect_pixels(void)
+{
+    static const uint8_t f1[6] = { 255, 0, 128, 51, 102, 204 }, f2[6] = { 0, 255, 0, 0, 0, 255 };
+    dmx_show_t *s = px_rig(3, 0, 1.0f);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, -1, 1, 0) < 0 && dmx_show_effect_add_area(s, 9, DMX_SEL_FIXTURE, 1, 1, 1, 0) < 0);
+    CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
+    CHECK(dmx_show_cuelist_add_cue(s, 1, 1.0f, "", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_cue_set(s, 1, 1.0f, 1, 0, 2, 0.4f) == 0 && dmx_show_cue_set(s, 1, 1.0f, 3, 0, 2, 0.4f) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    CHECK(dmx_show_arena_used(se) <= dmx_show_arena_estimate(se));
+    dmx_show_cuelist_snap(se, 1, 1.0f);
+    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) < 0);                                     /* stopped */
+    CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));                                   /* no frame yet: the cue */
+    CHECK(dmx_show_effect_pixels(se, 1, f1, 3) < 0 && dmx_show_effect_pixels(se, 9, f1, 6) < 0);
+    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) == 0);
+    CHECK(WIRE(se, 0.1, 20, 40, 80, 100, 0, 50, 40, 0, 0));                              /* fixture 2 has the first cell */
+    CHECK(WIRE(se, 3.0, 20, 40, 80, 100, 0, 50, 40, 0, 0));                              /* the last frame stays */
+    dmx_show_effect_level(se, 1, 0.5f);
+    CHECK(WIRE(se, 0.1, 30, 20, 40, 50, 0, 25, 40, 0, 0));                               /* half way from the cue */
+    CHECK(dmx_show_programmer_set(s, 1, 0, 3, 0.9f, 0) == 0);
+    dmx_show_apply_programmer(se);
+    CHECK(WIRE(se, 0.1, 30, 90, 40, 50));
+    dmx_show_programmer_clear(s);
+    dmx_show_apply_programmer(se);
+    dmx_show_effect_level(se, 1, 1.0f);
+
+    /* a recompile that adds an area and a fixture keeps what is lit until the next frame, which is a longer one */
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 3, 1, 1, 0) == 0);
+    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
+    dmx_show_engine_destroy(se);
+    se = dmx_show_compile(s);
+    dmx_show_runtime_restore(se, snap);
+    dmx_show_runtime_snap_free(snap);
+    CHECK(WIRE(se, 0.1, 20, 40, 80, 100, 0, 50, 0, 0, 0));
+    CHECK(dmx_show_effect_pixels(se, 1, f1, 6) < 0);
+    static const uint8_t f3[9] = { 0, 255, 0, 0, 0, 255, 51, 51, 51 };
+    CHECK(dmx_show_effect_pixels(se, 1, f3, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 0, 100, 0, 20, 20, 20));
+
+    dmx_show_effect_level(se, 1, 0.0f);
+    CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(WIRE(se, 0.1, 40, 0, 0, 0, 0, 0, 40, 0, 0));                                   /* started again: the old frame is gone */
+    s->effects[0].gamma = 2.0f; dmx_show_apply_effects(se);
+    static const uint8_t half[9] = { 128, 128, 128, 0, 0, 255, 0, 0, 0 };
+    CHECK(dmx_show_effect_pixels(se, 1, half, 9) == 0 && WIRE(se, 0.1, 0, 0, 100, 25, 25, 25, 0, 0, 0));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+
+    /* the rows of the effect work on its pixels, and a later effect replaces them */
+    s = px_rig(2, 0, 1.0f);
+    CHECK(dmx_show_add_group(s, 1, "all") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 9) == 0);
+    dmx_effect_row_t r = ROW;
+    r.channel_type = 3; r.mode = DMX_EFF_SCALE; r.curve_id = DMXE_CURVE_SQUARE_PWM; r.width = 0.5f;
+    CHECK(dmx_show_effect_add_row(s, 1, &r) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
+    CHECK(dmx_show_add_effect(s, 2, "over", 1.0f, 0, 1.0f) == 2 && dmx_show_effect_set_pixels(s, 2, 2, 0, 0, 1.0f) == 0);
+    CHECK(dmx_show_effect_add_area(s, 2, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
+    se = dmx_show_compile(s);
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(se != NULL && dmx_show_effect_pixels(se, 1, f2, 6) == 0 && dmx_show_effect_pixels(se, 2, f1, 3) == 0);
+    CHECK(WIRE(se, 0.25, 0, 100, 0, 100, 0, 100) && WIRE(se, 0.5, 0, 0, 0, 100, 0, 100));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* The cells of an area over the subfixtures of its fixture: as many, fewer, more, from the last, and an area named again. */
+static void test_pixel_cells(void)
+{
+    static const struct { int cells, reverse, red[4]; } want[] = {
+        { 4, 0, { 0, 20, 40, 60 } },
+        { 4, 1, { 60, 40, 20, 0 } },
+        { 2, 0, { 0, 0, 20, 20 } },
+        { 1, 0, { 0, 0, 0, 0 } },
+        { 8, 0, { 20, 60, 100, 40 } },                                                   /* the middle of every two: 1 3 5 7 */
+        { 8, 1, { 20, 80, 40, 0 } },
+    };
+    static const uint8_t red[8] = { 0, 51, 102, 153, 204, 255, 51, 102 };
+    uint8_t rgb[24] = { 0 };
+    for (int i = 0; i < 8; i++) rgb[3 * i] = red[i];
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        dmx_show_t *s = px_rig(1, 4, 1.0f);
+        CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 9, 3, 1, 0) == 0);                             /* a fixture that is gone still has its cells */
+        CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, want[i].cells, 1, want[i].reverse) == 0);
+        dmx_show_engine_t *se = dmx_show_compile(s);
+        dmx_show_effect_level(se, 1, 1.0f);
+        uint8_t frame[33] = { 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+        memcpy(frame + 9, rgb, sizeof rgb);
+        CHECK(se != NULL && dmx_show_effect_pixels(se, 1, frame, 9u + 3u * (uint32_t)want[i].cells) == 0);
+        const int *w = want[i].red;
+        CHECK(WIRE(se, 0.1, w[0], 0, 0, w[1], 0, 0, w[2], 0, 0, w[3], 0, 0));
+        dmx_show_engine_destroy(se);
+        dmx_show_destroy(s);
+    }
+
+    /* a color of the whole fixture beside cells of its own stays as it is; without cells it shows the area */
+    dmx_show_t *s = px_rig(1, 2, 1.0f);
+    CHECK(dmx_show_ft_add_channel(s, 2, 2, 0, 7, DMX_RES_8BIT, 0, 0, 0.6f) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 1, 1, 0) == 0 && dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 1, 2, 1, 0) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(se != NULL && dmx_show_effect_pixels(se, 1, rgb, 9) == 0 && WIRE(se, 0.1, 20, 0, 0, 40, 0, 0, 60));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* The cut of the running effect 1, its area k and a frame of `n` cells with only cell `lit` red. */
+static uint32_t px_cut(const dmx_show_engine_t *se)
+{
+    dmx_effect_run_t r;
+    return dmx_show_effect_run(se, 0, &r) == 0 ? r.cut : 0;
+}
+static int px_send(dmx_show_engine_t *se, int n, int lit)
+{
+    uint8_t rgb[3 * 32] = { 0 };
+    rgb[3 * lit] = 255;
+    return dmx_show_effect_pixels(se, 1, rgb, 3u * (uint32_t)n);
+}
+
+/* An area of a group goes over the subfixtures of all its fixtures, with a cell for each unless it has numbers of its own, and
+   follows the group. Other columns, rows and direction, gamma included, take no compile: the engine of before shows them. */
+static void test_pixel_groups(void)
+{
+    dmx_show_t *s = px_rig(3, 2, 1.0f);                                                   /* 2 cells each: slots 1 4 | 7 10 | 13 16 */
+    CHECK(dmx_show_add_group(s, 1, "two") == 1);
+    CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 0, 0) == 0 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 3, 0, 0) == 0);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 9, 0, 1, 0) == 0);               /* a group that is gone has one cell */
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 1, 0, 1, 0) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(dmx_show_effect_cells(se, 1, 0) == 1 && dmx_show_effect_cells(se, 1, 1) == 4 && dmx_show_effect_cells(se, 1, 2) == -1);
+    CHECK(px_send(se, 5, 3) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0));   /* its third: fixture 3, cell 1 */
+
+    /* live: the same engine, cut anew */
+    pixel_area_t *a = &s->effects[0].areas[1];
+    const uint32_t cut = px_cut(se);
+    a->reverse = 1; dmx_show_apply_effects(se);
+    CHECK(px_cut(se) == cut && px_send(se, 5, 1) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
+    a->reverse = 0; a->columns = 2; dmx_show_apply_effects(se);                           /* a cell a fixture */
+    CHECK(WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));               /* what is lit stays until a frame of the new cut */
+    CHECK(px_send(se, 5, 1) < 0 && px_send(se, 3, 1) == 0 && WIRE(se, 0.1, 100, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    a->rows = 0; dmx_show_apply_effects(se);                                              /* 2 x 2 */
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 4 && px_cut(se) == cut);
+    a->columns = 0; a->rows = 3; dmx_show_apply_effects(se);                              /* 2 x 3: the last two are nobody's */
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 6 && px_cut(se) != cut);
+    CHECK(px_send(se, 7, 4) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100) && px_send(se, 7, 6) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    a->rows = 1; dmx_show_apply_effects(se);
+    dmx_show_engine_destroy(se);
+
+    /* a fixture that comes into the group has its cells after a compile, here the last ones, and an area of its own replaces them */
+    CHECK(dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 2, 0, 0) == 0);
+    se = dmx_show_compile(s);
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 6 && px_send(se, 7, 5) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    dmx_show_engine_destroy(se);
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_FIXTURE, 2, 1, 1, 0) == 0);
+    se = dmx_show_compile(s);
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(px_send(se, 8, 7) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100, 0, 0, 0, 0, 0, 0));
+    CHECK(px_send(se, 8, 4) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
+
+    /* a frame has no more cells than a sampler reads: the rest of the subfixtures share them */
+    a = s->effects[0].areas;
+    a[0].columns = DMX_PIXELS_MAX - 4; a[0].rows = 1; dmx_show_apply_effects(se);
+    CHECK(dmx_show_effect_cells(se, 1, 1) == 3 && dmx_show_effect_cells(se, 1, 2) == 1);
+    static uint8_t big[3 * DMX_PIXELS_MAX];
+    big[3 * (DMX_PIXELS_MAX - 3)] = 255;                                                  /* the middle one of the three: fixture 3 */
+    CHECK(dmx_show_effect_pixels(se, 1, big, sizeof big) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 100));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* A wave and a run of pixels go along the group, not the patch: 3 1 2 here, whatever order the fixtures were made in. */
+static void test_group_order(void)
+{
+    dmx_show_t *s = px_rig(2, 0, 1.0f);
+    CHECK(dmx_show_delete_fixture(s, 1) == 0 && dmx_show_add_fixture(s, 3, "bar", 2, 1, 7) == 3 && dmx_show_add_fixture(s, 1, "bar", 2, 1, 1) == 1);
+    CHECK(dmx_show_add_group(s, 1, "g") == 1 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 3, 0, 0) == 0 && dmx_show_group_add_line(s, 1, 1, DMX_SEL_FIXTURE, 1, 1, 3) == 0);
+    CHECK(ids_are(s, 1, "3 1 2"));
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 1, 0, 1, 0) == 0);
+    dmx_effect_row_t r = ROW;                                                             /* green: a third of the ramp apart */
+    r.channel_type = 3; r.offset = 1.0f;
+    CHECK(dmx_show_add_effect(s, 2, "wave", 1.0f, 0, 0.0f) == 2 && dmx_show_effect_add_row(s, 2, &r) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(px_send(se, 3, 0) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 100, 0, 0));
+    CHECK(px_send(se, 3, 1) == 0 && WIRE(se, 0.1, 100, 0, 0, 0, 0, 0, 0, 0, 0));
+    dmx_show_effect_level(se, 1, 0.0f);
+    dmx_show_effect_level(se, 2, 1.0f);
+    CHECK(WIRE(se, 0.1, 0, 77, 0, 0, 43, 0, 0, 10, 0));                                   /* 3 leads, then 1, then 2 */
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
+/* One line of a group: fixtures or groups from..to, their parts a..b, every nth. */
+static void line(dmx_show_t *s, dmx_id_t g, int plus, dmx_sel_target_t target, dmx_id_t from, dmx_id_t to, int a, int b, int every)
+{
+    CHECK(dmx_show_group_add_line(s, g, plus, target, from, from != to, to) == 0 && dmx_show_group_line_parts(s, g, a, b, every) == 0);
+}
+
+/* Parts of fixtures and every nth: what a group selects, and what a wave, pixels and the master of the group do with it. */
+static void test_group_parts(void)
+{
+    dmx_show_t *s = px_rig(3, 4, 1.0f);                                                   /* cells 1..4 each: 12 slots a fixture */
+    for (dmx_id_t g = 1; g <= 9; g++) CHECK(dmx_show_add_group(s, g, "g") == g);
+    line(s, 1, 1, DMX_SEL_FIXTURE, 1, 2, 1, 2, 1);
+    line(s, 2, 1, DMX_SEL_FIXTURE, 2, 1, 4, 1, 2);                                        /* counts down */
+    line(s, 3, 1, DMX_SEL_FIXTURE, 1, 3, 0, 0, 2);                                        /* odd fixtures */
+    line(s, 3, 0, DMX_SEL_FIXTURE, 1, 1, 2, 3, 1);
+    line(s, 4, 1, DMX_SEL_FIXTURE, 3, 3, 3, 0, 1);                                        /* one cell */
+    line(s, 5, 1, DMX_SEL_GROUP, 1, 2, 0, 0, 1);                                          /* all of 1, then the rest of 2 */
+    line(s, 6, 1, DMX_SEL_GROUP, 3, 3, 1, 4, 3);                                          /* each third cell of its fixtures */
+    line(s, 7, 1, DMX_SEL_FIXTURE, 1, 3, 9, 12, 1);                                       /* cells that no fixture has */
+    line(s, 8, 1, DMX_SEL_FIXTURE, 2, 3, 0, 0, 2);                                        /* counts what is there, from the first */
+    CHECK(ids_are(s, 1, "1.1 1.2 2.1 2.2") && ids_are(s, 2, "2.4 2.2 1.4 1.2") && ids_are(s, 3, "1.1 1.4 3.1 3.2 3.3 3.4"));
+    CHECK(ids_are(s, 4, "3.3") && ids_are(s, 5, "1.1 1.2 2.1 2.2 2.4 1.4") && ids_are(s, 6, "1.1 3.1 3.4") && ids_are(s, 7, "") && ids_are(s, 8, "2.1 2.2 2.3 2.4"));
+    CHECK(dmx_show_group_line_parts(s, 9, 1, 2, 1) < 0 && dmx_show_group_line_parts(s, 1, -1, 2, 1) < 0);
+
+    CHECK(dmx_show_effect_add_area(s, 1, DMX_SEL_GROUP, 2, 0, 1, 0) == 0);
+    dmx_effect_row_t r = ROW;
+    r.group_id = 5; r.channel_type = 3; r.offset = 1.0f;                                  /* six cells: a sixth of the ramp apart */
+    CHECK(dmx_show_add_effect(s, 2, "wave", 1.0f, 0, 0.0f) == 2 && dmx_show_effect_add_row(s, 2, &r) == 0);
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL);
+    if (!se) { dmx_show_destroy(s); return; }
+    dmx_show_effect_level(se, 1, 1.0f);
+    CHECK(dmx_show_effect_cells(se, 1, 0) == 4);
+    CHECK(px_send(se, 4, 0) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0));    /* 2.4 */
+    CHECK(px_send(se, 4, 3) == 0 && WIRE(se, 0.1, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));    /* 1.2 */
+    dmx_show_group_master(se, 1, 0.5f);                                                   /* 1.2 is in group 1, 1.4 is not */
+    CHECK(WIRE(se, 0.1, 0, 0, 0, 50) && px_send(se, 4, 2) == 0 && WIRE(se, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100));
+    dmx_show_group_master(se, 1, 1.0f);
+    dmx_show_effect_level(se, 1, 0.0f);
+    dmx_show_effect_level(se, 2, 1.0f);
+    CHECK(WIRE(se, 0.1, 0, 10, 0, 0, 93, 0, 0, 0, 0, 0, 27, 0, 0, 77, 0, 0, 60, 0, 0, 0, 0, 0, 43, 0));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
 static void test_sacn_packets(void)
 {
     static const uint8_t cid[16] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
@@ -514,6 +806,7 @@ int main(void)
 {
     test_grow();
     test_compile_wire();
+    test_shared_addresses();
     test_values();
     test_groups();
     test_effect_modes();
@@ -521,6 +814,11 @@ int main(void)
     test_effect_wave();
     test_effect_time();
     test_effect_cells();
+    test_effect_pixels();
+    test_pixel_cells();
+    test_pixel_groups();
+    test_group_order();
+    test_group_parts();
     test_cue_effects();
     test_cue_kept();
     test_sacn_packets();

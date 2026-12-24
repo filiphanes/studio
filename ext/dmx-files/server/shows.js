@@ -40,7 +40,6 @@ const RANKS = [
   ['dmx/fixture/*', 4],
   ['dmx/group/*', 5],
   ['dmx/preset/*', 6],
-  ['dmx/speed-master/*', 7],
   ['dmx/effect/*', 8],
   ['dmx/cuelist/*', 9],
   ['dmx/cue/*/*', 10],

@@ -34,7 +34,7 @@
 host_t H;
 
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
-enum { EV_QUERY, EV_QF, EV_WAKE, EV_HUB };
+enum { EV_QUERY, EV_QF, EV_PIXELS, EV_WAKE, EV_HUB };
 
 typedef struct ev {
     int       type;
@@ -153,6 +153,8 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
 }
 
 static void on_qf(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_QF, s)); }
+/* A frame of an effect's pixels: RGB bytes. */
+static void on_pixels(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_PIXELS, s)); }
 /* A put on ext/dmx/@shutdown names the process it stops, { pid, agent }: every
    engine of the show hears it, and another machine's engine ignores it. */
 static int shutdown_is_mine(const char *json, size_t len)
@@ -321,7 +323,7 @@ static void rewrite_key(entry_t *e, void *arg)
 
 /* ── declarations ───────────────────────────────────────────────────── */
 #define MAX_DECL 16
-static z_owned_subscriber_t g_subs[4];
+static z_owned_subscriber_t g_subs[5];
 static int g_nsubs;
 static z_owned_queryable_t g_qables[MAX_DECL];
 static int g_nqables;
@@ -558,6 +560,9 @@ static void handle(ev_t *e)
         }
         break;
     }
+    case EV_PIXELS:
+        dmx_show_effect_pixels(tree_engine(H.tree), (dmx_id_t)strtoul(e->key + strlen("dmx/effect/"), NULL, 10), (const uint8_t *)e->payload, (uint32_t)e->len);
+        break;
     case EV_QUERY:
         cmd_handle(e->key, e->params ? e->params : "", e->payload, e->len, &e->q);
         z_drop(z_move(e->q));
@@ -685,6 +690,7 @@ int main(void)
 
     subscribe("ext/dmx/@shutdown", on_shutdown);
     subscribe("dmx/timecode/@qf", on_qf);
+    subscribe("dmx/effect/*/@rgb", on_pixels);
     {
         char ck[96];
         snprintf(ck, sizeof ck, "catalog/%s", DESC_ID);

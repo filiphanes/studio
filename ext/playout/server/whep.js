@@ -102,7 +102,7 @@ export function producerSources(channel, layer, side, producer) {
   if (producer.type === 'media' || producer.type === 'page') {
     return { video: `ly=${channel}=${layer}=${side}=v`, audio: `ly=${channel}=${layer}=${side}=a` };
   }
-  return null; // colour (inside the channel graph), route (the channel graph reads its source), null
+  return null; // color (inside the channel graph), route (the channel graph reads its source), null
 }
 
 /**

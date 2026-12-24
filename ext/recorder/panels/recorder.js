@@ -182,7 +182,6 @@ export function mount(el, ctx) {
       { id: 'rev', title: t('recorder.rev'), width: '58px', mono: true, sortable: true, value: (r) => r.revision ?? 0, cell: (r) => `r${r.revision || '?'}`, className: 'rec-rev' },
     ],
     actions: {
-      width: '38px',
       title: '',
       cell: (r) => [
         {

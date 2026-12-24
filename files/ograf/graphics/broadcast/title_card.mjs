@@ -2,7 +2,7 @@
 // title_card.mjs — TITLE CARD (broadcast pack)
 //
 // A full-screen title / chapter card: kicker, title and subtitle over a
-// background colour or picture. Every duration and offset is a multiple
+// background color or picture. Every duration and offset is a multiple
 // of 200 ms — a whole number of frames at 25, 30, 50 and 60 fps — and the
 // whole card is placed on the command's moment, so in and out land on
 // the frame the command names. Transition "cut": on / off on the moment.

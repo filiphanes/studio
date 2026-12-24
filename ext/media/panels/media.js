@@ -662,7 +662,6 @@ export function mount(el, ctx) {
       div({ class: 'md-sub sc-card-sub' }, t('playlist.m3u')),
     );
     ctx.ui.contextMenu(card, () => [
-      { icon: 'list', label: t('playlist.import'), onClick: () => importM3u(entry) },
       { icon: 'plus', label: t('addToRundown'), onClick: () => addCueOf(cue) },
       ...manageItems(card, entry),
     ]);
@@ -695,7 +694,6 @@ export function mount(el, ctx) {
         div({ class: 'md-meta sc-card-body' }, div({ class: 'md-name sc-card-title' }, entry.name), div({ class: 'md-sub sc-card-sub' }, entry.agent ? t('folderOn', { agent: entry.agent }) : t('folder'))),
       );
       ctx.ui.contextMenu(folder, () => [
-        { icon: 'folder', label: t('open'), onClick: () => enterDir(name) },
         { icon: 'list', label: t('playlist.fromFolder'), onClick: () => playlistOfFolder(name) },
         ...manageItems(folder, entry),
       ]);
@@ -727,11 +725,10 @@ export function mount(el, ctx) {
         }
       },
     });
-    // The card's context menu (right-click, a long press, the menu key): what a click and a drag do.
+    // The card's context menu (right-click, a long press, the menu key); a click takes the file.
     ctx.ui.contextMenu(card, () => {
       const lists = ['image', 'video'].includes(kindOf(entry)) ? playlists() : null;
       return [
-        { icon: 'play', label: t('take'), onClick: () => take(entry) },
         { icon: 'plus', label: t('addToRundown'), onClick: () => addToRundown(entry) },
         ...(lists
           ? [

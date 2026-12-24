@@ -121,7 +121,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "LIVE tag colour",
+                "title": "LIVE tag color",
                 "default": "#d71920",
                 "v_procue": {
                     "ftype": "color"
@@ -129,7 +129,7 @@
             },
             "color": {
                 "type": "string",
-                "title": "Name colour (empty = theme)",
+                "title": "Name color (empty = theme)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"

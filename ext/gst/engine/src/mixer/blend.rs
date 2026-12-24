@@ -4,7 +4,7 @@
 //! The blend pairs are the measurements (`ext/gst/README.md`, on `glvideomixer`, workload C): `normal` and
 //! `add` are exact at any opacity with the element's own pairs; `multiply` and `screen` are exact at full opacity
 //! with their native pairs, and below it the premultiplied pass (`pre_<n>_<side>`, a glshader in front of the pad)
-//! gives `(colour·opacity, opacity)` with the pad's alpha at 1, which takes the premultiplied pairs.
+//! gives `(color·opacity, opacity)` with the pad's alpha at 1, which takes the premultiplied pairs.
 
 /// The blends (`blend` in layers.js). Any other name is a graph error for now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,10 +143,10 @@ pub fn side_factor(style: Style, side: Side, p: f64) -> f64 {
     }
 }
 
-/// The dip, as the alphas of `a` and `b` over a solid colour pad of the colour's own alpha: `(a, b)`. At `p ≤ ½`
-/// `a` fades to 1 − 2p and the colour takes the rest (2p), and at `p > ½` `b` fades in from it (2p − 1). Over an
-/// opaque colour pad these alphas give the weights: at 0.25 half `a` and half the colour, at 0.5 the colour
-/// alone, at 0.75 half the colour and half `b`. The colour pad's weight is what the alphas leave, so it needs no
+/// The dip, as the alphas of `a` and `b` over a solid color pad of the color's own alpha: `(a, b)`. At `p ≤ ½`
+/// `a` fades to 1 − 2p and the color takes the rest (2p), and at `p > ½` `b` fades in from it (2p − 1). Over an
+/// opaque color pad these alphas give the weights: at 0.25 half `a` and half the color, at 0.5 the color
+/// alone, at 0.75 half the color and half `b`. The color pad's weight is what the alphas leave, so it needs no
 /// alpha of its own (`dip_weights`' third value is that weight, for reference).
 pub fn dip_weights(p: f64) -> (f64, f64, f64) {
     let p = p.clamp(0.0, 1.0);
@@ -157,8 +157,8 @@ pub fn dip_weights(p: f64) -> (f64, f64, f64) {
     }
 }
 
-/// `0xRRGGBBAA` (the engine's colour, as layers.js writes it) as `0xAARRGGBB`, the `foreground-color` of
-/// `videotestsrc` (big-endian ARGB, gst-inspect). The dip colour pad uses it.
+/// `0xRRGGBBAA` (the engine's color, as layers.js writes it) as `0xAARRGGBB`, the `foreground-color` of
+/// `videotestsrc` (big-endian ARGB, gst-inspect). The dip color pad uses it.
 #[allow(dead_code)]
 pub fn argb_of_rgba(rgba: u32) -> u32 {
     let (r, g, b, a) = (

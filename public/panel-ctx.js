@@ -148,10 +148,10 @@ export function describeMissing({ openExtensionManager }) {
 // ───────────────────────── panel ctx ─────────────────────────
 
 /** Fill a mount ctx (built by the layout engine) with the panel services. `shell` is the page's own
- *  chrome API: { openExtensionManager(), openUrl(url) }; `layoutScope()` is the id of the layout being mounted,
+ *  chrome API: { openExtensionManager(), openUrl(url), layoutId?() }; `layoutScope()` is the id of the layout being mounted,
  *  whose selection the panel shares (`ctx.selection`). */
 /**
- * The studio's shared colour palette (KV `palette/colors`, an array of hex strings) for every colour picker on
+ * The studio's shared color palette (KV `palette/colors`, an array of hex strings) for every color picker on
  * this page (public/color-picker.js). Installed once, on the first panel context.
  */
 let paletteInstalled = false;

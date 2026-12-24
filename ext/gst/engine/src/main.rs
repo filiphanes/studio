@@ -1,18 +1,20 @@
 //! gst-host: the GStreamer engine of the `gst` extension.
 //!
-//! The engine watches four KV namespaces — `gst/producer/**`, `gst/channel/**`, `gst/consumer/**` and `gst/capture/**` — and keeps
+//! The engine watches five KV namespaces — `gst/producer/**`, `gst/channel/**`, `gst/consumer/**`, `gst/capture/**` and
+//! `gst/sampler/**` — and keeps
 //! one pipeline (or, for a mounted consumer, one RTSP media) per primitive in step with its spec, on one shared
 //! `SystemClock`, base time and GL display/context (`engine_context.rs`). Producers (`producer.rs`) wrap a
 //! `gst-launch` source and publish normalized `prod=<id>=v|a`; Channels (`channel.rs`) own a fixed
 //! `glvideomixer`/`audiomixer` backbone and hot-plug layer branches; Consumers (`consumer.rs`) read a channel's
-//! mix into an output chain; Captures (`capture.rs`) record an audio device by track, on its own clock. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
+//! mix into an output chain; Captures (`capture.rs`) record an audio device by track, on its own clock; Samplers (`sampler.rs`) send the colors of a
+//! picture's areas. The manager is `domain.rs`; runtime groups (`holds.rs`), transports
 //! (`transport.rs`), meters/loudness (`streams.rs`), RTSP mounts (`rtsp.rs`), WebRTC (`webrtc.rs`), devices
 //! (`devices.rs`) and `gst/status` (`probe.rs`) complete the engine.
 //!
 //! It is a Zenoh client of the hub's router (STUDIO_ZENOH_URL). It writes `gst/status` and `gst/devices`, watches
 //! the owners' status records (`ext/<id>/<agent>`, idling their units), serves the `gst` service's WebRTC queryables and
 //! RTSP work, declares its service token `svc/gst/<session zid>` (its ready signal) once every initial replay (the owners and the
-//! four spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` naming it or SIGTERM with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
+//! five spec namespaces) is in its queue, and exits cleanly on a put to `ext/gst/@shutdown` naming it or SIGTERM with every pipeline at NULL. Everything is logged to stderr through `tracing`, one record per line.
 //!
 //! It outlives its agent (docs/MESH.md "Local launch"): started by one, it holds `run/<agent>/gst/<pid>` so the agent's
 //! next run adopts it. The programme stays on air through an agent crash, the session reconnects, and the engine
@@ -49,6 +51,7 @@ mod probe;
 mod producer;
 mod props;
 mod rtsp;
+mod sampler;
 mod screen;
 mod spec_error;
 mod streams;
@@ -441,10 +444,11 @@ async fn engine_main() -> anyhow::Result<()> {
         Err(err) => tracing::error!(%err, "cannot start the WebRTC service"),
     }
 
-    // Creating the GL context can take a moment on some drivers, so it runs on a blocking thread.
-    let gpu = tokio::task::spawn_blocking(probe::gpu_info).await?;
-    if gpu.is_none() {
-        tracing::warn!("no GL context for the channel mixer; gst/status reports gpu: null");
+    // The shared GL context exists since `main` (`engine_context::init`), so this only reads its strings.
+    let gpu = probe::gpu_info(engine_context::gl_context());
+    match &gpu {
+        Some(gpu) => tracing::info!(adapter = gpu.adapter, version = gpu.version, "the channel mixer's GPU"),
+        None => tracing::warn!("no GPU known for the channel mixer; gst/status reports gpu: null"),
     }
     let statics = probe::EngineStatic::detect(gpu);
 
@@ -464,7 +468,7 @@ async fn engine_main() -> anyhow::Result<()> {
         .await
         .context("the watch of the owners' status records ended before its replay")?;
     let mut replays = Vec::new();
-    for pattern in ["gst/producer/**", "gst/channel/**", "gst/consumer/**", "gst/capture/**"] {
+    for pattern in ["gst/producer/**", "gst/channel/**", "gst/consumer/**", "gst/capture/**", "gst/sampler/**"] {
         replays.push(spawn_domain_watch(
             bus.clone(),
             pattern,
@@ -489,7 +493,7 @@ async fn engine_main() -> anyhow::Result<()> {
             }
         }
     });
-    // The four spec replays and the owner replay are now queued. Announce the barrier after all of them so
+    // The five spec replays and the owner replay are now queued. Announce the barrier after all of them so
     // the ready token never races a half-replayed namespace.
     if input_tx.send(domain::Input::InitialReplayComplete).is_err() {
         anyhow::bail!("the engine input queue closed before the initial replay completed");

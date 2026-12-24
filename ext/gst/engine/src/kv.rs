@@ -478,7 +478,7 @@ pub fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
 }
 
 /// The desired-state roots a set request may change; everything else under gst/ is the engine's output.
-const SET_ROOTS: [&str; 4] = ["producer", "channel", "consumer", "capture"];
+const SET_ROOTS: [&str; 5] = ["producer", "channel", "consumer", "capture", "sampler"];
 
 /// Whether a set request may change `key`: `Ok`, or the refusal's code and message.
 pub fn settable(key: &str) -> Result<(), Refusal> {

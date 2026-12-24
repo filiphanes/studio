@@ -180,7 +180,7 @@ test('a text input record is checked before a graph is built', () => {
   assert.equal(inputRecordProblem({ kind: 'text', text: 'Hi', font: 'Sans 64', align: 'left', color: '#ffffff' }), null);
   assert.match(inputRecordProblem({ kind: 'text', text: 3 }), /"text" as a string/);
   assert.match(inputRecordProblem({ kind: 'text', align: 'middle' }), /alignment/);
-  assert.match(inputRecordProblem({ kind: 'text', color: 'red' }), /colour/);
+  assert.match(inputRecordProblem({ kind: 'text', color: 'red' }), /color/);
 });
 
 test('ndi and decklink producers keep their stream modes and refuse a missing runtime', () => {
@@ -222,7 +222,7 @@ test('a layer’s media and page producers are the same builders under ly=<c>=<n
 
 // ── channels → ChannelSpec ──
 
-test('a channel spec names producer, route and colour sides and carries the meter subjects', () => {
+test('a channel spec names producer, route and color sides and carries the meter subjects', () => {
   const layers = [
     { layer: 10, front: 'a', sides: { a: { type: 'media', file: 'ograf/media/clip.mp4' }, b: null }, hasAudio: { a: true } },
     { layer: 11, front: 'a', sides: { a: { type: 'input', input: 'cam1' }, b: null }, hasAudio: { a: true } },

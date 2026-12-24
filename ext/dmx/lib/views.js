@@ -1,7 +1,6 @@
 /**
- * The pure view math of lib/objects.js: which view to show, the order and shape of a record's schema columns, cell
- * text with its unit, the record kinds a schema references, and the ids a press-and-swipe covers. No DOM and no
- * imports, so Node tests can import it (lib/objects.js re-exports every name).
+ * The pure view math of lib/objects.js: which view to show, the record kinds a schema references, and the ids a
+ * press-and-swipe covers. No DOM and no imports, so Node tests can import it (lib/objects.js re-exports every name).
  */
 
 export const VIEWS = ['tiles', 'table'];
@@ -11,40 +10,6 @@ export function pickView(saved, views = VIEWS, fallback = views[0]) {
   if (views.includes(saved)) return saved;
   return views.includes(fallback) ? fallback : views[0];
 }
-
-/**
- * The order of a record's fields as columns: `fields` first (as given), then `name`, then fields with
- * `x-ui.order`, then the rest as declared. `properties` is a form root's field map (its `$ref`s already resolved
- * by public/schemas.js): the hub serves manifests with sorted keys, so the declared order alone would be
- * alphabetical.
- */
-export function orderFields(properties, fields = []) {
-  const names = Object.keys(properties ?? {});
-  const rank = (p) => {
-    const i = fields.indexOf(p);
-    if (i >= 0) return i - 2e6;
-    if (p === 'name') return -1e6;
-    const o = properties?.[p]?.['x-ui']?.order;
-    return Number.isFinite(o) ? o : 1e6;
-  };
-  return names.map((p, i) => ({ p, r: rank(p), i })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
-}
-
-/**
- * Grid track and alignment of a field's column: names and references stretch, numbers are narrow and right. The low end of
- * a track is what the values need, and the small share keeps the numbers there until the names have room.
- */
-export function columnShape(prop, schema) {
-  const s = schema ?? {};
-  const ref = !!s['x-ui']?.ref;
-  const numeric = !ref && (s.type === 'number' || s.type === 'integer' || s.type === 'array');
-  if (s['x-ui']?.widget === 'dmxImage') return { width: 'minmax(36px, .2fr)', align: 'center', mono: false, sortable: false };
-  const width = prop === 'name' || ref ? 'minmax(80px, 1fr)' : numeric ? `minmax(${s['x-ui']?.unit ? 56 : 44}px, .25fr)` : s.type === 'boolean' ? 'minmax(36px, .2fr)' : 'minmax(56px, .7fr)';
-  return { width, align: numeric ? 'right' : 'left', mono: numeric, sortable: s.type !== 'array' };
-}
-
-/** A cell's text with the field's unit (`x-ui.unit`: "1 Hz", "2 s"). */
-export const withUnit = (text, unit) => (text !== '' && unit ? `${text} ${unit}` : text);
 
 /**
  * The record kinds a schema references (`x-ui.ref`), in the shared definitions (`$defs`) it uses too. The others are left

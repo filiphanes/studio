@@ -1,7 +1,7 @@
 /*
  * From ASLS Studio (https://github.com/ASLS-org/studio), src/plugins/visualizer/outline.js at 886d4b3,
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
- * Modified for Studio Hub on 2026-12-23: one outline per view instead of a module singleton; the caller sets both colours.
+ * Modified for Studio Hub on 2026-12-23: one outline per view instead of a module singleton; the caller sets both colors.
  */
 import * as THREE from './three.js';
 import { LIGHT_LAYERS } from './stage-lighting.js';
@@ -253,11 +253,11 @@ class Outline {
   }
 
   /**
-   * Sets the outline colours
+   * Sets the outline colors
    *
    * @public
-   * @param {String} selected CSS hex colour of selected bodies
-   * @param {String} [hovered] CSS hex colour of the hovered one
+   * @param {String} selected CSS hex color of selected bodies
+   * @param {String} [hovered] CSS hex color of the hovered one
    */
   setColors(selected, hovered = HOVERED_COLOR) {
     this.uniforms.uSelected.value.set(selected);

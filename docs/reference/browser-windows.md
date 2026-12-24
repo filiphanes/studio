@@ -20,10 +20,10 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `browser-windows.close` (`command/browser-windows/close`) | object or string or null: `id`: string | — | **Close window.** Close one window (the Browser windows panel passes its id) |
-| `browser-windows.detect` (`command/browser-windows/detect`) | none | — | **Detect displays.** Read the displays connected to every machine that shows windows. (safe) |
-| `browser-windows.open` (`command/browser-windows/open`) | object or string or null: `id`: string | — | **Open window.** Open one window (the Browser windows panel passes its id) |
-| `browser-windows.reload` (`command/browser-windows/reload`) | none | — | **Reload window plan.** Re-read the plan and apply changed windows. |
-| `browser-windows.restart` (`command/browser-windows/restart`) | none | — | **Restart windows.** Close and reopen every configured window. |
-| `browser-windows.start` (`command/browser-windows/start`) | none | — | **Start windows.** Open every configured window that is not already running. |
-| `browser-windows.stop` (`command/browser-windows/stop`) | none | — | **Stop windows.** Close every window. (idempotent) |
+| `browser-windows.close` (`browser-windows/@command/close`) | object or string or null: `id`: string | — | **Close window.** Close one window (the Browser windows panel passes its id) |
+| `browser-windows.detect` (`browser-windows/@command/detect`) | none | — | **Detect displays.** Read the displays connected to every machine that shows windows. (safe) |
+| `browser-windows.open` (`browser-windows/@command/open`) | object or string or null: `id`: string | — | **Open window.** Open one window (the Browser windows panel passes its id) |
+| `browser-windows.reload` (`browser-windows/@command/reload`) | none | — | **Reload window plan.** Re-read the plan and apply changed windows. |
+| `browser-windows.restart` (`browser-windows/@command/restart`) | none | — | **Restart windows.** Close and reopen every configured window. |
+| `browser-windows.start` (`browser-windows/@command/start`) | none | — | **Start windows.** Open every configured window that is not already running. |
+| `browser-windows.stop` (`browser-windows/@command/stop`) | none | — | **Stop windows.** Close every window. (idempotent) |

@@ -4,7 +4,7 @@
 //! and audio). Layer sides are branches hot-plugged into it:
 //!
 //! ```text
-//! bg (colour, pad sink_0) ─┐
+//! bg (color, pad sink_0) ─┐
 //! layer n/a: intersrc ─ queue ─ glupload ─ glcolorconvert ─ glshader(wipe) ─ mix.sink_2n
 //! layer n/b: intersrc ─ queue ─ glupload ─ glcolorconvert ─ glshader(wipe) ─ mix.sink_2n+1
 //! mix ─ glshader(master FX) ─ gldownload ─ caps ─ queue ─ intersink ch=<id>=v
@@ -22,6 +22,13 @@
 //! Producer's tail; `glupload` + `glcolorconvert` convert it to the mixer's GLMemory on the GPU. A
 //! `videoconvert` here would copy every frame through system memory for nothing.
 //!
+//! **The end of a clip.** A clip that ended keeps its last frame on its layer. The mixer waits for every input that may
+//! still bring a frame, until the channel's latency has passed, so a layer that only went quiet would hold up the live
+//! camera on the next one. The Producer sends `CLIP_END` behind its last frame, and the branch then queues that frame once
+//! more at the mixer, dated `NEVER`: an input with a frame in its queue is not waited for, and one that is not due yet
+//! leaves the picture alone. The next frame of the clip takes its place. The sound needs none of this: its output waits
+//! for the clock.
+//!
 //! Layer audio is a console strip per side (gate → compressor → EQ → fader) with a `level` on the layer bus,
 //! and the master has its own fader, broadcast processor and loudness meter. The runtime values of every
 //! element are groups in the layer runtime record, held by the engine, so the graph shape never changes
@@ -36,13 +43,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, ensure};
 use gst::prelude::*;
 use gstreamer as gst;
+use gstreamer_base as gst_base;
+use gst_base::prelude::*;
 use serde::Deserialize;
 
 use crate::engine_context;
+use crate::producer::CLIP_END;
 use crate::streams::{FrameStats, LoudnessSpec, METER_PERIOD, MeterSpec};
 
 /// How long a detached branch may take to go idle before the channel gives up on blocking it.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The running time of the frame that keeps an ended clip's mixer pad busy: a century, which no engine reaches.
+const NEVER: gst::ClockTime = gst::ClockTime::from_seconds(100 * 365 * 24 * 3600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,7 +82,7 @@ impl Side {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct LayerSideSpec {
-    /// A producer (`prod=in=cam1`, `prod=ly=ch1=1=a`), a channel route (`ch=clean`) or an inline colour
+    /// A producer (`prod=in=cam1`, `prod=ly=ch1=1=a`), a channel route (`ch=clean`) or an inline color
     /// (`color=#ff0000ff`).
     pub source: String,
     #[serde(default = "default_true")]
@@ -111,7 +124,7 @@ pub struct ChannelSpec {
     pub sample_rate: u32,
     #[serde(default = "default_2")]
     pub audio_channels: u32,
-    /// A colour (`#RRGGBB`/`#RRGGBBAA`) or `none` for a transparent channel (a sub-mix above layer 0).
+    /// A color (`#RRGGBB`/`#RRGGBBAA`) or `none` for a transparent channel (a sub-mix above layer 0).
     #[serde(default = "default_black")]
     pub background: String,
     #[serde(default)]
@@ -237,7 +250,7 @@ fn color_argb(color: &str) -> anyhow::Result<u32> {
     let text = color.strip_prefix('#').unwrap_or(color);
     ensure!(
         (text.len() == 6 || text.len() == 8) && text.chars().all(|c| c.is_ascii_hexdigit()),
-        "colour {:?} is not #RRGGBB or #RRGGBBAA",
+        "color {:?} is not #RRGGBB or #RRGGBBAA",
         color
     );
     let rgb = u32::from_str_radix(&text[..6], 16).expect("checked hex");
@@ -580,8 +593,8 @@ impl Channel {
 
     /// Re-attaches the branches that read `producer` (its engine id: `in=media`, `ly=ch=1=a`). A replaced
     /// Producer usually lets the `inter` plugin re-attach the branch's `intersrc` to the new `intersink`, but a
-    /// producer that was looping its hold tail or paused at EOS can leave the branch waiting and the mixer
-    /// stalled; recreating the branches makes the new frames flow again.
+    /// producer that was looping its hold tail can leave the branch waiting and the mixer stalled; recreating
+    /// the branches makes the new frames flow again.
     pub fn reset_source(&mut self, producer: &str) -> anyhow::Result<bool> {
         let keys: Vec<(u32, Side)> = self
             .branches
@@ -797,6 +810,7 @@ impl Channel {
         set_pad(&mixer_pad, "ypos", 0i32)?;
         set_pad(&mixer_pad, "width", self.spec.width as i32)?;
         set_pad(&mixer_pad, "height", self.spec.height as i32)?;
+        hold_the_last_frame(ghost.upcast_ref(), mixer_queue(&self.mix, &mixer_pad)?);
         ghost
             .link(&mixer_pad)
             .map_err(|err| anyhow!("{name}: cannot link to the mixer: {err:?}"))?;
@@ -1157,6 +1171,74 @@ fn set_pad(
 ) -> anyhow::Result<()> {
     pad.set_property(property, value);
     Ok(())
+}
+
+/// The input queue behind `mixer_pad`: `glvideomixer` is a bin around the aggregator that has it.
+fn mixer_queue(mix: &gst::Element, mixer_pad: &gst::Pad) -> anyhow::Result<gst_base::AggregatorPad> {
+    mix.downcast_ref::<gst::Bin>()
+        .and_then(|bin| bin.children().into_iter().find(|child| child.is::<gst_base::Aggregator>()))
+        .and_then(|mixer| mixer.static_pad(&mixer_pad.name()))
+        .and_then(|pad| pad.downcast().ok())
+        .ok_or_else(|| anyhow!("the mixer has no input queue for {}", mixer_pad.name()))
+}
+
+/// Keeps the mixer from waiting for `src` between `CLIP_END` and the next frame, with its last frame queued as `NEVER`.
+fn hold_the_last_frame(src: &gst::Pad, queue: gst_base::AggregatorPad) {
+    #[derive(Default)]
+    struct Clip {
+        last: Option<gst::Buffer>,
+        held: bool,
+    }
+    let clip = Mutex::new(Clip::default());
+    let queue = queue.downgrade();
+    src.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
+        move |src, info| {
+            let (Some(mixer_pad), Some(queue)) = (src.peer(), queue.upgrade()) else {
+                return gst::PadProbeReturn::Ok;
+            };
+            let mut clip = clip.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if info.event().and_then(|event| event.structure()).is_some_and(|structure| structure.name() == CLIP_END) {
+                if !clip.held
+                    && let Some(mut frame) = clip.last.clone()
+                {
+                    let held = frame.make_mut();
+                    held.set_pts(NEVER);
+                    held.set_dts(gst::ClockTime::NONE);
+                    held.set_duration(gst::ClockTime::NONE);
+                    // Its own segment: the clip's has the media time, and a rewind changes that.
+                    mixer_pad.send_event(gst::event::Segment::new(&gst::FormattedSegment::<gst::ClockTime>::new()));
+                    clip.held = mixer_pad.chain(frame).is_ok();
+                }
+                return gst::PadProbeReturn::Drop;
+            }
+            if let Some(buffer) = info.buffer() {
+                clip.last = Some(buffer.clone());
+                if std::mem::take(&mut clip.held) {
+                    release(&queue);
+                    if let Some(segment) = src.sticky_event::<gst::event::Segment>(0) {
+                        mixer_pad.send_event(segment);
+                    }
+                }
+            }
+            gst::PadProbeReturn::Ok
+        },
+    );
+}
+
+/// Takes the `NEVER` frame out of the mixer's queue. Frames that were due before it may still be ahead of it for a moment.
+fn release(queue: &gst_base::AggregatorPad) {
+    let deadline = Instant::now() + IDLE_TIMEOUT;
+    while let Some(head) = queue.peek_buffer() {
+        if head.pts() == Some(NEVER) {
+            queue.drop_buffer();
+            return;
+        }
+        if Instant::now() > deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn live_queue(queue: &gst::Element) {

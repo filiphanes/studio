@@ -119,14 +119,14 @@ export function mount(container, ctx) {
 
   const put = (n, change) => ctx.kv.write(`${TRACK}${n}`, change, { merge: true });
 
-  let colours = null;
+  let colors = null;
   /** How a column of a track is drawn now: recorded, or only heard. */
-  const colourOf = (track) => {
-    colours ??= ((style) => ({ clip: style.getPropertyValue('--warn'), rec: style.getPropertyValue('--err'), heard: style.getPropertyValue('--text-faint') }))(getComputedStyle(container));
+  const colorOf = (track) => {
+    colors ??= ((style) => ({ clip: style.getPropertyValue('--warn'), rec: style.getPropertyValue('--err'), heard: style.getPropertyValue('--text-faint') }))(getComputedStyle(container));
     const made = recorded();
     const mine = made && state.epoch === wave.epoch && made.tracks?.includes(track.n) !== false;
     const [from, to] = mine ? [made.from, made.to ?? Infinity] : [Infinity, Infinity];
-    return (column, clipped) => (clipped ? colours.clip : column >= from && column < to ? colours.rec : colours.heard);
+    return (column, clipped) => (clipped ? colors.clip : column >= from && column < to ? colors.rec : colors.heard);
   };
 
   function createRow(track) {
@@ -156,7 +156,7 @@ export function mount(container, ctx) {
       /** Out of view nothing is drawn; coming back, everything is. */
       draw(change) {
         if (row.skipped) return void (row.stale = true);
-        picture.draw(wave, row.track.channels, row.stale ? { all: true } : change, { sliding: span() !== null, height: detail, colourOf: colourOf(row.track) });
+        picture.draw(wave, row.track.channels, row.stale ? { all: true } : change, { sliding: span() !== null, height: detail, colorOf: colorOf(row.track) });
         row.stale = false;
       },
       skipped: false,

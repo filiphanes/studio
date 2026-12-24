@@ -3,9 +3,10 @@
  *
  *   EFFECTS                                      their ids in the order of the menu; the names are `effects.kind.<id>`
  *   effectOf(show, id, fixtures, { group, row }) the record without its name, or null when the fixtures lack the channels
+ *   colorTypes(show, fixtures)                   { red, green, blue }: their channel types, 0 = none; null without any
  *
  * `row` are the defaults of a row (the manifest's). An effect of the level moves the intensity of the fixtures that have
- * one; the others have it dim their colours, so a colour has to be on.
+ * one; the others have it dim their colors, so a color has to be on.
  */
 import { channelsOf } from './model.js';
 import { CHANNEL_COLORS, colorRule } from './render.js';
@@ -42,7 +43,13 @@ function patchOf(show, fixtures) {
   };
 }
 
-/** Rows that move the level: the intensity is set, colours that stand in for it are dimmed. */
+export function colorTypes(show, fixtures) {
+  const { color } = patchOf(show, fixtures);
+  const [red, green, blue] = [RED, GREEN, BLUE].map((c) => color(c) ?? 0);
+  return red || green || blue ? { red, green, blue } : null;
+}
+
+/** Rows that move the level: the intensity is set, colors that stand in for it are dimmed. */
 function level(p, look) {
   const cts = [...p.intensity, ...p.colors];
   const own = typeof look === 'function' ? look(p.count(cts)) : look;
@@ -81,5 +88,5 @@ export const EFFECTS = Object.keys(KINDS);
 export function effectOf(show, id, fixtures, { group, row }) {
   const { rows, speedHz } = KINDS[id];
   const list = rows(patchOf(show, fixtures)).map((r) => ({ ...row, group, ...r }));
-  return list.length ? { master: 0, speedHz: typeof speedHz === 'function' ? speedHz(list) : speedHz, rows: list } : null;
+  return list.length ? { tempo: false, speedHz: typeof speedHz === 'function' ? speedHz(list) : speedHz, rows: list } : null;
 }

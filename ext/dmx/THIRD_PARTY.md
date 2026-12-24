@@ -1,7 +1,7 @@
 # Third-party code in `ext/dmx`
 
-What the Stage panel (`panels/stage.js`) brings in: one library, and one port, which load only when a Stage panel
-opens. Then the pictures of the show objects: symbols and gobos. zenoh-pico and yyjson, which the engine uses, are described in [README.md](README.md) ("Code map").
+What the 3D view of the Stage panel (`panels/stage.js`) and of the stage pictures in the cue grid
+(`lib/stage-pictures.js`) brings in: one library, and one port, which load only when one of them shows. Then the pictures of the show objects: symbols and gobos. zenoh-pico and yyjson, which the engine uses, are described in [README.md](README.md) ("Code map").
 
 ## three.js
 

@@ -9,18 +9,24 @@
  *   pub(key, { path, onError }) => (value) => void        writes a state key (or one field of it), publishes on a
  *                                                         stream (which does not come back through sub), or runs a
  *                                                         command with the value as its argument
+ *   flush?() => void                                      a batch is done: what it wrote can go out now
  *   serve?(key, fn) => () => void                         answers a get on a stream a rule publishes
  *   now?() => ms
  *
- * Every due rule runs once per event-loop turn, and a rule fed by another's target runs in the same turn. A rule that
- * runs more than `maxRunsPerSecond` times a second is stopped as a loop until it is edited.
+ * What arrives together is one batch: every rule with a source that changed runs once when it is taken in, and a rule
+ * fed by another's target runs in the same batch. A rule that runs more than `maxRunsPerSecond` times a second is
+ * stopped as a loop until it is edited.
  *
  * A stored value is a state: only its newest value matters. A message on a stream may be a button, so a rule that acts
  * once looks at every message in turn: the same value again is another message, and a press is seen although its
- * release came in the same turn. A rule that follows takes the newest value of either.
+ * release came in the same batch. A rule that follows takes the newest value of either.
+ *
+ * At a fader's rate the processor sleeps between two changes, and every step costs several times what it does in a busy
+ * loop. So a rule keeps its sources' values, a change puts the new one in place, and a batch goes out in the event-loop
+ * turn its cause came in.
  */
 import { createRequire } from 'node:module';
-import { compileRule, isOldRule, ruleProblems } from './common.js';
+import { compileRule, isOldRule, ruleProblems, valueIn } from './common.js';
 import { isStateKey } from '../../public/keyexpr.js';
 import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
 import { zenohTransport } from './transport.js';
@@ -29,9 +35,9 @@ const TEXTS = createRequire(import.meta.url)('./locales/en.json');
 /** A rule's problems as one English text, for the status, the events and a refused command. */
 const problemText = (problems) => problems.map((p) => `${p.field}: ${(TEXTS[p.key] ?? p.key).replace(/\{(\w+)\}/g, (_, k) => p.params[k] ?? '')}`).join('; ');
 
-/** Fast structural equality without JSON.stringify allocations or key-order sensitivity. */
+/** Whether two JSON values are equal, whatever the order of their fields. */
 const same = (a, b) => {
-  if (Object.is(a, b)) return true;
+  if (a === b) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return false;
@@ -48,30 +54,17 @@ const same = (a, b) => {
   return true;
 };
 
-/** Freeze shared non-primitive payloads once on ingest so rules cannot mutate shared cache in place. */
-const deepFreeze = (v) => {
-  if (v === null || typeof v !== 'object' || Object.isFrozen(v)) return v;
-  Object.freeze(v);
-  if (Array.isArray(v)) {
-    for (let i = 0; i < v.length; i++) deepFreeze(v[i]);
-  } else {
-    const keys = Object.keys(v);
-    for (let i = 0; i < keys.length; i++) deepFreeze(v[keys[i]]);
-  }
-  return v;
-};
-
 export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond = 200, onError = (id, err) => console.warn(`[logic:${id}]`, err?.message ?? err) } = {}) {
   const clock = transport.now ?? (() => performance.now());
   const delay = Math.max(0, Math.floor(Number(debounceMs) || 0));
   const burst = Math.max(1, Math.floor(Number(maxRunsPerSecond) || 200));
 
-  const topics = new Map(); // key → { key, stream, value (undefined: none), hydrated, rules, unsub }
+  const topics = new Map(); // key → { key, stream, value (undefined: none), hydrated, readers, unsub }
   const outputs = new Map(); // target address → { target, value, written, rule (the last writer), refs, put, unserve }
   const rules = new Map(); // id → rule
-  const dirty = [];
-  let flushHandle = null;
-  let flushing = false;
+  const due = [];
+  let scheduled = false; // a batch is waiting or running
+  let timer = null; // it waits this long (debounceMs)
   let disposed = false;
 
   const reportError = (rule, err) => {
@@ -84,24 +77,26 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 
   // ── batches ─────────────────────────────────────────────────────────
   /** Whether a rule runs at all now: enabled, not stopped as a loop, and every source has been asked for its value. */
-  const isListening = (rule) => rule.enabled && !rule.tripped && !disposed && rule.topics.every((t) => t.hydrated);
+  const isListening = (rule) => rule.enabled && !rule.tripped && !disposed && (rule.hydrated ||= rule.readers.every((r) => r.topic.hydrated));
   const schedule = (rule) => {
     if (rule.queued || !isListening(rule)) return;
     rule.queued = true;
-    dirty.push(rule);
-    if (!flushing && flushHandle === null) flushHandle = delay ? setTimeout(flush, delay) : setImmediate(flush);
+    due.push(rule);
+    if (scheduled) return;
+    scheduled = true;
+    // A microtask runs when everything that was read with this change has been taken in.
+    if (delay) timer = setTimeout(flush, delay);
+    else queueMicrotask(flush);
   };
 
   function flush() {
-    flushHandle = null;
     if (disposed) return;
-    flushing = true;
+    const now = clock();
     // A rule's writes add the rules they feed to the same batch.
-    for (let i = 0; i < dirty.length; i++) {
-      const rule = dirty[i];
+    for (let i = 0; i < due.length; i++) {
+      const rule = due[i];
       rule.queued = false;
       if (rules.get(rule.id) !== rule) continue;
-      const now = clock();
       rule.tokens = Math.min(burst, rule.tokens + (Math.max(0, now - rule.lastTick) * burst) / 1000) - 1;
       rule.lastTick = now;
       if (rule.tokens < 0) {
@@ -119,8 +114,9 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       }
       if (rule.messages.length) schedule(rule); // the next message, in this batch
     }
-    dirty.length = 0;
-    flushing = false;
+    due.length = 0;
+    scheduled = false;
+    transport.flush?.();
   }
 
   // ── one rule ────────────────────────────────────────────────────────
@@ -128,72 +124,85 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 
   /**
    * Whether a rule has seen where its sources stand. A stored key without a value has not said yet, so its first value
-   * is no change; a stream's first message is one.
+   * is no change; a stream's first message is one. A rule that follows only has to look.
    */
-  const isPrimed = (rule) => rule.plan.sources.every((s) => s.hasDefault || s.kind === 'bus' || current(s.key) !== undefined);
+  const isPrimed = ({ plan }) => !plan.once || plan.sources.every((s) => s.hasDefault || s.kind === 'bus' || current(s.key) !== undefined);
 
   function step(rule) {
-    const { plan } = rule;
+    const { plan, values } = rule;
     // The first look only says where things stand: starting, or editing a rule, never fires it. A message that came
     // before it waits for the next step.
     const message = rule.looked ? rule.messages.shift() : undefined;
     rule.looked = true;
-    if (message) rule.at.set(message.key, message.value);
-    const values = plan.read((key) => (rule.at.has(key) ? rule.at.get(key) : current(key)));
+    if (message) fill(message.reader, message.value);
     const met = plan.met(values);
     const began = met && !rule.met;
     rule.met = met;
-    if (plan.once) {
-      const counts = !!message || rule.primed;
-      rule.primed ||= isPrimed(rule);
-      if (counts && (plan.conditional ? began : true)) apply(rule, values, true);
-    } else if (met) apply(rule, values, began);
+    const counts = message !== undefined || rule.primed;
+    rule.primed ||= isPrimed(rule);
+    if (!plan.once) {
+      if (met) apply(rule, values, began);
+    } else if (counts && (plan.conditional ? began : true)) apply(rule, values, true);
   }
 
   /** Write a rule's targets; `all`: also the values that did not change (an operator may have moved the target since). */
   function apply(rule, values, all) {
-    const writes = rule.plan.writes(rule.plan.results(values));
+    const writes = rule.plan.writes(values); // all of them first: a target may be one of the rule's own sources
     let acted = false;
-    writes.forEach((value, i) => {
+    for (let i = 0; i < writes.length; i++) {
       const out = rule.outputs[i];
-      if (value === undefined || (!all && out.written && same(out.value, value))) return;
+      const value = writes[i];
+      if (value === undefined || (!all && out.written && same(out.value, value))) continue;
       write(out, value, rule);
       acted = true;
-    });
+    }
     if (acted) rule.acted++;
   }
 
   function write(out, value, rule) {
-    deepFreeze(value);
-    Object.assign(out, { value, written: true, rule });
+    out.value = value;
+    out.written = true;
+    out.rule = rule;
     // The rules this target feeds see it at once, not after the round trip. A field is merged by the key's owner,
     // and a command has no value: those come back as the change they cause.
-    const topic = out.target.kind === 'command' || out.target.path ? null : topics.get(out.target.key);
+    const topic = out.target.kind === 'command' || out.target.path ? undefined : topics.get(out.target.key);
     if (topic) take(topic, value);
     out.put(value);
   }
 
   // ── sources and targets, shared by the rules ────────────────────────
-  /** A source's new value; `message`: it came on a stream (not read when a rule started, and not a deletion). */
+  /** Put a key's value in place for one rule: whether any source it reads there changed. */
+  const fill = ({ rule: { plan, values }, sources }, value) => {
+    let changed = false;
+    for (let i = 0; i < sources.length; i++) {
+      const at = sources[i];
+      const next = valueIn(plan.sources[at], value);
+      if (same(values[at], next)) continue;
+      values[at] = next;
+      changed = true;
+    }
+    return changed;
+  };
+
+  /** A key's new value; `message`: it came on a stream (not read when a rule started, and not a deletion). */
   const take = (topic, value, message = topic.stream && value !== undefined) => {
-    const changed = !topic.hydrated || !same(topic.value, value);
     topic.hydrated = true;
-    if (changed) topic.value = deepFreeze(value);
-    for (const rule of topic.rules) {
+    topic.value = value;
+    const { readers } = topic;
+    for (let i = 0; i < readers.length; i++) {
+      const reader = readers[i];
+      const { rule } = reader;
       if (message && rule.plan.once && isListening(rule)) {
-        rule.messages.push({ key: topic.key, value: topic.value });
+        rule.messages.push({ reader, value });
         schedule(rule);
-        continue;
-      }
-      if (topic.stream) rule.at.set(topic.key, topic.value);
-      if (changed) schedule(rule);
+      } else if (fill(reader, value) || !rule.primed) schedule(rule);
     }
   };
 
   const acquireTopic = (key) => {
     let topic = topics.get(key);
     if (topic) return topic;
-    topic = { key, stream: !isStateKey(key), value: undefined, hydrated: false, rules: new Set(), unsub: null };
+    topic = { key, stream: !isStateKey(key), value: undefined, hydrated: false, readers: [], unsub: null };
     topics.set(key, topic);
     const mine = () => !disposed && topics.get(key) === topic;
     topic.unsub = transport.sub(key, (value) => mine() && take(topic, value));
@@ -220,9 +229,9 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     const rule = rules.get(id);
     if (!rule) return;
     rules.delete(id);
-    for (const topic of rule.topics) {
-      topic.rules.delete(rule);
-      if (topic.rules.size) continue;
+    for (const { topic } of rule.readers) {
+      topic.readers = topic.readers.filter((r) => r.rule !== rule);
+      if (topic.readers.length) continue;
       topic.unsub?.();
       topics.delete(topic.key);
     }
@@ -249,10 +258,11 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       sig,
       enabled: record.enabled !== false,
       plan,
-      topics: [...new Set(plan.sources.map((s) => s.key))].map(acquireTopic),
+      values: plan.sources.map((s) => s.def), // each source's value for this rule: a stream's is that of the message it is at
+      readers: [], // { rule, topic, sources }: the keys it reads, and which of its sources (by position) are in each
       outputs: plan.targets.map(acquireOutput),
-      at: null, // stream key → its value for this rule: that of the message it is at
-      messages: [], // the stream messages a rule that acts once has still to look at: { key, value }
+      messages: [], // the stream messages a rule that acts once has still to look at: { reader, value }
+      hydrated: false,
       looked: false,
       met: false,
       primed: false,
@@ -265,8 +275,13 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       lastError: null,
       errorAt: -Infinity,
     };
-    rule.at = new Map(rule.topics.filter((topic) => topic.stream).map((topic) => [topic.key, topic.value]));
-    for (const topic of rule.topics) topic.rules.add(rule);
+    for (const key of new Set(plan.sources.map((s) => s.key))) {
+      const topic = acquireTopic(key);
+      const reader = { rule, topic, sources: plan.sources.flatMap((s, i) => (s.key === key ? [i] : [])) };
+      rule.readers.push(reader);
+      topic.readers.push(reader);
+      fill(reader, topic.value);
+    }
     deleteRule(id); // after the new version has its keys: what both use stays subscribed
     rules.set(id, rule);
     schedule(rule);
@@ -278,16 +293,15 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     return rule;
   };
 
-  /** What a rule would write now, writing nothing: `values` replaces sources by name or address. */
-  const evaluate = (id, values = {}) => {
+  /** What a rule would write now, writing nothing: `given` replaces sources by name or address. */
+  const evaluate = (id, given) => {
     const { plan } = ruleOf(id);
-    const now = plan.read(current);
-    for (const s of plan.sources) {
-      const address = s.path ? `${s.key}#${s.path}` : s.key;
-      for (const k of [address, s.name]) if (Object.hasOwn(values ?? {}, k)) now[s.name] = values[k];
-    }
-    const writes = plan.writes(plan.results(now));
-    return { met: plan.met(now), outputs: plan.targets.map((t, i) => ({ to: t.to, value: writes[i] })).filter((o) => o.value !== undefined) };
+    const values = plan.read(current);
+    plan.sources.forEach((s, i) => {
+      for (const k of [s.path ? `${s.key}#${s.path}` : s.key, s.name]) if (Object.hasOwn(given ?? {}, k)) values[i] = given[k];
+    });
+    const writes = plan.writes(values);
+    return { met: plan.met(values), outputs: plan.targets.map((t, i) => ({ to: t.to, value: writes[i] })).filter((o) => o.value !== undefined) };
   };
 
   /** Write a rule's targets now, whatever its conditions say and also when it is disabled. */
@@ -304,16 +318,15 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     rules: Object.fromEntries(
       [...rules.values()].map((r) => [
         r.id,
-        { enabled: r.enabled, ready: Object.values(r.plan.read(current)).every((v) => v !== undefined), met: r.met, tripped: r.tripped, runs: r.runs, acted: r.acted, lastError: r.lastError },
+        { enabled: r.enabled, ready: r.values.every((v) => v !== undefined), met: r.met, tripped: r.tripped, runs: r.runs, acted: r.acted, lastError: r.lastError },
       ]),
     ),
   });
 
   const close = () => {
     disposed = true;
-    clearTimeout(flushHandle);
-    clearImmediate(flushHandle);
-    dirty.length = 0;
+    clearTimeout(timer);
+    due.length = 0;
     for (const id of [...rules.keys()]) deleteRule(id);
   };
 

@@ -39,7 +39,7 @@
             "colors": {
                 "type": "string",
                 "title": "Colors",
-                "description": "One colour per line or comma-separated hex values.",
+                "description": "One color per line or comma-separated hex values.",
                 "default": "#121212, #9470ff, #121212, #8838ff",
                 "v_procue": {
                     "ftype": "textarea"

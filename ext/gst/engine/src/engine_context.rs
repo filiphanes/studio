@@ -21,6 +21,7 @@
 use std::sync::OnceLock;
 
 use anyhow::Context;
+use glib::translate::{ToGlibPtr, from_glib_full};
 use gstreamer as gst;
 use gstreamer_gl as gst_gl;
 use gstreamer_gl::prelude::*;
@@ -50,12 +51,20 @@ pub fn configure_pipeline_clock(pipeline: &gst::Pipeline) {
     pipeline.set_start_time(gst::ClockTime::NONE);
 }
 
+/// A GL context of `display`, not yet created. None when no GL platform fits the machine: GStreamer returns NULL
+/// then, which `GLContext::new` takes for a context.
+fn new_context(display: &gst_gl::GLDisplay) -> Option<gst_gl::GLContext> {
+    // SAFETY: `display` is a live GstGLDisplay for the duration of the call, which returns NULL or a context the caller
+    // owns.
+    unsafe { from_glib_full(gst_gl::ffi::gst_gl_context_new(display.to_glib_none().0)) }
+}
+
 /// The process GL display and application context, made once. `Err` carries why it could not be made.
 fn gl_objects() -> Result<&'static (gst_gl::GLDisplay, gst_gl::GLContext), String> {
     static GL: OnceLock<Result<(gst_gl::GLDisplay, gst_gl::GLContext), String>> = OnceLock::new();
     GL.get_or_init(|| {
         let display = gst_gl::GLDisplay::new();
-        let context = gst_gl::GLContext::new(&display);
+        let context = new_context(&display).ok_or("GStreamer has no GL platform for this machine")?;
         context
             .create(gst_gl::GLContext::NONE)
             .map_err(|err| format!("cannot create the shared GL context: {err}"))?;
@@ -76,6 +85,11 @@ pub fn init() -> bool {
             false
         }
     }
+}
+
+/// The shared application context, on whose GPU every GL element renders. None when it could not be made.
+pub fn gl_context() -> Option<&'static gst_gl::GLContext> {
+    gl_objects().ok().map(|(_, context)| context)
 }
 
 /// Answers the GL context requests of `pipeline`'s bus from the engine's shared pair, so every GL element in

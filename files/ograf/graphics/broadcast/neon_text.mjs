@@ -9,7 +9,7 @@
 //
 //   background layers  gradient + two color-dodged spotlight grids
 //   -webkit-text-stroke  the white tube edge
-//   filter: drop-shadow  the soft coloured glow
+//   filter: drop-shadow  the soft colored glow
 //   ntShimmer            the spotlights drifting across the letters
 // ===============================================================
 import BroadcastGraphic from '../_broadcast.mjs';

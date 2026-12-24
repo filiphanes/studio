@@ -80,7 +80,7 @@
             },
             "background": {
                 "type": "string",
-                "title": "Background colour (full screen; empty = theme)",
+                "title": "Background color (full screen; empty = theme)",
                 "default": "#101820",
                 "v_procue": {
                     "ftype": "color"
@@ -88,7 +88,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "Accent colour",
+                "title": "Accent color",
                 "default": "#e8a317",
                 "v_procue": {
                     "ftype": "color"

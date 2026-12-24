@@ -19,9 +19,9 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `chat.clear` (`command/chat/clear`) | none | — | **Clear chat.** Delete every chat message. Reply: object: `deleted`: integer (≥ 0). |
-| `chat.seen` (`command/chat/seen`) | object: `keys`: array of string (required; 1–500 items; each item at most 255 chars); `name`: string (at most 80 chars); `station`: string (required; 1–80 chars) | — | **Mark messages seen.** Tell the senders that this station has seen their messages. (idempotent) |
-| `chat.send` (`command/chat/send`) | object: `author`: string (at most 80 chars); `level`: string (`ok`, `warn`, `error`); `station`: string (at most 80 chars); `text`: string (required; 1–2000 chars); `to`: string (at most 40 chars) | — | **Send chat message.** Post a message to the studio chat. Reply: string. |
+| `chat.clear` (`chat/@command/clear`) | none | — | **Clear chat.** Delete every chat message. Reply: object: `deleted`: integer (≥ 0). |
+| `chat.seen` (`chat/@command/seen`) | object: `keys`: array of string (required; 1–500 items; each item at most 255 chars); `name`: string (at most 80 chars); `station`: string (required; 1–80 chars) | — | **Mark messages seen.** Tell the senders that this station has seen their messages. (idempotent) |
+| `chat.send` (`chat/@command/send`) | object: `author`: string (at most 80 chars); `level`: string (`ok`, `warn`, `error`); `station`: string (at most 80 chars); `text`: string (required; 1–2000 chars); `to`: string (at most 40 chars) | — | **Send chat message.** Post a message to the studio chat. Reply: string. |
 
 ## Events
 

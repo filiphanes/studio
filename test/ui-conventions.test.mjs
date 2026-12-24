@@ -1,4 +1,4 @@
-// The UI rules of AGENTS.md ("Frontend", "Conventions") that a reader can check without a browser: every panel
+// The UI rules of AGENTS.md ("UI") that a reader can check without a browser: every panel
 // declares its icon and role, icons and translation keys exist, both catalogs carry the same keys, panels call
 // commands instead of requesting them, destructive actions hold instead of asking, and panel CSS uses the
 // theme's variables. A new panel or extension is covered without listing it here.
@@ -129,7 +129,7 @@ test('header controls come from the header API', () => {
   assert.deepEqual(problems, []);
 });
 
-test('panel CSS uses the theme variables, not hex colours', () => {
+test('panel CSS uses the theme variables, not hex colors', () => {
   const problems = [];
   // Pure white/black stay allowed (ink on a fill, color-mix lightening), like the shell's own stylesheet.
   const allowed = new Set(['#fff', '#ffffff', '#000', '#000000']);
@@ -138,7 +138,7 @@ test('panel CSS uses the theme variables, not hex colours', () => {
       const src = fs.readFileSync(f, 'utf8');
       for (const { line, m } of hits(src, /(?<=[:\s,(])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
         const text = src.split('\n')[line - 1];
-        if (allowed.has(m[0].toLowerCase()) || /data colou?r/i.test(text)) continue; // a colour that is data says so
+        if (allowed.has(m[0].toLowerCase()) || /data color/i.test(text)) continue; // a color that is data says so
         problems.push(`${rel(f)}:${line}: ${m[0]}`);
       }
     }

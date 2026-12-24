@@ -17,7 +17,7 @@ export function imageUrl(ctx, v) {
   return ctx.files.url(v);
 }
 
-/** An image as an element: a symbol in the text colour, or an `<img>`; null when there is none. */
+/** An image as an element: a symbol in the text color, or an `<img>`; null when there is none. */
 export function picture(ctx, v, className = '') {
   const body = symbolOf(v);
   if (body) return icon({ body }, { size: 24, className });

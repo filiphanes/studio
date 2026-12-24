@@ -11,15 +11,16 @@
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
  *   formOf(key)                          → a declared key as a form: { schema, root, t, readOnly } | null
+ *   parametersOf(key)                    → the live values declared beside a record, a key each, as one such form | null
  *   valueEdit(key, value, onCommit), fieldEdit(form, record, prop, onCommit) → a table cell's `edit` (@studio/table)
  *   onSchemasChange(fn)                  → fn(extId): that extension's schemas (or catalogs) changed; re-render its open forms
  *
  * `extensions.js` loads an extension's locale catalogs when its manifest arrives, so `schemaT` can resolve
- * `titleKey`/`descriptionKey` from the schema owner even in a shell panel (the KV Browser).
+ * `titleKey`/`descriptionKey` from the schema owner even in a shell panel (the Inspector).
  */
 import { extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
-import { deref, isReadOnly, linkableRecords, matchSchema, schemaEntries } from './schema-registry.js';
+import { deref, isReadOnly, linkableRecords, matchSchema, parametersBeside, schemaEntries } from './schema-registry.js';
 
 const listeners = new Set();
 let entries = [];
@@ -119,6 +120,15 @@ export function formOf(key) {
   if (!hit) return null;
   const root = hit.root ?? hit.schema;
   return { schema: deref(hit.schema, root), root, t: schemaT(hit.extId), readOnly: isReadOnly(hit.schema) };
+}
+
+/**
+ * The parameters declared beside a record (`dmx/group/3` → its `master`) as one form of `formOf`'s shape, or null. The
+ * value of a property is the key `<key>/<property>`, which its control writes.
+ */
+export function parametersOf(key) {
+  const hit = parametersBeside(entries, key);
+  return hit && { schema: hit.schema, root: hit.schema, t: schemaT(hit.extId), readOnly: false };
 }
 
 /** The table `edit` of a whole key; null when it is not declared or read-only. `onCommit(value)` writes it. */

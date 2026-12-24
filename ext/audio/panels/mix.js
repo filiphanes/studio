@@ -12,7 +12,7 @@ export const role = 'operate';
 import { followLayers, isMonitor } from '../lib/layers.js';
 import { hasStrip, sendOf, stripLabel } from '../lib/model.js';
 import { createStrip, injectStripCss } from '../lib/strip.js';
-import { createWriter, followDesk, stripColour, stripName, watchMeters } from '../lib/ui.js';
+import { createWriter, followDesk, stripColor, stripName, watchMeters } from '../lib/ui.js';
 
 const MIX_CSS = `
 .wx-body { flex:1; min-height:0; }
@@ -124,7 +124,7 @@ function mixView(container, ctx, deskId) {
     note.hidden = !!to;
     if (to) {
       where.textContent = stripName(desk, ...to);
-      for (const el of [head, mixer]) el.style.setProperty('--wm-to', stripColour(desk, ...to));
+      for (const el of [head, mixer]) el.style.setProperty('--wm-to', stripColor(desk, ...to));
     }
     for (const v of views) v.update();
   }

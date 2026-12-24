@@ -5,7 +5,6 @@
  * The Server API is mounted at `/ograf/v1`; owner requests are `ograf/<op>`.
  * Keys, links, modules and the API: ext/ograf/README.md.
  */
-import { badRequest } from '../../sdk/node/ext-http.js';
 import { assembleRenderer } from './state.js';
 import { createLibrary } from './server/library.js';
 import { createComposition } from './server/composition.js';
@@ -32,8 +31,9 @@ export async function activate(ctx) {
     ctx.events.error('error', err);
   };
   /** The source a selection-taking command addresses ({ renderer, key | layer | graphicInstanceId }). */
+  /** The source a command is for; null when the panel has none selected: the command then does nothing. */
   const selected = (arg) => {
-    if (!arg?.renderer) throw badRequest('select a source first');
+    if (!arg?.renderer) return null;
     const r = getRenderer(arg.renderer);
     return { r, l: findSource(r, { key: arg.key, layer: arg.layer, graphicInstanceId: arg.graphicInstanceId }) };
   };
@@ -54,17 +54,23 @@ export async function activate(ctx) {
       return { cleared: n };
     },
     playSelected: (arg) => {
-      const { r, l } = selected(arg);
+      const at = selected(arg);
+      if (!at) return {};
+      const { r, l } = at;
       (l.playing ? stop(r.id, { key: l.key }) : play(r.id, { key: l.key })).catch(report('playSelected'));
       return { key: l.key, playing: !l.playing };
     },
     nextStep: (arg) => {
-      const { r, l } = selected(arg);
+      const at = selected(arg);
+      if (!at) return {};
+      const { r, l } = at;
       play(r.id, { key: l.key }, { delta: 1 }).catch(report('nextStep'));
       return { key: l.key };
     },
     prevStep: (arg) => {
-      const { r, l } = selected(arg);
+      const at = selected(arg);
+      if (!at) return {};
+      const { r, l } = at;
       play(r.id, { key: l.key }, { delta: -1 }).catch(report('prevStep'));
       return { key: l.key };
     },

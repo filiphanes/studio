@@ -42,7 +42,7 @@
  * for ABSENT_GRACE, and only then, if it is still missing, is reported deleted.
  */
 import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
-import { decode, decodeSample, encodeJSON, JSON_ENCODING } from './payload.js';
+import { decode, decodeSample, encodeJSON, encodePayload, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
 import { chunks, isStateKey, isValidKey, matchKey, ownerOf, setKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
@@ -238,7 +238,9 @@ export class Kv {
     const session = await this._online();
     const timestamp = this._stamp(at);
     const q = qos('state');
-    await session.put(this.wire(key), encodeJSON(value), { encoding: JSON_ENCODING, timestamp, congestionControl: q.congestionControl, priority: q.priority });
+    // A value is JSON; raw bytes another client stored stay raw bytes when they are edited.
+    const { data, encoding } = value instanceof Uint8Array ? encodePayload(value) : { data: encodeJSON(value), encoding: JSON_ENCODING };
+    await session.put(this.wire(key), data, { encoding, timestamp, congestionControl: q.congestionControl, priority: q.priority });
     return { ok: true, revision: revisionOf(timestamp) };
   }
 

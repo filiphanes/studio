@@ -121,7 +121,7 @@ uniform float uThreshold;
 in vec2 vUv;
 out highp vec4 outColor;
 void main() {
-  // On the brightest channel, the colour scaled: a threshold per channel would keep only the
+  // On the brightest channel, the color scaled: a threshold per channel would keep only the
   // dominant one (a bright tungsten lens blooming orange-red)
   vec3 c = texture(uSource, vUv).rgb;
   float peak = max(max(c.r, c.g), c.b);

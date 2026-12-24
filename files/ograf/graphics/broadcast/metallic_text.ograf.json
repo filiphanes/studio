@@ -91,7 +91,7 @@
             },
             "metalColor": {
                 "type": "string",
-                "title": "Metal colour (empty = metal preset)",
+                "title": "Metal color (empty = metal preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"
@@ -115,7 +115,7 @@
             },
             "faceColor": {
                 "type": "string",
-                "title": "Face colour in the bordered look (empty = metal preset)",
+                "title": "Face color in the bordered look (empty = metal preset)",
                 "default": "",
                 "v_procue": {
                     "ftype": "color"

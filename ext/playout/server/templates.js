@@ -44,7 +44,7 @@ const fail = (code, message, runtime) => {
   throw new GraphError(code, message, runtime);
 };
 
-// ── time and colour helpers ──
+// ── time and color helpers ──
 
 const MS = 1_000_000; // ns per ms
 /** fallbacksrc keeps retrying for Number.MAX_SAFE_INTEGER ns (about 104 days): longer than any show. */
@@ -66,7 +66,7 @@ export function fraction(fps) {
 /** `#RRGGBB` or `#RRGGBBAA` → `[r, g, b, a]` bytes (alpha 255 when absent). */
 function rgba(color) {
   const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(color ?? ''));
-  if (!m) fail('invalid', `colour ${JSON.stringify(color)} is not #RRGGBB or #RRGGBBAA`);
+  if (!m) fail('invalid', `color ${JSON.stringify(color)} is not #RRGGBB or #RRGGBBAA`);
   const n = parseInt(m[1], 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, m[2] ? parseInt(m[2], 16) : 255];
 }
@@ -80,7 +80,7 @@ export const colorArgb = (color) => {
 const escapeMarkup = (text) => String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 /**
- * A `#RRGGBB[AA]` colour as Pango markup attributes. Pango has no 8-digit hex: alpha is its own attribute,
+ * A `#RRGGBB[AA]` color as Pango markup attributes. Pango has no 8-digit hex: alpha is its own attribute,
  * 0–65536 or a percentage, and `rgba()` is not accepted by pango_layout_set_markup.
  */
 function pangoColor(color) {
@@ -852,9 +852,9 @@ function fileTag(file) {
  *   the input graph's transport (`opts.live`, `opts.hasAudio`), so the engine holds the last frame at EOS or loops.
  *   A still image has no transport: `imagefreeze` makes its one frame a live stream, and a blank still is black.
  *   An audio file (MP3) decodes into `in=<i>=a` with a black picture on `in=<i>=v`.
- * - `color`: a solid colour (`color`) from a live `videotestsrc` (a 16:9 frame, so the Multiview shows a full
+ * - `color`: a solid color (`color`) from a live `videotestsrc` (a 16:9 frame, so the Multiview shows a full
  *   picture), plus silence at `in=<i>=a` for a layer's audio branch.
- * - `text`: plain text (`text`, line breaks kept) in a Pango font (`font`), aligned (`align`) and coloured
+ * - `text`: plain text (`text`, line breaks kept) in a Pango font (`font`), aligned (`align`) and colored
  *   (`color`), through `dataurisrc` → `textrender`; `imagefreeze` repeats the rendered frame as a live ARGB
  *   stream with a transparent background, so a layer shows the text over what is beneath it. No sound.
  */
@@ -901,11 +901,11 @@ export function inputRecordProblem(record) {
         fail('invalid', 'a media input needs a media channel id in "channel"');
       }
     } else if (record.kind === 'color') {
-      // The solid colour the input produces; `rgba` refuses a malformed value before a graph is built.
-      if (typeof record.color !== 'string' || !record.color) fail('invalid', 'a color input needs a colour in "color"');
+      // The solid color the input produces; `rgba` refuses a malformed value before a graph is built.
+      if (typeof record.color !== 'string' || !record.color) fail('invalid', 'a color input needs a color in "color"');
       rgba(record.color);
     } else if (record.kind === 'text') {
-      // The text, its Pango font and alignment, and the colour the markup span uses. An empty text is a
+      // The text, its Pango font and alignment, and the color the markup span uses. An empty text is a
       // transparent frame, not an invalid record: the operator is still typing.
       if (record.text !== undefined && typeof record.text !== 'string') fail('invalid', 'a text input needs "text" as a string');
       if (record.font !== undefined && typeof record.font !== 'string') fail('invalid', 'a text input "font" is not a Pango font description');
@@ -1008,7 +1008,7 @@ export function outputRecordProblem(record) {
 
 // ── the CasparCG primitives ─────────────────────────────────────────────────────────────
 
-/** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a colour). */
+/** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a color). */
 export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page']);
 export const OUTPUT_KINDS = Object.freeze(['stream', 'record', 'decklink', 'screen', 'custom']);
 /** The producer types whose layer side carries audio into the channel. */

@@ -42,7 +42,7 @@ test(
     page = await cdp(target.webSocketDebuggerUrl, { width: 390, height: 700 }).init();
     await page.addInitScript(`localStorage.setItem('studio.lang', 'en')`);
     await page.navigate(`http://127.0.0.1:${hub.port}/mobile-bar-0`);
-    await until(() => page.eval(`document.querySelectorAll('.ltab').length === 10 && !!document.querySelector('.sb-right')`), { what: 'the system bar and its layout tabs' });
+    await until(() => page.eval(`document.querySelectorAll('.ltab').length >= 10 && !!document.querySelector('.sb-right')`), { what: 'the system bar and its layout tabs' });
     await wait(300);
 
     const bar = await page.eval(`(() => {

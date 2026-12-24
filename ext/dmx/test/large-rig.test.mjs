@@ -51,7 +51,7 @@ test('16 LED bars: every cell takes the preset, the cue and the effect', { timeo
   const toasts = () => page.eval(`[...document.querySelectorAll('.toast')].map((e) => e.textContent)`);
   const grid = `document.querySelector('.tb-btn[title="Grid of values"]')`;
 
-  // One click programs 16 × 18 cells × 3 colours.
+  // One click programs 16 × 18 cells × 3 colors.
   await watchGrid(page);
   await click(grid);
   await click(tile('Bars'));

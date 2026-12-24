@@ -22,12 +22,12 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `recorder.clear` (`command/recorder/clear`) | object or null: `query`: string | — | **Clear recording.** With a filter active, remove only the matching events; otherwise discard the take. |
-| `recorder.play` (`command/recorder/play`) | none | — | **Play recording.** Replay the recorded KV changes from the start. (idempotent) |
-| `recorder.save` (`command/recorder/save`) | none | — | **Save recording.** Write the take to files/recorder/recordings as JSON. Reply: object: `count`: integer; `file`: string; `url`: string. |
-| `recorder.start` (`command/recorder/start`) | none | — | **Start recording.** Start a new take of every KV change matching the recorder patterns. (idempotent) |
-| `recorder.stop` (`command/recorder/stop`) | none | — | **Stop recording.** Freeze the current take; the events stay in the table. (idempotent) |
-| `recorder.stopPlayback` (`command/recorder/stopPlayback`) | none | — | **Stop playback.** Stop replaying the take. (idempotent) |
+| `recorder.clear` (`recorder/@command/clear`) | object or null: `query`: string | — | **Clear recording.** With a filter active, remove only the matching events; otherwise discard the take. |
+| `recorder.play` (`recorder/@command/play`) | none | — | **Play recording.** Replay the recorded KV changes from the start. (idempotent) |
+| `recorder.save` (`recorder/@command/save`) | none | — | **Save recording.** Write the take to files/recorder/recordings as JSON. Reply: object: `count`: integer; `file`: string; `url`: string. |
+| `recorder.start` (`recorder/@command/start`) | none | — | **Start recording.** Start a new take of every KV change matching the recorder patterns. (idempotent) |
+| `recorder.stop` (`recorder/@command/stop`) | none | — | **Stop recording.** Freeze the current take; the events stay in the table. (idempotent) |
+| `recorder.stopPlayback` (`recorder/@command/stopPlayback`) | none | — | **Stop playback.** Stop replaying the take. (idempotent) |
 
 ## Events
 

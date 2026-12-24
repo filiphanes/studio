@@ -7,7 +7,7 @@
  * are `playout/@command/cut|play` with `{ channel, layer: bus }`, the T-bar writes `…layer/<bus>/mix` and the
  * transition controls write `…layer/<bus>/transition` with `swap: true` (the old program goes to preview).
  * The key layers and the black layer above the bus are ordinary layers toggled with `on`; the black layer's
- * colour producer is created on demand. Layout of the panel — bus, keys, black — is `ctx.state`, edited from
+ * color producer is created on demand. Layout of the panel — bus, keys, black — is `ctx.state`, edited from
  * the header menu; the number keys 1–9 are a panel-local command that loads preview. The two previews above the
  * buses are WHEP: program is the channel mix, preview is the bus layer's back side (`<c>/<bus>/next`); the
  * preview toggle is `ctx.state.showPreview`.
@@ -94,7 +94,7 @@ export function mount(el, ctx) {
   const layers = new Map(); // layer number → Map(prop → value)
   const keyRefs = new Map(); // key layer → { el, label }
   let watchOff = null;
-  let sourceList = []; // [{ id, label, producer, colour? }]
+  let sourceList = []; // [{ id, label, producer, color? }]
   let sourceRefs = []; // [{ source, program, preview }]
   let transitionValue = { ...DEFAULT_TRANSITION };
   let transitionSeeded = false;
@@ -284,7 +284,7 @@ export function mount(el, ctx) {
         label: String(rec.name || id),
         producer: { type: 'input', input: id },
         title: kindLabel(t, rec),
-        colour: rec.kind === 'color' ? rec.color : null,
+        color: rec.kind === 'color' ? rec.color : null,
       }));
     sourceList = list;
     sourceRefs = [];
@@ -298,7 +298,7 @@ export function mount(el, ctx) {
           'data-source': source.id,
           title: `${t('switcher.sourceTitle', { name: source.label })}${source.title ? ` · ${source.title}` : ''}`,
         },
-        source.colour ? h('span', { class: 'sw-swatch', style: `background:${source.colour}` }) : null,
+        source.color ? h('span', { class: 'sw-swatch', style: `background:${source.color}` }) : null,
         h('span', { class: 'sw-src-t' }, source.label),
       );
       button.addEventListener('click', (e) => clickSource(e, source));

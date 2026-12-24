@@ -101,6 +101,8 @@ typedef enum {
     OP_QUANTIZE_8,
     /* one row of an effect over a selection, in place */
     OP_EFFECT,
+    /* a selection towards a level of its own each, in place */
+    OP_MIX,
     /* ── Fused opcodes: single-pass kernels for popular chains ── */
     OP_CUELIST_MAX,     /* cuelist crossfade + max (HTP blend) */
     OP_SCALE_Q8,        /* scale + quantize8 (grand master + wire path) */
@@ -480,6 +482,18 @@ static inline void k_effect(float *__restrict dst, dmxe_slot_t n,
     }
 }
 
+/* A selection towards given levels (dmxe_node_mix): `sel` holds n indices into
+   dst, then n levels. */
+static inline void k_mix(float *__restrict dst, dmxe_slot_t n, const float *__restrict sel, float level)
+{
+    if (level <= 0.0f) return;
+    const float *to = sel + n;
+    for (dmxe_slot_t k = 0; k < n; k++) {
+        float *v = &dst[(dmxe_slot_t)sel[k]];
+        *v += (to[k] - *v) * level;
+    }
+}
+
 static inline void k_gamma(float *__restrict dst, dmxe_slot_t n, const float *__restrict src, float g)
 {
     for (dmxe_slot_t k = 0; k < n; k++) {
@@ -578,8 +592,11 @@ static int buf_span_of(const dmxe_engine_t *e, dmxe_slot_t slot,
     return 1;
 }
 
+/* An op that changes the slots a selection names, in place. */
+static inline int in_place_sel(const op_t *o) { return o->opcode == OP_EFFECT || o->opcode == OP_MIX; }
+
 /* The ranges an op actually reads/writes. Most ops use [ptr, ptr+count)
-   for every operand. Gather/scatter/effect index through a base buffer:
+   for every operand. Gather/scatter/effect/mix index through a base buffer:
    the base is a whole universe buffer, not just `count` slots, so the
    dependency unit is the entire allocated buffer (op->count is only the
    selection width). This keeps a scatter to channel 400 ordered after an
@@ -596,12 +613,12 @@ static uint32_t op_read_ranges(const dmxe_engine_t *e, const op_t *o,
             dmxe_slot_t bs; uint32_t bc;
             if (buf_span_of(e, o->in1, &bs, &bc)) { r[n].start = bs; r[n].count = bc; }
         }
-        if (o->opcode == OP_EFFECT) r[n].count = 2u * o->count;   /* indices, places */
+        if (in_place_sel(o)) r[n].count = 2u * o->count;   /* indices, then places or levels */
         n++;
     }
     if (o->in2 != DMXE_IDX_NONE) {
         r[n].start = o->in2;
-        r[n].count = o->opcode == OP_EFFECT ? (dmxe_slot_t)DMXE_FX_PARAMS : o->count;
+        r[n].count = o->opcode == OP_EFFECT ? (dmxe_slot_t)DMXE_FX_PARAMS : o->opcode == OP_MIX ? 1u : o->count;
         n++;
     }
     return n;
@@ -613,7 +630,7 @@ static uint32_t op_write_ranges(const dmxe_engine_t *e, const op_t *o,
     if (o->opcode == OP_END || o->count == 0) return 0;
     r[0].start = o->out;
     r[0].count = o->count;
-    if (o->opcode == OP_SCATTER || o->opcode == OP_EFFECT) {
+    if (o->opcode == OP_SCATTER || in_place_sel(o)) {
         dmxe_slot_t bs; uint32_t bc;
         if (buf_span_of(e, o->out, &bs, &bc)) { r[0].start = bs; r[0].count = bc; }
     }
@@ -961,6 +978,7 @@ static void NAME(core_t *c, uint64_t delta_us, float *arena)                  \
                                              op->curve_id, c->cuelists); break;  \
             case OP_PROG_OVERRIDE: k_prog_override(dst, op->count, a, b); break; \
             case OP_EFFECT: k_effect(dst, op->count, a, b, curves, op->curve_id); break;\
+            case OP_MIX:         k_mix(    dst, op->count, a, b[0]); break;       \
             case OP_CUELIST_MAX: k_cuelist_max(dst, op->count, a, b,            \
                                                  op->curve_id, c->cuelists);    \
                 break;                                                         \
@@ -1033,7 +1051,7 @@ int core_load(core_t *c, const dmxe_engine_t *e, op_t *prog, uint32_t len)
             uint32_t bend = (uint32_t)bs + bc;
             if (bend > end) end = bend;
         }
-        if ((o->opcode == OP_SCATTER || o->opcode == OP_EFFECT) &&
+        if ((o->opcode == OP_SCATTER || in_place_sel(o)) &&
             buf_span_of(e, o->out, &bs, &bc)) {
             uint32_t bend = (uint32_t)bs + bc;
             if (bend > end) end = bend;
@@ -1504,6 +1522,15 @@ int dmxe_node_effect(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel,
         return fail_soft(e, "buffer out of range");
     op_t op = mkop(OP_EFFECT, dst_base, sel, params, count);
     op.curve_id = curve_id;
+    return emit(e, &op);
+}
+
+int dmxe_node_mix(dmxe_engine_t *e, dmxe_buf_t dst_base, dmxe_buf_t sel, uint32_t count, dmxe_buf_t level)
+{
+    if (!e) return -1;
+    if (bad_span(e, dst_base, 0) || bad_span(e, sel, 2u * count) || bad_span(e, level, 1))
+        return fail_soft(e, "buffer out of range");
+    op_t op = mkop(OP_MIX, dst_base, sel, level, count);
     return emit(e, &op);
 }
 

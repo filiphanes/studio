@@ -11,7 +11,7 @@
 //! ```
 //!
 //! A source that has no video (a still an encoder reports as video-only, an audio file) gets a live black
-//! filler when the spec says `has_video: false`; one with no audio (a webcam, an HTML page, a colour) gets
+//! filler when the spec says `has_video: false`; one with no audio (a webcam, an HTML page, a color) gets
 //! live silence when `has_audio: false`. Users and the JS templates say which streams a pipeline
 //! carries, so the tails are always complete and a Channel's `intersrc` never waits for a producer that
 //! will not publish that kind.
@@ -25,6 +25,10 @@
 //! Producers are never diffed. A changed spec stops the old pipeline, drops it and spawns a new Producer;
 //! Channels read through `intersrc`, so replacing a Producer never stalls or crashes the mixer. Transport
 //! (play, pause, seek, loop) and the fader keep working on the live pipeline.
+//!
+//! **The end.** A clip that has ended may loop or be rewound, so its end of stream stays in its own pipeline: a reader
+//! that got it would have ended for good, because the flush of a seek does not cross the link. Readers of the picture
+//! get `CLIP_END` instead, behind the last frame, and more frames may follow it.
 //!
 //! Dynamic pads are the classic leak: `uridecodebin3` announces pads before their caps, so a `notify::caps`
 //! handler links them when they become known. The handler is disconnected the moment the pad is linked; it
@@ -53,6 +57,9 @@ pub const AUDIO_CAPS: &str = "audio/x-raw,format=F32LE,layout=interleaved,rate=4
 /// The silence blocks per second. A live source is one block late by nature, and every branch of its pipeline waits
 /// for the latest one, so a long block would hold back the picture beside it: 5 ms.
 pub const SILENCE_RATE: u32 = 200;
+
+/// The event that tells the readers of a picture that no frame follows for now.
+pub const CLIP_END: &str = "studio-clip-end";
 
 /// One producer, as the JS templates or a user write it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -131,6 +138,7 @@ impl Producer {
             "vout",
             &format!("prod={}=v", spec.id),
         )?;
+        announce_the_end(&video.sink)?;
         if captures_live(&user) {
             // `sync` is read when the pipeline starts, so it is decided here and not when a pad links.
             video.sink.set_property("sync", false);
@@ -297,10 +305,24 @@ fn tail(
         .by_name(intersink)
         .ok_or_else(|| anyhow!("the producer tail has no {intersink}"))?;
     sink.set_property("producer-name", producer_name);
+    sink.set_property("event-types", gst::Array::new([gst::EventType::CustomDownstream]));
     pipeline
         .add(&bin)
         .context("the producer tail cannot be added")?;
     Ok(Tail { bin, entry, sink })
+}
+
+/// Sends `CLIP_END` to the readers of `sink`, an `intersink`, ahead of its own end of stream.
+fn announce_the_end(sink: &gst::Element) -> anyhow::Result<()> {
+    sink.static_pad("sink")
+        .ok_or_else(|| anyhow!("the intersink has no sink pad"))?
+        .add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |pad, info| {
+            if info.event().is_some_and(|event| event.type_() == gst::EventType::Eos) {
+                pad.send_event(gst::event::CustomDownstream::new(gst::Structure::new_empty(CLIP_END)));
+            }
+            gst::PadProbeReturn::Ok
+        });
+    Ok(())
 }
 
 /// The GStreamer error as the text a user reads (the top-level message, then its cause).

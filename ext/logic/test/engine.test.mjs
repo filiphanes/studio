@@ -123,6 +123,60 @@ test('logic engine: nothing fires for what was there before the rule', async () 
   assert.deepEqual(written(), [go(2), ['probe/late', 2]]);
 });
 
+test('logic engine: a source is a field of its record, so a change beside it is none', async () => {
+  const { rule, send, written, values, engine } = start();
+  values.set('probe/live', { index: 1, at: 0 });
+  await rule('go', { once: true, in: { index: 'probe/live#index' }, then: [{ to: GO, from: 'index' }] });
+  await rule('follow', { in: { index: 'probe/live#index', also: 'probe/live#index' }, then: [{ to: 'probe/out', formula: 'index + also' }] });
+  assert.deepEqual(written(), [['probe/out', 2]]);
+  for (const at of [1, 2, 3]) {
+    send('probe/live', { index: 1, at });
+    await turn();
+  }
+  assert.deepEqual(written(), []);
+  assert.deepEqual(Object.values(engine.status().rules).map((r) => r.runs), [1, 1], 'and it is no run');
+  send('probe/live', { index: 2, at: 4 });
+  await turn();
+  assert.deepEqual(written(), [go(2), ['probe/out', 4]]);
+
+  // Nor is the first value of a key, whatever its fields: the next change of the field counts.
+  await rule('later', { once: true, in: { n: 'probe/later#n' }, then: [{ to: 'probe/hit', from: 'n' }] });
+  send('probe/later', { other: 1 });
+  await turn();
+  send('probe/later', { n: 1 });
+  await turn();
+  assert.deepEqual(written(), [['probe/hit', 1]]);
+});
+
+test('logic engine: a target may be a source of its own rule; every result is taken before one is written', async () => {
+  const { rule, send, written } = start();
+  await rule('swap', { once: true, in: { go: 'probe/@go', a: ['probe/a', 1], b: ['probe/b', 2] }, then: [{ to: 'probe/a', from: 'b' }, { to: 'probe/b', from: 'a' }] });
+  send('probe/@go', 1);
+  await turn();
+  assert.deepEqual(written().slice(0, 2), [['probe/a', 2], ['probe/b', 1]]);
+});
+
+test('logic engine: what a change causes is written in the same event-loop turn, and sent as one batch', async () => {
+  const order = [];
+  const subs = new Map();
+  const engine = createLogicEngine({
+    sub: (key, fn) => (subs.set(key, fn), () => {}),
+    get: async () => 0,
+    pub: (key) => (value) => void order.push(`${key} ${value}`),
+    flush: () => void order.push('sent'),
+  });
+  engine.setRule('one', { name: 'One', enabled: true, in: { v: 'probe/v' }, then: [{ to: 'probe/one', from: 'v' }] });
+  engine.setRule('two', { name: 'Two', enabled: true, in: { v: 'probe/v', one: 'probe/one' }, then: [{ to: 'probe/two', formula: 'v + one' }] });
+  await turn();
+  order.length = 0;
+  setImmediate(() => order.push('the next turn'));
+  subs.get('probe/v')(1);
+  subs.get('probe/v')(2);
+  await turn();
+  assert.deepEqual(order, ['probe/one 2', 'probe/two 4', 'sent', 'the next turn']);
+  engine.close();
+});
+
 test('logic engine: rules that follow take the newest value, and rules feed each other by streams', async () => {
   const { rule, send, written } = start();
   await rule('follow', { in: { v: 'probe/@v' }, then: [{ to: 'probe/@out', formula: 'v * 2' }] });

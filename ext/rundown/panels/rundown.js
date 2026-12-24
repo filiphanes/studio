@@ -4,6 +4,8 @@
  *  - Header: rundown picker (the shared active list, KV rundown/active), a ⋯ menu (new rundown,
  *    import a setlist as song cues, rename, delete), and the GO transport (the
  *    promoted GO — the next cue's title lives in its tooltip — plus back and reset).
+ *    The View menu shows or hides the numbers and the icons, and sets the height of the rows; like the folded groups,
+ *    that is this panel's own view (ctx.state).
  *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or double-click
  *    fires that cue now (jump), the row's play button fires, and its context menu (right-click, a long press on
  *    touch, or the menu key) offers fire, rename, enable, duplicate, continue automatically and remove; drag or Alt+↑/↓ reorders
@@ -46,6 +48,8 @@ import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
 import { cueValue } from '../store.js';
 import { addressOfAction, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
 
+const SIZES = ['compact', 'normal', 'large']; // the heights of a row (common.js CSS)
+
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { cx } = ctx.ui;
@@ -59,10 +63,12 @@ export function mount(el, ctx) {
   const running = van.state([]); // KV rundown/running — the cues whose content is still on air
   const playing = van.state([]); // KV rundown/groups — the groups that play by themselves, and the subcue each is at
   const folded = van.state(new Set(ctx.state.get().folded ?? [])); // the ids of the groups folded in this panel
+  const viewOf = ({ numbers, icons, size }) => ({ numbers: numbers !== false, icons: icons !== false, size: SIZES.includes(size) ? size : 'normal' });
+  const view = van.state(viewOf(ctx.state.get())); // what the rows show in this panel, and how tall they are
   const planned = van.state(null); // KV rundown/planned — the next planned cue and when it fires
   const hold = van.state(false); // KV rundown/hold — planned cues wait
   const engineDown = van.state(!ctx.backend.online);
-  const selId = van.state(null);
+  const selId = van.state(selection.get().cueId);
   const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
   let renameOnMount = null; // the id of a cue just added with the Add row: its name opens for typing once it renders
   const status = div({ class: 'visually-hidden', role: 'status' }); // one announcement per edit
@@ -110,8 +116,9 @@ export function mount(el, ctx) {
     checkAuto();
   });
   const offActive = ctx.kv.watch('rundown/active', (_k, v) => {
+    const before = activeId.val;
     activeId.val = typeof v === 'string' ? v : null;
-    selection.set({ cueId: null }); // the selection belongs to the list on screen
+    if (before !== null && before !== activeId.val) selection.set({ cueId: null }); // the selection belongs to the list on screen
     syncHeader();
     requestAnimationFrame(scrollToPlayhead); // a switched rundown starts at its playhead, not an old scroll position
   });
@@ -121,6 +128,9 @@ export function mount(el, ctx) {
       if (disposed) return;
       activeKnown = listsKnown = true;
       checkAuto();
+      // The selected cue was picked in the list that was on screen then.
+      const { cueId } = selection.get();
+      if (cueId && !lists.val.find((l) => l.id === activeId.val)?.items?.some((c) => c.id === cueId)) selection.set({ cueId: null });
     })
     .catch(() => {});
   ctx.kv.watch('rundown/live', (_k, v) => {
@@ -921,7 +931,7 @@ export function mount(el, ctx) {
   van.add(
     el,
     div(
-      { class: 'rd-panel' },
+      { class: () => cx('rd-panel', view.val.size, !view.val.numbers && 'no-numbers', !view.val.icons && 'no-icons') },
       status,
       div({ class: 'rd-alert', role: 'status', hidden: () => !engineDown.val }, ctx.ui.iconEl('warning', { size: 12 }), t('common.backendDown')),
       div(
@@ -1002,6 +1012,24 @@ export function mount(el, ctx) {
   }
   const planTick = setInterval(() => planned.val && !hold.val && syncPlanned(), 1000);
   ctx.addDisposer(() => clearInterval(planTick));
+  const setView = (patch) => {
+    view.val = { ...view.val, ...patch };
+    ctx.state.set(patch);
+  };
+  ctx.header.addMenu({
+    icon: 'settings',
+    title: t('view.title'),
+    items: () => {
+      const { numbers, icons, size } = view.val;
+      const item = (label, on, patch) => ({ icon: on ? 'check' : null, label, active: on, onClick: () => setView(patch) });
+      return [
+        item(t('view.numbers'), numbers, { numbers: !numbers }),
+        item(t('view.icons'), icons, { icons: !icons }),
+        { group: t('view.size') },
+        ...SIZES.map((s) => item(t(`view.size.${s}`), size === s, { size: s })),
+      ];
+    },
+  });
   // No cue count: the list itself shows how long the rundown is.
   // The promoted transport: only GO carries a label; back and reset are icons, and the next cue's title
   // is GO's tooltip (the header has no room for a second line). Back comes first, like PREV/NEXT.

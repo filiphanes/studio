@@ -4,7 +4,7 @@
     "mediaKind": "image",
     "version": "1",
     "name": "Title card",
-    "description": "Full-screen title or chapter card over colour or picture.",
+    "description": "Full-screen title or chapter card over color or picture.",
     "v_category": "broadcast",
     "supportsRealTime": true,
     "supportsNonRealTime": false,
@@ -52,7 +52,7 @@
             },
             "background": {
                 "type": "string",
-                "title": "Background colour (empty = theme)",
+                "title": "Background color (empty = theme)",
                 "default": "#0f1c2e",
                 "v_procue": {
                     "ftype": "color"
@@ -81,7 +81,7 @@
             },
             "accent": {
                 "type": "string",
-                "title": "Accent colour",
+                "title": "Accent color",
                 "default": "#e8a317",
                 "v_procue": {
                     "ftype": "color"

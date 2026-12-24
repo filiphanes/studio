@@ -185,3 +185,136 @@ test('groups: a playlist goes on by itself beside GO, is paused, stepped and tak
   await until(async () => !(await bus.kv.fetch(key('p1'))) && !(await bus.kv.fetch(key(added.id))), { what: 'the subcues to go' });
   assert.ok(await bus.kv.fetch(key('s1')));
 });
+
+test('groups: after a restart a playlist goes on by itself, unless it was paused or its place is gone', { timeout: 60_000 }, async (t) => {
+  let hub, bus;
+  const shown = []; // [file, show ms] as the channel takes them
+  const connect = async () => {
+    const client = (bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect());
+    await until(() => client.status === 'online', { what: 'bus' });
+    client.kv.watch('media/program/live', (_key, live) => {
+      const file = live?.visible ? live.file.slice(PIC.length) : null;
+      if (shown.at(-1)?.[0] !== file) shown.push([file, client.now()]);
+    });
+  };
+  const env = { STUDIO_WATCH_MS: '0' };
+  const pic = (id, order) => [`rundown/list/show/cues/${id}`, { order, parent: 'g', actions: [{ op: 'set', key: 'media/program/file', value: `${PIC}${id}.png` }] }];
+  hub = await startHub({
+    env,
+    seed: {
+      'config/ext/rundown': { enabled: true },
+      'config/ext/media': { enabled: true },
+      'rundown/active': 'show',
+      'rundown/list/show': { name: 'Show' },
+      'rundown/list/show/cues/g': { order: 1, group: 'playlist', loop: true, hold: 2, actions: [] },
+      ...Object.fromEntries([pic('p1', 2), pic('p2', 3), pic('p3', 4)]),
+    },
+  });
+  t.after(async () => {
+    bus?.close();
+    await hub.stop();
+  });
+  const restart = async (meanwhile = () => {}) => {
+    bus.close();
+    await hub.stop({ keep: true });
+    await meanwhile();
+    hub = await startHub({ env, home: hub.home });
+    await connect();
+  };
+  const running = (on) => until(async () => ((await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running') === on, { interval: 20, what: `the rundown ${on ? 'up' : 'down'}` });
+  const enable = async (on) => {
+    await bus.kv.put('config/ext/rundown', { enabled: on });
+    await running(on);
+  };
+  const group = async () => (await bus.kv.fetch('rundown/groups'))?.[0];
+  const now = () => shown.at(-1)?.[0];
+  const until1 = (file) => until(() => now() === file, { interval: 20, timeout: 6000, what: `${file} on air (it is ${now()})` });
+  const errors = () => hub.logs().split('\n').filter((line) => /\[rundown\].*(cue "|what was running|rundown\/groups:)/.test(line));
+
+  await connect();
+  await running(true);
+  await until(() => bus.kv.put('rundown/cue', 'g').then(() => true, () => false), { what: 'the rundown to take a cue' });
+  await until1('p2.png');
+
+  // The whole hub: twice in a row, and each time the next picture comes without a hand.
+  for (const [at, next] of [['p2.png', 'p3.png'], ['p3.png', 'p1.png']]) {
+    assert.equal(now(), at);
+    await restart();
+    await until1(next);
+    assert.deepEqual(errors(), []);
+    const { cue, paused, followAt } = await group();
+    assert.deepEqual([`${cue}.png`, paused], [next, undefined]);
+    assert.ok(followAt > bus.now(), 'the one after it is planned');
+  }
+
+  // Paused by the operator, it stays paused, and goes on when it is let go on.
+  await bus.request('rundown/@command/playPause', 'g');
+  const { left } = await group();
+  await restart();
+  await wait(2500);
+  assert.equal(now(), 'p1.png');
+  assert.deepEqual([(await group()).paused, Math.round((await group()).left)], [true, Math.round(left)]);
+  await bus.request('rundown/@command/playPause', 'g');
+  await until1('p2.png');
+
+  // Only the rundown was away, for longer than the picture had: the next one comes at once.
+  await enable(false);
+  await wait(2500);
+  assert.equal(now(), 'p2.png');
+  await enable(true);
+  const up = bus.now();
+  await until1('p3.png');
+  assert.ok(shown.at(-1)[1] - up < 1500, `${shown.at(-1)[1] - up} ms after it is back`);
+
+  // Something else took its place meanwhile: it does not take it back.
+  await enable(false);
+  await bus.kv.put('media/program/file', `${PIC}other.png`);
+  await enable(true);
+  await until(async () => !(await group()), { what: 'the group to end' });
+  await wait(2500);
+  assert.equal(now(), 'other.png');
+  assert.deepEqual(errors(), []);
+});
+
+test('groups: a restart just after a subcue came on, before the record of what runs says so', { timeout: 30_000 }, async (t) => {
+  const pic = (id) => `${PIC}${id}.png`;
+  const cues = Object.fromEntries(['p1', 'p2', 'p3'].map((id, i) => [`rundown/list/show/cues/${id}`, { order: i + 2, parent: 'g', actions: [{ op: 'set', key: 'media/program/file', value: pic(id) }] }]));
+  const start = Date.now();
+  const running = (cue, file) => [{ list: 'show', cue, since: start, of: 1, on: { 'media/program/live#visible': pic(file) } }];
+  /** Starts a hub on the state a stop left, with p2 the group's: what is on air 2.5 s later, and whether the group plays. */
+  const after = async (record, onAir) => {
+    const hub = await startHub({
+      env: { STUDIO_WATCH_MS: '0' },
+      seed: {
+        'config/ext/rundown': { enabled: true },
+        'config/ext/media': { enabled: true },
+        'rundown/active': 'show',
+        'rundown/list/show': { name: 'Show' },
+        'rundown/list/show/cues/g': { order: 1, group: 'playlist', loop: true, hold: 60, actions: [] },
+        ...cues,
+        'channel/media/program': { name: 'Program', kind: 'any', order: 0 },
+        'media/program/file': pic(onAir),
+        'media/program/live': { file: pic(onAir), itemKind: 'image', visible: true, blank: false, paused: false, position: 0, startedAt: start },
+        'rundown/groups': [{ list: 'show', group: 'g', cue: 'p2', followAt: start, followDuration: 60_000 }],
+        'rundown/running': record,
+      },
+    });
+    const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+    t.after(async () => {
+      bus.close();
+      await hub.stop();
+    });
+    await until(() => bus.status === 'online', { what: 'bus' });
+    // Decided when its next one is due, or it is over.
+    await until(async () => (await bus.kv.fetch('rundown/groups')).every((g) => g.followAt > start), { what: 'the group to go on or end' });
+    const at = async () => [(await bus.kv.fetch('rundown/groups'))[0]?.cue ?? null, (await bus.kv.fetch('media/program/live')).file.slice(PIC.length)];
+    await until(async () => ((cue, file) => cue == null || file === `${cue}.png`)(...(await at())), { what: 'its picture' });
+    return at();
+  };
+  const [behind, half, empty, before, other] = await Promise.all([after(running('p1', 'p1'), 'p2'), after(running('p2', 'p1'), 'p2'), after([], 'p2'), after(running('p1', 'p1'), 'p1'), after(running('p2', 'p2'), 'other')]);
+  assert.deepEqual(behind, ['p3', 'p3.png'], 'the record still has the one before it');
+  assert.deepEqual(half, ['p3', 'p3.png'], 'the record has it, with what the one before it showed');
+  assert.deepEqual(empty, ['p3', 'p3.png'], 'the record is empty');
+  assert.deepEqual(before, ['p3', 'p3.png'], 'it never reached the channel, which still has the one before it');
+  assert.deepEqual(other, [null, 'other.png'], 'something else is there');
+});

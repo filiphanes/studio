@@ -92,3 +92,41 @@ fn no_adapter_reports_gpu_as_null() {
     let status = engine_status(&statics(None), None, &serde_json::Value::Null);
     assert!(status["gpu"].is_null());
 }
+
+/// The start's own path: the GPU is known exactly when the engine has its shared GL context, at the first read.
+#[test]
+fn the_gpu_is_the_one_of_the_shared_gl_context() {
+    gst::init().unwrap();
+    let context = crate::engine_context::gl_context();
+    let gpu = gpu_info(context);
+    assert_eq!(gpu.is_some(), context.is_some());
+    // Every Mac has a GL renderer, so here a missing GPU is a fault and not a machine without GL.
+    #[cfg(target_os = "macos")]
+    assert!(gpu.is_some(), "no GPU on macOS");
+    if let Some(gpu) = gpu {
+        assert_eq!(gpu.backend, "gl");
+        assert!(!gpu.adapter.is_empty());
+        assert!(!gpu.version.is_empty());
+    }
+}
+
+/// For a GL platform it does not have, GStreamer makes no context object at all, as on a machine without GL. The
+/// platform comes from the environment and the shared pair is made once per process, so the test runs itself again in a
+/// process of its own.
+#[test]
+fn without_gl_there_is_no_gpu() {
+    if std::env::var("GST_GL_PLATFORM").as_deref() == Ok("none") {
+        gst::init().unwrap();
+        assert!(!crate::engine_context::init(), "a shared context without a GL platform");
+        assert_eq!(gpu_info(crate::engine_context::gl_context()), None);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "probe::tests::without_gl_there_is_no_gpu"])
+        .env("GST_GL_PLATFORM", "none")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && out.contains("1 passed"), "{out}\n{err}");
+}

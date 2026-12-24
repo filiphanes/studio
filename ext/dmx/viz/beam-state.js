@@ -6,7 +6,7 @@
 import * as THREE from './three.js';
 
 /**
- * Texels per beam row: cone matrix (4), its inverse (4), colour, gobo, floor footprint, origin,
+ * Texels per beam row: cone matrix (4), its inverse (4), color, gobo, floor footprint, origin,
  * lens (radius, light output, spill flag)
  *
  * @constant {Number} BEAM_TEXELS
@@ -39,7 +39,7 @@ const MAX_FOOTPRINT = 60;
  * @classdesc Per-beam state read by every lighting pass: one float texture row per beam, rewritten
  * each rendered frame. The world is Z-up and the floor is the plane z = 0. Each row holds the
  * beam's cone matrix (apex at the lens, unit cone of radius 1 at z = 1 scaled to the beam's
- * length and field angle) and its inverse, colour and intensity, gobo, floor footprint and origin.
+ * length and field angle) and its inverse, color and intensity, gobo, floor footprint and origin.
  */
 class BeamState {
   /**
@@ -134,7 +134,7 @@ class BeamState {
    * @param {THREE.Vector3} beam.up Unit vector across the beam, perpendicular to right
    * @param {Number} beam.tanHalf Tangent of the half field angle
    * @param {Number} beam.length Beam length (meter)
-   * @param {THREE.Color} beam.color Beam colour (linear)
+   * @param {THREE.Color} beam.color Beam color (linear)
    * @param {Number} beam.intensity Beam intensity, 0 to 1
    * @param {Number} beam.goboLayer Gobo texture layer (0 is open)
    * @param {Number} beam.goboRotation Gobo rotation (radian)

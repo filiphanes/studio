@@ -159,8 +159,8 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
   assert.equal(await page.eval(`document.querySelectorAll('.lyr-v.live').length`), 0);
   assert.equal(await page.eval(`document.querySelectorAll('.lyr-v.next').length`), 1);
 
-  // The pencil in a song's row opens it without loading it; a song in another format is text here and keeps its file's.
-  await press(`${row('Web')}.querySelector('.lyr-add[title^="Edit"]')`);
+  // A song's context menu opens it without loading it; a song in another format is text here and keeps its file's.
+  await menu(row('Web'), 'Edit lyrics');
   await until(async () => (await editorTitle()) === 'Web', { what: 'the HTML song' });
   assert.equal(await text(), '[Chorus]\nsing\nit\n');
   assert.equal(await bus.kv.fetch('lyrics/song'), 'Long.txt', 'editing is not loading');

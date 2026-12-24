@@ -1,47 +1,57 @@
 /**
- * Thumbnails derived from the show (pure extractors) and drawn into small canvases (painters): a preset's colour
- * swatch, a cue's micro-bars in the wire's idiom, a position preset's XY plot, the curves of an effect;
+ * Thumbnails derived from the show (pure extractors) and drawn into small canvases (painters): a preset's color
+ * swatch, a cue's colors in bands, micro-bars in the wire's idiom, a position preset's XY plot, the curves of an effect;
  * and the symbol of a fixture type without a picture.
  * Everything comes from records the page already has; nothing crosses the network. Painters take a 2D-context-like
  * object, so tests drive them with a mock.
  */
 import { PALETTE, WIRE_BG, colorIndex, colorRule } from './render.js';
-import { cuesOf } from './model.js';
+import { channelsOf, cuesOf, list } from './model.js';
+import { posesOf } from './pose.js';
 
 const colorRgb = (name) => colorRule(name)?.rgb ?? null;
-const isIntensity = (name) => colorIndex(name) === 1;
+/** Whether a channel type is a dimmer: it makes a level and no color. */
+export const isLevel = (name) => colorRule(name)?.rgb === null;
+const MAX_BANDS = 24;
+const DARK = new Uint8Array(512);
 const isPosition = (name) => /\bpan\b|\btilt\b|pan_?tilt/i.test(name ?? '');
 
 /** Channel-type id → name. */
 export const ctNames = (show) => Object.fromEntries([...show.rec['channel-type']].map(([id, c]) => [id, c.name]));
 
-/** Values ([{ channelType, value }]) mixed into one RGBA swatch, or null when no colour channel contributes. */
-export function mixRgba(vals, names) {
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let w = 0;
-  let alpha = -1;
-  const seen = new Map();
-  for (const v of vals ?? []) {
-    if (typeof v.value !== 'number') continue;
-    seen.set(v.channelType, Math.max(seen.get(v.channelType) ?? -Infinity, v.value));
+const PRIMARY = { r: [1, 0, 0], g: [0, 1, 0], b: [0, 0, 1] };
+const FILTERS = [/cyan/i, /magenta/i, /yellow/i]; // each takes one primary out of white
+
+/**
+ * The light that the values ([{ channelType, value }]) of one lamp make: `rgb` (0..1, white when no value `colors` it) and
+ * `level`, null when they set none; null when they set neither. Emitters add up; cyan, magenta and yellow without any filter white.
+ */
+export function mixLight(vals, names) {
+  const add = [0, 0, 0];
+  const filter = [1, 1, 1];
+  let emits = false;
+  let filters = false;
+  let level = null;
+  for (const { channelType, value } of vals ?? []) {
+    if (typeof value !== 'number') continue;
+    const name = names[channelType];
+    const rule = colorRule(name);
+    const f = rule ? -1 : FILTERS.findIndex((re) => re.test(name ?? ''));
+    if (rule?.rgb) {
+      emits = true;
+      (PRIMARY[rule.primary] ?? rule.rgb).forEach((c, k) => (add[k] += c * value));
+    } else if (rule) level = Math.max(level ?? 0, value);
+    else if (f >= 0) {
+      filters = true;
+      filter[f] *= 1 - value;
+    }
   }
-  for (const [ct, value] of seen) {
-    if (value <= 0) continue;
-    const rgb = colorRgb(names[ct]);
-    if (rgb) {
-      r += rgb[0] * value;
-      g += rgb[1] * value;
-      b += rgb[2] * value;
-      w += value;
-    } else if (isIntensity(names[ct])) alpha = Math.max(alpha, value);
-  }
-  if (w <= 0) return null;
-  return { r: r / w, g: g / w, b: b / w, a: alpha < 0 ? 1 : alpha };
+  if (!emits && !filters && level == null) return null;
+  const top = Math.max(1, ...add);
+  return { rgb: emits ? add.map((c) => c / top) : filter, level, colors: emits || filters };
 }
 
-/** Micro-bars: one cell per value, ordered by fixture/sub/type, coloured like the wire (at most 256 cells). */
+/** Micro-bars: one cell per value, ordered by fixture/sub/type, colored like the wire (at most 256 cells). */
 export function barsSpec(vals, names) {
   const list = (vals ?? []).filter((v) => typeof v.value === 'number' && v.value >= 0).sort((a, b) => a.fixtureId - b.fixtureId || a.subId - b.subId || a.channelType - b.channelType);
   const stride = list.length > 256 ? Math.ceil(list.length / 256) : 1;
@@ -69,18 +79,98 @@ export function xySpec(vals, names) {
   return { kind: 'xy', pts: [...pts.values()].slice(0, 64) };
 }
 
-/** A preset: position → XY, colour → swatch, intensity only → bars; null when empty. */
+/** A preset: position → XY, color → swatch, intensity only → bars; null when empty. */
 export function presetThumb(show, preset) {
   const vals = preset?.values ?? [];
   if (!vals.length) return null;
   const names = ctNames(show);
   if (vals.some((v) => isPosition(names[v.channelType]))) return xySpec(vals, names);
-  const rgba = mixRgba(vals, names);
-  return rgba ? { kind: 'swatch', ...rgba } : barsSpec(vals, names);
+  const light = mixLight(vals, names);
+  return light?.colors ? { kind: 'colors', bands: [[...shown(light.rgb, light.level ?? 1), 1]] } : barsSpec(vals, names);
 }
 
-/** A cue: its values as micro-bars (null when empty). */
+/** A light on the screen: a level looks brighter than its number. */
+const shown = (rgb, level) => rgb.map((c) => Math.round(c * Math.sqrt(level) * 1000) / 1000);
+
+/**
+ * The colors a cue makes by itself, as bands [r, g, b, width]: one per color, as wide as the share of the fixtures that have it,
+ * from the left of the stage to the right. A fixture whose level the cue leaves alone counts as at full (another cuelist or
+ * the programmer has its dimmer). null when it sets no light at all.
+ */
+export function cueColors(show, cue) {
+  const names = ctNames(show);
+  const fixtures = new Map(); // fixture → Map(part → values)
+  for (const v of cue?.values ?? []) {
+    if (!fixtures.has(v.fixtureId)) fixtures.set(v.fixtureId, new Map());
+    const parts = fixtures.get(v.fixtureId);
+    if (!parts.has(v.subId)) parts.set(v.subId, []);
+    parts.get(v.subId).push(v);
+  }
+  const poses = posesOf(list(show, 'fixture'));
+  const bands = new Map(); // a color, coarsely → { sum: [r, g, b], n, x }
+  let lights = 0;
+  for (const [id, parts] of fixtures) {
+    const lit = [...parts].map(([part, vals]) => ({ part, light: mixLight(vals, names) })).filter((p) => p.light);
+    const master = lit.find((p) => p.part === 0);
+    // A level of the whole fixture dims its cells; it is a light itself only when the cue names no cell.
+    const cells = lit.filter((p) => p !== master || p.light.colors || lit.length === 1);
+    for (const { part, light } of cells) {
+      lights++;
+      const level = (light.level ?? 1) * (part ? (master?.light.level ?? 1) : 1);
+      if (level * Math.max(...light.rgb) < 0.02) continue;
+      const rgb = shown(light.rgb, level);
+      const key = rgb.map((c) => Math.round(c * 10)).join();
+      const band = bands.get(key) ?? { sum: [0, 0, 0], n: 0, x: 0 };
+      const n = 1 / cells.length;
+      rgb.forEach((c, k) => (band.sum[k] += c * n));
+      band.n += n;
+      band.x += ((poses.get(id)?.position.x ?? 0) + part * 0.01) * n;
+      bands.set(key, band);
+    }
+  }
+  if (!lights) return null;
+  const widest = [...bands.values()].sort((p, q) => q.n - p.n).slice(0, MAX_BANDS);
+  const round = (v) => Math.round(v * 1000) / 1000;
+  return widest.sort((p, q) => p.x / p.n - q.x / q.n).map(({ sum, n }) => [...sum.map((c) => round(c / n)), round(n)]);
+}
+
+/**
+ * The frames of a cue by itself, (universe) → 512 bytes: its values, every other channel at its default. A fixture the cue sets without a level is
+ * at full, since another cuelist or the programmer has its dimmer.
+ */
+export function cueWire(show, cue) {
+  const names = ctNames(show);
+  const own = new Map();
+  const dimmed = new Map(); // fixture → whether the cue sets its level
+  for (const v of cue?.values ?? []) {
+    own.set(`${v.fixtureId}/${v.subId}/${v.channelType}`, v.value);
+    dimmed.set(v.fixtureId, dimmed.get(v.fixtureId) || isLevel(names[v.channelType]));
+  }
+  const frames = new Map();
+  for (const f of list(show, 'fixture')) {
+    if (!frames.has(f.universe)) frames.set(f.universe, new Uint8Array(512));
+    const frame = frames.get(f.universe);
+    for (const ch of channelsOf(show, f.id)) {
+      const open = dimmed.get(f.id) === false && isLevel(names[ch.channelType]) ? 1 : null;
+      const level = own.get(`${f.id}/${ch.subId ?? 0}/${ch.channelType}`) ?? open ?? (ch.defaultValue || show.rec['channel-type'].get(ch.channelType)?.defaultValue || 0);
+      const v = Math.min(1, Math.max(0, ch.invert ? 1 - level : level));
+      const at = f.address - 1 + (ch.dmxChannel - 1);
+      if (at < 0 || at > 511) continue;
+      if (ch.res !== '16bit') frame[at] = Math.round(v * 255);
+      else if (at < 511) {
+        const word = Math.round(v * 65535);
+        frame[at] = word >> 8;
+        frame[at + 1] = word & 255;
+      }
+    }
+  }
+  return (universe) => frames.get(universe) ?? DARK;
+}
+
+/** A cue: its colors, its values as micro-bars when it makes no light, null when it has none. */
 export function cueThumb(show, cue) {
+  const bands = cueColors(show, cue);
+  if (bands) return { kind: 'colors', bands };
   const spec = barsSpec(cue?.values ?? [], ctNames(show));
   return spec.cells.length ? spec : null;
 }
@@ -103,9 +193,9 @@ function typeSymbol(show, ft) {
   if (has((n) => /blind/i.test(n))) return 'blinder-2';
   if (has((n) => /fog|haze/i.test(n))) return 'hazer';
   const colors = names.filter(colorRgb);
-  if (new Set(colors).size < colors.length) return 'led-bar'; // a colour per cell
+  if (new Set(colors).size < colors.length) return 'led-bar'; // a color per cell
   if (colors.length || has((n) => /pixel|led/i.test(n))) return 'led-par';
-  return has(isIntensity) ? 'par' : 'bulb';
+  return has((n) => colorIndex(n) === 1) ? 'par' : 'bulb';
 }
 
 /** The image of a fixture type: its own, else a symbol (an image field's value; see lib/pictures.js). */
@@ -141,7 +231,20 @@ export function effectSpec(show, effect, look, { only = null, dots = false } = {
   return waves.length ? { kind: 'waves', waves } : null;
 }
 
+/** Where a pixel map looks in the picture (null without areas). */
+export function areasSpec(pixels) {
+  const boxes = (pixels?.areas ?? []).slice(0, 256).map((a) => [a.x, a.y, a.width, a.height]);
+  return boxes.length ? { kind: 'areas', boxes } : null;
+}
+
 // ───────────────────────── painters ─────────────────────────
+
+export function drawAreas(ctx, w, h, { boxes }) {
+  ctx.fillStyle = WIRE_BG;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = PALETTE[1];
+  for (const [x, y, bw, bh] of boxes) ctx.fillRect(x * w, y * h, Math.max(1.5, bw * w - 1), Math.max(1.5, bh * h - 1));
+}
 
 export function drawWaves(ctx, w, h, { waves }) {
   ctx.fillStyle = WIRE_BG;
@@ -167,9 +270,18 @@ export function drawWaves(ctx, w, h, { waves }) {
   }
 }
 
-export function drawSwatch(ctx, w, h, { r, g, b, a }) {
-  ctx.fillStyle = `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a ?? 1})`;
+/** Colors side by side, each as wide as its share. No color is a dark stage. */
+export function drawColors(ctx, w, h, { bands }) {
+  ctx.fillStyle = WIRE_BG;
   ctx.fillRect(0, 0, w, h);
+  const all = bands.reduce((sum, band) => sum + band[3], 0);
+  let at = 0;
+  for (const [r, g, b, n] of bands) {
+    const from = Math.round((at / all) * w);
+    at += n;
+    ctx.fillStyle = `rgb(${[r, g, b].map((c) => Math.round(c * 255)).join()})`;
+    ctx.fillRect(from, 0, Math.round((at / all) * w) - from, h);
+  }
 }
 
 export function drawBars(ctx, w, h, { cells, max }) {
@@ -189,9 +301,9 @@ export function drawBars(ctx, w, h, { cells, max }) {
 export function drawXy(ctx, w, h, { pts }) {
   ctx.fillStyle = WIRE_BG;
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = '#2a3242'; // data colour: plot frame
+  ctx.strokeStyle = '#2a3242'; // data color: plot frame
   ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
-  ctx.fillStyle = '#4f8fd6'; // data colour: plot points
+  ctx.fillStyle = '#4f8fd6'; // data color: plot points
   const pad = 3;
   for (const p of pts ?? []) ctx.fillRect(pad + p.x * (w - pad * 2 - 2), h - pad - p.y * (h - pad * 2 - 2), 2.5, 2.5);
 }
@@ -202,8 +314,9 @@ export function paint(cv, spec) {
   if (!ctx) return;
   const { width: w, height: h } = cv;
   ctx.clearRect?.(0, 0, w, h);
-  if (spec.kind === 'swatch') drawSwatch(ctx, w, h, spec);
+  if (spec.kind === 'colors') drawColors(ctx, w, h, spec);
   else if (spec.kind === 'bars') drawBars(ctx, w, h, spec);
   else if (spec.kind === 'xy') drawXy(ctx, w, h, spec);
   else if (spec.kind === 'waves') drawWaves(ctx, w, h, spec);
+  else if (spec.kind === 'areas') drawAreas(ctx, w, h, spec);
 }

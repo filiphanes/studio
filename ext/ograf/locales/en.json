@@ -72,8 +72,6 @@
   "layers.stopAllTitle": "Stop every playing source",
   "layers.clearAll": "Clear all sources",
   "layers.openOutput": "Open the renderer output page",
-  "inspector.none": "No sources yet.",
-  "inspector.pick": "Select a source in OGraf Sources or the Compositor.",
   "inspector.graphic": "Graphic",
   "inspector.transformActive": "This source is moved, cropped or faded (a non-default transform)",
   "inspector.data": "Data",

@@ -1,14 +1,17 @@
 /**
  * What the DMX panels share on top of the show store: the fixture selection, playback and programmer writes, the
- * command-line api and its input, reference selects for schema forms and tables, images, thumbnails and the
+ * command-line api and its input, reference selects for schema forms and tables, thumbnails and the
  * extension's CSS. Every function takes the panel's ctx; nothing here keeps state of its own.
  */
-import { deref, emptyValue, isReadOnly } from '@studio/schema-registry';
+import { deref, isReadOnly } from '@studio/schema-registry';
 import * as schemas from '@studio/schemas';
 import { executeCommand, suggest } from './command.js';
-import { cueKey, fmtCue, get, list, recordKey } from './model.js';
+import { channelsOf, cueKey, fmtCue, get, list, recordKey } from './model.js';
 import { nextCueId, prevCueId } from './sequencer.js';
-import { imageWidget, openPictures, pickFile } from './pictures.js';
+import { incrementName } from './patch-math.js';
+import { pickFile } from './pictures.js';
+import { freeFor, lightsOf, selectedBy, typesOf } from './pixels.js';
+import { pack, selectionCommand, unpack } from './selection.js';
 import { paint } from './thumbs.js';
 import { isObj } from '@studio/util';
 
@@ -28,6 +31,10 @@ const CSS = `
 .dmx-cmd-ghost { position:absolute; inset:0; padding:0 8px; display:flex; align-items:center; pointer-events:none; font-family:var(--mono); font-size:13px; white-space:pre; overflow:hidden; }
 .dmx-cmd-ghost .typed { visibility:hidden; }
 .dmx-cmd-ghost .hint { color:var(--text-faint); }
+.dmx-cmd-done { position:absolute; inset:0; padding:0 8px; font:13px/30px var(--mono); color:var(--text-dim); pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dmx-cmd-in::placeholder { color:var(--text-dim); }
+.dmx-cmd-in:placeholder-shown { text-overflow:ellipsis; }
+.dmx-cmd-in:has(~ .dmx-cmd-done:not(:empty))::placeholder { color:transparent; }
 .dmx-cmd-msg { font:11px/1.35 var(--mono); padding:3px 8px; white-space:pre-wrap; color:var(--text-dim); }
 .dmx-cmd-msg:empty { display:none; }
 .dmx-cmd-msg.err { color:var(--err-text, var(--err)); }
@@ -37,9 +44,6 @@ const CSS = `
 .dmx-objs .sc-tiles.swipe .sc-tile { touch-action:none; }
 .dmx-thumb-cell { display:block; width:100%; height:18px; }
 .dmx-warn { color:var(--warn); }
-.dmx-fader-cell { display:block; width:100%; }
-.dmx-fader-cell sc-fader { height:24px; }
-.dmx-fader-cell.bare sc-fader::part(readout) { display:none; }
 /* image fields (lib/pictures.js): the picture in a cell, the form's button, the picker */
 .dmx-pic-cell { display:flex; align-items:center; justify-content:center; height:20px; }
 .dmx-pic-cell > * { width:100%; height:100%; max-width:28px; object-fit:contain; }
@@ -80,10 +84,14 @@ export function setOptions(select, options) {
   if (options.some((o) => o.value === value)) select.value = value;
 }
 
-/** `<id> · <name>` of a record (the id alone when unnamed). */
+/** The kinds an operator knows by name: nobody calls a type by its number. */
+const NAMED = new Set(['fixture-type', 'channel-type', 'family']);
+
+/** What a record is called: `<id> · <name>`, of a type only its name (the id alone when unnamed). */
 export function label(model, kind, id) {
   const r = model.rec[kind]?.get(Number(id));
-  return r?.name ? `${id} · ${r.name}` : String(id ?? '—');
+  if (!r?.name) return String(id ?? '—');
+  return NAMED.has(kind) ? r.name : `${id} · ${r.name}`;
 }
 
 /** A canvas with a thumbnail spec painted in it (or null when there is no spec). */
@@ -107,38 +115,59 @@ export async function importGdtf(ctx) {
 
 // ───────────────────────── selection ─────────────────────────
 
+/** Selected fixtures as an item of the layout's selection; `parts`: only these of some of them. */
+const fixtureItem = (ids, parts) => ({ kind: 'dmx.fixture', id: ids[0] ?? null, ids, ...(Object.keys(parts).length ? { parts } : {}), ...(ids.length ? { address: recordKey('fixture', ids[0]) } : {}) });
+
 /**
  * The DMX view of the layout's selection. Fixtures are one item `{ kind: 'dmx.fixture', id, ids, address }` (the
  * programmer's selection); every other object is `{ kind: 'dmx.<kind>', id, address }` (a cue: id
  * `<cuelist>/<cue>`, with `cuelist` and `cue`). While another DMX object is selected the programmer keeps the
- * last fixture selection (the page's show store remembers it).
+ * last fixture selection.
  */
 export function dmxSelection(ctx, show) {
   const current = () => ctx.selection.get('dmx');
+  const picked = () => ctx.selection.get('dmx.fixture');
   const fixtures = () => {
-    const s = current();
-    if (s.kind === 'dmx.fixture') return Array.isArray(s.ids) && s.ids.length ? [...s.ids] : s.id != null ? [Number(s.id)] : [];
-    return [...show.fixtureSel];
+    const s = picked();
+    return s.ids?.length ? [...s.ids] : s.id != null ? [Number(s.id)] : [];
   };
-  /** `fresh`: ids just written (their records may not have come back from the hub yet). */
-  const selectFixtures = (ids, { fresh = false } = {}) => {
+  /** The parts of the selected fixtures that are not selected as a whole: { [fixture]: [part, …] } (selection.js). */
+  const parts = () => picked().parts ?? {};
+  /** `fresh`: ids just written (their records may not have come back from the hub yet). `parts`: only these of some of them. */
+  const selectFixtures = (ids, { fresh = false, parts: some = {} } = {}) => {
     const list = [...new Set(ids.map(Number).filter((id) => fresh || show.model.rec.fixture.has(id)))];
-    show.fixtureSel = list;
-    if (!list.length) {
-      if (current().kind === 'dmx.fixture') ctx.selection.clear('dmx');
-      return;
-    }
-    ctx.selection.set({ kind: 'dmx.fixture', id: list[0], ids: list, address: recordKey('fixture', list[0]) });
+    const only = Object.fromEntries(Object.entries(some).filter(([id]) => list.includes(Number(id))));
+    if (list.length) ctx.selection.set(fixtureItem(list, only));
+    else ctx.selection.clear('dmx.fixture');
   };
   return {
     current,
     fixtures,
+    parts,
     selectFixtures,
+    /** What a group selects, instead of the selection or beside it. */
+    selectGroup(id, { add = false } = {}) {
+      const { model } = show;
+      const own = show.groupSelection(id);
+      if (!add) return selectFixtures(own.ids, { parts: own.parts });
+      const all = new Map([...unpack(model, fixtures(), parts()), ...unpack(model, own.ids, own.parts)].map((x) => [String(x), x]));
+      const both = pack(model, [...all.values()]);
+      selectFixtures(both.ids, { parts: both.parts });
+    },
+    /** The channels of a fixture that are selected: those of its selected parts. Every write to a selection goes by it. */
+    channels(id) {
+      const only = parts()[id];
+      const all = channelsOf(show.model, id);
+      return only ? all.filter((ch) => only.includes(ch.subId ?? 0)) : all;
+    },
+    /** The command that selects these fixtures: “Fixture 3 Thru 6 + 9.1 Thru 9.8”; '' for none. */
+    command: () => selectionCommand(show.model, fixtures().filter((id) => show.model.rec.fixture.has(id)), parts()),
     /** Click semantics: replace, or add/remove with a modifier. */
     toggleFixture(id, { add = false } = {}) {
       const cur = fixtures();
       if (!add) return selectFixtures(cur.length === 1 && cur[0] === id ? [] : [id]);
-      selectFixtures(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+      const { [id]: _, ...others } = parts();
+      selectFixtures(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id], { parts: others });
     },
     /** Select one show object for the Inspector. */
     pick(kind, id, extra = {}) {
@@ -151,15 +180,58 @@ export function dmxSelection(ctx, show) {
       if (s.kind !== `dmx.${kind}`) return false;
       return kind === 'cue' ? s.cuelist === cuelist && s.cue === id : s.id === id;
     },
-    /** fn() when the DMX selection changes; also remembers the fixture selection for the page. */
-    on(fn) {
-      return ctx.selection.on((cur, { ext }) => {
-        if (ext !== 'dmx') return;
-        if (cur.kind === 'dmx.fixture') show.fixtureSel = Array.isArray(cur.ids) ? [...cur.ids] : [Number(cur.id)];
-        fn(cur);
-      });
-    },
+    /** fn() when the DMX selection changes. */
+    on: (fn) => ctx.selection.on((cur, { ext }) => ext === 'dmx' && fn(cur)),
   };
+}
+
+/** Pick areas of an effect's pixel map by their numbers: the Pixels panel and the Inspector mark them, the other panels their fixtures. */
+export function pickAreas(ctx, show, id, areas, numbers) {
+  const { model } = show;
+  const { ids, parts } = pack(model, [...new Map(numbers.flatMap((i) => (areas[i] ? selectedBy(model, areas[i]) : [])).map((x) => [String(x), x])).values()]);
+  ctx.selection.set({ kind: 'dmx.effect', id, address: recordKey('effect', id), areas: [...numbers].sort((a, b) => a - b) }, fixtureItem(ids, parts));
+}
+
+/** The group that selects exactly this in this order (what a tile of the Groups panel selects), or undefined. */
+export function groupOf(show, ids, parts = {}) {
+  const wanted = String(unpack(show.model, ids, parts));
+  return list(show.model, 'group').find((g) => ((own) => String(unpack(show.model, own.ids, own.parts)) === wanted)(show.groupSelection(g.id)))?.id;
+}
+
+/**
+ * What the selection would bring into a pixel map: the group that is selected, by itself or by what it selects, else each
+ * whole fixture (an area is of a fixture or a group: parts of fixtures need a group).
+ */
+export function pixelTargets(show, sel) {
+  const cur = sel.current();
+  const [ids, parts] = [sel.fixtures(), sel.parts()];
+  const group = cur.kind === 'dmx.group' ? cur.id : ids.length > 1 || parts[ids[0]] ? groupOf(show, ids, parts) : undefined;
+  return group == null ? ids.filter((id) => !parts[id]).map((fixture) => ({ fixture })) : [{ group }];
+}
+
+/** What an area of a pixel map is of, by name. */
+export const targetLabel = (model, area) => (area.group ? label(model, 'group', area.group) : label(model, 'fixture', area.fixture));
+
+/**
+ * The menu that brings fixtures into a pixel map (`map`: an effect's `pixels`, or null for a new one): the selected ones, a
+ * group as a whole, or a single one. `onPick(targets)` gets those that can come in ({ group } or { fixture }).
+ */
+export function pixelItems(ctx, show, sel, map, onPick) {
+  const { model } = show;
+  const t = ctx.t;
+  const countOf = (targets) => String(targets.reduce((n, to) => n + (to.group ? show.groupIds(to.group).length : 1), 0));
+  const item = (to, name) => {
+    const free = freeFor(model, map, [to]);
+    const types = free.length ? null : typesOf(model, map, [to]);
+    return { label: name, hint: free.length ? (to.group ? countOf(free) : '') : t(types && lightsOf(model, to, types) ? 'values.here' : 'pixels.noColor'), disabled: !free.length, onClick: () => onPick(free) };
+  };
+  const [groups, fixtures] = ['group', 'fixture'].map((kind) => list(model, kind).map(({ id }) => item({ [kind]: id }, label(model, kind, id))));
+  const selected = freeFor(model, map, pixelTargets(show, sel));
+  return [
+    { label: t('pixels.selected'), title: Object.keys(sel.parts()).length && !selected.length ? t('pixels.partsHint') : '', hint: countOf(selected), disabled: !selected.length, onClick: () => onPick(selected) },
+    ...(groups.length ? [{ group: t('panels.groups') }, ...groups] : []),
+    ...(fixtures.length ? [{ group: t('panels.fixtures') }, ...fixtures.filter((i) => !i.disabled), ...fixtures.filter((i) => i.disabled)] : []),
+  ];
 }
 
 // ───────────────────────── writes ─────────────────────────
@@ -245,8 +317,8 @@ export function commandApi(ctx, show, sel) {
   return {
     show: show.model,
     selection: () => sel.fixtures(),
-    select: (ids) => sel.selectFixtures(ids),
-    groupIds: (id) => show.groupIds(id),
+    parts: () => sel.parts(),
+    select: (ids, parts) => sel.selectFixtures(ids, { parts }),
     wire: (u) => show.wire(u),
     goTarget: () => show.goTarget,
     setGoTarget: (id) => (show.goTarget = id),
@@ -271,30 +343,49 @@ export function commandText(t, res) {
 }
 
 /**
- * The command-line input both the Programmer and the Keypad show: Enter runs, Tab completes (the faint ghost text
+ * The command-line input both the Programmer and the Keypad show. Before anything is typed it reads the command of the
+ * selection, which `At 50` or `Release` goes to; → takes that text into the line to change it. Enter runs, Tab completes (the faint ghost text
  * previews the top suggestion), ↑/↓ walk the page's history, Escape leaves. A failed line stays for fixing with the
- * failing word marked; an executed one joins the history.
+ * failing word marked below; an executed one joins the history, and what it did stands in the empty line for a moment,
+ * so nothing under the line moves.
  */
-export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
+export function commandLine(ctx, show, sel) {
   const { h } = ctx.ui;
   const t = ctx.t;
   const api = commandApi(ctx, show, sel);
-  const input = h('input', { class: 'dmx-cmd-in', type: 'text', spellcheck: false, autocomplete: 'off', placeholder, 'aria-label': t('cmd.label') });
+  const input = h('input', { class: 'dmx-cmd-in', type: 'text', spellcheck: false, autocomplete: 'off', 'aria-label': t('cmd.label') });
   const typed = h('span', { class: 'typed' });
   const hint = h('span', { class: 'hint' });
   const ghost = h('div', { class: 'dmx-cmd-ghost', 'aria-hidden': 'true' }, typed, hint);
+  const done = h('div', { class: 'dmx-cmd-done', role: 'status' });
   const msg = h('div', { class: 'dmx-cmd-msg', role: 'status' });
+  let fading = 0;
   let cursor = show.history.length;
   const refreshGhost = () => {
     const text = input.value;
+    if (text) done.textContent = '';
     const sg = suggest(api, text);
     const top = sg.items[0];
     typed.textContent = text;
-    hint.textContent = top ? (sg.replaceLen ? top.slice(sg.replaceLen) : `${text && !/\s$/.test(text) ? ' ' : ''}${top}`) : '';
+    hint.textContent = text && top ? (sg.replaceLen ? top.slice(sg.replaceLen) : `${/\s$/.test(text) ? '' : ' '}${top}`) : '';
   };
   const say = (text, error = false) => {
+    done.textContent = '';
     msg.textContent = text;
     msg.classList.toggle('err', error);
+  };
+  const showSelection = () => {
+    const text = sel.command();
+    if (text === input.placeholder) return;
+    input.placeholder = text;
+    done.textContent = '';
+  };
+  const confirm = (text) => {
+    showSelection();
+    say('');
+    done.textContent = text;
+    clearTimeout(fading);
+    fading = setTimeout(() => (done.textContent = ''), 4000);
   };
   const run = () => {
     const text = input.value.trim();
@@ -305,7 +396,7 @@ export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
       if (show.history.length > 200) show.history.splice(0, show.history.length - 200);
       cursor = show.history.length;
       input.value = '';
-      say(commandText(t, res));
+      confirm(res.code === 'selected' ? '' : commandText(t, res)); // a selection is in the empty line already
     } else {
       const pos = res.error.pos;
       say(Number.isFinite(pos) ? `${text}\n${' '.repeat(pos)}^ ${commandText(t, res)}` : commandText(t, res), true);
@@ -336,6 +427,10 @@ export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
     } else if (e.key === 'Tab' && input.value.trim()) {
       e.preventDefault();
       complete();
+    } else if (e.key === 'ArrowRight' && !input.value && input.placeholder) {
+      e.preventDefault();
+      input.value = `${input.placeholder} `;
+      refreshGhost();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       nav(-1);
@@ -347,9 +442,12 @@ export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
       input.blur();
     }
   });
+  sel.on(showSelection);
+  show.on(showSelection); // a fixture is renamed or gone
+  showSelection();
   input.addEventListener('input', refreshGhost);
   input.addEventListener('scroll', () => (ghost.scrollLeft = input.scrollLeft));
-  const el = h('div', { class: 'dmx-cmd' }, h('div', { class: 'dmx-cmd-row' }, h('div', { class: 'dmx-cmd-wrap' }, input, ghost)), msg);
+  const el = h('div', { class: 'dmx-cmd' }, h('div', { class: 'dmx-cmd-row' }, h('div', { class: 'dmx-cmd-wrap' }, input, ghost, done)), msg);
   return {
     el,
     input,
@@ -386,7 +484,7 @@ export function commandLine(ctx, show, sel, { placeholder = '' } = {}) {
 
 /**
  * A schema in which every field declaring `x-ui.ref: "<kind>"` (a fixture, a channel type, a group…) is a select
- * of that kind's records, labelled `<id> · <name>`. Returns { schema, t }: the translator resolves the generated
+ * of that kind's records, called by `label`. Returns { schema, t }: the translator resolves the generated
  * labels and falls back to the schema owner's catalog. Works on whole roots ($defs included) and single fields.
  */
 export function withRefs(schema, model, baseT) {
@@ -405,7 +503,7 @@ export function withRefs(schema, model, baseT) {
       }
       const none = node['x-ui'].none; // the text of 0, where a record may name none
       if (none) labels[0] = none;
-      return { ...node, enum: none ? [0, ...ids] : ids, 'x-ui': { ...node['x-ui'], widget: 'select', labels } };
+      return { ...node, enum: none ? [0, ...ids] : ids, 'x-ui': { widget: 'select', ...node['x-ui'], labels } };
     }
     return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, map(v)]));
   };
@@ -424,40 +522,15 @@ export function formSchema(key, model) {
   return { schema: r.schema, root: r.schema, t: r.t, readOnly: isReadOnly(hit.schema) };
 }
 
-/**
- * The table `edit` descriptor of one field of a record (refs as selects), merged back with a revision CAS.
- * null when the field is not declared or is read-only. An image field opens its picker.
- */
-export function fieldEdit(ctx, model, key, record, prop) {
-  if (!record) return null;
-  const save = (value) => patchRecord(ctx, key, { [prop]: value });
-  const edit = schemas.fieldEdit(formSchema(key, model), record, prop, save);
-  const ui = edit?.schema['x-ui'];
-  if (ui?.widget === 'dmxImage') return { open: (cell) => openPictures(ctx, cell, { value: edit.value ?? '', set: ui.set, onPick: save }) };
-  return edit && { ...edit, widgets: { dmxImage: imageWidget(ctx) } };
-}
-
-/** A declared field's value as cell text: refs as `<id> · <name>`, enums by their label, lists by their length. */
-export function fieldText(t, model, schema, root, value) {
-  const s = deref(schema, root);
-  if (value == null || value === '') return '';
-  if (s['x-ui']?.ref) return s['x-ui'].none && !value ? t(s['x-ui'].none) : label(model, s['x-ui'].ref, value);
-  if (Array.isArray(s.enum)) return s['x-ui']?.labels?.[value] ? t(s['x-ui'].labels[value]) : s.titleKey ? t(`${s.titleKey}.${value}`) : String(value);
-  if (s.type === 'boolean') return value ? '✓' : '';
-  if (s.type === 'array') return String(value.length ?? 0);
-  if (s.type === 'object' && s.properties && Object.values(value).every((v) => typeof v !== 'object')) return Object.keys(s.properties).map((k) => value[k] ?? 0).join(' / '); // a position
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
-/** The table `edit` descriptor of a standalone parameter (a group master, a bpm). */
-export const valueEdit = (ctx, key, value) => schemas.valueEdit(key, value, (v) => ctx.kv.write(key, v));
-
 // ───────────────────────── records ─────────────────────────
 
 /** Default record of a kind for "add" (the manifest's defaults plus what the kind needs to be valid). */
 export function newRecord(model, kind, id, t) {
-  const name = `${kindTitle(t, kind)} ${id}`;
+  let name = `${kindTitle(t, kind)} ${id}`;
+  if (NAMED.has(kind)) {
+    const taken = new Set([...model.rec[kind].values()].map((r) => r.name));
+    for (name = kindTitle(t, kind); taken.has(name); ) name = incrementName(name);
+  }
   switch (kind) {
     case 'family':
       return { name, blend: 'htp', reactGm: true };
@@ -472,9 +545,7 @@ export function newRecord(model, kind, id, t) {
     case 'cuelist':
       return { name, mode: 'normal', tracking: 'none', fadeSec: 1, offFadeSec: 1, tcEnabled: false, tcOffset: 0 };
     case 'effect':
-      return { name, master: 0, speedHz: 0.5, rows: [] };
-    case 'speed-master':
-      return { name };
+      return { name, tempo: false, speedHz: 0.5, rows: [] };
     case 'interface':
       return { name, enabled: false, protocol: 'artnet', host: '2.255.255.255', port: 6454, net: 0, subnet: 0, artUniverse: Math.max(0, id - 1) % 16, universe: id };
   }
@@ -487,16 +558,16 @@ export const newCue = (model, cl, { values, effects }, name = '') => ({ name, fa
 export { nextCueId, prevCueId };
 
 /**
- * A new item of a record's list, ready to be written: the schema's defaults plus a real reference in every
- * `x-ui.ref` field (the lowest-numbered record of that kind), since a reference has no static default and an item
+ * A new item of a record's list, ready to be written: `base` (the schema's defaults and what was picked) plus a real
+ * reference in every `x-ui.ref` field that has none (the lowest-numbered record of that kind), since a reference has no static default and an item
  * without one is refused. A fixture type's channel takes the next free DMX channel. `{ item }`, or `{ missing: <kind> }` when no record of a needed kind exists.
  */
-export function newListItem(model, listKey, itemSchema, root, current = []) {
-  const item = emptyValue(itemSchema, root);
+export function newListItem(model, listKey, itemSchema, root, base, current = []) {
+  const item = { ...base };
   const props = deref(itemSchema, root)?.properties ?? {};
   for (const [k, raw] of Object.entries(props)) {
     const kind = deref(raw, root)?.['x-ui']?.ref;
-    if (!kind) continue;
+    if (!kind || item[k]) continue;
     const first = list(model, kind)[0];
     if (!first) return { missing: kind };
     item[k] = first.id;
@@ -505,5 +576,7 @@ export function newListItem(model, listKey, itemSchema, root, current = []) {
     const end = current.reduce((m, c) => Math.max(m, (Number(c?.dmxChannel) || 0) + (c?.res === '16bit' ? 1 : 0)), 0);
     item.dmxChannel = Math.min(512, end + 1);
   }
+  // A value starts at the default of its channel type.
+  if ('channelType' in props && 'value' in props) item.value = model.rec['channel-type'].get(item.channelType)?.defaultValue ?? 0;
   return { item };
 }

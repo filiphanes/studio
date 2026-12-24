@@ -169,8 +169,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     // a schema violation
     await assert.rejects(bus.kv.put('dmx/fixture/1', { name: 'X', fixtureType: 1, universe: 1, address: 'one' }), (err) => err.code === 'invalid' && /invalid/.test(err.message));
     assert.deepEqual(await bus.kv.fetch('dmx/fixture/1'), before);
-    // a show violation: overlapping the spot at 10..12
-    await assert.rejects(bus.kv.put('dmx/fixture/3', { name: 'Overlap', fixtureType: 2, universe: 1, address: 11 }), (err) => err.code === 'invalid' && /overlaps/.test(err.message));
+    // a show violation: a type that does not exist
+    await assert.rejects(bus.kv.put('dmx/fixture/3', { name: 'Unknown', fixtureType: 99, universe: 1, address: 20 }), (err) => err.code === 'invalid' && /fixture type 99/.test(err.message));
     assert.equal(await bus.kv.fetch('dmx/fixture/3'), undefined);
     // an output is read-only
     await assert.rejects(bus.kv.put('dmx/status', { compiled: false }), (err) => err.code === 'read-only');
@@ -217,6 +217,19 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.delete('dmx/interface/2');
     await bus.kv.delete('dmx/fixture/9');
     await until(() => JSON.stringify(kv.get('dmx/status')?.universes) === '[1]' && kv.get('dmx/status').outputs === 1, { what: 'universe 1 alone' });
+  });
+
+  await t.test('fixtures may share an address: the highest id drives it, whichever was patched last', async () => {
+    const dimmer = { fixtureType: 1, universe: 1, address: 30 };
+    for (const [id, value] of [[8, 0.2], [7, 0.8]]) {
+      await bus.kv.put(`dmx/fixture/${id}`, { name: `Shared ${id}`, ...dimmer });
+      await bus.kv.put(`dmx/programmer/${id}/0/1`, value);
+    }
+    await until(() => slot(30) === 51, { what: `fixture 8 on the wire (${slot(30)})` });
+    await bus.kv.delete('dmx/fixture/8');
+    await until(() => slot(30) === 204, { what: `fixture 7 alone (${slot(30)})` });
+    await bus.kv.delete('dmx/fixture/7');
+    await until(() => slot(30) === 0, { what: 'nothing there' });
   });
 
   await t.test('go / back / off write current and drive the output', async () => {
@@ -327,7 +340,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
 
   await t.test('an effect: moves the output, tells where it is, keeps its place when the speed changes', async () => {
     const row = { group: 5, channelType: 2, curve: 'ramp', width: 0.5, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0.5, rate: 1, phase: 0, offset: 0, direction: 'forward', buddying: 1, wings: 1, swing: 0 };
-    const effect = { name: 'Ramp', master: 0, speedHz: 0.5, rows: [row] };
+    const effect = { name: 'Ramp', speedHz: 0.5, rows: [row] };
     await bus.kv.put('dmx/group/5', { name: 'Spot', lines: [{ plus: true, target: 'fixture', from: 2, thru: false, to: 2 }] });
     await bus.kv.put('dmx/effect/5', effect);
     await wait(150);
@@ -359,10 +372,9 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await until(() => kv.get('dmx/effect/5/live').speedHz === 0.25, { what: 'the new speed' });
     assert.ok(slot(10) - was >= 0 && slot(10) - was < 60, `no jump: ${was} → ${slot(10)}`);
     await follows('0.25 Hz');
-    await bus.kv.put('dmx/speed-master/5', { name: 'Beat' });
-    await bus.kv.put('dmx/speed-master/5/bpm', 24);
-    await bus.kv.put('dmx/effect/5', { master: 5 }, { merge: true });
-    await until(() => Math.abs(kv.get('dmx/effect/5/live').speedHz - 0.4) < 1e-6, { what: 'the speed master’s tempo' });
+    await bus.kv.put('dmx/bpm', 24);
+    await bus.kv.put('dmx/effect/5', { tempo: true }, { merge: true });
+    await until(() => Math.abs(kv.get('dmx/effect/5/live').speedHz - 0.4) < 1e-6, { what: 'the tempo' });
     await follows('24 BPM');
     // An edit that compiles the show again does not start it over.
     const cyclesNow = () => { const l = kv.get('dmx/effect/5/live'); return l.cycles + ((bus.now() - l.at) / 1000) * l.speedHz; };
@@ -377,7 +389,85 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.delete('dmx/effect/5');
     await until(() => !kv.has('dmx/effect/5/live') && !kv.has('dmx/effect/5/level'), { what: 'its live keys gone' });
     await bus.kv.delete('dmx/group/5');
-    await bus.kv.delete('dmx/speed-master/5');
+    await bus.kv.delete('dmx/bpm');
+  });
+
+  await t.test('an effect shows frames of pixels while it runs', async () => {
+    const area = { fixture: 2, x: 0.1, y: 0.1, width: 0.2, height: 0.2, columns: 1, rows: 1, reverse: false };
+    const pixels = { source: 'input/cam', frameRate: 30, gamma: 1, red: 2, green: 3, blue: 4, areas: [area] };
+    const send = (...rgb) => bus.publish('dmx/effect/7/@rgb', Uint8Array.from(rgb), { qos: 'stream' });
+    const lit = () => [slot(10), slot(11), slot(12)].join(' ');
+    const shows = (want, what) => until(() => lit() === want, { what: `${what}: ${want} (${lit()})` });
+    await assert.rejects(bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows: [], pixels: { ...pixels, areas: [{ ...area, columns: 100, rows: 100 }] } }), (err) => err.code === 'invalid' && /10000 pixels/.test(err.message));
+    await bus.kv.put('dmx/effect/7', { name: 'Wall', speedHz: 1, rows: [], pixels });
+    await until(() => kv.get('dmx/status')?.compiled, { what: 'compiled' });
+    send(1, 2, 3);
+    await wait(150);
+    assert.equal(lit(), '0 0 0', 'stopped');
+    await bus.kv.put('dmx/effect/7/level', 1);
+    await until(() => kv.get('dmx/effect/7/live')?.running, { what: 'running' });
+    send(200, 100, 0);
+    await shows('200 100 0', 'the frame');
+    send(0, 0); // not a frame of it
+    send(10, 20, 30);
+    await shows('10 20 30', 'the next one');
+    // Where an area is, how it is cut and turned and the gamma compile nothing: a small player follows a drag over wifi.
+    // A compile waits 50 ms, longer than a frame: the status says each one.
+    let compiles = 0;
+    const count = bus.kv.watch('dmx/status', (_key, status) => (compiles += status?.compiled === false));
+    await count.ready;
+    compiles = 0;
+    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, x: 0.5 }] } }, { merge: true });
+    for (let columns = 40; columns >= 2; columns--) await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, columns, reverse: columns % 2 > 0 }] } }, { merge: true });
+    await wait(400);
+    assert.equal(lit(), '10 20 30', 'the last frame stays until one of the new cut');
+    send(0, 0, 0, 50, 60, 70);
+    await shows('50 60 70', 'the middle cell');
+    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, gamma: 2, areas: [{ ...area, columns: 2, reverse: true }] } }, { merge: true });
+    await wait(100);
+    send(255, 0, 255, 0, 0, 0);
+    await shows('255 0 255', 'turned');
+    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, columns: 2 }] } }, { merge: true });
+    await wait(400);
+    assert.equal(compiles, 0, 'nothing was compiled');
+    send(0, 0, 0, 50, 60, 70);
+    await shows('50 60 70', 'as before');
+    await bus.kv.put('dmx/effect/7/level', 0.5);
+    await shows('25 30 35', 'half of it');
+    // An area of a group: the engine counts its fixtures, says how many cells that makes, and follows the group.
+    await assert.rejects(bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [{ ...area, fixture: undefined }] } }, { merge: true }), (err) => err.code === 'invalid' && /area 1/.test(err.message));
+    const line = (id) => ({ plus: true, target: 'fixture', from: id, thru: false, to: id });
+    const cells = (want, what) => until(() => kv.get('dmx/effect/7/live')?.cells?.join() === want, { what: `${what}: ${want} (${JSON.stringify(kv.get('dmx/effect/7/live'))})` });
+    await bus.kv.put('dmx/fixture/7', { name: 'Spot 2', fixtureType: 2, universe: 1, address: 200 });
+    await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(7)] });
+    await bus.kv.put('dmx/effect/7/level', 1);
+    const { fixture: _, ...open } = { ...area, group: 7, columns: 0 };
+    await bus.kv.put('dmx/effect/7', { pixels: { ...pixels, areas: [open] } }, { merge: true });
+    await cells('1', 'the group');
+    await until(() => slot(10) === 0, { what: 'the fixture that is not in it' });
+    await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(7), line(2)] });
+    await cells('2', 'a fixture came into the group');
+    assert.ok(compiles > 0, 'other fixtures are');
+    count();
+    send(6, 5, 4, 9, 8, 7);
+    await shows('9 8 7', 'it has the last cell: a group goes in its own order');
+    assert.deepEqual([slot(200), slot(201), slot(202)], [6, 5, 4]);
+    // Parts of fixtures and every nth
+    await bus.kv.put('dmx/fixture-type/77', { name: 'Bar', image: '', gobos: [], channels: [1, 2, 3, 4].flatMap((subId) => [2, 3, 4].map((channelType, i) => ({ channelType, subId, dmxChannel: 3 * subId - 2 + i, res: '8bit', invert: false, defaultValue: 0 }))) });
+    await bus.kv.put('dmx/fixture/77', { name: 'Bar', fixtureType: 77, universe: 1, address: 300 });
+    await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [{ ...line(77), subFrom: 4, subTo: 2 }] });
+    await cells('3', 'three of its parts');
+    await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [{ ...line(77), subFrom: 1, subTo: 4, every: 2 }] });
+    await cells('2', 'every second part');
+    await bus.kv.put('dmx/group/7', { name: 'Wall', lines: [line(77)] });
+    await cells('4', 'all of it');
+    await assert.rejects(bus.kv.put('dmx/group/7', { name: 'Wall', lines: [{ ...line(77), every: 0 }] }), (err) => err.code === 'invalid');
+    await bus.kv.put('dmx/effect/7/level', 0);
+    await shows('0 0 0', 'stopped again');
+    await bus.kv.delete('dmx/effect/7');
+    await bus.kv.delete('dmx/group/7');
+    await bus.kv.delete('dmx/fixture/7');
+    await bus.kv.delete('dmx/fixture/77');
   });
 
   await t.test('a cue starts and stops effects, over its fade', async () => {
@@ -385,7 +475,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     const cue = (more) => ({ name: '', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [], ...more });
     const level = () => kv.get('dmx/effect/6/level');
     await bus.kv.put('dmx/group/6', { name: 'Spot', lines: [{ plus: true, target: 'fixture', from: 2, thru: false, to: 2 }] });
-    await bus.kv.put('dmx/effect/6', { name: 'On', master: 0, speedHz: 1, rows: [row] }); // full while it runs
+    await bus.kv.put('dmx/effect/6', { name: 'On', speedHz: 1, rows: [row] }); // full while it runs
     await bus.kv.put('dmx/cuelist/6', { name: 'Fx', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 });
     await bus.kv.put('dmx/cue/6/1', cue({ fadeSec: 1, effects: [{ effect: 6, level: 1 }] }));
     await bus.kv.put('dmx/cue/6/2', cue());

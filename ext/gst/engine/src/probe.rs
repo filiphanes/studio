@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use gstreamer as gst;
-use gstreamer::prelude::*;
+use gstreamer_gl as gst_gl;
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -111,7 +111,7 @@ const AUDIO_ENCODERS: &[&str] = &[
 ];
 
 /// The GPU the channel mixer renders on, as `gst/status#gpu` reports it: the backend is `gl` (the
-/// mixer's GL context on Apple's OpenGL, Mesa or a GPU driver), `adapter` is the GL renderer and `version` the GL
+/// engine's GL context on Apple's OpenGL, Mesa or a GPU driver), `adapter` is the GL renderer and `version` the GL
 /// version of that context. `software` is always false: there is no software GL fallback.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuInfo {
@@ -121,47 +121,11 @@ pub struct GpuInfo {
     pub software: bool,
 }
 
-/// The GPU of the channel mixer: a `glvideomixer` is made and taken to READY (which creates its GL display and
-/// context), its renderer and version are read, and it goes back to NULL. None when no GL context can be made.
-pub fn gpu_info() -> Option<GpuInfo> {
-    let mixer = gst::ElementFactory::make("glvideomixer")
-        .name("gpu-probe")
-        .build()
-        .ok()?;
-    // The probe uses the engine's shared display/application context, like every channel; a bare element
-    // would make a private context (and fail on a machine that cannot create one without a window server).
-    let pipeline = gst::Pipeline::new();
-    crate::engine_context::configure_pipeline(&pipeline);
-    let caps = gst::ElementFactory::make("capsfilter")
-        .property(
-            "caps",
-            gst::Caps::builder("video/x-raw")
-                .field("format", "RGBA")
-                .field("width", 64i32)
-                .field("height", 64i32)
-                .build(),
-        )
-        .build()
-        .ok()?;
-    let sink = gst::ElementFactory::make("fakesink")
-        .property("sync", false)
-        .build()
-        .ok()?;
-    pipeline.add_many([&mixer, &caps, &sink]).ok()?;
-    gst::Element::link_many([&mixer, &caps, &sink]).ok()?;
-    pipeline.set_state(gst::State::Paused).ok()?;
-    // The context is created on the GL thread asynchronously: wait for the property rather than reading once.
-    let mut ctx = None;
-    for _ in 0..25 {
-        ctx = crate::gl::context_of(&mixer);
-        if ctx.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let info = ctx.and_then(|ctx| crate::gl::info(&ctx));
-    let _ = pipeline.set_state(gst::State::Null);
-    let info = info?;
+/// The GPU of the channel mixer, read from the engine's shared GL context (`engine_context::gl_context`), which every
+/// mixer's own context shares with. A mixer cannot be asked at start: `glvideomixer` makes its context when it
+/// negotiates its output, which it never does without an input. None without a shared context.
+pub fn gpu_info(context: Option<&gst_gl::GLContext>) -> Option<GpuInfo> {
+    let info = crate::gl::info(context?)?;
     Some(GpuInfo {
         backend: "gl",
         adapter: info.renderer,

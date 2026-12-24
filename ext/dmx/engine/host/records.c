@@ -14,9 +14,9 @@
 /* ── keys ───────────────────────────────────────────────────────────── */
 typedef enum {
     K_NONE, K_BAD,
-    K_FAMILY, K_CT, K_FT, K_FIX, K_GROUP, K_PRESET, K_SM, K_EFFECT, K_CL, K_CUE, K_IFACE,
-    K_GROUP_MASTER, K_CL_LEVEL, K_CL_CURRENT, K_EFFECT_LEVEL, K_SM_BPM, K_PROG,
-    K_GM, K_BLACKOUT, K_TC_SOURCE, K_TC_FPS, K_TC_RUNNING, K_TC_POSITION,
+    K_FAMILY, K_CT, K_FT, K_FIX, K_GROUP, K_PRESET, K_EFFECT, K_CL, K_CUE, K_IFACE,
+    K_GROUP_MASTER, K_CL_LEVEL, K_CL_CURRENT, K_EFFECT_LEVEL, K_PROG,
+    K_GM, K_BLACKOUT, K_BPM, K_TC_SOURCE, K_TC_FPS, K_TC_RUNNING, K_TC_POSITION,
     K_CL_LIVE, K_EFFECT_LIVE, K_TC_LIVE, K_STATUS
 } kind_t;
 
@@ -51,6 +51,7 @@ static rkey_t parse_key(const char *key)
     if (n == 2) {
         if (IS(1, "gm")) r.k = K_GM;
         else if (IS(1, "blackout")) r.k = K_BLACKOUT;
+        else if (IS(1, "bpm")) r.k = K_BPM;
         else if (IS(1, "status")) r.k = K_STATUS;
         return r;
     }
@@ -94,7 +95,7 @@ static rkey_t parse_key(const char *key)
     if (n == 3) {
         k = IS(1, "family") ? K_FAMILY : IS(1, "channel-type") ? K_CT : IS(1, "fixture-type") ? K_FT
           : IS(1, "fixture") ? K_FIX : IS(1, "group") ? K_GROUP : IS(1, "preset") ? K_PRESET
-          : IS(1, "speed-master") ? K_SM : IS(1, "effect") ? K_EFFECT : IS(1, "cuelist") ? K_CL
+          : IS(1, "effect") ? K_EFFECT : IS(1, "cuelist") ? K_CL
           : IS(1, "interface") ? K_IFACE : K_NONE;
     } else {
         k = IS(1, "group") && IS(3, "master") ? K_GROUP_MASTER
@@ -102,8 +103,7 @@ static rkey_t parse_key(const char *key)
           : IS(1, "cuelist") && IS(3, "current") ? K_CL_CURRENT
           : IS(1, "cuelist") && IS(3, "live") ? K_CL_LIVE
           : IS(1, "effect") && IS(3, "level") ? K_EFFECT_LEVEL
-          : IS(1, "effect") && IS(3, "live") ? K_EFFECT_LIVE
-          : IS(1, "speed-master") && IS(3, "bpm") ? K_SM_BPM : K_NONE;
+          : IS(1, "effect") && IS(3, "live") ? K_EFFECT_LIVE : K_NONE;
     }
 #undef IS
     if (k == K_NONE) return r;
@@ -124,7 +124,6 @@ int rec_rank(const char *key)
     case K_FIX: return 4;
     case K_GROUP: return 5;
     case K_PRESET: return 6;
-    case K_SM: return 7;
     case K_EFFECT: return 8;
     case K_CL: return 9;
     case K_CUE: return 10;
@@ -314,39 +313,15 @@ static void apply_ft(dmx_id_t id, yyjson_val *o, yyjson_val *n)
         del(P("/fixture_type/%u/channels/%d", id, k));
 }
 
-/* DMX slots a fixture type occupies from its start address. */
-static int footprint(const dmx_show_t *Sh, int fti)
-{
-    int w = 0;
-    if (fti < 0) return 0;
-    const ft_t *ft = &Sh->ftypes[fti];
-    for (int i = 0; i < ft->n_chans; i++) {
-        int end = ft->chans[i].dmx_channel + (ft->chans[i].res == DMX_RES_16BIT ? 1 : 0);
-        if (end > w) w = end;
-    }
-    return w;
-}
-
+/* Fixtures may share addresses (the panels warn): the one with the highest id drives them. */
 static void apply_fixture(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
     if (find_fix(Sh, id) < 0) o = NULL;
     dmx_id_t ftid = (dmx_id_t)I(n, "fixtureType");
-    int uni = (int)I(n, "universe"), addr = (int)I(n, "address");
-    int fti = find_ft(Sh, ftid);
-    if (fti < 0) return failf("unknown fixture type %u", ftid);
+    int uni = (int)I(n, "universe");
+    if (find_ft(Sh, ftid) < 0) return failf("unknown fixture type %u", ftid);
     if (uni < 1 || uni > DMX_MAX_UNIVERSES) return failf("universe %d is out of range (1..%d)", uni, DMX_MAX_UNIVERSES);
-    int w = footprint(Sh, fti);
-    long a0 = (long)(uni - 1) * 512 + addr - 1, a1 = a0 + w;
-    for (int i = 0; i < Sh->n_fixtures && w > 0; i++) {
-        const fixture_t *f = &Sh->fixtures[i];
-        if (f->id == id) continue;
-        int fw = footprint(Sh, find_ft(Sh, f->ft_id));
-        long b0 = (long)(f->universe - 1) * 512 + f->address - 1, b1 = b0 + fw;
-        if (fw > 0 && a0 < b1 && b0 < a1)
-            return failf("fixture %u (universe %d, address %d..%ld) overlaps fixture %u (address %d..%ld)", id, uni,
-                         addr, (long)addr + w - 1, f->id, f->address, (long)f->address + fw - 1);
-    }
     if (o && !changed(o, n, "fixtureType") && !changed(o, n, "universe") && !changed(o, n, "address")) {
         AP_STR(P("/fixture/%u/name", id), "name");
         return;
@@ -377,6 +352,9 @@ static void apply_group(dmx_id_t id, yyjson_val *o, yyjson_val *n)
         AP_INT(P("/group/%u/lines/%zu/from", id, i), "from");
         AP_BOOL(P("/group/%u/lines/%zu/thru", id, i), "thru");
         AP_INT(P("/group/%u/lines/%zu/to", id, i), "to");
+        AP_INT(P("/group/%u/lines/%zu/subFrom", id, i), "subFrom");
+        AP_INT(P("/group/%u/lines/%zu/subTo", id, i), "subTo");
+        AP_INT(P("/group/%u/lines/%zu/every", id, i), "every");
         o = oo; n = nn;
     }
     for (int k = Sh->groups[gi].n_lines - 1; k >= (int)yyjson_arr_size(nl) && !g_failed; k--)
@@ -448,13 +426,53 @@ static void apply_cue(dmx_id_t cl, double cue, yyjson_val *o, yyjson_val *n)
     if (!g_failed) apply_cue_effects(cl, (float)cue, F(n, "effects"));
 }
 
+static pixel_area_t area_of(yyjson_val *a)
+{
+    dmx_id_t group = (dmx_id_t)I(a, "group");
+    return (pixel_area_t){ group ? DMX_SEL_GROUP : DMX_SEL_FIXTURE, group ? group : (dmx_id_t)I(a, "fixture"),
+                           (int)I(a, "columns"), (int)I(a, "rows"), B(a, "reverse") };
+}
+
+/* What an effect shows of frames of pixels: which fixtures have which cells. Where the areas are in the picture is not
+   the engine's (the frames come cut already), so moving one costs nothing here, and cutting or turning one no compile:
+   only other fixtures, groups or colors do. */
+static void apply_pixels(dmx_id_t id, yyjson_val *px)
+{
+    dmx_show_t *Sh = SHOW();
+    effect_t *e = &Sh->effects[find_effect(Sh, id)];
+    yyjson_val *areas = F(px, "areas"), *a;
+    size_t i, cnt;
+    long long cells = 0;
+    dmx_id_t types[3] = { (dmx_id_t)I(px, "red"), (dmx_id_t)I(px, "green"), (dmx_id_t)I(px, "blue") };
+    float gamma = (float)jnum(px, "gamma", 1);
+    int same = !memcmp(types, e->pixel_types, sizeof types) && e->n_areas == (int)yyjson_arr_size(areas);
+    yyjson_arr_foreach(areas, i, cnt, a) {
+        pixel_area_t to = area_of(a);
+        if (!to.id) return failf("area %d is of no fixture and no group", (int)i + 1);
+        cells += (long long)(to.columns ? to.columns : 1) * (to.rows ? to.rows : 1);
+        same = same && e->areas[i].target == to.target && e->areas[i].id == to.id;
+    }
+    if (cells > DMX_PIXELS_MAX) return failf("%lld pixels, an effect shows at most %d", cells, DMX_PIXELS_MAX);
+    if (same) {
+        e->gamma = gamma;
+        yyjson_arr_foreach(areas, i, cnt, a) e->areas[i] = area_of(a);
+        return dmx_show_apply_effects(tree_engine(H.tree));
+    }
+    dmx_show_effect_set_pixels(Sh, id, types[0], types[1], types[2], gamma);
+    yyjson_arr_foreach(areas, i, cnt, a) {
+        pixel_area_t to = area_of(a);
+        if (dmx_show_effect_add_area(Sh, id, to.target, to.id, to.columns, to.rows, to.reverse) < 0) return failf("%s", dmx_show_error(Sh));
+    }
+    tree_mark_structural(H.tree);
+}
+
 static void apply_effect(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
     if (find_effect(Sh, id) < 0) o = NULL;
     ap(P("/effect/%u/name", id), tree_str(S(n, "name")));
     AP_NUM(P("/effect/%u/speed", id), "speedHz");
-    AP_INT(P("/effect/%u/master", id), "master");
+    AP_BOOL(P("/effect/%u/tempo", id), "tempo");
     int ei = find_effect(Sh, id);
     if (ei < 0) return;
     yyjson_val *orows = F(o, "rows"), *nrows = F(n, "rows");
@@ -484,12 +502,7 @@ static void apply_effect(dmx_id_t id, yyjson_val *o, yyjson_val *n)
     }
     for (int k = Sh->effects[ei].n_rows - 1; k >= (int)yyjson_arr_size(nrows) && !g_failed; k--)
         del(P("/effect/%u/rows/%d", id, k));
-}
-
-static void apply_sm(dmx_id_t id, yyjson_val *o, yyjson_val *n)
-{
-    (void)o;
-    ap(P("/speedmaster/%u/name", id), tree_str(S(n, "name")));
+    if (!g_failed) apply_pixels(id, F(n, "pixels"));
 }
 
 static void apply_iface(dmx_id_t id, yyjson_val *o, yyjson_val *n)
@@ -617,7 +630,6 @@ static void apply_pending(kind_t kind, dmx_id_t id)
     const char *keys[2] = { NULL, NULL };
     if (kind == K_CL) { keys[0] = P("dmx/cuelist/%u/level", id); keys[1] = P("dmx/cuelist/%u/current", id); }
     else if (kind == K_EFFECT) keys[0] = P("dmx/effect/%u/level", id);
-    else if (kind == K_SM) keys[0] = P("dmx/speed-master/%u/bpm", id);
     for (int i = 0; i < 2 && keys[i]; i++) {
         char key[96];
         snprintf(key, sizeof key, "%s", keys[i]);
@@ -636,6 +648,7 @@ static void apply_live(const rkey_t *k, yyjson_val *v, int initial)
     switch (k->k) {
     case K_GM: ap("/master/grand", tree_num(yyjson_get_num(v))); break;
     case K_BLACKOUT: ap("/master/blackout", tree_bool(yyjson_get_bool(v))); break;
+    case K_BPM: ap("/master/bpm", tree_num(yyjson_get_num(v))); break;
     case K_GROUP_MASTER: ap(P("/master/%u", k->id), tree_num(yyjson_get_num(v))); break;
     case K_CL_LEVEL:
         if (find_cuelist(Sh, k->id) < 0) break;               /* applied when the cuelist arrives */
@@ -666,10 +679,6 @@ static void apply_live(const rkey_t *k, yyjson_val *v, int initial)
         if (!initial) engine_ready();
         ap(P("/effect/%u/level", k->id), tree_num(yyjson_get_num(v)));
         break;
-    case K_SM_BPM:
-        if (find_speedmaster(Sh, k->id) < 0) break;
-        ap(P("/speedmaster/%u/bpm", k->id), tree_num(yyjson_get_num(v)));
-        break;
     case K_PROG:
         if (!initial) engine_ready();
         ap(P("/programmer/values/%u/%d/%u", k->id, k->sub, k->ct), tree_num(yyjson_get_num(v)));
@@ -692,7 +701,6 @@ static int object_exists(const rkey_t *k)
     case K_FIX: return find_fix(Sh, k->id) >= 0;
     case K_GROUP: return find_group(Sh, k->id) >= 0;
     case K_PRESET: return find_preset(Sh, k->id) >= 0;
-    case K_SM: return find_speedmaster(Sh, k->id) >= 0;
     case K_EFFECT: return find_effect(Sh, k->id) >= 0;
     case K_CL: return find_cuelist(Sh, k->id) >= 0;
     case K_IFACE: return find_iface(Sh, k->id) >= 0;
@@ -713,7 +721,6 @@ static const char *object_path(const rkey_t *k)
     case K_FIX: return P("/fixture/%u", k->id);
     case K_GROUP: return P("/group/%u", k->id);
     case K_PRESET: return P("/preset/%u", k->id);
-    case K_SM: return P("/speedmaster/%u", k->id);
     case K_EFFECT: return P("/effect/%u", k->id);
     case K_CL: return P("/cuelist/%u", k->id);
     case K_CUE: return P("/cuelist/%u/cues/%s", k->id, cue_str(k->cue));
@@ -733,14 +740,13 @@ static void apply(const rkey_t *k, yyjson_val *o, yyjson_val *n, int initial)
     case K_FIX: apply_fixture(k->id, o, n); break;
     case K_GROUP: apply_group(k->id, o, n); break;
     case K_PRESET: apply_preset(k->id, o, n); break;
-    case K_SM: apply_sm(k->id, o, n); break;
     case K_EFFECT: apply_effect(k->id, o, n); break;
     case K_CL: apply_cuelist(k->id, o, n); break;
     case K_CUE: apply_cue(k->id, k->cue, o, n); break;
     case K_IFACE: apply_iface(k->id, o, n); break;
     default: apply_live(k, n, initial); return;
     }
-    if (!g_failed && !existed && (k->k == K_CL || k->k == K_EFFECT || k->k == K_SM)) apply_pending(k->k, k->id);
+    if (!g_failed && !existed && (k->k == K_CL || k->k == K_EFFECT)) apply_pending(k->k, k->id);
     if (!g_failed && k->k == K_CL) rec_publish_live(k->id, 0);
     if (!g_failed && k->k == K_CUE) rec_publish_live(k->id, 0);
 }
@@ -768,7 +774,7 @@ static void unapply(const rkey_t *k, const char *key)
     }
     const char *path = object_path(k);
     switch (k->k) {
-    case K_FAMILY: case K_CT: case K_FT: case K_GROUP: case K_PRESET: case K_SM: case K_EFFECT:
+    case K_FAMILY: case K_CT: case K_FT: case K_GROUP: case K_PRESET: case K_EFFECT:
     case K_CUE: case K_IFACE: case K_FIX: case K_CL:
         if (object_exists(k)) del(path);
         break;
@@ -782,7 +788,6 @@ static void unapply(const rkey_t *k, const char *key)
         remove_key_cascade(P("dmx/effect/%u/level", k->id));
         remove_key_cascade(P("dmx/effect/%u/live", k->id));
         break;
-    case K_SM: remove_key_cascade(P("dmx/speed-master/%u/bpm", k->id)); break;
     case K_FIX:
         n = kv_keys(P("dmx/programmer/%u/", k->id), &keys);
         for (int i = 0; i < n; i++) remove_key_cascade(keys[i]);
@@ -803,6 +808,7 @@ static void unapply(const rkey_t *k, const char *key)
     /* live keys go back to their defaults */
     case K_GM: ap("/master/grand", tree_num(1)); break;
     case K_BLACKOUT: ap("/master/blackout", tree_bool(0)); break;
+    case K_BPM: ap("/master/bpm", tree_num(120)); break;
     case K_GROUP_MASTER: ap(P("/master/%u", k->id), tree_num(1)); break;
     case K_CL_LEVEL: if (find_cuelist(SHOW(), k->id) >= 0) ap(P("/cuelist/%u/level", k->id), tree_num(1)); break;
     case K_CL_CURRENT:
@@ -812,7 +818,6 @@ static void unapply(const rkey_t *k, const char *key)
         }
         break;
     case K_EFFECT_LEVEL: if (find_effect(SHOW(), k->id) >= 0) ap(P("/effect/%u/level", k->id), tree_num(0)); break;
-    case K_SM_BPM: if (find_speedmaster(SHOW(), k->id) >= 0) ap(P("/speedmaster/%u/bpm", k->id), tree_num(120)); break;
     case K_PROG: del(P("/programmer/values/%u/%d/%u", k->id, k->sub, k->ct)); break;
     case K_TC_SOURCE: ap("/timecode/source", tree_str("off")); break;
     case K_TC_FPS: ap("/timecode/fps", tree_num(30)); break;
@@ -1122,7 +1127,8 @@ static void put_output(const char *key, const char *json)
 /* Where the running effects are, for the engines in the browsers: `cycles` run
    at hub time `at`, at `speedHz` cycles per second. Written when an effect
    starts, stops or changes its speed, and when it is not where the last record
-   puts it (a new engine, a hub clock that was set). */
+   puts it (a new engine, a hub clock that was set), and when its areas are cut
+   into other cells (a fixture that came into a group). */
 static void effects_frame(double now)
 {
     /* what a cue has set, as any client would (without applying it again) */
@@ -1147,16 +1153,20 @@ static void effects_frame(double now)
         if (n < n_last && last[n].run.id == r.id) {
             const dmx_effect_run_t *l = &last[n].run;
             double off = l->cycles + (now - last[n].at) / 1000 * l->speed - r.cycles;
-            if (running == l->running && (!running || (l->speed == r.speed && fabs(off) < 0.02))) continue;
+            if (running == l->running && r.cut == l->cut && (!running || (l->speed == r.speed && fabs(off) < 0.02))) continue;
         } else if (!running && !kv_find(P("dmx/effect/%u/live", r.id))) {
             last[n].run = r;            /* never ran: nothing to say */
             continue;
         }
         last[n].run = r;
         last[n].at = now;
-        char json[160];
-        snprintf(json, sizeof json, "{\"running\":%s,\"cycles\":%.4f,\"at\":%.1f,\"speedHz\":%.5f}",
-                 running ? "true" : "false", r.cycles, now, (double)r.speed);
+        /* the sampler cuts the picture as the engine does: it is told the cells of the areas that leave them to it */
+        static char json[192 + 6 * CAP_EFF_AREAS];
+        int len = snprintf(json, sizeof json, "{\"running\":%s,\"cycles\":%.4f,\"at\":%.1f,\"speedHz\":%.5f",
+                           running ? "true" : "false", r.cycles, now, (double)r.speed);
+        for (int k = 0, c; r.cut && (c = dmx_show_effect_cells(tree_engine(H.tree), r.id, k)) >= 0; k++)
+            len += snprintf(json + len, sizeof json - (size_t)len, "%s%d", k ? "," : ",\"cells\":[", c);
+        snprintf(json + len, sizeof json - (size_t)len, r.cut ? "]}" : "}");
         put_output(P("dmx/effect/%u/live", r.id), json);
     }
     n_last = n;

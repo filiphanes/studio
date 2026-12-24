@@ -1,6 +1,6 @@
 /**
  * What the audio panels share: the choice of desk and its state with the banner, writing a parameter, the scene menu, and the
- * strips' names and colours. Nothing here keeps state of its own.
+ * strips' names and colors. Nothing here keeps state of its own.
  *
  * A panel shows one desk at a time. All it has of that desk is a view (`ctx.openView`) made for it, and another desk is another
  * view: no fader on the screen can move a strip of a desk that is not the one shown.
@@ -421,14 +421,14 @@ export function stripName(desk, kind, n) {
   const [code, title] = [stripLabel(kind, n), stripTitle(desk, kind, n)];
   return title === code ? code : `${code} · ${title}`;
 }
-export const stripColour = (desk, kind, n) => desk.get('about')?.colors[desk.get(`${kind}/${n}/color`)] || 'var(--border-strong)';
+export const stripColor = (desk, kind, n) => desk.get('about')?.colors[desk.get(`${kind}/${n}/color`)] || 'var(--border-strong)';
 
-/** A strip to be chosen among others: its name and colour, pressed when it is chosen; `mark` is what it says then (its place). */
+/** A strip to be chosen among others: its name and color, pressed when it is chosen; `mark` is what it says then (its place). */
 export function pickButton(ctx, desk, [kind, n], { on, mark = null, onPress }) {
   const { h } = ctx.ui;
   const [code, title] = [stripLabel(kind, n), stripTitle(desk, kind, n)];
   const el = h('button', { type: 'button', class: `wm-pick${on ? ' on' : ''}`, 'data-pick': `${kind}/${n}`, 'aria-pressed': String(on) }, h('b', {}, title), title === code ? null : h('small', {}, code), on && mark !== null ? h('i', {}, mark) : null);
-  el.style.setProperty('--wm-c', stripColour(desk, kind, n));
+  el.style.setProperty('--wm-c', stripColor(desk, kind, n));
   el.addEventListener('click', onPress);
   return el;
 }

@@ -39,10 +39,10 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `media.playPause` (`command/media/playPause`) | object or string: `channel`: string | `k` | **Play / pause the media channel.** Needs the Media panel; pauses or resumes playout of the channel it is showing. |
-| `media.restart` (`command/media/restart`) | object or string: `channel`: string | — | **Restart the media item.** Needs the Media panel; seeks the channel back to its start and plays. |
-| `media.stop` (`command/media/stop`) | object or string: `channel`: string | `shift+k` | **Stop the media channel.** Needs the Media panel; takes the channel it is showing off air and keeps its position. (idempotent) |
-| `media.take` (`command/media/take`) | object: `channel`: string (required); `file`: string (required; at least 1 char); `transition`: object or null {`duration`: integer (required; ≥ 0; default `800`); `style`: string (required; `cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`)} | — | **Take a file.** Puts a file on a media channel, with a transition when it is given one. |
+| `media.playPause` (`media/@command/playPause`) | object or string: `channel`: string | `k` | **Play / pause the media channel.** Needs the Media panel; pauses or resumes playout of the channel it is showing. |
+| `media.restart` (`media/@command/restart`) | object or string: `channel`: string | — | **Restart the media item.** Needs the Media panel; seeks the channel back to its start and plays. |
+| `media.stop` (`media/@command/stop`) | object or string: `channel`: string | `shift+k` | **Stop the media channel.** Needs the Media panel; takes the channel it is showing off air and keeps its position. (idempotent) |
+| `media.take` (`media/@command/take`) | object: `channel`: string (required); `file`: string (required; at least 1 char); `transition`: object or null {`duration`: integer (required; ≥ 0; default `800`); `style`: string (required; `cut`, `fade`, `dip`, `slide`, `zoom`; default `"fade"`)} | — | **Take a file.** Puts a file on a media channel, with a transition when it is given one. |
 
 ## Events
 

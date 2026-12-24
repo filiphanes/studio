@@ -16,7 +16,7 @@
  *         cl[c][i] = xfade(fbuf[c][i], to[c][i], c) * level_c   (cuelist+scale)
  *         vals[i]  = blend(vals[i], cl[c][i])         (HTP=max LTP=copy MIN/MULT)
  *     out[i] = vals[i]                                  (node_copy)
- *     effect rows that set a level (absolute, attracted)
+ *     effects: pixels, then the rows that set a level (absolute, attracted)
  *     programmer: out[i] = its value where it has one   (LTP-replace)
  *     effect rows that change the level there is (relative, scale)
  *     if reactGM[i]:  wire[w(i)] = quantize8(out[i] * gm)
@@ -122,7 +122,7 @@ static void ft_free(ft_t *f)            { free(f->chans); free(f->gobos); }
 static void group_free(group_t *g)      { free(g->lines); }
 static void preset_free(preset_t *p)    { free(p->vals); }
 static void cue_free(cue_t *c)          { free(c->entries); free(c->fx); }
-static void effect_free(effect_t *e)    { free(e->rows); }
+static void effect_free(effect_t *e)    { free(e->rows); free(e->areas); }
 static void cuelist_free(cuelist_t *cl)
 {
     for (int i = 0; i < cl->n_cues; i++) cue_free(&cl->cues[i]);
@@ -131,7 +131,11 @@ static void cuelist_free(cuelist_t *cl)
 
 /* ── lifecycle ─────────────────────────────────────────────────────── */
 dmx_show_t *dmx_show_create(void)
-{ return (dmx_show_t *)calloc(1, sizeof(dmx_show_t)); }
+{
+    dmx_show_t *s = (dmx_show_t *)calloc(1, sizeof(dmx_show_t));
+    if (s) s->bpm = 120.0f;
+    return s;
+}
 
 void dmx_show_destroy(dmx_show_t *s)
 {
@@ -208,38 +212,9 @@ int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id)
     return 0;
 }
 
-/* ── speed masters (todo/06) ─────────────────────────────────────── */
-int find_speedmaster(const dmx_show_t *s, dmx_id_t id)
-{ for (int i = 0; i < s->n_speedmasters; i++) if (s->speedmasters[i].id == id) return i; return -1; }
-
-dmx_id_t dmx_show_add_speedmaster(dmx_show_t *s, dmx_id_t id,
-                                  const char *name, float bpm)
-{
-    if (!s) return DMX_ID_NONE;
-    if (id == DMX_ID_NONE || find_speedmaster(s, id) >= 0)
-        return fail(s, "speedmaster: duplicate id");
-    if (s->n_speedmasters >= CAP_SPEEDMASTERS)
-        return fail(s, "speedmaster: cap reached");
-    speedmaster_t *sm = &s->speedmasters[s->n_speedmasters];
-    memset(sm, 0, sizeof *sm);
-    sm->id = id;
-    snprintf(sm->name, sizeof sm->name, "%.47s",
-             name && name[0] ? name : "Speed");
-    /* leaf contract MIN 0: NaN/negative → 0 (= paused), cap 1000 bpm. */
-    if (!(bpm >= 0.0f)) bpm = 0.0f;
-    if (bpm > 1000.0f) bpm = 1000.0f;
-    sm->bpm = bpm;
-    return s->speedmasters[s->n_speedmasters++].id;
-}
-
-int dmx_show_delete_speedmaster(dmx_show_t *s, dmx_id_t id)
-{
-    int i = find_speedmaster(s, id);
-    if (i < 0) return fail_i(s, "speedmaster: not found");
-    for (int k = i; k < s->n_speedmasters - 1; k++) s->speedmasters[k] = s->speedmasters[k + 1];
-    s->n_speedmasters--;
-    return 0;
-}
+/* ── tempo ────────────────────────────────────────────────────────── */
+void dmx_show_set_bpm(dmx_show_t *s, float bpm)
+{ if (s) s->bpm = !(bpm >= 0.0f) ? 0.0f : bpm > 1000.0f ? 1000.0f : bpm; }
 
 /* ── id lookup (by id) ────────────────────────────────────────────── */
 int find_fam    (const dmx_show_t *s, dmx_id_t id){ for(int i=0;i<s->n_families;i++) if(s->families[i].id==id) return i; return -1; }
@@ -337,7 +312,11 @@ dmx_id_t dmx_show_add_fixture(dmx_show_t *s, dmx_id_t id, const char *name,
     if (universe < 1 || universe > DMX_MAX_UNIVERSES || address < 1 || address > 512)
         return fail(s, "fixture: bad patch (universe 1..DMX_MAX_UNIVERSES, address 1..512)");
     ROOM(fail, s, "fixture", s->fixtures, s->cap_fixtures, s->n_fixtures, CAP_FIXTURES);
-    fixture_t *f = &s->fixtures[s->n_fixtures++];
+    /* In id order, however the records arrive: of fixtures that share an address the last one here drives it, so
+       it is the same one after a restart and in the browser's mirror. */
+    int at = s->n_fixtures++;
+    for (; at > 0 && s->fixtures[at - 1].id > id; at--) s->fixtures[at] = s->fixtures[at - 1];
+    fixture_t *f = &s->fixtures[at];
     f->id = id; f->ft_id = ft_id; f->universe = universe; f->address = address;
     snprintf(f->name, sizeof(f->name), "%s", name ? name : "");
     return id;
@@ -368,6 +347,17 @@ int dmx_show_group_add_line(dmx_show_t *s, dmx_id_t group_id,
     group_line_t *l = &g->lines[g->n_lines++];
     l->plus = plus ? 1 : 0; l->target = target;
     l->from = from; l->thru = thru ? 1 : 0; l->to = to;
+    l->sub_from = l->sub_to = 0; l->every = 1;
+    return 0;
+}
+
+int dmx_show_group_line_parts(dmx_show_t *s, dmx_id_t group_id, int sub_from, int sub_to, int every)
+{
+    int gi = s ? find_group(s, group_id) : -1;
+    if (gi < 0 || !s->groups[gi].n_lines) return fail_i(s, "group_line_parts: no such line");
+    if (sub_from < 0 || sub_to < 0) return fail_i(s, "group_line_parts: parts are 0 or more");
+    group_line_t *l = &s->groups[gi].lines[s->groups[gi].n_lines - 1];
+    l->sub_from = sub_from; l->sub_to = sub_to; l->every = every > 1 ? every : 1;
     return 0;
 }
 
@@ -472,14 +462,14 @@ int dmx_show_cue_add_effect(dmx_show_t *s, dmx_id_t cl_id, float cue_id, dmx_id_
 
 /* ── effects ──────────────────────────────────────────────────────── */
 dmx_id_t dmx_show_add_effect(dmx_show_t *s, dmx_id_t id, const char *name,
-                             float speed_hz, dmx_id_t master_id, float level)
+                             float speed_hz, int tempo, float level)
 {
     if (!s) return DMX_ID_NONE;
     if (id == DMX_ID_NONE) return fail(s, "effect: id 0 invalid");
     if (find_effect(s, id) >= 0) return fail(s, "effect: duplicate id");
     ROOM(fail, s, "effect", s->effects, s->cap_effects, s->n_effects, CAP_EFFECTS);
     effect_t *e = &s->effects[s->n_effects++];
-    e->id = id; e->speed_hz = speed_hz; e->master_id = master_id; e->level = level;
+    e->id = id; e->speed_hz = speed_hz; e->tempo = tempo; e->level = level;
     snprintf(e->name, sizeof(e->name), "%s", name ? name : "");
     return id;
 }
@@ -493,6 +483,28 @@ int dmx_show_effect_add_row(dmx_show_t *s, dmx_id_t eff_id, const dmx_effect_row
     effect_t *e = &s->effects[ei];
     ROOM(fail_i, s, "effect_add_row", e->rows, e->cap_rows, e->n_rows, CAP_EFF_ROWS);
     e->rows[e->n_rows++] = *row;
+    return 0;
+}
+
+int dmx_show_effect_set_pixels(dmx_show_t *s, dmx_id_t eff_id, dmx_id_t red, dmx_id_t green, dmx_id_t blue, float gamma)
+{
+    int ei = s ? find_effect(s, eff_id) : -1;
+    if (ei < 0) return fail_i(s, "effect_set_pixels: unknown effect");
+    effect_t *e = &s->effects[ei];
+    e->pixel_types[0] = red; e->pixel_types[1] = green; e->pixel_types[2] = blue;
+    e->gamma = gamma;
+    e->n_areas = 0;
+    return 0;
+}
+
+int dmx_show_effect_add_area(dmx_show_t *s, dmx_id_t eff_id, int target, dmx_id_t id, int columns, int rows, int reverse)
+{
+    int ei = s ? find_effect(s, eff_id) : -1;
+    if (ei < 0) return fail_i(s, "effect_add_area: unknown effect");
+    if (columns < 0 || rows < 0) return fail_i(s, "effect_add_area: columns and rows are 0 or more");
+    effect_t *e = &s->effects[ei];
+    ROOM(fail_i, s, "effect_add_area", e->areas, e->cap_areas, e->n_areas, CAP_EFF_AREAS);
+    e->areas[e->n_areas++] = (pixel_area_t){ target, id, columns, rows, reverse };
     return 0;
 }
 
@@ -586,6 +598,27 @@ typedef struct {
     dmxe_buf_t params;      /* DMXE_FX_*, live */
 } row_live_t;
 
+/* One area of them: `total` subfixtures share its `cells`, which start at `base`. */
+typedef struct { int total, cells, base; } area_live_t;
+
+/* The frames of pixels an effect shows. A frame is turned into levels once, when
+   it comes; a tick only mixes them in. Which area a channel is of and its place
+   there are compiled; which cell that is follows the areas live (pixels_cut). */
+typedef struct {
+    int        n;           /* channels it sets, 0 without any */
+    int        n_areas;
+    int        cells;       /* of a frame, 3 bytes each */
+    uint32_t   cut;         /* see dmx_effect_run_t */
+    int        seen;        /* a frame has come since the effect started */
+    dmxe_buf_t sel;         /* their indices in `out`, then their levels */
+    dmxe_buf_t all;         /* how much of them there is, live */
+    area_live_t *areas;     /* [n_areas] */
+    uint32_t  *place;       /* [n] PLACE() of each */
+    int       *src;         /* [n] the byte of a frame that each shows */
+    float      gamma;       /* of the table: */
+    float     *levels;      /* [256] the level of a byte */
+} pixels_live_t;
+
 typedef struct {
     dmx_id_t show_id;
     int      row0;          /* rows[row0 ..], one per row of the show's effect */
@@ -596,6 +629,7 @@ typedef struct {
     int      taken;         /* a cue set `to`: see dmx_show_effect_taken */
     float    speed;         /* cycles per second */
     double   cycles;        /* run since it started */
+    pixels_live_t px;
 } eff_live_t;
 
 /* One active group master: a live 1-float scalar (0 = off, 1 = unity)
@@ -606,6 +640,18 @@ typedef struct {
     dmxe_buf_t buf;
 } master_t;
 #define MAX_MASTERS 32
+
+/* The parts of a show's fixtures (a fixture's subfixtures by number, 0 being the
+   whole fixture's own channels; one 0 for a fixture without channels), and which
+   of them every group selects, in its order. */
+typedef struct {
+    int       n_parts;
+    uint16_t *fix;          /* [n_parts] the index of its fixture */
+    uint8_t  *sub;          /* [n_parts] */
+    int      *first;        /* [n_fixtures + 1] where the parts of each fixture start */
+    uint16_t *list;         /* the selections, one after another */
+    int      *at, *n;       /* [n_groups] where in `list` a group's is, and how long */
+} group_sel_t;
 
 struct dmx_show_engine_s {
     const dmx_show_t *src;       /* back-pointer for live goto */
@@ -641,7 +687,8 @@ struct dmx_show_engine_s {
     int      n_follow;
     /* compile scratch, sized to the show (never on the stack: a small
        target's task stack is a few KB), freed with the engine */
-    uint8_t *group_sets;          /* [n_groups][n_fixtures] group_table() */
+    group_sel_t groups;           /* what every group selects */
+    int     *fix_attrs;           /* [n_fixtures + 1] where the attrs of each fixture start */
     int     *scratch_sel;         /* [n_attrs] an effect row's attrs */
     float   *scratch_place;       /* [n_attrs] and their places in the wave */
     char error[CAP_ERR];
@@ -691,71 +738,279 @@ static int line_has(const group_line_t *l, dmx_id_t id)
     return l->from <= l->to ? id >= l->from && id <= l->to : id >= l->to && id <= l->from;
 }
 
-/* The fixtures of every group: a table [n_groups][n_fixtures] of 0/1, malloc'd
-   (NULL: no memory). Lines apply in order, a group line adds or removes what
-   the groups it names select. Groups named by others are resolved first, pass
-   by pass (no recursion: a small target's stack is a few KB); a group that
-   leads back to itself adds nothing there. */
-static uint8_t *group_table(const dmx_show_t *s)
+/* The indices of n records by their ids, malloc'd. `ids` is the id of the first, `size` the step to the next. They mostly
+   stand by id already. */
+static int *by_id(const dmx_id_t *ids, size_t size, int n)
 {
-    int F = s->n_fixtures, G = s->n_groups;
-    uint8_t *table = (uint8_t *)calloc((size_t)(G ? G : 1), (size_t)(F ? F : 1));
-    uint8_t *done = (uint8_t *)calloc((size_t)(G ? G : 1), 1);
-    if (!table || !done) { free(table); free(done); return NULL; }
-    for (int left = G, cycle = 0; left;) {
+#define ID_OF(i) (*(const dmx_id_t *)(const void *)((const char *)ids + (size_t)(i) * size))
+    int *out = (int *)malloc((size_t)(n ? n : 1) * sizeof *out);
+    for (int i = 0; out && i < n; i++) {
+        int at = i;
+        for (; at > 0 && ID_OF(out[at - 1]) > ID_OF(i); at--) out[at] = out[at - 1];
+        out[at] = i;
+    }
+    return out;
+#undef ID_OF
+}
+
+static void groups_free(group_sel_t *sel)
+{
+    free(sel->fix); free(sel->sub); free(sel->first); free(sel->list); free(sel->at); free(sel->n);
+    memset(sel, 0, sizeof *sel);
+}
+
+/* The parts of all fixtures, in patch order. */
+static int parts_list(const dmx_show_t *s, group_sel_t *sel)
+{
+    int most = 0;
+    for (int fi = 0; fi < s->n_fixtures; fi++) {
+        int ft = find_ft(s, s->fixtures[fi].ft_id);
+        most += ft >= 0 && s->ftypes[ft].n_chans ? s->ftypes[ft].n_chans : 1;
+    }
+    if (most > 65535) return -1;
+    sel->fix = (uint16_t *)malloc((size_t)(most ? most : 1) * sizeof *sel->fix);
+    sel->sub = (uint8_t *)malloc((size_t)(most ? most : 1));
+    sel->first = (int *)malloc(((size_t)s->n_fixtures + 1) * sizeof *sel->first);
+    if (!sel->fix || !sel->sub || !sel->first) return -1;
+    for (int fi = 0; fi < s->n_fixtures; fi++) {
+        int ft = find_ft(s, s->fixtures[fi].ft_id), n = ft < 0 ? 0 : s->ftypes[ft].n_chans;
+        uint8_t has[256] = { 0 };
+        for (int c = 0; c < n; c++) has[s->ftypes[ft].chans[c].sub_id & 255] = 1;
+        if (!n) has[0] = 1;
+        sel->first[fi] = sel->n_parts;
+        for (int sub = 0; sub < 256; sub++) {
+            if (!has[sub]) continue;
+            sel->fix[sel->n_parts] = (uint16_t)fi;
+            sel->sub[sel->n_parts++] = (uint8_t)sub;
+        }
+    }
+    sel->first[s->n_fixtures] = sel->n_parts;
+    return 0;
+}
+
+/* A line being applied to a selection: it goes over the parts it names. */
+typedef struct {
+    const group_sel_t  *sel;
+    const group_line_t *l;
+    uint16_t *list;         /* the selection, n long; `in` says which parts are there */
+    uint8_t  *in;
+    int       n;
+    int       fix, nth, part;   /* the fixture it is at, how many before it, how many parts of it before this one */
+} line_walk_t;
+
+/* The next part that the line names. Every nth counts the parts of each fixture where the line names parts, else fixtures. */
+static void line_part(line_walk_t *w, int p)
+{
+    const group_line_t *l = w->l;
+    if (l->sub_from) {
+        int to = l->sub_to ? l->sub_to : l->sub_from, sub = w->sel->sub[p];
+        if (sub < (l->sub_from < to ? l->sub_from : to) || sub > (l->sub_from < to ? to : l->sub_from)) return;
+    }
+    if (w->sel->fix[p] != w->fix) { w->fix = w->sel->fix[p]; w->nth++; w->part = 0; }
+    int k = l->sub_from ? w->part++ : w->nth;
+    if (l->every > 1 && k % l->every) return;
+    if (l->plus && !w->in[p]) w->list[w->n++] = (uint16_t)p;
+    w->in[p] = l->plus ? 1 : 0;
+}
+
+/* The parts that every group selects, in its order, or -1 (no memory). Lines
+   apply in order, a range by id from its first end to its other one, the same
+   for parts; a part stands where it was added first. A group line adds or
+   removes what the groups it names select. Groups named by others are resolved
+   first, pass by pass (no recursion: a small target's stack is a few KB); a
+   group that leads back to itself adds nothing there. */
+static int groups_resolve(const dmx_show_t *s, group_sel_t *sel)
+{
+    const int F = s->n_fixtures, G = s->n_groups;
+    memset(sel, 0, sizeof *sel);
+    if (parts_list(s, sel) < 0) { groups_free(sel); return -1; }
+    const size_t P = sel->n_parts ? (size_t)sel->n_parts : 1;
+    int total = 0;
+    sel->at = (int *)calloc((size_t)G + 1, sizeof *sel->at);
+    sel->n = (int *)calloc((size_t)G + 1, sizeof *sel->n);
+    uint16_t *list = (uint16_t *)malloc(P * sizeof *list);
+    uint8_t *done = (uint8_t *)calloc((size_t)G + 1, 1), *in = (uint8_t *)malloc(P);
+    int *fixtures = by_id(F ? &s->fixtures->id : NULL, sizeof *s->fixtures, F), *groups = by_id(G ? &s->groups->id : NULL, sizeof *s->groups, G);
+    int ok = sel->at && sel->n && list && done && in && fixtures && groups;
+    for (int left = ok ? G : 0, cycle = 0; left && ok;) {
         int before = left;
-        for (int gi = 0; gi < G; gi++) {
+        for (int gi = 0; gi < G && ok; gi++) {
             const group_t *g = &s->groups[gi];
             int wait = done[gi];
             for (int li = 0; li < g->n_lines && !wait && !cycle; li++)
                 for (int k = 0; k < G && !wait && g->lines[li].target != DMX_SEL_FIXTURE; k++)
                     wait = k != gi && !done[k] && line_has(&g->lines[li], s->groups[k].id);
             if (wait) continue;
-            uint8_t *set = table + (size_t)gi * (size_t)F;
+            line_walk_t w = { .sel = sel, .list = list, .in = in };
+            memset(in, 0, P);
             for (int li = 0; li < g->n_lines; li++) {
-                const group_line_t *l = &g->lines[li];
-                if (l->target == DMX_SEL_FIXTURE) {
-                    for (int f = 0; f < F; f++)
-                        if (line_has(l, s->fixtures[f].id)) set[f] = l->plus ? 1 : 0;
-                    continue;
+                const group_line_t *l = w.l = &g->lines[li];
+                const int fixed = l->target == DMX_SEL_FIXTURE, of = fixed ? F : G, down = l->thru && l->from > l->to;
+                w.fix = w.nth = -1;
+                for (int j = 0; j < of; j++) {
+                    const int i = (fixed ? fixtures : groups)[down ? of - 1 - j : j];
+                    if (!line_has(l, fixed ? s->fixtures[i].id : s->groups[i].id)) continue;
+                    if (!fixed) {
+                        for (int k = 0; i != gi && done[i] && k < sel->n[i]; k++) line_part(&w, sel->list[sel->at[i] + k]);
+                        continue;
+                    }
+                    const int a = sel->first[i], b = sel->first[i + 1], back = l->sub_to && l->sub_to < l->sub_from;
+                    for (int k = 0; k < b - a; k++) line_part(&w, back ? b - 1 - k : a + k);
                 }
-                for (int k = 0; k < G; k++) {
-                    if (k == gi || !done[k] || !line_has(l, s->groups[k].id)) continue;
-                    const uint8_t *of = table + (size_t)k * (size_t)F;
-                    for (int f = 0; f < F; f++) if (of[f]) set[f] = l->plus ? 1 : 0;
-                }
+                if (l->plus) continue;
+                int n = 0;
+                for (int k = 0; k < w.n; k++) if (in[list[k]]) list[n++] = list[k];
+                w.n = n;
             }
+            if (w.n) {
+                uint16_t *all = (uint16_t *)realloc(sel->list, (size_t)(total + w.n) * sizeof *all);
+                if (!all) { ok = 0; break; }
+                sel->list = all;
+                memcpy(all + total, list, (size_t)w.n * sizeof *all);
+            }
+            sel->at[gi] = total;
+            sel->n[gi] = w.n;
+            total += w.n;
             done[gi] = 1;
             left--;
         }
         cycle = left == before;   /* what is left only waits for itself */
     }
+    free(list);
     free(done);
-    return table;
+    free(in);
+    free(fixtures);
+    free(groups);
+    if (!ok) groups_free(sel);
+    return ok ? 0 : -1;
 }
 
-/* The attrs an effect row moves, in out (room for se->n_attrs): the group's
-   fixtures in show order, each with every subfixture that has the channel type
-   (the cells of an LED bar, by number; a subfixture counts once). */
+/* Parts [from, to) of a selection that are of one fixture: `to` for the ones from `from` on. `list` NULL: all parts in order. */
+#define PART(list, k) ((list) ? (int)(list)[k] : (k))
+static int fixture_run(const group_sel_t *sel, const uint16_t *list, int from, int count)
+{
+    int to = from + 1;
+    while (to < count && sel->fix[PART(list, to)] == sel->fix[PART(list, from)]) to++;
+    return to;
+}
+
+/* The attrs an effect row moves, in out (room for se->n_attrs): every part of
+   the group that has the channel type, in the group's order (the cells of an
+   LED bar; a part counts once). */
 static int resolve_group_attrs(const dmx_show_t *s, const dmx_show_engine_t *se,
                                dmx_id_t group_id, dmx_id_t channel_type, int *out)
 {
-    int gi = find_group(s, group_id), n = 0, ai = 0;
+    int gi = find_group(s, group_id), n = 0;
     if (gi < 0) return 0;
-    const uint8_t *set = se->group_sets + (size_t)gi * (size_t)s->n_fixtures;
-    for (int fi = 0; fi < s->n_fixtures; fi++) {
-        int first = n;
-        for (; ai < se->n_attrs && se->attrs[ai].fixture_id == s->fixtures[fi].id; ai++) {
-            if (!set[fi] || se->attrs[ai].channel_type != channel_type) continue;
-            int sub = se->attrs[ai].sub_id, at = n;
-            while (at > first && se->attrs[out[at - 1]].sub_id > sub) at--;
-            if (at > first && se->attrs[out[at - 1]].sub_id == sub) continue;
-            memmove(out + at + 1, out + at, (size_t)(n - at) * sizeof *out);
-            out[at] = ai;
-            n++;
-        }
+    const group_sel_t *sel = &se->groups;
+    const uint16_t *list = sel->list + sel->at[gi];
+    for (int k = 0, end; k < sel->n[gi]; k = end) {
+        const int fi = sel->fix[list[k]];
+        int16_t of[256];                  /* its attr of each part */
+        memset(of, -1, sizeof of);
+        end = fixture_run(sel, list, k, sel->n[gi]);
+        for (int ai = se->fix_attrs[fi + 1] - 1; ai >= se->fix_attrs[fi]; ai--)
+            if (se->attrs[ai].channel_type == channel_type) of[se->attrs[ai].sub_id & 255] = (int16_t)ai;
+        for (int j = k; j < end; j++) if (of[sel->sub[list[j]]] >= 0) out[n++] = of[sel->sub[list[j]]];
     }
     return n;
+}
+
+/* An area and a place in it, in one number: there are at most CAP_EFF_AREAS of the one and CAP_CHANNELS of the other. */
+#define PLACE(area, nth)  ((uint32_t)(area) << 16 | (uint32_t)(nth))
+#define PLACE_AREA(p)     ((int)((p) >> 16))
+#define PLACE_NTH(p)      ((int)((p) & 0xffff))
+#define PLACE_NONE        0xffffffffu
+
+/* The color of a frame that an attr shows: 0 red, 1 green, 2 blue, or -1. */
+static int pixel_color(const effect_t *eff, const attr_t *a)
+{
+    for (int c = 2; c >= 0; c--) if (eff->pixel_types[c] && a->channel_type == eff->pixel_types[c]) return c;
+    return -1;
+}
+
+/* Which attr shows which place of which area of an effect, in place: per attr
+   (room for se->n_attrs) one, or PLACE_NONE. The places of an area are the parts
+   of its fixture by number, or of its group in the group's order, that have a
+   color channel; part 0 is left out where others of its fixture have one (it is
+   then the whole fixture's). A part named again shows the last area. `areas`
+   gets their totals (or is NULL). Returns how many attrs are set. */
+static int resolve_pixels(const dmx_show_t *s, const dmx_show_engine_t *se, const effect_t *eff, uint32_t *place, area_live_t *areas)
+{
+    const attr_t *a = se->attrs;
+    const group_sel_t *sel = &se->groups;
+    int n = 0, hint = 0;
+    for (int i = 0; i < se->n_attrs; i++) place[i] = PLACE_NONE;
+    for (int k = 0; k < eff->n_areas; k++) {
+        const pixel_area_t *area = &eff->areas[k];
+        const uint16_t *list = NULL;
+        int from = 0, to = 0, nth = 0;
+        if (area->target == DMX_SEL_GROUP) {
+            int gi = find_group(s, area->id);
+            if (gi >= 0 && sel->n[gi]) { list = sel->list + sel->at[gi]; to = sel->n[gi]; }
+        } else if (s->n_fixtures) {
+            /* areas mostly follow the patch: look on from the fixture found last */
+            int left = s->n_fixtures;
+            for (; left > 0 && s->fixtures[hint].id != area->id; left--) hint = hint + 1 < s->n_fixtures ? hint + 1 : 0;
+            if (left > 0) { from = sel->first[hint]; to = sel->first[hint + 1]; }
+        }
+        for (int j = from, end; j < to; j = end) {
+            const int fi = sel->fix[PART(list, j)], first = se->fix_attrs[fi], last = se->fix_attrs[fi + 1];
+            uint8_t has[256] = { 0 };
+            int16_t at[256];                  /* the place of each part */
+            int above = 0;
+            memset(at, -1, sizeof at);
+            end = fixture_run(sel, list, j, to);
+            for (int i = first; i < last; i++)
+                if (pixel_color(eff, &a[i]) >= 0) { has[a[i].sub_id & 255] = 1; above |= a[i].sub_id & 255; }
+            if (above) has[0] = 0;
+            for (; j < end; j++) if (has[sel->sub[PART(list, j)]]) at[sel->sub[PART(list, j)]] = (int16_t)nth++;
+            for (int i = first; i < last; i++) {
+                if (at[a[i].sub_id & 255] < 0 || pixel_color(eff, &a[i]) < 0) continue;
+                n += place[i] == PLACE_NONE;
+                place[i] = PLACE(k, at[a[i].sub_id & 255]);
+            }
+        }
+        if (areas) areas[k].total = nth;
+    }
+    return n;
+}
+
+/* The cells that an area has at least: one column or row where they are 0. */
+static int area_least(const pixel_area_t *a) { return (a->columns ? a->columns : 1) * (a->rows ? a->rows : 1); }
+
+/* The cells of the areas as they are now, and the one that every channel shows.
+   An area with 0 columns or rows has a cell for each of its subfixtures, as far
+   as a frame has room beside the other areas. */
+static void pixels_cut(pixels_live_t *px, const effect_t *eff)
+{
+    if (px->n_areas != eff->n_areas) return;      /* other areas: a compile is on its way */
+    px->cells = 0;
+    px->cut = 0;
+    int spare = DMX_PIXELS_MAX;
+    for (int k = 0; k < px->n_areas; k++) spare -= area_least(&eff->areas[k]);
+    for (int k = 0; k < px->n_areas; k++) {
+        const pixel_area_t *area = &eff->areas[k];
+        area_live_t *al = &px->areas[k];
+        al->base = px->cells;
+        al->cells = area_least(area);
+        if (!area->columns || !area->rows) {
+            int by = al->cells, more = (al->total + by - 1) / by - 1, room = spare / by;    /* times the side that is given */
+            if (more > room) more = room;
+            if (more > 0) { al->cells += by * more; spare -= by * more; }
+            px->cut = (px->cut ^ (uint32_t)al->cells) * 16777619u + (uint32_t)k + 1u;
+        }
+        px->cells += al->cells;
+    }
+    for (int i = 0; i < px->n; i++) {
+        int k = PLACE_AREA(px->place[i]), cell = PLACE_NTH(px->place[i]);
+        const pixel_area_t *area = &eff->areas[k];
+        const area_live_t *al = &px->areas[k];
+        if ((area->columns && area->rows) || al->cells < al->total)
+            cell = (int)((2 * cell + 1) * (int64_t)al->cells / (2 * al->total));
+        if (area->reverse) cell = al->cells - 1 - cell;
+        px->src[i] = 3 * (al->base + cell) + px->src[i] % 3;
+    }
 }
 
 /* Element i of n in blocks of `block` and `wings` mirrored parts: its place in
@@ -773,26 +1028,29 @@ static float wave_place(int i, int n, int block, int wings)
 }
 
 /* The places in the wave of the k attrs `sel` that row r of eff moves
-   (resolve_group_attrs). The wave counts every subfixture that a row of the
-   effect moves in r's group, so rows for different channels run together. */
+   (resolve_group_attrs). The wave counts every part that a row of the effect
+   moves in r's group, so rows for different channels run together. */
 static void row_places(const dmx_show_t *s, const dmx_show_engine_t *se, const effect_t *eff,
                        const dmx_effect_row_t *r, const int *sel, int k, float *place)
 {
-    const uint8_t *set = se->group_sets + (size_t)find_group(s, r->group_id) * (size_t)s->n_fixtures;
-    int n = 0;
-    for (int fi = 0, ai = 0, at = 0; fi < s->n_fixtures; fi++) {
+    const int gi = find_group(s, r->group_id);
+    const group_sel_t *g = &se->groups;
+    const uint16_t *list = g->list + g->at[gi];
+    int n = 0, at = 0;
+    for (int f = 0, end; f < g->n[gi]; f = end) {
+        const int fi = g->fix[list[f]];
         uint8_t has[256] = { 0 };
-        int last = -1;
-        for (; ai < se->n_attrs && se->attrs[ai].fixture_id == s->fixtures[fi].id; ai++) {
+        end = fixture_run(g, list, f, g->n[gi]);
+        for (int ai = se->fix_attrs[fi]; ai < se->fix_attrs[fi + 1]; ai++) {
             const attr_t *a = &se->attrs[ai];
-            for (int ri = 0; set[fi] && ri < eff->n_rows && !has[a->sub_id & 255]; ri++)
+            for (int ri = 0; ri < eff->n_rows && !has[a->sub_id & 255]; ri++)
                 if (eff->rows[ri].group_id == r->group_id && eff->rows[ri].channel_type == a->channel_type)
                     has[a->sub_id & 255] = 1;
-            if (has[a->sub_id & 255] && (a->sub_id & 255) > last) last = a->sub_id & 255;
         }
-        for (int sub = 0; sub <= last; sub++) {
+        for (int j = f; j < end; j++) {
+            const int sub = g->sub[list[j]];
             if (!has[sub]) continue;
-            if (at < k && se->attrs[sel[at]].fixture_id == s->fixtures[fi].id && se->attrs[sel[at]].sub_id == sub)
+            if (at < k && se->attrs[sel[at]].fixture_id == s->fixtures[fi].id && (se->attrs[sel[at]].sub_id & 255) == sub)
                 place[at++] = (float)n;
             n++;
         }
@@ -800,19 +1058,20 @@ static void row_places(const dmx_show_t *s, const dmx_show_engine_t *se, const e
     for (int j = 0; j < k; j++) place[j] = wave_place((int)place[j], n, r->buddying, r->wings);
 }
 
-/* Public group → fixture-id resolver, the compiler's own (group_table). The
-   operator console calls this via the wasm mirror instead of re-deriving
-   selection rules in JS. */
-int dmx_show_group_fixture_ids(const dmx_show_t *s, dmx_id_t group_id,
-                               dmx_id_t *out_ids, int cap)
+/* Public group resolver, the compiler's own (groups_resolve). The operator
+   console calls this via the wasm mirror instead of re-deriving selection
+   rules in JS. */
+int dmx_show_group_parts(const dmx_show_t *s, dmx_id_t group_id, dmx_id_t *out, int cap)
 {
-    if (!s || !out_ids || cap <= 0) return 0;
-    int gi = find_group(s, group_id), n = 0;
-    uint8_t *table = gi < 0 ? NULL : group_table(s);
-    if (!table) return 0;
-    for (int fi = 0; fi < s->n_fixtures && n < cap; fi++)
-        if (table[(size_t)gi * (size_t)s->n_fixtures + (size_t)fi]) out_ids[n++] = s->fixtures[fi].id;
-    free(table);
+    int gi = s && out ? find_group(s, group_id) : -1, n = 0;
+    group_sel_t sel;
+    if (gi < 0 || groups_resolve(s, &sel) < 0) return 0;
+    for (; n < sel.n[gi] && n < cap; n++) {
+        int p = sel.list[sel.at[gi] + n];
+        out[2 * n] = s->fixtures[sel.fix[p]].id;
+        out[2 * n + 1] = sel.sub[p];
+    }
+    groups_free(&sel);
     return n;
 }
 
@@ -843,12 +1102,9 @@ static void fill_to_buf(dmx_show_engine_t *se, cue_t *c,
 }
 
 /* ── effects while they run ─────────────────────────────────────────── */
-/* Cycles per second: a cycle per beat of the speed master, else its own. */
+/* Cycles per second: a cycle per beat of the tempo, or its own. */
 static float effect_speed(const dmx_show_t *s, const effect_t *e)
-{
-    int mi = e->master_id ? find_speedmaster(s, e->master_id) : -1;
-    return mi >= 0 ? s->speedmasters[mi].bpm * (1.0f / 60.0f) : e->speed_hz;
-}
+{ return e->tempo ? s->bpm * (1.0f / 60.0f) : e->speed_hz; }
 
 /* Where a row is in its cycle. */
 static void row_seek(dmx_show_engine_t *se, const eff_live_t *el, const row_live_t *rl)
@@ -928,13 +1184,14 @@ static void row_apply(dmx_show_engine_t *se, const eff_live_t *el, const row_liv
 static void effect_apply(dmx_show_engine_t *se, const eff_live_t *el)
 {
     float all = el->level * effect_master(se, el->show_id);
+    if (el->px.n) dmxe_buf_fill(se->eng, el->px.all, el->px.seen ? all : 0.0f, 1);
     for (int r = 0; r < el->n_rows; r++) row_apply(se, el, &se->rows[el->row0 + r], all);
 }
 
 /* Take an effect to a level in `fade_us`. One that did not run starts from its beginning. */
 static void effect_fade(dmx_show_engine_t *se, eff_live_t *el, float to, double fade_us)
 {
-    if (!effect_running(el) && to > 0.0f) el->cycles = 0.0;
+    if (!effect_running(el) && to > 0.0f) { el->cycles = 0.0; el->px.seen = 0; }
     el->to = to;
     el->left_us = el->level == to ? 0.0 : fade_us;
     if (el->left_us <= 0.0) { el->level = to; el->left_us = 0.0; }
@@ -945,14 +1202,27 @@ static void effect_fade(dmx_show_engine_t *se, eff_live_t *el, float to, double 
 static int row_on_top(const dmx_effect_row_t *r)
 { return r->mode == DMX_EFF_RELATIVE || r->mode == DMX_EFF_SCALE; }
 
-/* The rows of all effects that run before (on_top 0) or after the programmer. */
-static void emit_rows(dmx_show_engine_t *se, int on_top)
+/* What all effects do before (on_top 0) or after the programmer. The pixels of
+   an effect come before its rows. */
+static void emit_effects(dmx_show_engine_t *se, int on_top)
 {
-    for (int i = 0; i < se->n_rows; i++) {
-        const row_live_t *rl = &se->rows[i];
-        if (rl->n && row_on_top(&rl->row) == on_top)
-            dmxe_node_effect(se->eng, se->out, rl->sel, (uint32_t)rl->n, rl->row.curve_id, rl->params);
+    for (int ei = 0; ei < se->n_effs; ei++) {
+        const eff_live_t *el = &se->effs[ei];
+        if (el->px.n && !on_top) dmxe_node_mix(se->eng, se->out, el->px.sel, (uint32_t)el->px.n, el->px.all);
+        for (int i = el->row0; i < el->row0 + el->n_rows; i++) {
+            const row_live_t *rl = &se->rows[i];
+            if (rl->n && row_on_top(&rl->row) == on_top)
+                dmxe_node_effect(se->eng, se->out, rl->sel, (uint32_t)rl->n, rl->row.curve_id, rl->params);
+        }
     }
+}
+
+/* The table of the levels of a byte, for `gamma`. */
+static void pixel_levels(pixels_live_t *px, float gamma)
+{
+    if (px->gamma == gamma) return;
+    px->gamma = gamma;
+    for (int i = 0; i < 256; i++) px->levels[i] = powf((float)i / 255.0f, gamma);
 }
 
 /* ── the compile pass ─────────────────────────────────────────────── */
@@ -973,16 +1243,18 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     }
     se->attrs = (attr_t *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(attr_t));
     se->default_vals = (float *)calloc((size_t)(max_attrs ? max_attrs : 1), sizeof(float));
-    se->group_sets = group_table(s);
+    int grouped = groups_resolve(s, &se->groups) == 0;
+    se->fix_attrs = (int *)calloc((size_t)s->n_fixtures + 1, sizeof(int));
     se->scratch_sel = (int *)malloc((size_t)(max_attrs ? max_attrs : 1) * sizeof(int));
     se->scratch_place = (float *)malloc((size_t)(max_attrs ? max_attrs : 1) * sizeof(float));
-    if (!se->attrs || !se->default_vals || !se->group_sets || !se->scratch_sel || !se->scratch_place) {
+    if (!se->attrs || !se->default_vals || !grouped || !se->fix_attrs || !se->scratch_sel || !se->scratch_place) {
         dmx_show_engine_destroy(se);
         set_err(s, "compile: oom"); return NULL;
     }
     for (int fi = 0; fi < s->n_fixtures; fi++) {
         fixture_t *fx = &s->fixtures[fi];
         int ft_i = find_ft(s, fx->ft_id);
+        se->fix_attrs[fi] = se->n_attrs;
         if (ft_i < 0) continue;
         ft_t *ft = &s->ftypes[ft_i];
         for (int ci = 0; ci < ft->n_chans && se->n_attrs < max_attrs; ci++) {
@@ -1004,6 +1276,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
             se->default_vals[idx] = a->default_value;
         }
     }
+    se->fix_attrs[s->n_fixtures] = se->n_attrs;
     if (se->n_attrs == 0) {
         dmx_show_engine_destroy(se);
         set_err(s, "compile: no patched fixtures"); return NULL;
@@ -1038,6 +1311,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
                          the list touches any attr (counted below)
          programmer      cov+val (2·pad N)
          effect rows     params + sel (2·k_row)
+         effect pixels   level + sel (2·channels)
          inverted attrs  one padded imm block per pass-7 mad
        The engine grows geometrically when an alloc passes capacity
        (todo/24), so a drifted estimate degrades to a realloc instead of
@@ -1065,7 +1339,9 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
     }
     {
         int *sel = se->scratch_sel;
-        for (int ei = 0; ei < s->n_effects; ei++)
+        for (int ei = 0; ei < s->n_effects; ei++) {
+            int px = s->effects[ei].n_areas ? resolve_pixels(s, se, &s->effects[ei], (uint32_t *)sel, NULL) : 0;
+            if (px) est += SHOW_PAD(1) + SHOW_PAD(2u * (uint32_t)px);
             for (int ri = 0; ri < s->effects[ei].n_rows; ri++) {
                 int k = resolve_group_attrs(s, se,
                                             s->effects[ei].rows[ri].group_id,
@@ -1073,6 +1349,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
                 if (k > 0)
                     est += SHOW_PAD(DMXE_FX_PARAMS) + SHOW_PAD(2u * (uint32_t)k);
             }
+        }
     }
     for (int i = 0; i < N; i++)          /* inverted attr → pass-7 mad imm */
         if (se->attrs[i].invert) est += SHOW_PAD(2);
@@ -1113,17 +1390,14 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
 
     /* ── pass 3b: group masters (live per-group faders) ────────────
        Each non-empty group gets a 1-float scalar master; every attr whose
-       fixture is in the group is scaled by it (product over all its
+       part is in the group is scaled by it (product over all its
        groups), applied just before the grand master / quantize (pass 7). */
     se->attr_masks = (uint32_t *)calloc((size_t)N, sizeof(uint32_t));
     se->masters = (master_t *)calloc((size_t)(s->n_groups ? s->n_groups : 1),
                                      sizeof(master_t));
     for (int gi = 0; gi < s->n_groups && se->n_masters < MAX_MASTERS; gi++) {
         group_t *g = &s->groups[gi];
-        const uint8_t *gset = se->group_sets + (size_t)gi * (size_t)s->n_fixtures;
-        int any = 0;
-        for (int f = 0; f < s->n_fixtures; f++) if (gset[f]) { any = 1; break; }
-        if (!any) continue;
+        if (!se->groups.n[gi]) continue;
         dmxe_buf_t mb = dmxe_buf_alloc(e, 1);
         if (mb == DMXE_INVALID_BUF)
             COMPILE_FAIL("compile: arena exhausted (group master)");
@@ -1131,12 +1405,15 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         int mi = se->n_masters++;
         se->masters[mi].group_id = g->id;
         se->masters[mi].buf = mb;
-        for (int f = 0; f < s->n_fixtures; f++) {
-            if (!gset[f]) continue;
-            dmx_id_t fid = s->fixtures[f].id;
-            for (int i = 0; i < N; i++)
-                if (se->attrs[i].fixture_id == fid)
-                    se->attr_masks[i] |= (uint32_t)(1u << mi);
+        const group_sel_t *sel = &se->groups;
+        const uint16_t *list = sel->list + sel->at[gi];
+        for (int k = 0, end; k < sel->n[gi]; k = end) {
+            const int fi = sel->fix[list[k]];
+            uint8_t has[256] = { 0 };
+            end = fixture_run(sel, list, k, sel->n[gi]);
+            for (int j = k; j < end; j++) has[sel->sub[list[j]]] = 1;
+            for (int i = se->fix_attrs[fi]; i < se->fix_attrs[fi + 1]; i++)
+                if (has[se->attrs[i].sub_id & 255]) se->attr_masks[i] |= (uint32_t)(1u << mi);
         }
     }
 
@@ -1250,11 +1527,40 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
             rl->n = k;
             row_apply(se, el, rl, el->level);
         }
+        if (eff->n_areas) {
+            pixels_live_t *px = &el->px;
+            uint32_t *place = (uint32_t *)se->scratch_sel;
+            px->areas = (area_live_t *)calloc((size_t)eff->n_areas, sizeof *px->areas);
+            if (!px->areas) COMPILE_FAIL("compile: out of memory (effect areas)");
+            px->n_areas = eff->n_areas;
+            int k = resolve_pixels(s, se, eff, place, px->areas);
+            if (k) {
+                px->place = (uint32_t *)malloc((size_t)k * sizeof *px->place);
+                px->src = (int *)malloc((size_t)k * sizeof *px->src);
+                px->levels = (float *)malloc(256 * sizeof *px->levels);
+                px->sel = dmxe_buf_alloc(e, 2u * (uint32_t)k);
+                px->all = dmxe_buf_alloc(e, 1);
+                if (!px->place || !px->src || !px->levels || px->sel==DMXE_INVALID_BUF || px->all==DMXE_INVALID_BUF)
+                    COMPILE_FAIL("compile: out of memory (effect pixels)");
+                px->gamma = -1.0f;
+                pixel_levels(px, eff->gamma);
+                float *to = dmxe_buf_ptr(e, px->sel);
+                for (int i = 0; i < N; i++) {
+                    if (place[i] == PLACE_NONE) continue;
+                    to[px->n] = (float)i;
+                    to[k + px->n] = 0.0f;
+                    px->place[px->n] = place[i];
+                    px->src[px->n++] = pixel_color(eff, &se->attrs[i]);
+                }
+                dmxe_buf_fill(e, px->all, 0.0f, 1);
+            }
+            pixels_cut(px, eff);
+        }
     }
-    emit_rows(se, 0);
+    emit_effects(se, 0);
     /* programmer LTP override: out[i] = prog_val[i] where prog_cov[i] */
     dmxe_node_prog_override(e, se->out, se->prog_cov, se->prog_val, (uint32_t)N);
-    emit_rows(se, 1);
+    emit_effects(se, 1);
 
     /* ── pass 7: grand master + quantize → wire ──────────────────── */
     for (int i = 0; i < N; i++) {
@@ -1289,7 +1595,8 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
         set_err(s, se->error);
         dmx_show_engine_destroy(se); return NULL;
     }
-    free(se->group_sets); se->group_sets = NULL;   /* only the passes above read them */
+    groups_free(&se->groups);                      /* only the passes above read them */
+    free(se->fix_attrs); se->fix_attrs = NULL;
     free(se->scratch_sel); se->scratch_sel = NULL;
     free(se->scratch_place); se->scratch_place = NULL;
     return se;
@@ -1299,6 +1606,10 @@ void dmx_show_engine_destroy(dmx_show_engine_t *se)
 {
     if (!se) return;
     for (int i = 0; i < se->n_cls; i++) free(se->cls[i].touched);
+    for (int i = 0; i < se->n_effs; i++) {
+        pixels_live_t *px = &se->effs[i].px;
+        free(px->areas); free(px->place); free(px->src); free(px->levels);
+    }
     if (se->eng) dmxe_engine_destroy(se->eng);
     free(se->attrs);
     free(se->default_vals);
@@ -1306,7 +1617,8 @@ void dmx_show_engine_destroy(dmx_show_engine_t *se)
     free(se->uni_wire_off);
     free(se->masters);
     free(se->attr_masks);
-    free(se->group_sets);
+    groups_free(&se->groups);
+    free(se->fix_attrs);
     free(se->scratch_sel);
     free(se->scratch_place);
     free(se);
@@ -1656,6 +1968,17 @@ void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles)
     for (int r = 0; r < el->n_rows; r++) row_seek(se, el, &se->rows[el->row0 + r]);
 }
 
+int dmx_show_effect_pixels(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t *rgb, uint32_t len)
+{
+    eff_live_t *el = effect_live(se, eff_id);
+    if (!el || !el->px.n || !effect_running(el) || len != 3u * (uint32_t)el->px.cells) return -1;
+    pixels_live_t *px = &el->px;
+    float *to = dmxe_buf_ptr(se->eng, px->sel) + px->n;
+    for (int k = 0; k < px->n; k++) to[k] = px->levels[rgb[px->src[k]]];
+    if (!px->seen) { px->seen = 1; effect_apply(se, el); }
+    return 0;
+}
+
 void dmx_show_apply_effects(dmx_show_engine_t *se)
 {
     for (int i = 0; se && i < se->n_effs; i++) {
@@ -1664,6 +1987,8 @@ void dmx_show_apply_effects(dmx_show_engine_t *se)
         if (ei < 0) continue;
         const effect_t *eff = &se->src->effects[ei];
         el->speed = effect_speed(se->src, eff);
+        if (el->px.n) pixel_levels(&el->px, eff->gamma);     /* from the next frame on, as the cells */
+        if (el->px.n_areas) pixels_cut(&el->px, eff);
         for (int r = 0; r < el->n_rows && r < eff->n_rows; r++) {
             row_live_t *rl = &se->rows[el->row0 + r];
             const dmx_effect_row_t was = rl->row;
@@ -1792,8 +2117,14 @@ int dmx_show_effect_run(const dmx_show_engine_t *se, int i, dmx_effect_run_t *ou
 {
     if (!se || i < 0 || i >= se->n_effs) return -1;
     const eff_live_t *el = &se->effs[i];
-    *out = (dmx_effect_run_t){ el->show_id, effect_running(el), el->speed, el->cycles };
+    *out = (dmx_effect_run_t){ el->show_id, effect_running(el), el->speed, el->cycles, el->px.cut };
     return 0;
+}
+
+int dmx_show_effect_cells(const dmx_show_engine_t *se, dmx_id_t eff_id, int k)
+{
+    const eff_live_t *el = effect_live(se, eff_id);
+    return el && k >= 0 && k < el->px.n_areas ? el->px.areas[k].cells : -1;
 }
 
 int dmx_show_effect_row_look(const dmx_show_engine_t *se, dmx_id_t eff_id, int row,
@@ -1859,18 +2190,41 @@ dmx_show_runtime_snap_t *dmx_show_runtime_capture(const dmx_show_engine_t *se)
         snap->cls[snap->n_cls].level = level;
         snap->n_cls++;
     }
-    /* How much of each effect there is and where it is (its rows live in
-       the model and survive a recompile on their own). */
+    /* How much of each effect there is, where it is and what it shows (its rows
+       and areas live in the model and survive a recompile on their own). */
     for (int i = 0; i < se->n_effs; i++) {
         const eff_live_t *e = &se->effs[i];
         dmx_show_snap_eff_t *ne =
             (dmx_show_snap_eff_t *)realloc(snap->effs, (size_t)(snap->n_effs + 1) * sizeof(*snap->effs));
         if (!ne) { dmx_show_runtime_snap_free(snap); return NULL; }
         snap->effs = ne;
-        snap->effs[snap->n_effs].id = e->show_id;
-        snap->effs[snap->n_effs++] = (dmx_show_snap_eff_t){ e->show_id, e->level, e->to, e->left_us, e->cycles, e->taken };
+        dmx_show_snap_eff_t *to = &snap->effs[snap->n_effs++];
+        *to = (dmx_show_snap_eff_t){ e->show_id, e->level, e->to, e->left_us, e->cycles, e->taken, NULL, 0 };
+        if (!e->px.n || !e->px.seen || !effect_running(e)) continue;
+        to->pixels = (chan_val_t *)malloc((size_t)e->px.n * sizeof *to->pixels);
+        if (!to->pixels) { dmx_show_runtime_snap_free(snap); return NULL; }
+        const float *sel = dmxe_buf_read(se->eng, e->px.sel);
+        for (int k = 0; k < e->px.n; k++) {
+            const attr_t *a = &se->attrs[(int)sel[k]];
+            to->pixels[to->n_pixels++] = (chan_val_t){ a->fixture_id, a->sub_id, a->channel_type, sel[e->px.n + k] };
+        }
     }
     return snap;
+}
+
+/* The levels of the last frame, until the next one comes. */
+static void pixels_restore(dmx_show_engine_t *se, eff_live_t *el, const dmx_show_snap_eff_t *was)
+{
+    if (!el->px.n || !was->n_pixels) return;
+    float *sel = dmxe_buf_ptr(se->eng, el->px.sel);
+    for (int i = 0; i < was->n_pixels; i++) {
+        const chan_val_t *v = &was->pixels[i];
+        int ai = find_attr(se, v->fixture_id, v->sub_id, v->channel_type), lo = 0, hi = el->px.n;
+        while (lo < hi) { int mid = (lo + hi) / 2; if ((int)sel[mid] < ai) lo = mid + 1; else hi = mid; }
+        if (ai >= 0 && lo < el->px.n && (int)sel[lo] == ai) sel[el->px.n + lo] = v->value;
+    }
+    el->px.seen = 1;
+    effect_apply(se, el);
 }
 
 void dmx_show_runtime_restore(dmx_show_engine_t *se, const dmx_show_runtime_snap_t *snap)
@@ -1901,6 +2255,7 @@ void dmx_show_runtime_restore(dmx_show_engine_t *se, const dmx_show_runtime_snap
         el->left_us = snap->effs[i].left_us;
         el->taken = snap->effs[i].taken;
         dmx_show_effect_seek(se, el->show_id, snap->effs[i].cycles);
+        pixels_restore(se, el, &snap->effs[i]);
     }
 }
 
@@ -1908,6 +2263,7 @@ void dmx_show_runtime_snap_free(dmx_show_runtime_snap_t *snap)
 {
     if (!snap) return;
     free(snap->cls);
+    for (int i = 0; i < snap->n_effs; i++) free(snap->effs[i].pixels);
     free(snap->effs);
     free(snap->gms);
     free(snap);

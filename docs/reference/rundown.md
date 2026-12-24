@@ -28,14 +28,14 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `rundown.back` (`command/rundown/back`) | none | — | **Playhead back one cue.** Move the playhead one cue back, without playing it. |
-| `rundown.go` (`command/rundown/go`) | none | `space`, `g` | **GO — next cue.** Go to the next cue of the active rundown and move the playhead. |
-| `rundown.hold` (`command/rundown/hold`) | boolean or null | — | **Hold / release planned cues.** On hold, no cue goes by itself at its planned time. |
-| `rundown.next` (`command/rundown/next`) | string or null | — | **Next in the playing group.** The next cue of a group that plays by itself (by its id, else the one started last) |
-| `rundown.playPause` (`command/rundown/playPause`) | string or object or null: `cue`: string; `paused`: boolean | — | **Pause / resume a cue or the playing group.** Holds a cue's clip (by the cue's id) or a group that plays by itself where it is, or lets it go on; a cue or a group that is not playing is started, unless `paused` says which of the two is meant. |
-| `rundown.previous` (`command/rundown/previous`) | string or null | — | **Previous in the playing group.** The previous cue of a group that plays by itself (by its id, else the one started last) |
-| `rundown.reset` (`command/rundown/reset`) | none | — | **Playhead to the top.** Move the playhead before the first cue and cancel the running chain. (idempotent) |
-| `rundown.stop` (`command/rundown/stop`) | string or null | — | **Stop running cues.** Takes off air what the running cues put there (one cue by its id) and cancels a waiting automatic continue. (idempotent) |
+| `rundown.back` (`rundown/@command/back`) | none | — | **Playhead back one cue.** Move the playhead one cue back, without playing it. |
+| `rundown.go` (`rundown/@command/go`) | none | `space`, `g` | **GO — next cue.** Go to the next cue of the active rundown and move the playhead. |
+| `rundown.hold` (`rundown/@command/hold`) | boolean or null | — | **Hold / release planned cues.** On hold, no cue goes by itself at its planned time. |
+| `rundown.next` (`rundown/@command/next`) | string or null | — | **Next in the playing group.** The next cue of a group that plays by itself (by its id, else the one started last) |
+| `rundown.playPause` (`rundown/@command/playPause`) | string or object or null: `cue`: string; `paused`: boolean | — | **Pause / resume a cue or the playing group.** Holds a cue's clip (by the cue's id) or a group that plays by itself where it is, or lets it go on; a cue or a group that is not playing is started, unless `paused` says which of the two is meant. |
+| `rundown.previous` (`rundown/@command/previous`) | string or null | — | **Previous in the playing group.** The previous cue of a group that plays by itself (by its id, else the one started last) |
+| `rundown.reset` (`rundown/@command/reset`) | none | — | **Playhead to the top.** Move the playhead before the first cue and cancel the running chain. (idempotent) |
+| `rundown.stop` (`rundown/@command/stop`) | string or null | — | **Stop running cues.** Takes off air what the running cues put there (one cue by its id) and cancels a waiting automatic continue. (idempotent) |
 
 ## Events
 

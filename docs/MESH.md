@@ -1,23 +1,16 @@
-# Design: the show mesh
+# The show mesh
 
-**Status: built, with open parts.** Every show machine runs the same agent (`studio-agent`), and the agents of one show form one Zenoh router mesh. The rules that hold now are in [AGENTS.md](../AGENTS.md) "The show mesh", and the operator's view is in [README.md](../README.md). This file has two parts:
+Every show machine runs the same agent (`studio-agent`), and the agents of one show form one Zenoh router mesh. The rules for code are in [AGENTS.md](../AGENTS.md) "Several machines", and the operator's view is in [README.md](../README.md). This file has two parts:
 
-- a short account of what is built, kept because code and tests link to its sections;
-- the design of what is still open.
-
-The phase-by-phase results logs and the migration plan were removed when the plan finished (phase 11). They are in the git history of this file.
+- what is built: the contract every part on the bus keeps (code and tests link to its sections);
+- the designs of what is not built yet.
 
 ## Still open
 
 In the order a show would feel them:
 
-- **Security** (phase 3, skipped): authentication in the native client, users and ACL by role, the REST API off by default, the show lock, credentials at admission. See "Isolation and access".
-- **Output nodes:**
-  - the rest of the files work: placement weighed by disk space;
-  - the zenoh-pico profile;
-  - 1+1 output nodes in playout: designed, not built.
-
-  See "Output nodes".
+- **Security:** authentication in the native client, users and access control by role, the REST API off by default, the show lock, credentials at admission. See "Isolation and access".
+- **Output nodes:** 1+1 output nodes in playout, placement weighed by disk space, the zenoh-pico profile. See "Output nodes".
 - **Remote operators:** roles and identity, pending state in panels, stations that schedule GO and NEXT, longer leases, stream downsampling, the edge agent. See "Remote operators".
 - **Lifecycle leftovers:** see "Lifecycle".
 - **Not measured:** replication at tens of thousands of keys, Wi-Fi links, and a managed switch that filters multicast. See "Phase 0 results".
@@ -26,7 +19,7 @@ In the order a show would feel them:
 
 | Term | Meaning |
 | --- | --- |
-| **Agent** | The program on every show machine (`studio-agent`): a Zenoh router in the mesh, storages for the domains it hosts, the UI, and the launcher of its backends. The product is still called Studio Hub, and the bus keeps its `hub/` root. |
+| **Agent** | The program on every show machine (`studio-agent`): a Zenoh router in the mesh, storages for the domains it hosts, the UI, and the launcher of its backends. The product is called Studio Hub, and its own services are under `hub/`. |
 | **Node** | A participant that owns part of the key space and announces itself: a Node controller (lyrics, playout), a Rust engine (gst), a C engine (dmx, possibly on an ESP32). |
 | **Address** | Where a node's keys live: `<kind>` for a single-instance node (`lyrics`), `<kind>/<name>` for one of several (`gst/video-a`). |
 | **Owner** | The one node that writes a key. |
@@ -67,13 +60,11 @@ The owner validates, applies, writes and replies, so no invalid value is ever vi
 - **There is no compare-and-set.** A key has one writer, so an edit of part of a record is a `merge` that the owner applies to the value it holds: objects merge, a null field removes, and anything else replaces, an array too. `create` is for a new record whose name two stations might claim at once. Two operators who edit the same field: the last one wins.
 - **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create`, `check`, `lead` and `startAt`; only gst takes `settle`.
 - **A check.** `check` asks whether a request would be accepted now, and goes with any other parameter. The owner answers as for the request itself, with the value as it would be applied and a null `revision`, or with the refusal; nothing changes, and no other request waits for it. What it finds is what the owner can tell without applying: the schema, and a value that names something missing (a song's file, a media channel, a cue). The Rundown checks a whole show this way (`rundown/@check`).
-- **A start time.** `startAt` works as it does for a command ("Node contract"): the request is held until that instant, a time already past runs at once, and one more than 60 s ahead is `invalid`. Requests held for one instant run in the order they arrived. A Node owner's handlers get that instant as the time of the change (`updated`), and the write is stamped with it, or just after the owner's last write when that is newer. The Rundown sends a cue's requests this way. A document has no owner to hold it: its writer waits.
+- **A start time.** `startAt` works as it does for a command ("Node contract"): the request is held until that instant, a time already past runs at once, and one more than 60 s ahead is `invalid`. Requests held for one instant run in the order they arrived. A Node owner's handlers get that instant as the time of the change (`updated`), and the write is stamped with it, or just after the owner's last write when that is newer. The Rundown sends a cue's requests this way. A document has no owner to hold it: `kv.put` ignores `startAt` there, and its writer waits.
 
 Building can fail after the write (a gst pipeline with an unknown element, a device that is gone): that is the unit's status record, and a request with `settle` gets it in its reply, matched to its own write by the status's `revision` ([ext/gst/README.md](../ext/gst/README.md) "Writes"). Channels follow the same rule: `channel/<ext>/<id>` is owned by `<ext>`. Cue actions use `op: set`.
 
 **Documents** (`layout/*`, `keymap/*`, `config/*`, `timer/*`, …) have no owner. Clients put them directly, and the consumer validates on read.
-
-**Timestamps.** A writer stamps each write with its own session's id and its hybrid logical clock. The clock's physical part is the show clock (`bus.now()`).
 
 The whole contract is in "Node contract" below; its implementations are [sdk/node/params.js](../sdk/node/params.js), [public/kv.js](../public/kv.js), gst's [kv.rs](../ext/gst/engine/src/kv.rs) and dmx's [commands.c](../ext/dmx/engine/host/commands.c), and [test/contract.test.mjs](../test/contract.test.mjs) checks them the same way.
 
@@ -203,7 +194,7 @@ Once active, it holds `node/<id>/<instance>`. `hash` is a fingerprint of the fol
 `catalog/<id>` is a core domain ([core/src/catalog.rs](../core/src/catalog.rs)):
 
 - **Installed extensions.** An agent writes the record of each extension in its folder whenever the fingerprint changes.
-- **Other nodes.** A node in no agent's folder is pending until `hub/ext/admit`. From then on its manifest is recorded, its domain is stored, and its UI is cached, so stations keep its panels while it is offline.
+- **Other nodes.** A node in no agent's folder is pending until `hub/ext/admit` `{ id }` (the Extensions panel). From then on its manifest is recorded and its domain is stored, and each of its UI files is cached when a station first loads it, so stations keep the panels they have used while it is offline. `hub/ext/forget` takes it out again.
 
 A panel runs with the full bus, so an unadmitted node's code never reaches an operator's browser.
 
@@ -216,7 +207,7 @@ A panel runs with the full bus, so an unadmitted node's code never reaches an op
 
 Every agent also serves `@ui/**` for what it installed, so any agent's gateway can load any installed extension.
 
-An HTTP mount (`"http"` in a manifest) is served by every agent that installed the extension. The gateway forwards the request as a query on `ext/<id>/@http`, whatever the extension's status on that agent is, so the query reaches the backend on whichever agent runs it. It answers 503 only when no backend answers. `test/mesh.test.mjs` covers it.
+An HTTP mount (`"http"` in a manifest) is served by every agent that has the extension installed and enabled. The gateway forwards the request as a query on `ext/<id>/@http`, so it reaches the backend on whichever agent runs it, and answers 503 when no backend answers. An agent where the extension is disabled does not know the path (404). `test/mesh.test.mjs` covers it.
 
 ### Node contract
 
@@ -275,14 +266,14 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 - **Events** are what happened: `event/<origin>/<name>` with `{ level: info|warn|error, message?, code?, address?, data?, time }`, where `address` names the key or instance it concerns and `time` is show time in ms, whoever writes it (the agent, the Node SDK, the engines). Stations toast warn and error events.
 - **Streams** are plain publishes nobody needs later: meters, waveforms, telemetry, under a verbatim `@` chunk. Raw bytes travel as `application/octet-stream`.
 
-**KV.** A key is state unless it has a verbatim `@` chunk or sits under one of the bus's own roots (`set/`, `event/`, `svc/`, `hub/`…; `keyKind` in [public/keyexpr.js](../public/keyexpr.js)). It is stored as it is, one storage per domain (Rule 3); a key outside every domain is not stored. A watch names one domain (`lyrics/**`), never `**`: it replays the current entries and then streams changes, and after a reconnect delivers only what changed meanwhile, deletions included. Keys are `/`-separated chunks of letters, digits and `- _ = .`.
+**KV.** Which keys are state is Rule 2 (`keyKind` in [public/keyexpr.js](../public/keyexpr.js)). A key is stored as it is, one storage per domain (Rule 3); a key outside every domain is not stored. A watch names one domain (`lyrics/**`), never `**`: it replays the current entries and then streams changes, and after a reconnect delivers only what changed meanwhile, deletions included. Keys are `/`-separated chunks of letters, digits and `- _ = .`. **Nothing refuses another character while the show runs, but such a key is lost:** an agent does not restore it from disk, and a show file that holds one is refused as a whole on import.
 
 - **The key is the unit of atomic change.** Values that must change together are one record; everything else is its own key, so writes stay small and two operators who edit different things never collide.
 - **Lists.** Zenoh has no list type. A list operators edit is a collection, one key per member under a prefix, ordered by a field: channels (`channel/<ext>/<id>`, `order`), dmx cues (`dmx/cue/<list>/<cue>`, a decimal id), rundown cues (`rundown/list/<list>/cues/<cue>`, a fractional `order`, so a move writes one key; [ext/rundown/store.js](../ext/rundown/store.js)). An array inside one record is for a short list that changes as a whole (a launch list, a cue's actions): a merge replaces it.
 - **Order.** Bus messages and KV changes are separate samples and are not ordered with each other: an owner that replies after changing KV, and wants the requester to see the change, awaits its write first.
-- **Persistence.** `layout/*`, `config/*`, `channel/*`, `timer/*`, `keymap/*` and every extension's own keys are saved in `data/state/` and restored before its backend starts (`"persist": false` in a property schema opts a key out; [docs/extensions.md](extensions.md) "The bus").
+- **Persistence.** The core documents (`layout/*`, `config/*`, `channel/*`, `timer/*`, `keymap/*`, `palette/*`), the catalog and every extension's own keys are saved in `data/state/` and restored before its backend starts (`"persist": false` in a property schema opts a key out; [docs/extensions.md](extensions.md) "The bus").
 
-**Revisions** are the writes' Zenoh timestamps (NTP64) as decimal strings. A writer stamps its writes from its own hybrid logical clock on the show clock, so a write made after seeing a value is newer than it; an owner stamps a request's write at the time the request arrived, so `updated` is the origin of what it started (a tween). Revisions order changes. They are strings: compare them with `newerRevision` ([public/revision.js](../public/revision.js)), never with `<` or arithmetic.
+**Revisions** are the writes' Zenoh timestamps (NTP64) as decimal strings. A writer stamps its writes with an id of its own, from its own hybrid logical clock on the show clock (`bus.now()`), so a write made after seeing a value is newer than it; an owner stamps a request's write at the time the request arrived, so `updated` is the origin of what it started (a tween). Revisions order changes. They are strings: compare them with `newerRevision` ([public/revision.js](../public/revision.js)), never with `<` or arithmetic.
 
 **Wire and payloads.** The wire is the Zenoh protocol everywhere: browsers over the router's WebSocket listener, Node backends over TCP, both through the same native client ([public/zenoh-native](../public/zenoh-native/)). QoS classes ([public/qos.js](../public/qos.js)) map what a key carries to Zenoh's priority and congestion control: `control` (requests an operator waits for), `state` (KV writes, never dropped), `event`, and `stream` (high rate, the newest wins). A publish a congested link cannot take is dropped; a KV put waits until it is sent, and so do the replies to a read (a reply travels with its query's congestion control). Payloads are JSON (`z_get -s set/lyrics/index -p 3`, or `curl -d 3 http://studio.local:8000/set/lyrics/index`); `application/octet-stream` marks raw bytes and `text/*` a string, and a payload without an encoding is read leniently (JSON, else text, else bytes). No value is an empty payload.
 
@@ -307,28 +298,19 @@ Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../
 
 **Namespaces.** Every agent has a namespace for each extension installed on it and for each node admitted to the show, so an engine with no folder on any agent still has its files (uploaded over HTTP, like any other).
 
-**An engine's own files.** dmx-host reads no files. Its show files, GDTF files and artwork (`files/dmx/`) are handled by a Node extension beside it, [ext/dmx-files](../ext/dmx-files/README.md), which writes the show through the engine's set requests like any client. So the engine fits a machine with too little memory for a GDTF file (an ESP32), and a cue can still load a show with no panel open (`dmx-files.load`).
+**The lighting engine reads no show files.** Show files, GDTF files and artwork (`files/dmx/`) are handled by a Node extension beside it, [ext/dmx-files](../ext/dmx-files/README.md), which writes the show through the engine's set requests like any client. So the engine fits a machine with too little memory for a GDTF file (an ESP32), and a cue can still load a show with no panel open (`dmx-files.load`).
 
 **Pulled folders.** `config/files` = `{ "pull": [{ "folder": "<ns>/<path>", "hosts"?, "avoid"? }] }` names folders the agents keep copied from each other (`FileStore::follow_pulls`), placed like a domain (`hosts`/`avoid` against each agent's `--name`; an agent at a remote site pulls nothing). An agent copies a file another agent has in a newer version, or that it lacks, by ranges, checked against the SHA-256 and given the source's time. It checks when the record changes, when an agent announces a change in the folder, and once a minute. A file changed in the last 10 s waits, so a recording is pulled when it is finished. A pull keeps `STUDIO_FILES_RESERVE_MB` (1024) free on the agent's disk, as the gst engine does for its copies: a file that would take that space is left out, and the agent says so once, in its log and as a warning `event/<ns>/pull` (`code: "no-space"`, `data: { folder, agent, files, bytes, reserve }`), again only when the shortfall changes. Nothing is deleted by a pull: deletes travel as above. Playout records into `shared/recordings/` by default, so `{ "pull": [{ "folder": "shared/recordings" }] }` puts every recording on every agent. So a page or graphic rendered on an output machine, or a tablet connected to another agent, loads media from wherever it is.
 
-A spec names a file as `studio-file:<ns>/<path>`, with the segments percent-encoded, not as a path on some machine. Playout writes its media and recordings this way ([ext/playout/server/templates.js](../ext/playout/server/templates.js) `studioFile`). The gst engine resolves a reference under its own files folder (`STUDIO_FILES_DIR`): to a path for a `location` property, to a `file://` URI for any other ([ext/gst/engine/src/mirror.rs](../ext/gst/engine/src/mirror.rs)). A malformed reference fails the set.
+**References.** A gst spec names a file as `studio-file:<ns>/<path>`, with the segments percent-encoded, not as a path on some machine. Playout writes its media and recordings this way ([ext/playout/server/templates.js](../ext/playout/server/templates.js) `studioFile`); a malformed reference fails the set. The engine plays its own copies: how it brings them up to date, prefetches folders and makes room is in [ext/gst/README.md](../ext/gst/README.md) "Files".
 
-- **Reading.** A Producer reads what it names. Before it is built, it reports `loading` with the files it names, and the engine brings each file up to date:
-  - It asks `@files/*`, and the agent with the newest copy answers.
-  - A local copy of another size or time is replaced: it is copied by ranges into a hidden file, checked against the source's SHA-256 when it reported one, given the source's time, and renamed into place.
-  - With no agent answering, a local copy is used as it is, so an output node keeps playing on its own.
-  - A file no agent has is the unit's error, retried like a failed build.
-- **Writing.** A Consumer writes what it names (a recording); the engine only makes its folder.
-- **The copies are a cache.** The engine lists the copies it made in `.studio-mirror.json` in its files folder and never touches a file it did not copy. A copy follows its source: when an agent announces a change to it, and every 10 minutes, the engine asks the agent the copy came from. A new version is copied again. A copy is removed only when that agent answers that the file is gone and no other agent has that version, so an agent that cannot be reached (a split) removes nothing. Before a copy, the disk keeps `STUDIO_FILES_RESERVE_MB` (1024) free, and the copies stay within `STUDIO_FILES_CACHE_MB` when it is set: the copies used longest ago are evicted, never one a unit names, one in a prefetched folder, or the last copy of its version; when nothing can go, the unit's error says there is not enough disk space.
-- **Prefetch.** `gst/<node>/prefetch` = `{ "folders": ["<ns>/<path>", …] }` names folders the engine keeps copied ahead, so a clip taken straight to program does not wait in `loading` ([ext/gst/engine/src/prefetch.rs](../ext/gst/engine/src/prefetch.rs)). It lists them on every agent (subfolders to 8 levels), copies what is not current, and does so again when a file in them changes on an agent (`event/<ns>/file`) and once a minute. `gst/<node>/prefetch/status` reports `copying`, `current` or `error`, with the counts and the files that failed.
-
-The engine's files folder should be its own agent's, so that agent serves the copies too. `ext/gst/test/gst-mirror.test.mjs` covers the engine with two agents: a file only one of them has, a newer upload, a missing file, the first agent gone, a merged listing, a prefetched folder kept copied through an upload, a copy evicted to make room, and a copy removed after its source was deleted. `test/mesh.test.mjs` covers HTTP from the other agent: whole, by range, revalidated, listed, a namespace it lacks, and the source gone; and pulled folders (settled files only, subfolders, the source's time), deletes and renames reaching the copies of that version, another version left alone, and a pull that does not fit stopping at the reserve and saying so once.
+`test/mesh.test.mjs` covers a file read over HTTP from the other agent: whole, by range, revalidated, listed, in a namespace the first agent lacks, and with the source gone. It also covers pulled folders (settled files only, subfolders, the source's time), deletes and renames reaching the copies of that version, another version left alone, and a pull that does not fit stopping at the reserve and saying so once.
 
 ## Still open: the designs
 
 ### Isolation and access
 
-A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable. Venue networks carry guests, hired crews and streaming vendors. Today any of them can reach the REST API on `0.0.0.0:8000` and change any state or run any command. Zenoh's own mechanisms carry the planned model:
+A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable. Venue networks carry guests, hired crews and streaming vendors. Today any of them can reach the REST API on `0.0.0.0:8000` and change any state or run any command. What Zenoh itself can restrict (its access control by interface or certificate) an agent already takes from a file (`--zenoh-config`); nothing is set up by default. Zenoh's own mechanisms carry the planned model:
 
 - **Namespace:** the show. This is the only isolation today.
 - **Authentication:** username and password on every link, one user per kind of participant (`agent`, `node`, `station`). Nodes receive theirs at admission.
@@ -509,7 +491,7 @@ A remote laptop should still run its own agent (router and UI, core domains only
   - `replicas` and volunteering in rank order are not built;
   - storages are added but never removed at runtime;
   - an agent restores into its storages after linking, rather than before.
-- **After the rename,** the next release publishes `studio-agent-<version>-<target>` archives and rewrites [Formula/studio-agent.rb](../Formula/studio-agent.rb). Until then that formula names archives that do not exist. Homebrew users of `studio-hub` install `studio-agent` anew.
+- **Homebrew.** [Formula/studio-agent.rb](../Formula/studio-agent.rb) names archives that do not exist yet: the first `studio-agent` release publishes them and rewrites the formula. Homebrew users of `studio-hub` install `studio-agent` anew.
 - **Possibly removable:**
   - the `@studio-sync` barrier;
   - client-side write timestamps for documents;

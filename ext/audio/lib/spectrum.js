@@ -59,7 +59,7 @@ export function spectrumCanvas(ctx, about, { low = EQ_MIN_HZ, high = EQ_MAX_HZ, 
   let [width, height] = [0, 0];
   let rta = null; // whose bands `edges` are
   let edges = [];
-  let colours = [];
+  let colors = [];
   let shown = null;
   let peaks = null; // the highest of each band, as bytes: the smallest
 
@@ -79,17 +79,17 @@ export function spectrumCanvas(ctx, about, { low = EQ_MIN_HZ, high = EQ_MAX_HZ, 
     const gap = edges[1] - edges[0] > 4 ? 1 : 0;
     c.beginPath();
     for (let i = 0; i < rta.bands; i++) c.rect(edges[i], y(shown[i]), edges[i + 1] - edges[i] - gap, height);
-    c.fillStyle = colours[0];
+    c.fillStyle = colors[0];
     c.fill();
     if (peaks?.length !== rta.bands) return;
     c.beginPath();
     for (let i = 0; i < rta.bands; i++) c.rect(edges[i], y(peaks[i]) - 1, edges[i + 1] - edges[i] - gap, 2);
-    c.fillStyle = colours[1];
+    c.fillStyle = colors[1];
     c.fill();
   };
   const sizes = new ResizeObserver(([{ contentRect }]) => {
     const style = getComputedStyle(el);
-    colours = [style.color, style.outlineColor];
+    colors = [style.color, style.outlineColor];
     width = el.width = Math.round(contentRect.width * devicePixelRatio);
     height = el.height = Math.round(contentRect.height * devicePixelRatio);
     rta = null;

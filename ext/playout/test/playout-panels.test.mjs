@@ -117,7 +117,10 @@ test(
     await page.eval(`(() => { const s = document.querySelector('.pl-row[data-layer="10"] [data-blend]'); s.value = 'screen'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/10/blend')) === 'screen', { what: 'the blend write' });
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-volume]').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);
-    await until(async () => (await bus.kv.fetch('playout/main/layer/10/volume')) === 12, { what: 'the volume fader write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/volume')) === 12, { what: 'the volume knob write' });
+    await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-volume]').scrollIntoView({ inline: 'center' })`);
+    await page.shot('01-layers-volume');
+    await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-label').scrollIntoView({ inline: 'nearest' })`);
 
     // Clicking a layer selects it; the Inspector edits the manifest forms.
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] .pl-label').click()`);
@@ -238,7 +241,7 @@ test(
       await until(() => page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('on-air') && document.querySelector('.sw-srcs .sw-src[data-source="input:cam2"]').classList.contains('is-next')`), { what: 'both tallies for the same input' });
     }
 
-    // Key and black layers toggle `on`; black creates its colour producer.
+    // Key and black layers toggle `on`; black creates its color producer.
     await page.eval(`document.querySelector('.sw-keys [data-key-layer="20"]').shadowRoot.querySelector('button').click()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/20/on')) === false, { what: 'the key toggle' });
     await until(() => page.eval(`!document.querySelector('.sw-keys [data-key-layer="20"]').checked`), { what: 'the key toggle to show off' });
@@ -299,13 +302,15 @@ test(
     });
 
     // The seeded channel is the one row, with its format.
-    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 1`), { timeout: 20_000, what: 'the seeded channel row' });
-    assert.equal(await page.eval(`document.querySelector('[data-channel-name]').textContent`), 'Program');
-    assert.equal(await page.eval(`document.querySelector('[data-channel-width]').textContent`), '1920');
-    assert.equal(await page.eval(`document.querySelector('[data-channel-height]').textContent`), '1080');
-    assert.equal(await page.eval(`document.querySelector('[data-channel-frame-rate]').textContent`), '50');
-    assert.equal(await page.eval(`document.querySelector('[data-channel-sample-rate]').textContent`), '48000');
-    assert.equal(await page.eval(`document.querySelector('[data-channel-audio-channels]').textContent`), '2');
+    await until(() => page.eval(`document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]').length === 1`), { timeout: 20_000, what: 'the seeded channel row' });
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="name"]').textContent`), 'Program');
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="width"]').textContent`), '1920');
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="height"]').textContent`), '1080');
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="frameRate"]').textContent`), '50');
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="sampleRate"]').textContent`), '48000');
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="audioChannels"]').textContent`), '2');
+
+    await page.shot('channels');
 
     // Add one at the first preset: a full schema-valid record, named from the catalog.
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add channel').click()`);
@@ -324,26 +329,26 @@ test(
     assert.equal(record.tally, false);
 
     // The new channel is selected for the Inspector, whose form edits the whole record.
-    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 2`), { what: 'two channel rows' });
-    await until(() => page.eval(`document.querySelector('.ch-tbl .sc-tbl-row.sel [data-channel-name]')?.textContent === 'Channel 1'`), { what: 'the selected channel row' });
+    await until(() => page.eval(`document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]').length === 2`), { what: 'two channel rows' });
+    await until(() => page.eval(`document.querySelector('.ch-tbl .sc-tbl-row.sel [data-col="name"]')?.textContent === 'Channel 1'`), { what: 'the selected channel row' });
     await until(() => page.eval(`!!document.querySelector('[data-inspector-record="${key}"] input[id$="-name"]')`), { timeout: 10_000, what: 'the channel form in the Inspector' });
     await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="${key}"] input[id$="-name"]'); i.value = 'Stage'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(key))?.name === 'Stage', { timeout: 5000, what: 'the channel name write' });
-    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Stage')`), { what: 'the renamed row' });
+    await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]')].some((e) => e.textContent === 'Stage')`), { what: 'the renamed row' });
 
     // Removal is destructive and held, like an input or a layer.
     await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-channel-name]')?.textContent === 'Stage');
+      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage');
       row.querySelector('.sc-row-actions button').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
     })()`);
     await wait(900);
     await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-channel-name]')?.textContent === 'Stage');
+      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage');
       row?.querySelector('.sc-row-actions button')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
     })()`);
     await until(async () => (await bus.kv.fetch(key)) === undefined, { timeout: 5000, what: 'the held channel remove' });
-    await until(() => page.eval(`document.querySelectorAll('[data-channel-name]').length === 1`), { what: 'the remaining channel row' });
-    assert.equal(await page.eval(`document.querySelector('[data-channel-name]').textContent`), 'Program');
+    await until(() => page.eval(`document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]').length === 1`), { what: 'the remaining channel row' });
+    assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="name"]').textContent`), 'Program');
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
@@ -377,7 +382,7 @@ test(
       const s = [...document.querySelectorAll('.pane-toolbar select')].find((el) => [...el.options].some((o) => o.textContent === 'Side'));
       return !!s && [...s.options].some((o) => o.textContent === 'Program');
     })()`), { timeout: 20_000, what: 'the Layers channel picker' });
-    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row' });
+    await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row' });
 
     // Select Side and refresh at once: the panel state is flushed on pagehide, not only after the debounce.
     await page.eval(`(() => {
@@ -387,7 +392,7 @@ test(
     })()`);
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-refresh`);
     await until(() => page.eval(`document.readyState === 'complete'`), { what: 'the refreshed page load' });
-    await until(() => page.eval(`[...document.querySelectorAll('[data-channel-name]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row after refresh' });
+    await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]')].some((e) => e.textContent === 'Side')`), { timeout: 20_000, what: 'the Side channel row after refresh' });
     await until(() => page.eval(`(() => {
       const s = [...document.querySelectorAll('.pane-toolbar select')].find((el) => [...el.options].some((o) => o.textContent === 'Side'));
       return s?.value === 'side';
