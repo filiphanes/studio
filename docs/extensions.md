@@ -620,6 +620,8 @@ of everything it changes lives in KV, so a station that connects later sees the 
 - **Combos** are lowercase with modifiers first (`h`, `shift+k`, `ctrl+space`, `alt+1`). Letters and digits come from the physical key
   (`KeyboardEvent.code`), so they work on Slovak/QWERTZ layouts and with Alt held.
 - **One press, one run.** A held key does not repeat its command, nor the press of a focused button or row (Enter).
+- **A panel that uses the arrow keys itself** (it turns a view, it nudges a shape) sets `ctx.container.dataset.arrows = ''`. The registry
+  sees every key first, so without it an arrow that is a shortcut of the extension's own command never reaches the panel.
 - **Overrides** are documents, one per command: `keymap/<command id>` = `["combo", …]` (`[]` unbinds it; deleting the key brings back
   the defaults, including later changes to them). Every station shares them. The Commands panel edits them; the command palette
   (`Ctrl+K` / `Cmd+K`) runs any active command by name.

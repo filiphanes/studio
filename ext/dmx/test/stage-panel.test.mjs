@@ -42,6 +42,7 @@ for (const id of [7, 8]) {
   for (let c = 0; c < 8; c++) COLORS[(c + id) % 6].forEach((v, k) => set(id, ['Red', 'Green', 'Blue'][k], v, c + 1));
 }
 rig['dmx/cue/1/1'] = { name: 'Look', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values };
+rig['dmx/cue/1/2'] = { ...rig['dmx/cue/1/1'], name: 'Dark', values: [] };
 
 test('a cue lights the rig; selection both ways; Arrange writes the position; closing gives the context back', { timeout: 90_000, skip }, async (t) => {
   const { page, bus } = await startStation(t, {
@@ -87,20 +88,52 @@ test('a cue lights the rig; selection both ways; Arrange writes the position; cl
   await page.shot('stage-lit');
   assert.ok(lit.mean > dark.mean + 2, `${dark.mean} → ${lit.mean}`); // software rendering draws guide lines only
 
-  // Camera, quality, haze and exposure each have their own button, which says what is chosen and keeps it.
+  // Quality, haze and exposure each have a button, which says what is chosen and keeps it.
   const labels = () => page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].map((b) => b.textContent.trim()).filter((s) => /^(Camera|Quality|Haze|Exposure)/.test(s))`);
-  assert.deepEqual(await labels(), ['Camera', 'Quality: Auto', 'Haze: Normal', 'Exposure: 100 %']);
+  assert.deepEqual(await labels(), ['Camera', 'Quality: Auto', 'Haze: 50 %', 'Exposure: 100 %']);
   const button = (name) => `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.textContent.trim().startsWith('${name}'))`;
-  const item = (label) => `[...document.querySelectorAll('.picker-item')].find((e) => e.textContent.trim() === '${label}')`;
-  for (const [name, count, pick] of [['Haze', 4, 'Dense'], ['Exposure', 3, '200 %']]) {
-    await page.eval(`${button(name)}.click()`);
-    await shows(`document.querySelectorAll('.picker-item').length === ${count}`, `only the choices of ${name}`);
-    await page.eval(`${item(pick)}.click()`);
-    await shows(`${button(name)}.textContent.trim() === '${name}: ${pick}' && ${button(name)}.title === '${name}: ${pick}' && !${item(pick)}`, `${name} at ${pick}`);
+  const pop = q('.dmx-stage-pop:popover-open');
+  const reads = (name, value) => shows(`${button(name)}.textContent.trim() === '${name}: ${value} %' && ${button(name)}.title === '${name}: ${value} %' && (${pop}?.querySelector('output').textContent ?? '${value} %') === '${value} %'`, `${name} at ${value}`);
+  const press = async (name) => { const [x, y] = await page.eval(`(() => { const r = ${button(name)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await page.click(x, y); };
+  // A click opens an upright fader: from the thumb in the middle to the top, and beyond, is the most.
+  for (const [name, top] of [['Haze', 100], ['Exposure', 400]]) {
+    await press(name);
+    await shows(`!!${pop}`, `the fader of ${name}`);
+    await wait(200);
+    const r = await page.eval(`(() => { const r = ${pop}.querySelector('sc-fader').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y, width: r.width, height: r.height }; })()`);
+    assert.ok(r.height > 3 * r.width, 'upright');
+    await page.shot(`stage-fader-${name.toLowerCase()}`);
+    await mouse('mousePressed', r.x, r.y + r.height / 2);
+    for (const k of [0.3, 0.1, -0.2]) await mouse('mouseMoved', r.x, r.y + r.height * k);
+    await mouse('mouseReleased', r.x, r.y - r.height * 0.2);
+    await reads(name, top);
+    await press(name);
+    await shows(`!${q('.dmx-stage-pop')}`, 'a second click closes it');
+    await wait(500); // the click that closed it does not open it again, nor does one right after
   }
   const bright = await until(async () => { const p = await picture(); return p.mean > lit.mean + 1 && p; }, { what: 'more haze and light', timeout: 5000 }).catch(() => picture());
   assert.ok(software || bright.mean > lit.mean + 1, `${lit.mean} → ${bright.mean}`);
   await until(async () => /"haze":100/.test(JSON.stringify(await bus.kv.fetch('layout/stage'))), { what: 'the choice in the layout' });
+  await press('Exposure');
+  await shows(`!!${pop}`, 'the fader again');
+  await page.key('ArrowDown');
+  await reads('Exposure', 389);
+  await page.key('Escape');
+  await shows(`!${q('.dmx-stage-pop')}`, 'Escape closes it');
+
+  // The arrows turn the camera, held ones on and on; ← is also the key of BACK, which would take another cue.
+  const live = () => bus.kv.fetch('dmx/cuelist/1/live');
+  const cue = await live();
+  assert.equal(cue.current, 1);
+  await page.eval(`(() => { window.pressed = []; const c = ${q('.dmx-stage canvas')}; c.addEventListener('keydown', (e) => window.pressed.push(e.key)); c.focus(); })()`);
+  for (const autoRepeat of [false, true, true]) await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', autoRepeat });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft' });
+  await page.key('ArrowRight');
+  assert.deepEqual(await page.eval(`window.pressed`), ['ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowRight']);
+  await page.eval(`document.querySelector('.pane-toolbar .tb-btn').focus()`); // in the pane header, where a menu leaves the focus
+  await page.key('ArrowLeft');
+  await wait(500);
+  assert.deepEqual(await live(), cue, 'no other cue');
 
   // The list selects, F frames it: that fixture is now in the middle of the picture, under the pointer.
   const tile = (id) => `.sc-tile[data-id="${id}"]`;

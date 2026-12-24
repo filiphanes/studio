@@ -56,6 +56,7 @@ export function mount(el, ctx) {
         };
       },
       fields: ['name', 'image', 'channels', 'gobos'],
+      hidden: ['panRange', 'tiltRange'],
       cells: { image: { cell: (r) => h('span', { class: 'dmx-pic-cell' }, picture(ctx, typeImage(model, r.id))) } },
     };
     return [

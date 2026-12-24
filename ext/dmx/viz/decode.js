@@ -9,13 +9,13 @@
  * hand), and what the model does not hold is assumed: ASSUMED below. A Shutter channel is ignored, since which value
  * closes it differs per fixture and nothing in the show says which.
  *
- *   compileType(type, nameOf)   → { lit, moving, cells: [subId], mixing, channels, slots }   `nameOf(channelTypeId)` → name
+ *   compileType(type, nameOf)   → { lit, moving, range, cells: [subId], mixing, channels, slots }   `nameOf(channelTypeId)` → name
  *   newState(compiled)          → { pan, tilt, cells: [cell] }                 reused for every decode
  *   decode(compiled, bytes, state, slotLayer)   bytes = the fixture's own DMX from its start address
  */
 import { colorRule } from '../lib/render.js';
 
-/** What the show model does not say about a fixture (degrees, Hz, Kelvin). */
+/** What the show model does not say about a fixture (degrees, Hz, Kelvin). Pan and tilt: where its type has no range. */
 export const ASSUMED = {
   pan: 540,
   tilt: 270,
@@ -102,11 +102,13 @@ export function compileType(type, nameOf) {
     else if (c.sub === 0) c.cells = cells.map((_, i) => i);
     else c.cells = []; // a sub-fixture without light of its own (pan and tilt below ignore this)
   }
+  const has = (role) => channels.some((c) => c.role === role);
   const mixing = cells.map((_, i) => channels.some((c) => c.role === 'emitter' && c.cells.includes(i)));
   return {
     // A hazer or a fan is patched like a lamp but has nothing that makes light.
     lit: channels.some((c) => ['dimmer', 'emitter', 'filter', 'strobe'].includes(c.role)),
-    moving: channels.some((c) => c.role === 'pan' || c.role === 'tilt'),
+    moving: has('pan') || has('tilt'),
+    range: { pan: has('pan') ? type?.panRange || ASSUMED.pan : 0, tilt: has('tilt') ? type?.tiltRange || ASSUMED.tilt : 0 }, // degrees in all, 0 without the channel
     cells,
     mixing,
     channels: channels.filter((c) => c.cells.length || c.role === 'pan' || c.role === 'tilt'),
@@ -174,12 +176,12 @@ export function decode(compiled, bytes, state, slotLayer = (_slot, i) => i) {
     const raw = ch.fine ? ((bytes[ch.at] ?? 0) * 256 + (bytes[ch.at + 1] ?? 0)) / 65535 : (bytes[ch.at] ?? 0) / 255;
     const v = ch.invert ? 1 - raw : raw;
     if (ch.role === 'pan') {
-      if (!hasPan) state.pan = (v - 0.5) * ASSUMED.pan;
+      if (!hasPan) state.pan = (v - 0.5) * compiled.range.pan;
       hasPan = true;
       continue;
     }
     if (ch.role === 'tilt') {
-      if (!hasTilt) state.tilt = (v - 0.5) * ASSUMED.tilt;
+      if (!hasTilt) state.tilt = (v - 0.5) * compiled.range.tilt;
       hasTilt = true;
       continue;
     }

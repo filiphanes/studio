@@ -1,13 +1,13 @@
 /*
  * From ASLS Studio (https://github.com/ASLS-org/studio), src/plugins/visualizer/beam_state.js at 886d4b3,
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
- * Modified for Studio Hub on 2026-12-23: unchanged but for its imports.
+ * Modified for Studio Hub on 2026-12-24: its imports, and a beam may end where it lands on scenery (`reach`).
  */
 import * as THREE from './three.js';
 
 /**
  * Texels per beam row: cone matrix (4), its inverse (4), color, gobo, floor footprint, origin,
- * lens (radius, light output, spill flag)
+ * lens (radius, light output, spill flag, where it ends: a share of the length)
  *
  * @constant {Number} BEAM_TEXELS
  */
@@ -140,6 +140,7 @@ class BeamState {
    * @param {Number} beam.goboRotation Gobo rotation (radian)
    * @param {Number} beam.blur Gobo blur, in mip levels
    * @param {Number} [beam.radius=0.05] Lens radius (meter), cells of a cluster together
+   * @param {Number} [beam.reach] Where all of the beam has landed on something (meter), its length when left out
    * @param {Number} [beam.power=1] Light output (see GeometryFixture)
    * @param {Boolean} [beam.spill=false] Whether the row lights surfaces only (no haze, glow, guide)
    */
@@ -152,6 +153,7 @@ class BeamState {
     }
     const data = this._data;
     const base = this._count * BEAM_TEXELS * 4;
+    const reach = Math.min(beam.reach ?? length, length);
     const s = tanHalf * length;
     this._matrix.makeBasis(
       this._a.copy(right).multiplyScalar(s),
@@ -169,7 +171,7 @@ class BeamState {
     data[base + 37] = beam.goboRotation;
     data[base + 38] = beam.blur;
     data[base + 39] = tanHalf;
-    BeamState.writeFootprint(data, base + 40, origin, direction, tanHalf, length);
+    BeamState.writeFootprint(data, base + 40, origin, direction, tanHalf, length, reach);
     data[base + 44] = origin.x;
     data[base + 45] = origin.y;
     data[base + 46] = origin.z;
@@ -177,7 +179,7 @@ class BeamState {
     data[base + 48] = beam.radius || 0.05;
     data[base + 49] = beam.power === undefined ? 1 : beam.power;
     data[base + 50] = beam.spill ? 1 : 0;
-    data[base + 51] = 0;
+    data[base + 51] = reach / length;
     this._count++;
   }
 
@@ -204,15 +206,16 @@ class BeamState {
    * @param {THREE.Vector3} direction Unit beam direction
    * @param {Number} tanHalf Tangent of the half field angle
    * @param {Number} length Beam length (meter)
+   * @param {Number} end Where it ends on scenery (meter)
    */
-  static writeFootprint(data, offset, origin, direction, tanHalf, length) {
+  static writeFootprint(data, offset, origin, direction, tanHalf, length, end) {
     data[offset] = 0;
     data[offset + 1] = 0;
     data[offset + 2] = 0;
     data[offset + 3] = 0;
     if (direction.z > -MIN_FLOOR_SLOPE || origin.z <= 0) return;
     const distance = origin.z / -direction.z;
-    if (distance > length) return;
+    if (distance > end) return;
     const height = origin.z;
     const tau = Math.acos(-direction.z);
     const alpha = Math.atan(tanHalf);

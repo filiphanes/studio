@@ -185,6 +185,16 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     assert.notEqual((await bus.kv.put('dmx/fixture/1', before)).revision, res.revision, 'the same value again is a new write');
   });
 
+  await t.test('scenery is kept and checked like any record, and is nothing to the engine', async () => {
+    const deck = { name: 'Deck', shape: 'box', color: '#808080', size: { x: 4, y: 2, z: 0.4 }, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } };
+    await bus.kv.put('dmx/scenery/1', deck);
+    assert.deepEqual((await bus.kv.put('dmx/scenery/1', { position: { x: 1, y: 0, z: 0 } }, { merge: true })).value, { ...deck, position: { x: 1, y: 0, z: 0 } });
+    for (const wrong of [{ shape: 'pyramid' }, { color: 'red' }, { size: { x: 0, y: 1, z: 1 } }]) await assert.rejects(bus.kv.put('dmx/scenery/1', { ...deck, ...wrong }), (err) => err.code === 'invalid', JSON.stringify(wrong));
+    assert.equal(kv.get('dmx/status').error, null);
+    await bus.kv.delete('dmx/scenery/1');
+    assert.equal(await bus.kv.fetch('dmx/scenery/1'), undefined);
+  });
+
   // Art-Net to an interface at 127.0.0.1:<port>: the latest frame of universe 1.
   let frame = null;
   let frames = 0;

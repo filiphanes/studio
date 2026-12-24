@@ -129,6 +129,8 @@ test('a map is made, placed, moved, stretched and played in the panel', { timeou
   await key('ArrowRight');
   await key('ArrowDown', 8);
   await areasAre((a) => near(a[0].x, 0.002, 1e-6) && near(a[0].y, 0.42, 1e-6), 'nudged');
+  await key('ArrowLeft');
+  await areasAre((a) => near(a[0].x, 0, 1e-6), 'and back: ← is not the BACK of the cues here');
   await key('a', 2);
   await shows(`${readout} === '3 areas'`, 'all of them');
   await click(0.95, 0.95);

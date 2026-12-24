@@ -48,3 +48,34 @@ export function snap(v, fine = false) {
   const k = fine ? 100 : 10;
   return Math.max(-100, Math.min(100, Math.round(v * k) / k)) || 0;
 }
+
+/** What Align offers: one coordinate or the rotation as the first fixture has it, or even gaps. */
+export const ALIGNMENTS = ['x', 'y', 'z', 'space', 'turn'];
+
+/**
+ * Line fixtures up. `poses`: Map(id → { position, rotation }) in the order they were selected. Returns Map(id → the
+ * fields to write) of those that change. `space` keeps the two outer ones and evens the gaps between them along the
+ * axis they are spread the furthest on.
+ */
+export function aligned(poses, how) {
+  const all = [...poses];
+  const out = new Map();
+  if (all.length < 2) return out;
+  const [, first] = all[0];
+  if (how === 'turn') {
+    for (const [id, p] of all) if (['x', 'y', 'z'].some((k) => p.rotation[k] !== first.rotation[k])) out.set(id, { rotation: { ...first.rotation } });
+    return out;
+  }
+  const put = (id, p, axis, v) => p.position[axis] !== v && out.set(id, { position: { ...p.position, [axis]: v } });
+  if (how !== 'space') {
+    for (const [id, p] of all) put(id, p, how, first.position[how]);
+    return out;
+  }
+  const spread = (k) => Math.max(...all.map(([, p]) => p.position[k])) - Math.min(...all.map(([, p]) => p.position[k]));
+  const axis = ['x', 'y', 'z'].reduce((a, b) => (spread(b) > spread(a) ? b : a));
+  const row = all.sort(([, a], [, b]) => a.position[axis] - b.position[axis]);
+  const from = row[0][1].position[axis];
+  const gap = spread(axis) / (row.length - 1);
+  row.forEach(([id, p], i) => i && i < row.length - 1 && put(id, p, axis, snap(from + gap * i, true)));
+  return out;
+}

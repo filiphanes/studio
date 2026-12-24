@@ -6,8 +6,9 @@
  *   drag, one finger        orbit          right or middle drag, Shift+drag, two fingers   pan
  *   wheel, pinch            zoom           arrows, + and −                                 orbit, zoom
  *
- *   new Orbit(camera, el, { onChange, onClick(x, y, event), onHover(x, y) | onHover(null), onDrag(x, y, event) })
- *   onDrag returns null (orbit) or { move(x, y, event), end(cancelled) }.   `onStart` runs when the operator takes over.
+ *   new Orbit(camera, el, { onChange, onClick(x, y, event), onHover(x, y) | onHover(null), onDrag(x, y, event), onDragging(cancel | null) })
+ *   onDrag returns null (orbit) or { move(x, y, event), end(cancelled) }; while such a drag runs, onDragging has given out
+ *   what cancels it.   `onStart` runs when the operator takes over.
  */
 import * as THREE from './three.js';
 
@@ -16,8 +17,8 @@ const POLE = 0.001;
 const KEY_STEP = 0.12;
 
 export default class Orbit {
-  constructor(camera, el, { onChange, onClick, onHover, onDrag }) {
-    Object.assign(this, { camera, el, onChange, onClick, onHover, onDrag });
+  constructor(camera, el, { onChange, onClick, onHover, onDrag, onDragging }) {
+    Object.assign(this, { camera, el, onChange, onClick, onHover, onDrag, onDragging });
     this.onStart = () => {};
     this.target = new THREE.Vector3(0, 0, 1);
     this.minDistance = 1;
@@ -49,6 +50,7 @@ export default class Orbit {
   }
 
   dispose() {
+    this.endDrag(true);
     this.events.abort();
   }
 
@@ -64,7 +66,7 @@ export default class Orbit {
     this.el.setPointerCapture?.(e.pointerId);
     this.onHover(null);
     if (this.pointers.size === 2) {
-      this.gesture?.drag?.end(true);
+      if (!this.endDrag(true)) this.gesture?.drag?.end(true);
       this.onStart();
       this.gesture = { kind: 'pinch', ...this.spread() };
       return;
@@ -90,7 +92,8 @@ export default class Orbit {
     if (g.kind === 'press') {
       if (Math.hypot(p.x - g.start.x, p.y - g.start.y) < CLICK_PX) return;
       g.kind = g.drag ? 'drag' : g.pan ? 'pan' : 'orbit';
-      if (!g.drag) this.onStart();
+      if (g.drag) this.onDragging(() => this.endDrag(true));
+      else this.onStart();
     }
     if (g.kind === 'drag') g.drag.move(p.x, p.y, e);
     else if (g.kind === 'pan') this.pan(p.x - last.x, p.y - last.y);
@@ -99,23 +102,26 @@ export default class Orbit {
 
   release(e, cancelled = false) {
     if (!this.pointers.delete(e.pointerId)) return;
+    if (this.endDrag(cancelled)) return;
     const g = this.gesture;
     this.gesture = null;
-    if (!g) return;
-    if (g.kind === 'drag') g.drag.end(cancelled);
-    else if (g.kind === 'press') {
+    if (g?.kind === 'press') {
       g.drag?.end(true);
       if (!cancelled && g.button === 0) this.onClick(g.start.x, g.start.y, e);
     }
   }
 
+  /** End a drag that runs; returns whether there was one. */
+  endDrag(cancelled) {
+    const g = this.gesture;
+    if (g?.kind !== 'drag') return false;
+    this.gesture = null;
+    this.onDragging(null);
+    g.drag.end(cancelled);
+    return true;
+  }
+
   key(e) {
-    if (e.key === 'Escape' && this.gesture?.kind === 'drag') {
-      this.gesture.drag.end(true);
-      this.gesture = null;
-      e.preventDefault();
-      return e.stopPropagation();
-    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const px = this.el.clientHeight * KEY_STEP;
     const act = {

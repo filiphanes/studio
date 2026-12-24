@@ -3,11 +3,12 @@
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
  * Modified for Studio Hub on 2026-12-23: rewritten as one self-contained view (no singletons, no Vue, no settings in
  * localStorage, no undo): the panel feeds it the patch, the frames and the selection, and disposes it. The floor is
- * drawn here instead of loaded, and a frame is drawn only when something asked for one (request()).
+ * drawn here instead of loaded, and a frame is drawn only when something asked for one (request()). On 2026-12-24:
+ * scenery beside the fixtures, and the gestures that act on the stage (arrange.js).
  */
 import * as THREE from './three.js';
-import { snap } from '../lib/pose.js';
 import { AIR_SAMPLES } from './air-beams.js';
+import Arrange from './arrange.js';
 import BeamState from './beam-state.js';
 import CameraMoves from './camera-moves.js';
 import FixtureSet from './fixtures.js';
@@ -15,12 +16,14 @@ import Gobos from './gobos.js';
 import Orbit from './orbit.js';
 import Outline from './outline.js';
 import { QUALITY_SETTINGS, QualityGovernor, startingLevel } from './quality.js';
+import ScenerySet from './scenery.js';
 import StageLighting, { QUALITY_LEVELS } from './stage-lighting.js';
 
 export { QUALITY_SETTINGS };
 
 const FLOOR_SIZE = 50; // m, centred on the origin
 const FLOOR_TINT = new THREE.Color(0.58, 0.6, 0.64);
+const FLOOR_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 const FLOOR_AMBIENT = 0.13; // floor brightness without beam light
 const BODY_LIGHT = { key: 1.2, sky: 2, skyColor: 0xb8c4d6, groundColor: 0x3a3430 };
 const FOV = 50;
@@ -50,19 +53,25 @@ function floorTexture() {
 /**
  * The 3D stage in a canvas. Throws when the browser has no WebGL 2.
  *
- *   setPatch(patch) (see FixtureSet)   readFrames(wire)   setSelection(ids)   setOptions({ quality, haze, exposure })
- *   resize(width, height)   home()   frame(ids)   view(axis)   viewpoint()   suspend(on)   picture(wire)   dispose()
+ *   setPatch({ ...patch, scenery }) (see FixtureSet, ScenerySet)   readFrames(wire)   setSelection(ids, kind)
+ *   setOptions({ quality, haze, exposure })   resize(width, height)   home()   frame()   view(axis)   viewpoint()
+ *   suspend(on)   picture(wire)   dispose()   setArrange(on)   setAiming(on)
  *
- * Callbacks: onPick(id | null, event), onHover(id | null), onMove(Map(id → position)) after a drag in `arrange` mode,
- * onImage() when a gobo has loaded.
+ * What is on the stage is a `kind`, 'fixture' or 'scenery', and an id. Scenery is only picked while Arrange is on, so
+ * nobody takes hold of a platform during a show. Callbacks: onPick({ kind, id } | null, event), onHover({ kind, id } |
+ * null), onArrange(kind, Map(id → { position?, rotation? })) after a drag, onAim(Map(id → { pan, tilt })) while aiming,
+ * onBox({ left, top, right, bottom } | null) and onBoxed(ids) of the selection rectangle, onDragging(cancel | null) when a
+ * drag of these begins and ends, onImage() when a gobo has loaded.
  */
 export default class Visualizer {
-  constructor(canvas, { background, accent, onPick, onHover, onMove, onImage = null, home = null }) {
-    Object.assign(this, { canvas, onPick, onHover, onMove });
+  constructor(canvas, { background, accent, home = null, ...callbacks }) {
+    const none = () => {};
+    Object.assign(this, { canvas, onPick: none, onHover: none, onArrange: none, onAim: none, onBox: none, onBoxed: none, onDragging: none, onImage: none }, callbacks);
     this.arrange = false;
-    this.selected = new Set();
-    this.hovered = null;
-    this.dragged = null; // ids being moved
+    this.aiming = false;
+    this.selection = { kind: 'fixture', ids: new Set() };
+    this.hovered = null; // { kind, id }
+    this.dragged = null; // { kind, ids } being moved
     this.raf = 0;
     this.stats = { frames: 0, work: 0 };
 
@@ -84,19 +93,22 @@ export default class Visualizer {
     this.gobos = new Gobos(() => {
       this.fixtures.redecode();
       this.request();
-      onImage?.();
+      this.onImage();
     });
-    this.fixtures = new FixtureSet({ scene: this.scene, outline: this.outline, gobos: this.gobos });
     this.lighting = new StageLighting(this.renderer, this.scene, this.camera, this.beamState, this.gobos.uniform);
+    this.scenery = new ScenerySet({ scene: this.scene, outline: this.outline, lighting: this.lighting, ambient: FLOOR_AMBIENT });
+    this.fixtures = new FixtureSet({ scene: this.scene, outline: this.outline, gobos: this.gobos, scenery: this.scenery });
     this.buildStage();
 
+    this.gestures = new Arrange(this, accent);
     this.orbit = new Orbit(this.camera, canvas, {
       onChange: () => this.request(),
-      onClick: (x, y, e) => this.onPick(this.pick(x, y), e),
-      onHover: (x, y) => this.hover(x === null ? null : this.pick(x, y)),
-      onDrag: (x, y, e) => this.startMove(x, y, e),
+      onClick: (x, y, e) => this.click(x, y, e),
+      onHover: (x, y) => this.hover(x === null ? null : this.pick(x, y), x !== null && this.gestures.onRing(x, y)),
+      onDrag: (x, y, e) => this.gestures.start(x, y, e),
+      onDragging: (cancel) => this.onDragging(cancel),
     });
-    this.moves = new CameraMoves(this.camera, this.orbit, (ids) => this.fixtures.points(ids));
+    this.moves = new CameraMoves(this.camera, this.orbit, (ids) => this.framed(ids));
     this.moves.homeView = home;
     this.setOptions({});
   }
@@ -120,10 +132,12 @@ export default class Visualizer {
 
   // ── what the panel feeds it ──
 
-  setPatch(patch) {
-    this.fixtures.setPatch({ ...patch, keep: this.dragged });
-    this.fixtures.setHighlight(this.selected, this.hovered);
-    this.request();
+  setPatch({ scenery, ...patch }) {
+    const keep = (kind) => (this.dragged?.kind === kind ? this.dragged.ids : null);
+    this.scenery.setPieces(scenery, keep('scenery'));
+    this.lighting.everywhere = scenery.size > 0;
+    this.fixtures.setPatch({ ...patch, keep: keep('fixture') });
+    this.highlight();
   }
 
   /** Read the universes; draws only when a fixture's value changed. */
@@ -131,17 +145,40 @@ export default class Visualizer {
     if (this.fixtures.read(wire)) this.request();
   }
 
-  setSelection(ids) {
-    this.selected = new Set(ids);
-    this.fixtures.setHighlight(this.selected, this.hovered);
+  setSelection(ids, kind = 'fixture') {
+    this.selection = { kind, ids: new Set(ids) };
+    this.highlight();
+  }
+
+  setArrange(on) {
+    this.arrange = on;
+    if (!on && this.hovered?.kind === 'scenery') this.hover(null);
     this.request();
   }
 
-  hover(id) {
-    if (id === this.hovered) return;
-    this.hovered = id;
-    this.fixtures.setHighlight(this.selected, id);
-    this.onHover(id);
+  setAiming(on) {
+    this.aiming = on;
+    this.request();
+  }
+
+  /** The objects of a kind: `instances` is a Map(id → object with a `root` and `moved`). */
+  setOf(kind) {
+    return kind === 'scenery' ? this.scenery : this.fixtures;
+  }
+
+  hover(hit, ring = false) {
+    this.canvas.classList.toggle('turn', ring);
+    if (hit?.id === this.hovered?.id && hit?.kind === this.hovered?.kind) return;
+    this.hovered = hit;
+    this.onHover(hit);
+    this.highlight();
+  }
+
+  highlight() {
+    const { selection, hovered } = this;
+    const none = new Set();
+    this.highlighted = 0;
+    for (const kind of ['fixture', 'scenery']) this.highlighted += this.setOf(kind).setHighlight(selection.kind === kind ? selection.ids : none, hovered?.kind === kind ? hovered.id : null);
     this.request();
   }
 
@@ -180,8 +217,9 @@ export default class Visualizer {
     this.request();
   }
 
-  frame(ids) {
-    this.moves.frame(ids);
+  /** Frame the selection, everything without one. */
+  frame() {
+    this.moves.frame([...this.selection.ids]);
     this.request();
   }
 
@@ -200,19 +238,47 @@ export default class Visualizer {
     this.moves.homeView = home;
   }
 
+  /** The points the camera frames: of the selection, else of the rig, else of the scenery. */
+  framed(ids) {
+    const own = ids?.length ? this.setOf(this.selection.kind).points(ids) : [];
+    if (own.length) return own;
+    const rig = this.fixtures.points();
+    return rig.length ? rig : this.scenery.points();
+  }
+
   // ── pointer ──
+
+  click(x, y, e) {
+    if (this.gestures.onRing(x, y)) return; // it was to turn, not to select nothing
+    const hit = this.pick(x, y);
+    if (this.aiming && hit?.kind !== 'fixture') this.gestures.aimOnce(x, y);
+    else this.onPick(hit, e);
+  }
+
+  /** Pixels of 1 m at 1 m from the camera. */
+  get pixelsPerMetre() {
+    return this.height / (2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2));
+  }
 
   toScreen(v) {
     v.project(this.camera);
     return { x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height, z: v.z };
   }
 
-  /** The fixture under a point of the canvas: the nearest one within its size on screen, at least PICK_PX. */
+  /** What is under a point of the canvas: a fixture, else (while arranging) the first piece of scenery. */
   pick(x, y) {
+    const fixture = this.pickFixture(x, y);
+    if (fixture !== null) return { kind: 'fixture', id: fixture };
+    const piece = this.arrange ? this.scenery.pick(this.ray(x, y)) : null;
+    return piece && { kind: 'scenery', id: piece.id };
+  }
+
+  /** The nearest fixture within its size on screen, at least PICK_PX. */
+  pickFixture(x, y) {
     let best = null;
     let bestScore = 1;
     const v = new THREE.Vector3();
-    const pixels = this.height / (2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2)); // px of 1 m at 1 m
+    const pixels = this.pixelsPerMetre;
     for (const [id, f] of this.fixtures.instances) {
       const half = f.body.width / 2;
       const depth = v.copy(f.position).applyMatrix4(this.camera.matrixWorldInverse).z;
@@ -236,55 +302,31 @@ export default class Visualizer {
     return this.raycaster.ray;
   }
 
-  /**
-   * Arrange mode: dragging a fixture moves it (with the rest of the selection when it is selected) at its height;
-   * Shift moves it up and down instead, Alt places to 1 cm instead of 10. Returns the drag, or null to orbit.
-   */
-  startMove(x, y) {
-    const id = this.arrange ? this.pick(x, y) : null;
-    if (id === null) return null;
-    const ids = this.selected.has(id) ? [...this.selected].filter((i) => this.fixtures.instances.has(i)) : [id];
-    const from = new Map(ids.map((i) => [i, this.fixtures.instances.get(i).position.clone()]));
-    const at = from.get(id);
-    const level = new THREE.Plane(new THREE.Vector3(0, 0, 1), -at.z);
-    const facing = new THREE.Vector3(this.camera.position.x - at.x, this.camera.position.y - at.y, 0);
-    const wall = new THREE.Plane().setFromNormalAndCoplanarPoint(facing.lengthSq() > 1e-6 ? facing.normalize() : new THREE.Vector3(0, 1, 0), at);
-    const hit = (plane, px, py) => this.ray(px, py).intersectPlane(plane, new THREE.Vector3());
-    const start = { level: hit(level, x, y), wall: hit(wall, x, y) };
-    let moved = false;
-    const put = (i, p) => {
-      const f = this.fixtures.instances.get(i);
-      if (!f) return;
-      f.root.position.copy(p);
-      f.moved = true;
+  /** The point of the stage under a point of the canvas: scenery or the floor, or null beside it. */
+  surface(x, y) {
+    const ray = this.ray(x, y);
+    const piece = this.scenery.pick(ray);
+    if (piece) return ray.at(piece.distance, new THREE.Vector3());
+    const floor = ray.intersectPlane(FLOOR_PLANE, new THREE.Vector3());
+    return floor && Math.max(Math.abs(floor.x), Math.abs(floor.y)) <= FLOOR_SIZE / 2 ? floor : null;
+  }
+
+  /** Where the pointer took hold of a piece of scenery; a fixture is held at its middle (null). */
+  grip({ kind, id }, x, y) {
+    if (kind !== 'scenery') return null;
+    const ray = this.ray(x, y);
+    const hit = this.scenery.pick(ray);
+    return hit?.id === id ? ray.at(hit.distance, new THREE.Vector3()) : null;
+  }
+
+  /** The fixtures whose middle is in a rectangle of the canvas, by id. */
+  fixturesIn({ left, top, right, bottom }) {
+    const v = new THREE.Vector3();
+    const inside = ([, f]) => {
+      const p = this.toScreen(v.copy(f.position));
+      return p.z < 1 && p.x >= left && p.x <= right && p.y >= top && p.y <= bottom;
     };
-    this.dragged = new Set(ids);
-    return {
-      move: (px, py, e) => {
-        const kind = e.shiftKey ? 'wall' : 'level';
-        const to = hit(kind === 'wall' ? wall : level, px, py);
-        if (!to || !start[kind] || to.distanceTo(this.camera.position) > 200) return; // past the horizon
-        const d = to.sub(start[kind]);
-        moved = true;
-        for (const [i, p] of from) {
-          const fine = e.altKey;
-          put(i, kind === 'wall' ? new THREE.Vector3(p.x, p.y, snap(p.z + d.z, fine)) : new THREE.Vector3(snap(p.x + d.x, fine), snap(p.y + d.y, fine), p.z));
-        }
-        this.request();
-      },
-      end: (cancelled) => {
-        this.dragged = null;
-        if (cancelled || !moved) {
-          for (const [i, p] of from) put(i, p);
-          this.request();
-          return;
-        }
-        this.onMove(new Map(ids.filter((i) => this.fixtures.instances.has(i)).map((i) => {
-          const p = this.fixtures.instances.get(i).position;
-          return [i, { x: p.x, y: p.y, z: p.z }];
-        })));
-      },
-    };
+    return [...this.fixtures.instances].filter(inside).map(([id]) => id).sort((a, b) => a - b);
   }
 
   // ── drawing ──
@@ -315,12 +357,14 @@ export default class Visualizer {
     const started = performance.now();
     this.moves.update();
     this.camera.updateMatrixWorld();
+    this.scenery.update(); // before the fixtures: it stops their beams
     this.beamState.begin();
     const animating = this.fixtures.update(now / 1000, this.beamState);
     this.beamState.end();
     this.lighting.render();
     // At Guides (software rendering) the outline costs more than the picture.
-    if (this.fixtures.highlightCount && this.lighting.level !== QUALITY_LEVELS.GUIDES) this.outline.render(this.renderer, this.scene, this.camera);
+    if (this.highlighted && this.lighting.level !== QUALITY_LEVELS.GUIDES) this.outline.render(this.renderer, this.scene, this.camera);
+    this.gestures.render(this.renderer, this.camera);
     const work = performance.now() - started;
     this.stats.frames++;
     this.stats.work = work;

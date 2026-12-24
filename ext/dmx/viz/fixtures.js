@@ -5,7 +5,7 @@
  * Modified for Studio Hub on 2026-12-23: rewritten around our show model. Bodies are always the generated ones (no
  * GDTF meshes and no bundled .glb), built from what a fixture type's channels say (decode.js); a pose of 0,0,0 hangs
  * with the beam straight down; every pool belongs to one view and grows; lit cells are one instanced mesh for the
- * whole rig; the bytes come from the engine mirror's universes.
+ * whole rig; the bytes come from the engine mirror's universes; a beam ends where scenery stops it.
  */
 import * as THREE from './three.js';
 import { footprintOf } from '../lib/patch-math.js';
@@ -38,7 +38,7 @@ const DISC = new THREE.CircleGeometry(0.5, 20);
 const rad = THREE.MathUtils.degToRad;
 
 // Scratch values (no allocation per frame)
-const row = { origin: new THREE.Vector3(), direction: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), tanHalf: 0, length: LIGHT_LENGTH, color: new THREE.Color(), intensity: 0, radius: 0.05, power: 1, spill: false, goboLayer: 0, goboRotation: 0, blur: 0 };
+const row = { origin: new THREE.Vector3(), direction: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), tanHalf: 0, length: LIGHT_LENGTH, reach: LIGHT_LENGTH, color: new THREE.Color(), intensity: 0, radius: 0.05, power: 1, spill: false, goboLayer: 0, goboRotation: 0, blur: 0 };
 const axis = new THREE.Vector3();
 const right = new THREE.Vector3();
 const up = new THREE.Vector3();
@@ -52,7 +52,7 @@ const box = (size, at) => new THREE.BoxGeometry(...size).translate(...at);
 /** A lathed can along Z, its front at −Z: radius and height pairs, rear to front. */
 const can = (profile) => new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 24).rotateX(Math.PI / 2);
 
-function merge(parts) {
+export function merge(parts) {
   const flat = parts.map((g) => g.toNonIndexed());
   const out = new THREE.BufferGeometry();
   for (const name of ['position', 'normal']) {
@@ -121,10 +121,13 @@ export function bodyOf(compiled) {
 
 // ───────────────────────── pools ─────────────────────────
 
-/** One instanced mesh for every piece of a shape in the rig (one draw), doubled when it is full. */
-class Pool {
-  constructor(set, geometry, material, { outlined = false, colored = false } = {}) {
-    Object.assign(this, { set, source: geometry, material, outlined, colored });
+/**
+ * One instanced mesh for every piece of a shape in the rig (one draw), doubled when it is full. `set` has the `scene`,
+ * the `outline` and, for pieces that beams light (`albedo`: their unlit material), the `lighting`.
+ */
+export class Pool {
+  constructor(set, geometry, material, { outlined = false, colored = false, albedo = null } = {}) {
+    Object.assign(this, { set, source: geometry, material, outlined, colored, albedo });
     this.capacity = 64;
     this.free = [];
     this.used = 0;
@@ -139,8 +142,9 @@ class Pool {
     this.mesh.frustumCulled = false;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (this.colored) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.capacity * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    if (this.albedo) this.set.lighting.addReceiver(this.mesh, this.albedo);
     if (this.outlined) {
-      this.mesh.layers.enable(LIGHT_LAYERS.OCCLUDER);
+      if (!this.albedo) this.mesh.layers.enable(LIGHT_LAYERS.OCCLUDER);
       this.highlight = this.set.outline.attach(this.mesh, this.capacity);
       this.highlight.setCount(this.used);
     }
@@ -149,6 +153,7 @@ class Pool {
 
   teardown() {
     this.set.scene.remove(this.mesh);
+    if (this.albedo) this.set.lighting.removeReceiver(this.mesh);
     this.highlight?.dispose();
     this.mesh.dispose();
     this.geometry.dispose();
@@ -319,7 +324,7 @@ class StageFixture {
       row.direction.copy(axis);
       row.right.copy(right);
       row.up.copy(up);
-      beamState.push(row);
+      this.set.send(beamState, row);
       return;
     }
     const spread = Math.max(row.tanHalf * PRISM_SPREAD, PRISM_MIN_SPREAD);
@@ -329,7 +334,7 @@ class StageFixture {
       row.direction.copy(axis).addScaledVector(right, Math.cos(a) * spread).addScaledVector(up, Math.sin(a) * spread).normalize();
       row.up.copy(up).addScaledVector(row.direction, -up.dot(row.direction)).normalize();
       row.right.crossVectors(row.up, row.direction);
-      beamState.push(row);
+      this.set.send(beamState, row);
     }
   }
 }
@@ -338,8 +343,9 @@ class StageFixture {
 
 /** Every patched fixture of one view, fed from universes. */
 export default class FixtureSet {
-  constructor({ scene, outline, gobos }) {
-    Object.assign(this, { scene, outline, gobos });
+  /** `scenery.reach(row)`: how far a beam gets (viz/scenery.js). */
+  constructor({ scene, outline, gobos, scenery }) {
+    Object.assign(this, { scene, outline, gobos, scenery });
     this.instances = new Map(); // fixture id → StageFixture
     this.pools = new Map(); // shape → Pool
     this.types = new Map(); // fixture-type id → { record, compiled, footprint }
@@ -420,18 +426,25 @@ export default class FixtureSet {
     return changed;
   }
 
+  send(beamState, beam) {
+    beam.reach = this.scenery.reach(beam);
+    beamState.push(beam);
+  }
+
   /** A wheel image arrived: every gobo layer is looked up again. */
   redecode() {
     for (const f of this.instances.values()) f.dirty = true;
   }
 
+  /** Returns how many are highlighted. */
   setHighlight(selected, hovered) {
-    this.highlightCount = 0;
+    let count = 0;
     for (const [id, f] of this.instances) {
       const state = (selected.has(id) ? HIGHLIGHT.SELECTED : 0) + (id === hovered ? HIGHLIGHT.HOVERED : 0);
-      if (state) this.highlightCount++;
+      if (state) count++;
       f.setHighlight(state);
     }
+    return count;
   }
 
   points(ids) {

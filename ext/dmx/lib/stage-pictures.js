@@ -74,8 +74,7 @@ export function stagePictures(ctx, show, { onPicture, onError }) {
   async function open() {
     const { default: Visualizer } = await import('../viz/visualizer.js');
     if (gone) return null;
-    const none = () => {};
-    const view = new Visualizer(document.createElement('canvas'), { background: WIRE_BG, accent: 'white', onPick: none, onHover: none, onMove: none, onImage: again });
+    const view = new Visualizer(document.createElement('canvas'), { background: WIRE_BG, accent: 'white', onImage: again });
     view.suspend(true);
     view.resize(WIDTH, HEIGHT);
     return view;
@@ -89,7 +88,7 @@ export function stagePictures(ctx, show, { onPicture, onError }) {
     if (rig === patched && home === placed) return;
     if (rig !== patched) {
       const fixtures = list(model, 'fixture');
-      viz.setPatch({ fixtures, types: model.rec['fixture-type'], poses: posesOf(fixtures), nameOf: (id) => model.rec['channel-type'].get(id)?.name ?? '', imageUrl: (ref) => imageUrl(ctx, ref), retype: true });
+      viz.setPatch({ fixtures, scenery: model.rec.scenery, types: model.rec['fixture-type'], poses: posesOf(fixtures), nameOf: (id) => model.rec['channel-type'].get(id)?.name ?? '', imageUrl: (ref) => imageUrl(ctx, ref), retype: true });
     }
     [patched, placed] = [rig, home];
     const saved = JSON.parse(home);

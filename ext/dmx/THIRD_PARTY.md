@@ -8,9 +8,9 @@ What the 3D view of the Stage panel (`panels/stage.js`) and of the stage picture
 | | |
 | --- | --- |
 | Upstream | <https://github.com/mrdoob/three.js>, npm package `three` |
-| Version | 0.170.0, the one ASLS Studio is written for |
-| License | **MIT**: [`vendor/three-0.170.0/LICENSE`](vendor/three-0.170.0/LICENSE) |
-| Copied | `build/three.module.min.js`, unmodified (691,648 bytes, about 172 KB gzipped) |
+| Version | 0.185.1, the newest that comes minified: from 0.186 on the package has no `*.min.js`, and the hub neither minifies nor compresses |
+| License | **MIT**: [`vendor/three-0.185.1/LICENSE`](vendor/three-0.185.1/LICENSE) |
+| Copied | `build/three.module.min.js` and the `three.core.min.js` it imports, unmodified (750,938 bytes, about 188 KB gzipped) |
 | Used by | `viz/three.js`, the only file that names the version |
 
 None of its addons are used: they import the bare name `three`, which would need an entry in the shell's import map.
@@ -23,7 +23,7 @@ None of its addons are used: they import the bare name `three`, which would need
 | Revision | `886d4b334986ec0c212232eec761ea601984ef8e` |
 | License | **GPL-3.0**: [`viz/LICENSE`](viz/LICENSE) |
 | Copyright | Timé Kadel and contributors |
-| Ported as | the files in `viz/`, except `orbit.js` and `three.js`, which are ours. Each ported file names its source, the date and what changed |
+| Ported as | the files in `viz/`, except `arrange.js`, `orbit.js`, `scenery.js` and `three.js`, which are ours. Each ported file names its source, the date and what changed |
 
 **What the licence asks.** `viz/` is a derivative of GPL-3.0 code. Running it, also on a show network, asks for
 nothing. Giving somebody a build that contains it (a release archive, the Homebrew formula) means giving it under

@@ -12,7 +12,7 @@ const manifest = JSON.parse(fs.readFileSync(new URL('../../dmx/manifest.json', i
 
 test('a show holds the writable, persisted keys only', () => {
   const keep = savable(manifest);
-  for (const k of ['dmx/family/1', 'dmx/cue/1/2.5', 'dmx/cuelist/1/current', 'dmx/gm', 'dmx/interface/3', 'dmx/timecode/source']) assert.ok(keep(k), k);
+  for (const k of ['dmx/family/1', 'dmx/cue/1/2.5', 'dmx/cuelist/1/current', 'dmx/gm', 'dmx/interface/3', 'dmx/scenery/1', 'dmx/timecode/source']) assert.ok(keep(k), k);
   for (const k of ['dmx/status', 'dmx/cuelist/1/live', 'dmx/timecode/live', 'dmx/timecode/position', 'dmx/programmer/1/0/2', 'dmx/fixture', 'dmx/family/1/x', 'other/family/1']) {
     assert.ok(!keep(k), k);
   }

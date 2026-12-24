@@ -175,6 +175,10 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   await sees(`${head(2)}.classList.contains('is-sel') && !${head(1)}.classList.contains('is-sel') && ${head(2)}.classList.contains('is-live')`, 'the second is the selected one');
   await key(' ', 'Space', 32);
   await at2(2, 'Space is for the second');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await at2(1, 'and so is ←');
+  await key(' ', 'Space', 32);
+  await at2(2, 'Space again');
   await click(tool('Back', 2));
   await at2(1, 'BACK of the second');
   await click(tool('Off', 2));

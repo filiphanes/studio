@@ -184,6 +184,8 @@ test('commands: a panel-scoped key goes to the panel used last, or to nobody; a 
     { id: 'one.blank', extension: 'one', scope: 'panel', keys: ['h'] },
     { id: 'two.blank', extension: 'two', scope: 'global', keys: ['h'] },
     { id: 'one.clear', extension: 'one', scope: 'panel', keys: ['escape'] },
+    { id: 'one.back', extension: 'one', scope: 'panel', keys: ['arrowleft', 'ctrl+arrowleft'] },
+    { id: 'two.right', extension: 'two', scope: 'global', keys: ['arrowright'] },
   ];
   const releases = defs.map((def) => (browser.define(def), browser.handle(def.id, () => calls.push(def.id), { extension: def.extension })));
   install();
@@ -196,6 +198,21 @@ test('commands: a panel-scoped key goes to the panel used last, or to nobody; a 
     assert.deepEqual(runs(() => press('h', 'KeyH')), ['two.blank'], 'another panel is in use: only the global one');
     assert.deepEqual(runs(() => assert.equal(press('Escape', 'Escape'), false)), [], 'nobody’s key, left to the page');
     assert.deepEqual(runs(() => { press('h', 'KeyH'); for (let i = 0; i < 9; i++) assert.equal(press('h', 'KeyH', { repeat: true }), true); }), ['two.blank'], 'held');
+
+    // A panel that uses the arrows itself (`data-arrows`): they are not its extension's shortcuts there, the other keys are.
+    const left = (extra) => press('ArrowLeft', 'ArrowLeft', extra);
+    const view = new Element('one');
+    view.dataset.arrows = '';
+    browser.markUsed(new Element('one'));
+    assert.deepEqual(runs(() => assert.equal(left(), true)), ['one.back'], 'another panel of the extension');
+    for (const focus of [body, view]) {
+      globalThis.document.activeElement = focus;
+      browser.markUsed(view);
+      assert.deepEqual(runs(() => { assert.equal(left({ target: focus }), false); assert.equal(left({ target: focus, repeat: true }), false); }), [], 'left to the panel');
+      assert.deepEqual(runs(() => left({ target: focus, ctrlKey: true })), ['one.back'], 'a chord is not an arrow');
+      assert.deepEqual(runs(() => press('ArrowRight', 'ArrowRight', { target: focus })), ['two.right'], 'a global key goes everywhere');
+      assert.deepEqual(runs(() => press('Escape', 'Escape', { target: focus })), ['one.clear']);
+    }
   } finally {
     for (const release of releases) release();
     for (const def of defs) browser.undefine(def.id);

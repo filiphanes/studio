@@ -21,6 +21,9 @@
  *              that handles them. When two commands share a combo, the more specific binding wins: the focused
  *              panel's, then the last-used panel's while focus is on shell chrome, then a global fallback.
  *
+ *              A panel that uses the arrow keys itself (it turns a view, it nudges a shape) has `data-arrows` on its
+ *              .panel-root: there they are not the shortcuts of panel-scoped commands, and a held one repeats.
+ *
  *              One press is one run: a held key repeats only while typing.
  *
  * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
@@ -161,6 +164,8 @@ const levelKey = (el, key) => /^SC-(FADER|KNOB)$/.test(el?.tagName) && !('pointe
 const typingTarget = (el) => el && ((/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !restingSelect(el)) || el.isContentEditable);
 
 const panelOf = (el) => el?.closest?.('.panel-root') ?? null;
+/** An arrow key in a panel that uses them itself (`data-arrows`), also while the focus is on shell chrome. */
+const ownArrow = (e) => /^Arrow/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && 'arrows' in ((panelOf(e.target) ?? lastPanel)?.dataset ?? {});
 
 /** The backend command's handler, for a key pressed in a panel of that extension: no other panel's key reaches it. */
 const backendFallback = (hs, panel, extension) =>
@@ -265,8 +270,9 @@ export function install() {
       if (!combo) return;
       let best = null;
       let bestRank = -1;
+      const own = ownArrow(e);
       for (const a of commands.values()) {
-        if (!keysFor(a.meta.id).includes(combo)) continue;
+        if (!keysFor(a.meta.id).includes(combo) || (own && a.meta.scope === 'panel')) continue;
         const h = pickHandler(a, a.meta.scope);
         if (!h) continue;
         const rank = handlerRank(h);

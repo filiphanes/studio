@@ -1,7 +1,8 @@
 /*
  * From ASLS Studio (https://github.com/ASLS-org/studio), src/plugins/visualizer/stage_lighting.js at 886d4b3,
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
- * Modified for Studio Hub on 2026-12-23: the gobo texture is passed in (one per view).
+ * Modified for Studio Hub on 2026-12-24: the gobo texture is passed in (one per view), a receiver can be taken out, and
+ * a guide ends where its beam does, and Low lights every receiver once there is scenery (`everywhere`).
  */
 import * as THREE from './three.js';
 import {
@@ -34,7 +35,8 @@ export const QUALITY_LEVELS = {
 };
 
 /**
- * Lighting resolution of the deferred levels, before the resolution scale
+ * Lighting resolution of the deferred levels, before the resolution scale. Low is one of them with `everywhere`: its
+ * surfaces at the canvas's resolution, so that their edges and patterns stay sharp, and its light at LOW_LIGHT_SCALE.
  *
  * @constant {Object} LEVEL_SCALE
  */
@@ -159,8 +161,11 @@ uniform float uAccum;
 flat in int vId;
 out highp vec4 outColor;
 void main() {
-  vec2 uv = gl_FragCoord.xy / uTargetSize;
-  float d = texture(uDepth, uv).r;
+  // The point is that of a whole depth texel: at Low the depth is finer than the light
+  ivec2 size = textureSize(uDepth, 0);
+  ivec2 texel = ivec2(gl_FragCoord.xy / uTargetSize * vec2(size));
+  float d = texelFetch(uDepth, texel, 0).r;
+  vec2 uv = (vec2(texel) + 0.5) / vec2(size);
   vec4 p = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   vec3 P = p.xyz / p.w;
   vec3 n = cross(dFdx(P), dFdy(P));
@@ -204,7 +209,7 @@ void main() {
   mat4 m = beamMatrix(gl_InstanceID, 0);
   vec3 origin = m[3].xyz;
   vec3 ray = mat3(m) * vec3(position.xy, 1.0);
-  float reach = ray.z < 0.0 ? min(origin.z / -ray.z, 1.0) : 1.0;
+  float reach = min(ray.z < 0.0 ? origin.z / -ray.z : 1.0, beamEnd(gl_InstanceID));
   vec3 w = origin + ray * (reach * position.z);
   vec4 c = beamTexel(gl_InstanceID, 8);
   vColor = c.rgb * weight * (uGuideFloor + (1.0 - uGuideFloor) * c.a);
@@ -253,7 +258,7 @@ function createGuideGeometry() {
 /**
  * @class StageLighting
  * @classdesc Draws beam light on the stage from the beam state, at one of the quality levels:
- * Guides (no light), Low (floor footprints), Medium and High (deferred light volumes on every
+ * Guides (no light), Low (floor footprints, or deferred at half resolution with `everywhere`), Medium and High (deferred light volumes on every
  * receiver, at reduced or full resolution), plus optional beam guides at the canvas's resolution.
  */
 class StageLighting {
@@ -272,6 +277,7 @@ class StageLighting {
     this._level = QUALITY_LEVELS.HIGH;
     this._scale = 1;
     this._guides = false;
+    this._everywhere = false;
     [this._samples] = AIR_SAMPLES;
     this._receivers = [];
     this._targets = null;
@@ -388,6 +394,21 @@ class StageLighting {
   }
 
   /**
+   * Whether Low lights every receiver, not only the floor
+   *
+   * @type {Boolean}
+   */
+  set everywhere(state) {
+    if (state === this._everywhere) return;
+    this._everywhere = state;
+    if (this._level === QUALITY_LEVELS.LOW) this.updateTargets();
+  }
+
+  get everywhere() {
+    return this._everywhere;
+  }
+
+  /**
    * Resolution scale of the lighting passes, 0 to 1
    *
    * @type {Number}
@@ -451,6 +472,16 @@ class StageLighting {
   addReceiver(mesh, albedoMaterial) {
     mesh.layers.enable(LIGHT_LAYERS.RECEIVER);
     this._receivers.push({ mesh, albedoMaterial, material: mesh.material });
+  }
+
+  /**
+   * Takes a surface out of the lighting
+   *
+   * @public
+   * @param {THREE.Mesh} mesh Surface registered before
+   */
+  removeReceiver(mesh) {
+    this._receivers = this._receivers.filter((r) => r.mesh !== mesh);
   }
 
   /**
@@ -556,7 +587,8 @@ class StageLighting {
     }
     this.renderer.getDrawingBufferSize(this._size);
     const type = this.halfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    if (this._level === QUALITY_LEVELS.LOW) {
+    const low = this._level === QUALITY_LEVELS.LOW;
+    if (low && !this._everywhere) {
       this._floorLight = new THREE.WebGLRenderTarget(
         Math.max(1, Math.round(this._size.x * LOW_LIGHT_SCALE * this._scale)),
         Math.max(1, Math.round(this._size.y * LOW_LIGHT_SCALE * this._scale)),
@@ -565,12 +597,13 @@ class StageLighting {
       this.floorLightUniforms.uLight.value = this._floorLight.texture;
       this.floorLightUniforms.uCanvasSize.value.copy(this._size);
     }
-    const levelScale = LEVEL_SCALE[this._level];
+    const levelScale = low ? LOW_LIGHT_SCALE : LEVEL_SCALE[this._level];
     if (!levelScale) return;
     const w = Math.max(1, Math.round(this._size.x * levelScale * this._scale));
     const h = Math.max(1, Math.round(this._size.y * levelScale * this._scale));
-    const depthTexture = new THREE.DepthTexture(w, h);
-    const scene = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, depthTexture });
+    const [sw, sh] = low ? [this._size.x, this._size.y] : [w, h];
+    const depthTexture = new THREE.DepthTexture(sw, sh);
+    const scene = new THREE.WebGLRenderTarget(sw, sh, { depthBuffer: true, depthTexture });
     const light = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, type });
     this._targets = { scene, light };
     this._targetSize.set(w, h);
@@ -593,7 +626,8 @@ class StageLighting {
     // Light buffers clear to black (the main pass leaves the scene background as clear color)
     renderer.setClearColor(0x000000, 0);
     if (this.beamState.count) {
-      if (this._level === QUALITY_LEVELS.LOW) {
+      const low = this._level === QUALITY_LEVELS.LOW;
+      if (low && !this._everywhere) {
         if (this._floorLight && this.floorScene) {
           renderer.setRenderTarget(this._floorLight);
           renderer.clear();
@@ -609,7 +643,7 @@ class StageLighting {
           this.air.render(camera, this._targets ? this._targets.scene.depthTexture : null);
         }
         this.bloom.renderGlow(camera);
-        if (this._targets) this.bloom.render(camera, this.air.visible ? this.air.texture : null);
+        if (this._targets && !low) this.bloom.render(camera, this.air.visible ? this.air.texture : null);
       }
       if (this._guides) {
         renderer.render(this.guideScene, camera);

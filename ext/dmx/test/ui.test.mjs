@@ -583,7 +583,7 @@ test('object views: the remembered view, referenced kinds, swipe ranges', () => 
   const refsOf = (kind) => [...refKinds({ ...properties[kind === 'cue' ? 'dmx/cue/*/*' : `dmx/${kind}/*`], $defs })].sort().join();
   assert.equal(refsOf('fixture'), 'fixture-type');
   assert.equal(refsOf('cue'), 'channel-type,effect,fixture');
-  for (const kind of ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'effect', 'cuelist', 'cue', 'interface']) assert.ok(!refsOf(kind).split(',').includes(kind), kind);
+  for (const kind of ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'effect', 'cuelist', 'cue', 'interface', 'scenery']) assert.ok(!refsOf(kind).split(',').includes(kind), kind);
   // Positions in the record's id order, either direction, clamped; `add` extends the base selection.
   const order = [5, 3, 8, 1];
   assert.deepEqual(swipeIds(order, 1, 3), [3, 8, 1]);

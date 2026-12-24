@@ -1,7 +1,7 @@
 /*
  * From ASLS Studio (https://github.com/ASLS-org/studio), src/plugins/visualizer/beam_shading.js at 886d4b3,
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
- * Modified for Studio Hub on 2026-12-23: unchanged but for its imports.
+ * Modified for Studio Hub on 2026-12-24: its imports, and a beam may end before its length (beamEnd).
  */
 import * as THREE from './three.js';
 
@@ -45,6 +45,9 @@ uniform float uGain;
 
 vec4 beamTexel(int id, int k) { return texelFetch(uBeams, ivec2(k, id), 0); }
 
+// Where the beam ends, in cone units: 1, or less where scenery stops it
+float beamEnd(int id) { return beamTexel(id, 12).w; }
+
 mat4 beamMatrix(int id, int base) {
   return mat4(beamTexel(id, base), beamTexel(id, base + 1), beamTexel(id, base + 2),
     beamTexel(id, base + 3));
@@ -78,7 +81,7 @@ vec3 beamLight(int id, vec3 P, out vec3 L) {
   vec4 o = beamTexel(id, 11);
   L = normalize(o.xyz - P);
   vec4 loc = beamMatrix(id, 4) * vec4(P, 1.0);
-  if (loc.z <= 0.0 || loc.z > 1.0) return vec3(0.0);
+  if (loc.z <= 0.0 || loc.z > beamEnd(id)) return vec3(0.0);
   vec2 uv = loc.xy / loc.z;
   float g;
   if (beamTexel(id, 12).z > 0.5) {

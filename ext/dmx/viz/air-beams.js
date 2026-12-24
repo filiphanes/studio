@@ -1,7 +1,7 @@
 /*
  * From ASLS Studio (https://github.com/ASLS-org/studio), src/plugins/visualizer/air_beams.js at 886d4b3,
  * copyright Timé Kadel and contributors, GPL-3.0 (see LICENSE in this folder).
- * Modified for Studio Hub on 2026-12-23: unchanged but for its imports.
+ * Modified for Studio Hub on 2026-12-24: its imports, and a beam may end before its length (beamEnd).
  */
 import * as THREE from './three.js';
 import {
@@ -90,9 +90,9 @@ float endFade(float z) { return 1.0 - smoothstep(0.25, 0.9, z); }
 // Soft beam edge: full in the core, fading to 0 at the cone's rim (r = 1)
 float profile(float r) { return 1.0 - smoothstep(0.55, 1.0, r); }
 
-// Inside the cone cut at the lens: 0 < z <= 1 and radius below z + z0
+// Inside the cone cut at the lens and where the beam ends: 0 < z <= end and radius below z + z0
 bool insideCone(vec3 q, float z0) {
-  return q.z > 0.0 && q.z <= 1.0 && dot(q.xy, q.xy) < (q.z + z0) * (q.z + z0);
+  return q.z > 0.0 && q.z <= beamEnd(vId) && dot(q.xy, q.xy) < (q.z + z0) * (q.z + z0);
 }
 
 // Henyey-Greenstein phase, relative to a side view (1 at 90 degrees)
@@ -142,7 +142,7 @@ void main() {
   }
   if (abs(v.z) > 1e-6) {
     crossings[2] = -c0.z / v.z;
-    crossings[3] = (1.0 - c0.z) / v.z;
+    crossings[3] = (beamEnd(vId) - c0.z) / v.z;
   }
   float tEnter = insideCone(c0, z0) ? 0.0 : 1e9;
   for (int i = 0; i < 4; i++) {
@@ -205,7 +205,7 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     float t = tEnter + (float(i) + jitter) * dt;
     vec3 q = c0 + v * t;
-    if (q.z <= 0.0 || q.z > 1.0) continue;
+    if (q.z <= 0.0 || q.z > beamEnd(vId)) continue;
     float dist = (q.z + z0) * o.w;
     vec2 disk = q.xy / (q.z + z0);
     float w = profile(length(disk)) / (1.0 + uFalloff * dist * dist);

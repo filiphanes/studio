@@ -42,8 +42,8 @@ const FRAME_MS = 1000 / 30;
 const REBUILD_MS = 30;
 /** Record kinds the engine compiles (a change may need a rebuild). */
 const COMPILED = new Set(['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'cuelist', 'cue', 'effect']);
-/** Record kinds that change the wire views' maps and universes. */
-const PATCH = new Set(['channel-type', 'fixture-type', 'fixture']);
+/** Record kinds that change what is derived from the rig: the wire views' maps and universes, the stage pictures. */
+const PATCH = new Set(['channel-type', 'fixture-type', 'fixture', 'scenery']);
 
 const stores = new WeakMap(); // page bus → store (see the header)
 

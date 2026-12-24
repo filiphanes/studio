@@ -220,6 +220,28 @@
             ]
           }
         },
+        "panRange": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1080,
+          "default": 540,
+          "titleKey": "schemas.panRange",
+          "descriptionKey": "schemas.panRange.description",
+          "x-ui": {
+            "unit": "°"
+          }
+        },
+        "tiltRange": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1080,
+          "default": 270,
+          "titleKey": "schemas.tiltRange",
+          "descriptionKey": "schemas.tiltRange.description",
+          "x-ui": {
+            "unit": "°"
+          }
+        },
         "channels": {
           "type": "array",
           "titleKey": "schemas.channels",
@@ -407,6 +429,163 @@
         "fixtureType",
         "universe",
         "address"
+      ]
+    },
+    "dmx/scenery/*": {
+      "type": "object",
+      "titleKey": "schemas.scenery",
+      "properties": {
+        "name": {
+          "type": "string",
+          "default": "",
+          "maxLength": 80,
+          "titleKey": "schemas.name"
+        },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "box",
+            "truss",
+            "screen",
+            "person"
+          ],
+          "default": "box",
+          "titleKey": "schemas.scenery.shape",
+          "x-ui": {
+            "labels": {
+              "box": "schemas.scenery.shape.box",
+              "truss": "schemas.scenery.shape.truss",
+              "screen": "schemas.scenery.shape.screen",
+              "person": "schemas.scenery.shape.person"
+            }
+          }
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#c0c0c0",
+          "titleKey": "schemas.scenery.color",
+          "x-ui": {
+            "widget": "color",
+            "alpha": false
+          }
+        },
+        "size": {
+          "type": "object",
+          "titleKey": "schemas.scenery.size",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100,
+              "default": 1,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.scenery.width"
+            },
+            "y": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100,
+              "default": 1,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.scenery.depth"
+            },
+            "z": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100,
+              "default": 1,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.scenery.height"
+            }
+          }
+        },
+        "position": {
+          "type": "object",
+          "titleKey": "schemas.position",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 0,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.x"
+            },
+            "y": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 0,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.y"
+            },
+            "z": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100,
+              "default": 0,
+              "x-ui": {
+                "unit": "m"
+              },
+              "titleKey": "schemas.axis.z"
+            }
+          }
+        },
+        "rotation": {
+          "type": "object",
+          "titleKey": "schemas.rotation",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.x"
+            },
+            "y": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.y"
+            },
+            "z": {
+              "type": "number",
+              "minimum": -360,
+              "maximum": 360,
+              "default": 0,
+              "x-ui": {
+                "unit": "°"
+              },
+              "titleKey": "schemas.axis.z"
+            }
+          }
+        }
+      },
+      "required": [
+        "name",
+        "shape",
+        "color",
+        "size",
+        "position",
+        "rotation"
       ]
     },
     "dmx/group/*": {
@@ -1777,7 +1956,8 @@
           "dmx.cue",
           "dmx.effect",
           "dmx.universe",
-          "dmx.interface"
+          "dmx.interface",
+          "dmx.scenery"
         ],
         "module": "inspect/object.js"
       }

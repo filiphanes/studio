@@ -32,6 +32,7 @@ import { footprintOf, overlaps } from '../lib/patch-math.js';
 import { selectionText } from '../lib/selection.js';
 import { refKinds } from '../lib/objects.js';
 import { posesOf } from '../lib/pose.js';
+import { jobOf } from '../viz/decode.js';
 import { currentOf } from '../lib/sequencer.js';
 import { colorsWidget } from './colors.js';
 import { effectWidget } from './effect.js';
@@ -194,6 +195,9 @@ export function mount(el, ctx) {
       if (name === 'colors') return !!colors || rows.some(takesColor);
       return !['tempo', 'speedHz'].includes(name) || !rows.length || moves({ rows });
     };
+    /** The range of an axis that a fixture type does not have. */
+    const AXES = { panRange: 'pan', tiltRange: 'tilt' };
+    const turns = (name, _path, { channels = [] } = {}) => !AXES[name] || channels.some((c) => jobOf(model.rec['channel-type'].get(c.channelType)?.name)?.role === AXES[name]);
     const end = kind === 'fixture' && keys.length === 1 ? addressEnd(parsed.id) : null;
     const form = recordForm(f.schema, held() ?? emptyValue(f.schema, f.root), {
       several: keys.length > 1,
@@ -201,7 +205,7 @@ export function mount(el, ctx) {
       t: f.t,
       idPrefix: `dmx-${ctx.instanceId}`,
       widgets: { dmxImage: imageWidget(ctx), dmxValues: valuesWidget(ctx, model), dmxEffect: effect.widget, dmxColors: colors.widget },
-      shows: kind === 'effect' ? shows : null,
+      shows: { effect: shows, 'fixture-type': turns }[kind] ?? null,
       divide: () => true, // between the lines of a group
       // A new list item names real records (a channel's type, an effect row's group…): see newListItem.
       newItem: (path, base, { schema, list }) => {

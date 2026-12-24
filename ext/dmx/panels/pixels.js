@@ -84,6 +84,7 @@ export function mount(el, ctx) {
   const none = Empty(t('pixels.empty'), t('pixels.emptyHint'));
   const readout = h('div', { class: 'dmx-px-at', role: 'status' });
   const wrap = h('div', { class: 'dmx-px' }, picture, canvas, readout, none);
+  ctx.container.dataset.arrows = ''; // they nudge the areas: ← is not BACK here
   el.append(h('div', { class: 'sc-view' }, h('style', {}, CSS), banner, wrap));
   const css = getComputedStyle(el);
   const color = { on: css.getPropertyValue('--accent').trim() || 'white', font: css.getPropertyValue('--mono').trim() || 'monospace' };

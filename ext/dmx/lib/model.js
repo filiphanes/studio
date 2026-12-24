@@ -23,7 +23,7 @@ const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 /** The record kinds, as their KV segment. */
-export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'interface'];
+export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'interface', 'scenery'];
 
 /** Lowercase record enums → the engine's ints (engine/src/dmx_show.h, dag/dmxe.h). */
 export const ENUMS = {
@@ -310,7 +310,7 @@ function colorsOf(c) {
 
 /**
  * The manifest the mirror builds the engine from: every record kind the engine compiles, ids ascending, enums as
- * the engine's ints and booleans as 0/1. Presets and interfaces are not compiled (display and output
+ * the engine's ints and booleans as 0/1. Presets, interfaces and scenery are not compiled (display and output
  * routing only). Live values (bpm, effect level) ride along for the build; the store applies them again live.
  */
 export function toMirrorManifest(show) {

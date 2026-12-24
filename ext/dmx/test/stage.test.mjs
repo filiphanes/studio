@@ -8,10 +8,14 @@ import { fileURLToPath } from 'node:url';
 
 import { CHANNEL_TYPES, FIXTURE_TYPES } from '../lib/library.js';
 import { duplicateFixture } from '../lib/patch-math.js';
-import { posesOf, snap } from '../lib/pose.js';
+import { panTiltTo } from '../lib/aim.js';
+import { aligned, posesOf, snap } from '../lib/pose.js';
+import { PIECES, newPiece, pieceBeside } from '../lib/scenery.js';
 import { ASSUMED, compileType, decode, jobOf, newState } from '../viz/decode.js';
 import { bodyOf } from '../viz/fixtures.js';
 import { startingLevel } from '../viz/quality.js';
+import ScenerySet from '../viz/scenery.js';
+import * as THREE from '../viz/three.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -109,6 +113,92 @@ test('pan and tilt: the middle is straight down, 16-bit reads both bytes, invert
   near(run(compiled([['Pan', 1, { invert: true }]]), [255]).pan, -ASSUMED.pan / 2);
 });
 
+test('a fixture type may say how far it pans and tilts', () => {
+  const names = ['Pan', 'Tilt'];
+  const type = { panRange: 630, tiltRange: 265, channels: names.map((_, i) => ({ channelType: i, subId: 0, dmxChannel: i + 1, res: '8bit' })) };
+  const c = compileType(type, (id) => names[id]);
+  assert.deepEqual(c.range, { pan: 630, tilt: 265 });
+  const s = run(c, [255, 0]);
+  near(s.pan, 315);
+  near(s.tilt, -132.5);
+  assert.deepEqual(compiled([['Tilt', 1]]).range, { pan: 0, tilt: ASSUMED.tilt }, 'an axis without a channel does not turn');
+});
+
+test('aiming: pan and tilt point where asked, the short way, within the ranges', () => {
+  const range = { pan: 540, tilt: 270 };
+  const rad = Math.PI / 180;
+  const beam = ({ pan, tilt }) => [-Math.sin(pan * rad) * Math.sin(tilt * rad), Math.cos(pan * rad) * Math.sin(tilt * rad), -Math.cos(tilt * rad)];
+  for (const d of [[1, 2, -3], [-4, 0.5, -1], [0, -3, -4], [2, -2, 0.5], [0, 0, -1]]) {
+    for (const now of [{ pan: 0, tilt: 0 }, { pan: 200, tilt: -60 }, { pan: -260, tilt: 100 }]) {
+      const to = panTiltTo(d, range, now);
+      const length = Math.hypot(...d);
+      beam(to).forEach((v, k) => near(v, d[k] / length, `${d} from ${now.pan}/${now.tilt}`));
+      assert.ok(Math.abs(to.pan) <= 270 && Math.abs(to.tilt) <= 135);
+    }
+  }
+  assert.deepEqual(panTiltTo([0, 0, -1], range, { pan: 77, tilt: 20 }), { pan: 77, tilt: 0 }, 'straight down needs no pan');
+  // Following a point across the middle flips the tilt instead of turning the head around.
+  near(panTiltTo([0, -0.1, -4], range, panTiltTo([0, 0.1, -4], range)).pan, 0);
+  assert.equal(panTiltTo([0, 0, 1], range), null, 'behind its base');
+  near(panTiltTo([5, 1, -1], { pan: 0, tilt: 270 }).tilt, 45, 'a scanner without pan');
+  assert.equal(panTiltTo([1, 0, -1], { pan: 540, tilt: 0 }), null);
+});
+
+test('Align: as the first selected, or even gaps between the outer two', () => {
+  const pose = (x, y, z, turn = 0) => ({ position: { x, y, z }, rotation: { x: 0, y: 0, z: turn } });
+  const rig = new Map([[7, pose(0, 1, 4, 90)], [2, pose(6, 2, 5)], [3, pose(1, 1, 4.5)]]);
+  assert.deepEqual([...aligned(rig, 'z')], [[2, { position: { x: 6, y: 2, z: 4 } }], [3, { position: { x: 1, y: 1, z: 4 } }]]);
+  assert.deepEqual([...aligned(rig, 'y')], [[2, { position: { x: 6, y: 1, z: 5 } }]], 'one that is right already is not written');
+  assert.deepEqual([...aligned(rig, 'space')], [[3, { position: { x: 3, y: 1, z: 4.5 } }]]);
+  assert.deepEqual([...aligned(rig, 'turn').keys()], [2, 3]);
+  assert.equal(aligned(new Map([[1, pose(0, 0, 0)]]), 'x').size, 0);
+});
+
+test('scenery: every new piece is a whole record, with a name of its own; a copy continues it', () => {
+  const { properties } = JSON.parse(fs.readFileSync(path.join(DIR, 'manifest.json'), 'utf8'));
+  const schema = properties['dmx/scenery/*'];
+  const records = [];
+  for (const piece of [...Object.keys(PIECES), 'truss']) {
+    const r = newPiece(piece, piece, { x: 1, y: 2 }, records);
+    assert.deepEqual(schema.required.filter((k) => !(k in r)), [], piece);
+    assert.ok(schema.properties.shape.enum.includes(r.shape) && new RegExp(schema.properties.color.pattern).test(r.color), piece);
+    records.push(r);
+  }
+  assert.equal(new Set(records.map((r) => r.name)).size, records.length);
+  const truss = { ...records.at(-1), rotation: { x: 0, y: 0, z: 90 } };
+  assert.deepEqual(pieceBeside(truss, records).position, { x: 1, y: 8, z: 4.5 }, 'along its own length');
+});
+
+test('scenery stops a beam that lands on it whole, and none that partly misses', () => {
+  const set = new ScenerySet({ scene: new THREE.Scene(), outline: { attach: () => ({ set() {}, setCount() {}, dispose() {}, attribute: { array: [] } }) }, lighting: { addReceiver() {}, removeReceiver() {} }, ambient: 0.1 });
+  const deck = { shape: 'box', color: '#808080', size: { x: 4, y: 4, z: 1 }, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } };
+  const beam = (x, z = 5) => ({ origin: new THREE.Vector3(x, 0, z), direction: new THREE.Vector3(0, 0, -1), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, -1, 0), tanHalf: 0.2 });
+  assert.equal(set.reach(beam(0)), Infinity);
+  const put = (record) => {
+    set.setPieces(new Map([[1, record]]));
+    set.update();
+  };
+  put(deck);
+  near(set.reach(beam(0)), 4.05, 'its top');
+  assert.equal(set.reach(beam(1.9)), Infinity, 'over the edge');
+  assert.equal(set.reach(beam(0, 0.5)), Infinity, 'from inside');
+  put({ ...deck, rotation: { x: 0, y: 0, z: 45 } });
+  near(set.reach(beam(1.5)), 4.05, 'turned, its corner is under the beam');
+  assert.equal(set.reach(beam(1.9)), Infinity, 'only between the four outer points of the circle does it miss');
+  // Into the corner of two walls: the light goes on at least to where they meet.
+  const wall = (x, y, w, d) => ({ ...deck, size: { x: w, y: d, z: 9 }, position: { x, y, z: 0 } });
+  set.setPieces(new Map([[1, wall(5.5, 0, 1, 20)], [2, wall(0, 5.5, 20, 1)]]));
+  set.update();
+  const s = Math.SQRT1_2;
+  const reach = set.reach({ origin: new THREE.Vector3(0, 0, 4), direction: new THREE.Vector3(s, s, 0), right: new THREE.Vector3(s, -s, 0), up: new THREE.Vector3(0, 0, 1), tanHalf: 0.2 });
+  assert.ok(reach > 5 * Math.SQRT2 && reach < 5 * Math.SQRT2 * 1.1, `${reach}`);
+  put({ ...deck, shape: 'truss' });
+  assert.equal(set.reach(beam(0)), Infinity, 'light goes through a truss');
+  assert.equal(set.pick({ origin: new THREE.Vector3(0, 0, 5), direction: new THREE.Vector3(0, 0, -1) }).distance, 4);
+  set.setPieces(new Map());
+  assert.equal(set.instances.size, 0);
+});
+
 test('cells: a pixel bar lights per sub-fixture under one master; a master dimmer reaches them all', () => {
   const channels = [['Intensity', 1]];
   for (let i = 0; i < 4; i++) channels.push(['Red', 2 + i * 2, { sub: i + 1 }], ['Blue', 3 + i * 2, { sub: i + 1 }]);
@@ -129,7 +219,7 @@ test('the gobo wheel shares its range among the named slots, and an open slot is
 });
 
 test('ported files say so: a notice with the source, the licence and what changed', () => {
-  const ours = new Set(['orbit.js', 'three.js']);
+  const ours = new Set(['arrange.js', 'orbit.js', 'scenery.js', 'three.js']);
   for (const f of fs.readdirSync(path.join(DIR, 'viz')).filter((x) => x.endsWith('.js') && !ours.has(x))) {
     const head = fs.readFileSync(path.join(DIR, 'viz', f), 'utf8').slice(0, 900);
     assert.match(head, /ASLS Studio[\s\S]*GPL-3\.0/, f);
