@@ -52,6 +52,7 @@ zig cc -O3 -target wasm32-wasi-musl -mexec-model=reactor \
   -Wl,--export=wasm_cuelist_level \
   -Wl,--export=wasm_effect_level \
   -Wl,--export=wasm_effect_seek \
+  -Wl,--export=wasm_effect_follow \
   -Wl,--export=wasm_effect_pixels \
   -Wl,--export=wasm_effect_cells \
   -Wl,--export=wasm_effect_row_look \

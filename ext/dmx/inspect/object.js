@@ -11,16 +11,22 @@
  *  - Live controls, above the form and set off from it: the buttons that run the object (a cuelist's BACK / GO / OFF, a
  *    cue's Take and Update, an effect's start and stop), then a form of the parameters that the manifest declares beside
  *    its record (a group's master, a cuelist's level and current cue, an effect's level).
+ *  - A field of an effect that the engine changes without a compile (lib/follow.js) has the ⇠ menu: it follows another
+ *    value over a link or a rule of Logic (@studio/param-links), and is locked and shows what it follows meanwhile.
  *  - A fixture's address says beside it where the fixture ends and which others it overlaps.
  * Several selected fixtures share one form: a field in which they differ shows its range or ≠, and setting it sets them
  * all; their names and addresses are left out. The editor follows the layout's DMX selection
  * itself while the Inspector keeps it mounted.
  */
-import { fieldRow, recordForm, several } from '@studio/schema-form';
+import { describeLink, fieldRow, recordForm, several } from '@studio/schema-form';
+import { linkRuleId } from '@studio/link-rule';
+import { createParamLinks } from '@studio/param-links';
 import { BLOCKING_RULES, applyAtPath, emptyValue, pathKey, validate } from '@studio/schema-registry';
 import { parametersOf } from '@studio/schemas';
+import { copyText } from '@studio/ui-kit';
 import { useShow } from '../lib/store.js';
 import { cueContent, cuesOf, fmtCue, get, list, mergeCue, parseKey, recordKey } from '../lib/model.js';
+import { FOLLOWED, followTarget } from '../lib/follow.js';
 import { footprintOf, overlaps } from '../lib/patch-math.js';
 import { selectionText } from '../lib/selection.js';
 import { refKinds } from '../lib/objects.js';
@@ -51,6 +57,38 @@ export function mount(el, ctx) {
   el.append(root);
 
   let shown = null; // { key, dispose, update() }
+
+  // ── what the fields of an effect follow ──
+  let rules = null; // one watch of the links and rules, made when an effect is shown
+  const copy = async (text) => ctx.toast((await copyText(text)) ? t('link.copied', { text }) : text, 'info');
+  /** The ⇠ menus of an effect's fields, and what becomes of them when its rows change. */
+  function followLinks(effect) {
+    const bag = (field, row) => (rules ??= createParamLinks(ctx, { t, onError: (err) => ctx.toast(err.message, 'error') })).bag(followTarget(effect, field, row));
+    const same = (a, b) => a.group === b.group && a.channelType === b.channelType;
+    return {
+      copy,
+      /** The link of a field of the effect or of all its rows; of `row`, whose field also shows what drives all of them. */
+      of(field, row = null) {
+        const own = bag(field, row);
+        if (!row) return own;
+        const all = bag(field);
+        const link = () => (all.get() ? [{ id: linkRuleId(all.address), name: describeLink(all.get(), all.targets()), enabled: true }] : []);
+        return { ...own, drivers: () => [...own.drivers(), ...link(), ...all.drivers()] };
+      },
+      /** A row that moves another channel or group now takes its links with it; one that is gone leaves none. */
+      moved(before, after) {
+        before.forEach((row, i) => {
+          if (after.some((r) => same(r, row))) return;
+          for (const field of FOLLOWED.row) {
+            const source = bag(field, row).get();
+            if (!source) continue;
+            bag(field, row).set(null);
+            if (after.length === before.length) bag(field, after[i]).set(source);
+          }
+        });
+      },
+    };
+  }
 
   // A form's reference selects list other records: it is rebuilt when those change (never for its own name).
   const refsKey = (address) => {
@@ -121,7 +159,9 @@ export function mount(el, ctx) {
       const poses = kind === 'fixture' && values.some((v) => v && !v.position) ? posesOf(list(model, 'fixture')) : null;
       return poses ? values.map((v, i) => (v && !v.position ? { ...v, position: poses.get(parseKey(keys[i]).id)?.position } : v)) : values;
     };
-    const held = () => several(placed(keys.map((k) => ctx.kv.get(k))));
+    const links = kind === 'effect' ? followLinks(parsed.id) : null;
+    const followed = (v) => (links && v ? { ...v, speedHz: show.followed(parsed.id, 'speedHz') ?? v.speedHz } : v);
+    const held = () => several(placed(keys.map((k) => followed(ctx.kv.get(k)))));
     const edits = new Map(); // pathKey → { segments, value }
     const write = () => {
       if (!edits.size) return;
@@ -136,7 +176,7 @@ export function mount(el, ctx) {
       keys.forEach((k, i) => next[i] && ctx.kv.write(k, next[i], { message: (err) => t('write.failed', { key: k, error: err.message }) }));
     };
     const commit = ctx.ui.debounce(write, 180);
-    const effect = effectWidget(ctx, show, parsed.id);
+    const effect = effectWidget(ctx, show, parsed.id, links);
     const pixels = pixelsWidget(ctx, show, parsed.id);
     // An effect that only shows pixels has no cycle; one without them has no map to set.
     const { pixels: map, rows } = (kind === 'effect' && ctx.kv.get(key)) || {};
@@ -156,6 +196,8 @@ export function mount(el, ctx) {
         if (missing) ctx.toast(t('inspect.needRecord', { kind: kindTitle(t, missing) }), 'warn');
         return item ?? null;
       },
+      link: links && ((path) => (path.length === 1 && FOLLOWED.effect.includes(path[0]) ? links.of(path[0]) : null)),
+      copy,
       fieldActions: end && ((name, path) => (path.length === 1 && name === 'address' ? end.el : null)),
       onChange: (segments, value) => {
         if (f.readOnly) return;
@@ -170,6 +212,8 @@ export function mount(el, ctx) {
       setTitle();
     };
     const followAll = ctx.ui.debounce(follow, 30); // an edit of many comes back as many
+    const following = () => links && JSON.stringify([...FOLLOWED.effect, ...FOLLOWED.row].map((field) => [show.followed(parsed.id, field), ...(ctx.kv.get(key)?.rows ?? []).map((row) => show.followed(parsed.id, field, row))]));
+    let follows = following();
     const offs = keys.map((k) => ctx.kv.watch(k, (_k, value) => (value === undefined ? rebuild() : keys.length > 1 ? followAll() : follow())));
     return {
       dispose() {
@@ -185,6 +229,10 @@ export function mount(el, ctx) {
         live?.update();
         end?.update();
         pixels.update();
+        const now = following();
+        if (now === follows) return;
+        follows = now;
+        follow();
       },
     };
   }
@@ -314,5 +362,6 @@ export function mount(el, ctx) {
     offSel?.();
     shown?.dispose();
     shown = null;
+    rules?.dispose();
   };
 }

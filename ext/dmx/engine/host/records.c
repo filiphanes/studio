@@ -1126,7 +1126,8 @@ static void put_output(const char *key, const char *json)
 
 /* Where the running effects are, for the engines in the browsers: `cycles` run
    at hub time `at`, at `speedHz` cycles per second. Written when an effect
-   starts, stops or changes its speed, and when it is not where the last record
+   starts, stops or changes its speed (while that goes on, once a second: the
+   browsers have the speed itself), and when it is not where the last record
    puts it (a new engine, a hub clock that was set), and when its areas are cut
    into other cells (a fixture that came into a group). */
 static void effects_frame(double now)
@@ -1153,7 +1154,8 @@ static void effects_frame(double now)
         if (n < n_last && last[n].run.id == r.id) {
             const dmx_effect_run_t *l = &last[n].run;
             double off = l->cycles + (now - last[n].at) / 1000 * l->speed - r.cycles;
-            if (running == l->running && r.cut == l->cut && (!running || (l->speed == r.speed && fabs(off) < 0.02))) continue;
+            if (running == l->running && r.cut == l->cut
+                && (!running || (l->speed == r.speed ? fabs(off) < 0.02 : now - last[n].at < 1000))) continue;
         } else if (!running && !kv_find(P("dmx/effect/%u/live", r.id))) {
             last[n].run = r;            /* never ran: nothing to say */
             continue;

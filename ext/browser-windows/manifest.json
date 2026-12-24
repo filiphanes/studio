@@ -27,7 +27,228 @@
       "type": "object",
       "readOnly": true,
       "persist": false,
-      "titleKey": "schemas.status"
+      "titleKey": "schemas.status",
+      "properties": {
+        "running": {
+          "type": "boolean",
+          "titleKey": "schemas.status.running"
+        },
+        "browsers": {
+          "type": "array",
+          "titleKey": "schemas.status.browsers",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "titleKey": "schemas.status.id"
+              },
+              "name": {
+                "type": "string",
+                "titleKey": "schemas.item.name"
+              },
+              "kind": {
+                "type": "string",
+                "titleKey": "schemas.status.kind"
+              }
+            }
+          }
+        },
+        "browserError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.status.browserError"
+        },
+        "screens": {
+          "type": "array",
+          "titleKey": "schemas.status.screens",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "titleKey": "schemas.screen.label"
+              },
+              "index": {
+                "type": "number",
+                "titleKey": "schemas.screen.index"
+              },
+              "left": {
+                "type": "number",
+                "titleKey": "schemas.screen.left"
+              },
+              "top": {
+                "type": "number",
+                "titleKey": "schemas.screen.top"
+              },
+              "width": {
+                "type": "number",
+                "titleKey": "schemas.screen.width"
+              },
+              "height": {
+                "type": "number",
+                "titleKey": "schemas.screen.height"
+              },
+              "availLeft": {
+                "type": "number",
+                "titleKey": "schemas.screen.availLeft"
+              },
+              "availTop": {
+                "type": "number",
+                "titleKey": "schemas.screen.availTop"
+              },
+              "availWidth": {
+                "type": "number",
+                "titleKey": "schemas.screen.availWidth"
+              },
+              "availHeight": {
+                "type": "number",
+                "titleKey": "schemas.screen.availHeight"
+              },
+              "isPrimary": {
+                "type": "boolean",
+                "titleKey": "schemas.screen.isPrimary"
+              },
+              "isInternal": {
+                "type": "boolean",
+                "titleKey": "schemas.screen.isInternal"
+              },
+              "devicePixelRatio": {
+                "type": "number",
+                "titleKey": "schemas.screen.devicePixelRatio"
+              }
+            }
+          }
+        },
+        "screenError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.status.screenError"
+        },
+        "items": {
+          "type": "object",
+          "titleKey": "schemas.status.items",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "titleKey": "schemas.status.state"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "titleKey": "schemas.status.error",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "item": {
+                "type": "object",
+                "titleKey": "schemas.item",
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "titleKey": "schemas.item.name"
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "titleKey": "schemas.item.url"
+                  }
+                },
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "browser": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "titleKey": "schemas.browser",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "titleKey": "schemas.status.id"
+                  },
+                  "name": {
+                    "type": "string",
+                    "titleKey": "schemas.item.name",
+                    "x-ui": {
+                      "whenSet": true
+                    }
+                  },
+                  "kind": {
+                    "type": "string",
+                    "titleKey": "schemas.status.kind",
+                    "x-ui": {
+                      "whenSet": true
+                    }
+                  },
+                  "fallback": {
+                    "type": "boolean",
+                    "titleKey": "schemas.status.fallback"
+                  }
+                },
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "runner": {
+                "type": "string",
+                "titleKey": "schemas.status.runner",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "placement": {
+                "type": "string",
+                "titleKey": "schemas.status.placement",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "startedAt": {
+                "type": "number",
+                "titleKey": "schemas.status.startedAt",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "pid": {
+                "type": "number",
+                "titleKey": "schemas.status.pid",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "windowId": {
+                "type": "number",
+                "titleKey": "schemas.status.windowId",
+                "x-ui": {
+                  "whenSet": true
+                }
+              }
+            }
+          }
+        },
+        "updatedAt": {
+          "type": "number",
+          "titleKey": "schemas.status.updatedAt"
+        }
+      }
     },
     "config/browser-windows/*": {
       "type": "object",

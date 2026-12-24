@@ -24,6 +24,7 @@ export function mount(el, ctx) {
     const level = (id) => model.live.effectLevel.get(id) ?? 0;
     const setLevel = (id, v) => ctx.kv.write(`dmx/effect/${id}/level`, v, { latest: true });
     const running = (r) => level(r.id) > 0.001;
+    const follows = (r) => show.followed(r.id, 'speedHz') !== undefined;
     const curves = (r) => effectSpec(model, r, (row) => show.effectLook(r.id, row)) ?? areasSpec(r.pixels);
     const colors = (r) => (r.pixels ? [r.pixels.red, r.pixels.green, r.pixels.blue].filter(Boolean) : []).map((channelType) => ({ channelType }));
     const names = (r, field, kind) => [...new Set([...r.rows, ...(field === 'channelType' ? colors(r) : [])].map((x) => x[field]))].map((id) => (kind === 'group' ? label(model, kind, id) : (model.rec[kind].get(id)?.name ?? `#${id}`))).join(', ');
@@ -91,10 +92,10 @@ export function mount(el, ctx) {
       onTile: (r) => setLevel(r.id, running(r) ? 0 : 1),
       menu: (r) => [running(r) ? { icon: 'stop', label: t('effects.stop'), onClick: () => setLevel(r.id, 0) } : { icon: 'play', label: t('effects.start'), onClick: () => setLevel(r.id, 1) }],
       rowClass: (r) => (running(r) ? 'is-live' : ''),
-      watch: ['channel-type', 'group', 'bpm'],
+      watch: ['channel-type', 'group', 'bpm', 'followed'],
       hide: ['rows'],
       hidden: ['image'],
-      cells: { speedHz: { width: 'minmax(68px, .25fr)', cell: (r) => (r.tempo || !r.rows.length ? '' : `${Number(r.speedHz.toFixed(2))} Hz`), version: (r) => `${r.tempo} ${r.rows.length}` } },
+      cells: { speedHz: { width: 'minmax(68px, .25fr)', cell: (r) => (r.tempo || !r.rows.length ? '' : follows(r) ? '⇠' : `${Number(r.speedHz.toFixed(2))} Hz`), version: (r) => `${r.tempo} ${r.rows.length} ${follows(r)}` } },
       rowVersion: (r) => JSON.stringify(curves(r)),
       columns: () => [
         thumbColumn(t('effects.curves'), curves, (r) => JSON.stringify(curves(r))),

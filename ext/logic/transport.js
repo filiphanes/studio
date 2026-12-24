@@ -12,9 +12,13 @@
  *   pub(key, { path, onError })   value => write: a request on set/<key> to the owner of a KV key (one in flight, the
  *                  newest value waiting; docs/MESH.md "Rule 1"; with `path`, only that field: `?merge`), a put of a
  *                  document, a publish on the bus (dropped when congested, and not delivered to this session's own
- *                  sub: the engine hands it to its rules itself), or a command run with the value as its
+ *                  sub: the engine hands it to its rules itself), a followed field (below), or a command run with the value as its
  *                  argument (never kept for later: a cue that comes late is worse than none). onError gets a refusal;
  *                  close() on a state writer once nothing writes with it
+ *                  A followed field (keyexpr.js followKey) is a stream whose owner keeps the last value, so it leaves
+ *                  at most FOLLOW_RATE times a second, the newest winning, and once more a second after the last
+ *                  change and on a new session, as a message may be dropped. release() deletes the key: the field
+ *                  has its stored value again
  *   flush()        send what was written now, not at the end of the next event-loop turn: the engine's batch is done
  *   serve(key, fn) a queryable on a bus key (logic/@status, logic/@eval/*, a stream a rule publishes)
  *   now()          the hub clock
@@ -24,12 +28,15 @@
 import { CongestionControl, ConsolidationMode, Locality, QueryTarget, SampleKind } from '../../public/zenoh.js';
 import { codeOf } from '../../public/codes.js';
 import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
-import { isCommandKey, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
+import { isCommandKey, isFollowKey, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
+import { createPacer } from '../../sdk/node/pace.js';
 import { mergePatch } from '../../sdk/node/values.js';
 import { atPath } from './common.js';
 
 const GET_TIMEOUT_MS = 2000;
 const COMMAND_TIMEOUT_MS = 10_000;
+const FOLLOW_RATE = 44; // a second: the frames of DMX
+const FOLLOW_AGAIN_MS = 1000;
 const te = new TextEncoder();
 
 export function zenohTransport({ now = () => Date.now() } = {}) {
@@ -170,6 +177,35 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
     return Object.assign(put, { close: () => pumps.delete(pump) });
   };
 
+  /** Publish on a stream; undefined deletes its key. */
+  const publish = (key, value, onError, opts = { congestionControl: CongestionControl.DROP, allowedDestination: Locality.REMOTE }) => {
+    if (!session) return;
+    const { data, encoding } = value === undefined ? {} : encodePayload(value);
+    const sent = value === undefined ? session.delete(key, opts) : session.put(key, data, { encoding, ...opts });
+    sent.catch((err) => onError?.(err));
+  };
+
+  // ── followed fields ──
+  const followed = new Map(); // key → { value, onError, again }: what each one was last told, the released ones until told again
+  const sayAgain = (key) => {
+    const f = followed.get(key);
+    f.again = null;
+    if (f.value === undefined && session) followed.delete(key);
+    publish(key, f.value, f.onError);
+  };
+  const pacer = createPacer({
+    interval: 1000 / FOLLOW_RATE,
+    send: (key, { value, onError }) => {
+      clearTimeout(followed.get(key)?.again);
+      followed.set(key, { value, onError, again: setTimeout(sayAgain, FOLLOW_AGAIN_MS, key) });
+      publish(key, value, onError);
+    },
+  });
+  const follow = (key, onError) => {
+    const say = (value) => pacer.push(key, { value, onError }, { position: true });
+    return Object.assign((value) => say(value), { release: () => say(undefined) });
+  };
+
   const undeclare = (decl) => decl?.then((d) => d?.undeclare().catch(() => {}));
 
   return {
@@ -215,17 +251,14 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
 
     pub(key, { path = '', onError } = {}) {
       if (isCommandKey(key)) return (value) => (session ? ask(key, value, { timeout: COMMAND_TIMEOUT_MS, onError }) : onError?.(new Error(`${key}: offline`)));
-      const put = (value, congestionControl, allowedDestination) => {
-        const { data, encoding } = encodePayload(value);
-        session?.put(key, data, { encoding, congestionControl, allowedDestination }).catch((err) => onError?.(err));
-      };
-      if (!isKv(key)) return (value) => put(value, CongestionControl.DROP, Locality.REMOTE);
+      if (isFollowKey(key)) return follow(key, onError);
+      if (!isKv(key)) return (value) => publish(key, value, onError);
       if (ownerOf(key) != null) {
         const request = { parameters: path ? 'merge' : '', onError };
         return latest((value, done) => ask(setKey(key), path ? atPath(path, value) : value, request, done));
       }
       return latest(async (value, done) => {
-        put(path ? mergePatch(await this.get(key), atPath(path, value)) : value, CongestionControl.BLOCK);
+        publish(key, path ? mergePatch(await this.get(key), atPath(path, value)) : value, onError, { congestionControl: CongestionControl.BLOCK });
         done();
       });
     },
@@ -249,12 +282,20 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
       for (const s of subs.values()) declareSub(s, sess);
       for (const q of serves.values()) declareServe(q, sess);
       for (const pump of pumps) pump();
+      for (const [key, f] of followed) pacer.push(key, f, { position: true });
     },
 
     detach() {
       session = null;
       for (const s of subs.values()) s.decl = null;
       for (const q of serves.values()) q.decl = null;
+    },
+
+    /** Nothing waits any longer: what the fields follow stays where it is. */
+    close() {
+      pacer.close();
+      for (const f of followed.values()) clearTimeout(f.again);
+      followed.clear();
     },
   };
 }

@@ -13,6 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
+import { followKey } from '../../../public/keyexpr.js';
 import { linkRule } from '../../../public/link-rule.js';
 import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
@@ -280,4 +281,34 @@ test('logic: fields, parameter links, refusals, unfinished and old rules', { tim
   assert.equal(await bus.kv.fetch('probe/old'), undefined);
   assert.equal((await bus.kv.fetch('logic/rule/old')).code, 'out.o = inp.a;');
   assert.doesNotMatch(hub.logs(), /activation failed/);
+});
+
+test('logic: a followed field gets the newest value 44 times a second at most, is asked for, and is given back', { timeout: 60_000 }, async (t) => {
+  const { bus } = await hubWithLogic(t);
+  const to = followKey('probe/lamp', 'size');
+  const seen = [];
+  bus.subscribe('probe/*/@follow/**', (value, key) => seen.push({ key, value, at: performance.now() }));
+  await bus.kv.put('probe/fader', 0.5);
+  await put(bus, 'link', linkRule(to, 'probe/fader'));
+  await until(() => seen.some((m) => m.value === 0.5), { what: 'the first value' });
+  assert.equal(seen[0].key, to);
+  assert.equal(await bus.request(to, null, { timeout: 2000 }), 0.5, 'whoever starts later asks for it');
+
+  await wait(1200);
+  assert.equal(seen.length, 2, 'said once more, as a message may be lost');
+  seen.length = 0;
+  // Faster than the frames of DMX, and slower than what stops a rule as a loop.
+  for (let i = 1; i <= 80; i++) {
+    bus.kv.set('probe/fader', i / 100);
+    await wait(11);
+  }
+  await until(() => seen.at(-1)?.value === 0.8, { what: 'the last value' });
+  const [first, last] = [seen[0].at, seen.at(-1).at];
+  assert.ok(seen.length <= ((last - first) / 1000) * 44 + 3, `${seen.length} messages in ${Math.round(last - first)} ms`);
+  assert.ok(seen.length > 15);
+
+  seen.length = 0;
+  await bus.kv.delete('logic/rule/link');
+  await until(() => seen.length && seen.at(-1).value === null, { what: 'given back' });
+  await assert.rejects(bus.request(to, null, { timeout: 1000 }), 'nobody answers for it');
 });

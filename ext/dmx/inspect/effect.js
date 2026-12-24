@@ -6,9 +6,12 @@
  *
  * The picture is the engine's: one cycle of each channel's curve, and a dot for every fixture where it is in it now.
  *
- *   const { widget, dispose } = effectWidget(ctx, show, id)
+ * `links` (object.js followLinks) gives the fields that may follow another value their ⇠ menu: for all channels, or for one.
+ *
+ *   const { widget, dispose } = effectWidget(ctx, show, id, links)
  */
-import { recordForm, segmented, several } from '@studio/schema-form';
+import { linkActionButton, recordForm, segmented, several } from '@studio/schema-form';
+import { FOLLOWED } from '../lib/follow.js';
 import { channelsOf } from '../lib/model.js';
 import { effectSpec, paint } from '../lib/thumbs.js';
 
@@ -19,7 +22,7 @@ const CSS = `
 `;
 const ALL = 'all';
 
-export function effectWidget(ctx, show, effectId) {
+export function effectWidget(ctx, show, effectId, links) {
   const { h, Btn, IconBtn, injectCss, openMenu } = ctx.ui;
   const t = ctx.t;
   const model = show.model;
@@ -38,9 +41,14 @@ export function effectWidget(ctx, show, effectId) {
     add.hidden = readOnly;
 
     const edited = () => (chosen === ALL ? rows.map((_, i) => i) : [chosen]);
-    const shown = () => several(edited().map((i) => rows[i]));
+    /** A row as the engine runs it: with the values that its fields follow. */
+    const running = (r) => ({ ...r, ...Object.fromEntries(FOLLOWED.row.map((field) => [field, show.followed(effectId, field, r) ?? r[field]])) });
+    const shown = () => several(edited().map((i) => running(rows[i])));
+    /** The link of a field for what the form edits: a lone channel is all of them. */
+    const linkOf = (field) => (readOnly || !FOLLOWED.row.includes(field) ? null : links.of(field, chosen === ALL || rows.length === 1 ? null : rows[chosen]));
     const name = (ct) => model.rec['channel-type'].get(ct)?.name ?? `#${ct}`;
     const change = (next) => {
+      links.moved(rows, next);
       emit(next);
       set(next);
     };
@@ -57,7 +65,12 @@ export function effectWidget(ctx, show, effectId) {
             root: item,
             t: ft,
             idPrefix: `${id}-${chosen}`,
-            fieldActions: (key) => (key === 'channelType' && !readOnly ? IconBtn({ icon: 'close', title: t('effects.removeChannel'), class: 'sf-mini sf-del', onClick: () => change(rows.filter((_, i) => i !== edited()[0])) }) : null),
+            link: ([key]) => linkOf(key),
+            fieldActions: (key) => {
+              const link = linkOf(key);
+              if (link) return linkActionButton(link, { copy: links.copy, t: ft });
+              return key === 'channelType' && !readOnly ? IconBtn({ icon: 'close', title: t('effects.removeChannel'), class: 'sf-mini sf-del', onClick: () => change(rows.filter((_, i) => i !== edited()[0])) }) : null;
+            },
             onChange: ([key], v) => {
               const at = new Set(edited());
               change(rows.map((r, i) => (at.has(i) ? { ...r, [key]: v } : r)));

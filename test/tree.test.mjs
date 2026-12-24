@@ -21,6 +21,7 @@ const formsManifest = (properties = {}) =>
     'config/forms': { type: 'object', properties: { name: { type: 'string', title: 'Name' }, ...properties } },
     'forms/live': { type: 'object', readOnly: true, properties: { title: { type: 'string', title: 'Title' }, level: { type: 'number', title: 'Level', minimum: 0, maximum: 1 }, on: { type: 'boolean', title: 'On' }, list: { type: 'array', title: 'List', items: { type: 'string' } } } },
     'forms/loose': { type: 'object', readOnly: true },
+    'forms/map': { type: 'object', readOnly: true, properties: { error: { type: 'string', title: 'Error', 'x-ui': { whenSet: true } } }, additionalProperties: { type: 'object', properties: { gain: { type: ['number', 'string'], title: 'Gain' } } } },
   } });
 
 /** The extensions the test uses (copies, beside links to what they import) and `forms`, in the test's home. */
@@ -172,6 +173,7 @@ test(
     // The next value picked is a form again, also when it is one that only its owner writes: shown, not edited.
     await bus.kv.write('forms/live', { title: 'Now', level: 0.5, on: true, list: ['a', 'b'] });
     await bus.kv.write('forms/loose', { any: 1 });
+    await bus.kv.write('forms/map', {});
     await unfold('forms');
     await pick('forms/live');
     await until(() => page.eval(`document.querySelectorAll('.sc-inspector .sc-field').length === 4 && !!${inputWith('Now')}`), { what: 'the form of a read-only record' });
@@ -184,6 +186,17 @@ test(
     await pick('forms/loose');
     await until(async () => (await raw('readOnly')) === true, { what: 'the JSON of a record without declared fields' });
     assert.equal(await page.eval(`[...document.querySelectorAll('.pane[data-pane="p2"] .tb-btn')].find((b) => b.textContent === 'JSON').hidden`), true);
+
+    // A map draws an entry for each name it holds, and a `whenSet` field only while it is there; both follow the value.
+    const headings = () => page.eval(`[...document.querySelectorAll('.sc-inspector .sf-group-h')].map((h) => h.textContent).join()`);
+    const fields = () => page.eval(`document.querySelectorAll('.sc-inspector .sc-field').length`);
+    await bus.kv.write('forms/map', { left: { gain: 1 }, right: { gain: 2 } });
+    await pick('forms/map');
+    await until(async () => (await headings()) === 'left,right' && (await fields()) === 2, { what: 'the entries of a map' });
+    await bus.kv.write('forms/map', { right: { gain: 3 }, sub: { gain: 'off' }, error: 'Lost' });
+    await until(async () => (await headings()) === 'right,sub' && (await fields()) === 3 && (await page.eval(`!!${inputWith('Lost')}`)), { what: 'the entries it has now' });
+    await bus.kv.write('forms/map', { right: { gain: 3 } });
+    await until(async () => (await headings()) === 'right' && (await fields()) === 1, { what: 'the field without a value gone' });
 
     // One field of it: the control of its own schema, and only that field is written.
     await pick('channel/media/program#name');

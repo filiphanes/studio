@@ -150,6 +150,15 @@ export const setKey = (key) => `set/${key}`;
 export const keyOfSet = (key) => (key.startsWith('set/') ? key.slice(4) : null);
 
 /**
+ * The stream on which a field of a record follows another value: `<record's key>/@follow/<field>`. Its owner uses what
+ * comes there in place of the stored value, which stays as it is, until the key is deleted (docs/extensions.md "Followed fields").
+ */
+export const followKey = (key, field) => `${key}/@follow/${field}`;
+
+/** Whether a key is that of a followed field. */
+export const isFollowKey = (key) => key.includes('/@follow/');
+
+/**
  * A stable id from a display name: lower-case ASCII words joined by dashes, with `-2`, `-3`… when `taken`
  * already uses it. `max` bounds the length, `fallback` is used for an empty slug, and `numericPrefix` keeps a
  * purely numeric result from reading like a layer number (`2024` → `layer-2024`).

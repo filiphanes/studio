@@ -12,12 +12,13 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
 | `ograf/*/*/data/*` | any |  |  | **Field.** One data field of the graphic (updateAction) |
+| `ograf/*/*/data/fileTransition` | object or null |  |  | **File transition.** How the next file replaces this one; a linked media channel sets it. Fields: `duration`: number (≥ 0); `style`: string |
 | `ograf/*/*/graphic` | string or null |  |  | **Graphic.** Loads this graphic on the source (a new key creates the source; deleting the key clears it) |
 | `ograf/*/*/label` | string or null | at most 80 chars |  | **Name** |
 | `ograf/*/*/layer` | integer | 0–999 |  | **Layer.** Draw order; sources with the same number share an exclusive slot. |
 | `ograf/*/*/link/*` | string | at least 1 char |  | **Link.** The KV key whose value feeds the field: "&lt;key>" or "&lt;key>#&lt;path>", e.g. lyrics/live#text ($visible: shows and hides the source) |
 | `ograf/*/*/playing` | boolean |  |  | **Playing.** true plays the graphic from its first step, false stops it. |
-| `ograf/*/*/state` | object |  | read-only output | **Loaded instance.** Written by the OGraf backend: the loaded graphic, its instance id and step. |
+| `ograf/*/*/state` | object |  | read-only output | **Loaded instance.** Written by the OGraf backend: the loaded graphic, its instance id and step. Fields: `action`: object or null {`at`: number; `duration`: number; `id`: string; `type`: string}; `activeAt`: number or null; `graphicId`: string or null; `instanceId`: string or null; `loadedAt`: number or null; `name`: string or null; `step`: number or null; `stepAt`: number or null |
 | `ograf/*/*/transform` | object or null |  |  | **Position and size** Fields: `crop`: object; `h`: number (≥ 1); `opacity`: number (0–1); `rotation`: number; `w`: number (≥ 1); `x`: number; `y`: number |
 | `ograf/*/*/visible` | boolean |  |  | **Visible** |
 | `ograf/hidden` | array of string |  |  | **Hidden graphics.** Graphics deleted in the Graphics panel or through the Server API: not listed and not loadable. Their files stay. |

@@ -218,7 +218,203 @@
       "type": "object",
       "readOnly": true,
       "persist": false,
-      "titleKey": "schemas.about"
+      "titleKey": "schemas.about",
+      "properties": {
+        "type": {
+          "type": "string",
+          "titleKey": "schemas.desk.type"
+        },
+        "mix": {
+          "type": "string",
+          "titleKey": "schemas.about.mix",
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "strips": {
+          "type": "object",
+          "titleKey": "schemas.about.strips",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "titleKey": "schemas.about.count",
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "numbers": {
+                "type": "array",
+                "titleKey": "schemas.about.numbers",
+                "items": {
+                  "type": "integer"
+                },
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "has": {
+                "type": "array",
+                "titleKey": "schemas.about.has",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "type": "boolean",
+                "titleKey": "schemas.about.detail"
+              },
+              "sends": {
+                "type": "object",
+                "titleKey": "schemas.about.sends",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "x-ui": {
+                  "whenSet": true
+                }
+              },
+              "silencedBy": {
+                "type": "string",
+                "titleKey": "schemas.about.silencedBy",
+                "x-ui": {
+                  "whenSet": true
+                }
+              }
+            }
+          }
+        },
+        "effects": {
+          "type": "object",
+          "titleKey": "schemas.about.effects",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "titleKey": "schemas.about.count"
+            },
+            "names": {
+              "type": "object",
+              "titleKey": "schemas.about.names",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "takes": {
+              "type": "object",
+              "titleKey": "schemas.about.takes",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "patches": {
+          "type": "array",
+          "titleKey": "schemas.about.patches",
+          "items": {
+            "type": "string"
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "groups": {
+          "type": "object",
+          "titleKey": "schemas.about.groups",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "titleKey": "schemas.about.count"
+              },
+              "strips": {
+                "type": "string",
+                "titleKey": "schemas.about.groupStrips",
+                "x-ui": {
+                  "whenSet": true
+                }
+              }
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "rta": {
+          "type": "object",
+          "titleKey": "schemas.about.rta",
+          "properties": {
+            "bands": {
+              "type": "integer",
+              "titleKey": "schemas.about.bands"
+            },
+            "from": {
+              "type": "number",
+              "titleKey": "schemas.about.from"
+            },
+            "to": {
+              "type": "number",
+              "titleKey": "schemas.about.to"
+            },
+            "has": {
+              "type": "array",
+              "titleKey": "schemas.about.has",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kinds": {
+              "type": "array",
+              "titleKey": "schemas.about.kinds",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "colors": {
+          "type": "array",
+          "titleKey": "schemas.about.colors",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scenes": {
+          "type": "object",
+          "titleKey": "schemas.about.scenes",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "titleKey": "schemas.about.min"
+            },
+            "max": {
+              "type": "integer",
+              "titleKey": "schemas.about.max"
+            },
+            "names": {
+              "type": "boolean",
+              "titleKey": "schemas.about.sceneNames"
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        }
+      }
     },
     "audio/*/scenes": {
       "type": "object",
@@ -320,7 +516,48 @@
     "audio/*/balance": {
       "type": "object",
       "readOnly": true,
-      "titleKey": "schemas.balance"
+      "titleKey": "schemas.balance",
+      "properties": {
+        "desk": {
+          "type": "string",
+          "titleKey": "schemas.balance.desk"
+        },
+        "levels": {
+          "type": "object",
+          "titleKey": "schemas.balance.levels",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "muted": {
+          "type": "array",
+          "titleKey": "schemas.balance.muted",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "base": {
+          "type": "object",
+          "titleKey": "schemas.balance.base",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "at": {
+          "type": "object",
+          "titleKey": "schemas.balance.at",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "held": {
+          "type": "array",
+          "titleKey": "schemas.balance.held",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "audio/*/*/*/mute": {
       "type": "boolean",

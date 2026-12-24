@@ -12,7 +12,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
 | `lyrics/blank` | boolean |  |  | **Blank** |
-| `lyrics/current` | object |  | read-only output | **Loaded song** |
+| `lyrics/current` | object |  | read-only output | **Loaded song** Fields: `folder`: string; `format`: string; `path`: string; `sections`: array of object {`name`: string; `text`: string}; `title`: string |
 | `lyrics/index` | integer | ≥ 0; default `1` |  | **Verse.** Takes this verse of the loaded song live (1st verse = 1, 0 is the empty slide before it and clears the output) |
 | `lyrics/live` | object |  | read-only output | **Program output** Fields: `blank`: boolean; `count`: integer; `index`: integer; `name`: string; `path`: string; `text`: string; `title`: string; `updated`: integer; `visible`: boolean |
 | `lyrics/song` | string or null |  |  | **Song.** Loads the song into the Song panel at its empty slide before the first verse; another song on the output is cleared. |

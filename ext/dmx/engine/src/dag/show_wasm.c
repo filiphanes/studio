@@ -148,6 +148,10 @@ void wasm_bpm(float bpm)
     if (g_engine) dmx_show_apply_effects(g_engine);
 }
 
+/* A field of an effect follows another value (dmx_show_effect_follow); NaN gives it back. */
+void wasm_effect_follow(uint32_t eff, const char *field, uint32_t group, uint32_t ct, float value)
+{ if (g_show && dmx_show_effect_follow(g_show, eff, field, group, ct, value) > 0) dmx_show_apply_effect(g_engine, eff); }
+
 uint32_t wasm_effect_add_row(uint32_t eff, uint32_t group, uint32_t ct, uint32_t curve, uint32_t mode,
                              uint32_t dir, float size, float origin, float rate, float phase, float offset,
                              uint32_t buddy, uint32_t wings, float swing, float seed, float width)

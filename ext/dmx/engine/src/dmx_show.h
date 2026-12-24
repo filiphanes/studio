@@ -505,11 +505,12 @@ void dmx_show_effect_seek(dmx_show_engine_t *se, dmx_id_t eff_id, double cycles)
    it has. The last frame stays until the next; an effect that starts shows
    nothing before its first one. */
 int dmx_show_effect_pixels(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t *rgb, uint32_t len);
-/* Take over the speeds of all effects, and the levels of their rows, from the
-   (mutated) show: speed, whether it follows the tempo and the BPM, a row's size, origin, rate,
+/* Take over the speed of an effect, and the levels of its rows, from the
+   (mutated) show: what a field follows (dmx_show_effect_follow), speed, whether it follows the tempo and the BPM, a row's size, origin, rate,
    phase, offset, swing, seed and width, and of pixels the gamma and the columns,
    rows and direction of the areas need no recompile. */
-void dmx_show_apply_effects(dmx_show_engine_t *se);
+void dmx_show_apply_effect(dmx_show_engine_t *se, dmx_id_t eff_id);
+void dmx_show_apply_effects(dmx_show_engine_t *se);   /* of all of them */
 
 /* Cuelist default fade / off-fade (live, no recompile): read at the next
    GO / off to set the crossfade duration. */
@@ -552,6 +553,17 @@ int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id);
 /* The tempo of the show, 0..1000 beats per minute (120 at first): an effect with
    `tempo` runs a cycle per beat. 0 holds them. */
 void dmx_show_set_bpm(dmx_show_t *s, float bpm);
+
+/* A field of an effect follows another value: `value` stands in for the show's,
+   clamped to the field's range, until NAN gives it back. The fields are those
+   that need no compile, called as in the record: speedHz of the effect; size,
+   curveOrigin, rate, phase, offset, swing, seed and width of its rows on
+   `group_id` and `channel_type`, or of every row (both 0), which a row's own
+   value overrides. It is kept apart from the effect, so an edit of it, or an
+   effect that comes later, changes nothing. 1 changed, 0 not, -1 no such field
+   or no room. The engine shows it after dmx_show_apply_effect. */
+int dmx_show_effect_follow(dmx_show_t *s, dmx_id_t eff_id, const char *field,
+                           dmx_id_t group_id, dmx_id_t channel_type, float value);
 
 int dmx_show_ft_del_channel(dmx_show_t *s, dmx_id_t ft_id, int slot);
 int dmx_show_ft_del_gobo(dmx_show_t *s, dmx_id_t ft_id, int slot);

@@ -36,6 +36,7 @@
 #define CAP_EFF_ROWS        256
 #define CAP_EFF_AREAS      CAP_FIXTURES
 #define CAP_PROG           CAP_CHANNELS
+#define CAP_FOLLOWS        256   /* fields of effects that follow another value */
 #define CAP_UNI             DMX_MAX_UNIVERSES  /* universe names, indexed by universe-1 */
 #define CAP_IFACES          32                 /* DMX output interfaces (ArtNet ports) */
 #define CAP_ERR             160
@@ -185,6 +186,14 @@ typedef struct {
     float gamma;                /* level = pixel ^ gamma */
 } effect_t;
 
+/* A field of an effect that follows another value: while it is here, `value` stands in for the show's. */
+typedef struct {
+    dmx_id_t effect_id;
+    dmx_id_t group_id, channel_type;    /* the row, 0 = every row */
+    int      field;                     /* index into FOLLOW (dmx_show.c) */
+    float    value;
+} follow_t;
+
 /* A DMX output interface: one physical network port transmitting the
  * compiled wire buffer of ONE engine universe as a protocol stream.
  * Configuration storage only — the engine never reads it (output-side
@@ -218,6 +227,7 @@ struct dmx_show_s {
     cuelist_t    *cuelists;  int n_cuelists, cap_cuelists;
     effect_t     *effects;   int n_effects,  cap_effects;
     chan_val_t *prog;      int n_prog,     cap_prog;
+    follow_t *follows;     int n_follows,  cap_follows;
     char uni_name[CAP_UNI][48];   /* universe names (universe <= 64), else default */
     char error[CAP_ERR];
 };

@@ -41,7 +41,7 @@ const ENDPOINT_LISTS = 'svc/*/*/@endpoints';
 const zidText = (z) => String(z).toLowerCase().replace(/^0+/, '');
 
 /** Collects every reply of a get (or a liveliness get) until it is done. */
-function collect(get, key, timeout) {
+export function collect(get, key, timeout) {
   const out = [];
   return new Promise((resolve, reject) => {
     Promise.resolve(

@@ -9,6 +9,8 @@
  *                                                         class (qos.js) picks the Zenoh priority; default event
  *   const res = await bus.request('hub/ext/restart', 'lyrics') rejects on timeout, when nobody serves it, or with
  *                                                         the service's error (message + code: codes.js)
+ *   await bus.requestAll('dmx/effect/*\/@follow/**')       every answer to a get on a pattern, Map key → value: what the
+ *                                                         publishers of streams hold now (stored state: kv.fetchAll)
  *   bus.serve('my/service', async (data, key) => result)  a queryable of this client's service (services.js)
  *   await bus.services()                                  every service in the studio and the keys it serves
  *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV storage (kv.js)
@@ -34,7 +36,7 @@ import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
 import { Kv } from './kv.js';
 import { decode, decodeSample, encodePayload } from './payload.js';
 import { qos } from './qos.js';
-import { listServices, replyError, Services, sessionZid } from './services.js';
+import { collect, listServices, replyError, Services, sessionZid } from './services.js';
 import { isValidKey } from './keyexpr.js';
 
 /** Zenoh's own key space, which a "**" subscription does not receive anyway: the admin space (@/…). */
@@ -441,6 +443,15 @@ export class BusClient {
     });
   }
 
+  /** Every answer to a get on a pattern: Map key → value, empty when nobody has one. */
+  async requestAll(pattern, { timeout = 2000 } = {}) {
+    if (!isValidKey(pattern, true)) throw new TypeError(`invalid key expression "${pattern}"`);
+    if (this.status !== 'online' || !this.session) throw new Error('bus offline');
+    const session = this.session;
+    const samples = await collect((key, opts) => session.get(key, opts), pattern, timeout);
+    return new Map(samples.map((s) => [s.keyexpr().toString(), decode(s.payload().toBytes(), s.encoding())]));
+  }
+
   // ── liveliness ──
   /** A liveliness token on `key`: alive while this client is connected (declared again after a reconnect). */
   token(key) {
@@ -601,6 +612,7 @@ export class BusClient {
     return {
       now: () => self.now(),
       request: (key, data, opts) => self.request(key, data, opts),
+      requestAll: (pattern, opts) => self.requestAll(pattern, opts),
       services: (opts) => self.services(opts),
       subscribe: (key, fn) => track(self._subscribe(key, guard(fn), () => !suspended)),
       token: (key) => track(self.token(key)),

@@ -10,6 +10,8 @@
  *   show.wire(u)  show.groupIds(id)  show.groupSelection(id) → { ids, parts } (selection.js pack)  show.index()  show.maps()  show.universes()
  *   show.pixels(id)                          the last frame of an effect's pixels (RGB bytes), or null; frames come
  *                                            only while the effect runs and some panel that draws frames is visible
+ *   show.followed(id, field, row)            the value that a field of an effect follows now (follow.js; of a row, its own
+ *                                            or that of every row), or undefined
  *   show.mirrorState                         { ready, built, error }
  *   show.goTarget / history                  the page's command-line session (see below)
  *
@@ -28,6 +30,7 @@
  * Keypad type into one session. The selected fixtures are the layout's `ctx.selection` (`dmxSelection` in ui.js).
  */
 import { bus as pageBus } from '@studio/bus';
+import { FOLLOWED_KEYS, followTarget, parseFollow } from './follow.js';
 import { applyChange, channelIndex, createShow, resolveParts, structuralKey, toMirrorManifest, universesOf } from './model.js';
 import { pack } from './selection.js';
 import { MAX_TICK_US, WasmMirror } from './mirror.js';
@@ -71,6 +74,8 @@ function createStore(bus) {
   let lastFrame = 0;
   let lastHub = 0;
   const pixels = new Map(); // effect id → { off, rgb }: the frames of the running effects that show pixels
+  const follows = new Map(); // key (follow.js) → the value that a field of an effect follows
+  let stopFollows = null;
 
   const store = {
     disposed: false,
@@ -92,6 +97,7 @@ function createStore(bus) {
     for (const [id, v] of L.effectLevel) mirror.effectLevel(id, v);
     for (const id of L.effectLive.keys()) seekEffect(id);
     for (const [id, p] of pixels) if (p.rgb) mirror.effectPixels(id, p.rgb);
+    for (const [key, v] of follows) mirror.effectFollow(parseFollow(key), v);
     for (const [k, v] of L.programmer) {
       const [f, s, ct] = k.split('/').map(Number);
       mirror.programmerSet(f, s, ct, v);
@@ -123,6 +129,44 @@ function createStore(bus) {
       });
       pixels.set(id, p);
     }
+  }
+  function follow(key, value) {
+    const at = parseFollow(key);
+    if (value != null && !['number', 'boolean'].includes(typeof value)) return; // the engine ignores it too
+    const v = value == null ? null : Number(value); // null: deleted, the field has its own value again
+    if (!at || (v ?? undefined) === follows.get(key)) return;
+    if (follows.has(key) !== (v != null)) queue({ kind: 'followed' });
+    if (v == null) follows.delete(key);
+    else follows.set(key, v);
+    mirror?.effectFollow(at, v);
+    queue({ kind: 'follow', key });
+  }
+  /** Take the values that fields follow, while a panel is visible. They are streams: who publishes them is asked for the last ones. */
+  function followFields() {
+    const want = !store.disposed && [...consumers].some((c) => !c.suspended);
+    if (!want) {
+      stopFollows?.();
+      stopFollows = null;
+    }
+    if (!want || stopFollows) return;
+    let said = new Set(); // since the question: newer than its answer
+    let on = true;
+    const ask = async () => {
+      said = new Set();
+      const now = await bus.requestAll(FOLLOWED_KEYS).catch(() => null); // offline: asked again when it is back
+      if (!now || !on) return;
+      for (const key of new Set([...follows.keys(), ...now.keys()])) if (!said.has(key)) follow(key, now.get(key));
+    };
+    const offs = [
+      scope.subscribe(FOLLOWED_KEYS, (value, key) => {
+        said.add(key);
+        follow(key, value);
+      }),
+      scope.on('status', (s) => s === 'online' && ask()),
+      () => (on = false),
+    ];
+    stopFollows = () => offs.forEach((off) => off());
+    ask();
   }
   function rebuild() {
     rebuildTimer = null;
@@ -234,6 +278,7 @@ function createStore(bus) {
   const wantsFrames = () => [...consumers].some((c) => !c.suspended && c.frameFns.size);
   function updateLoop() {
     followPixels();
+    followFields();
     const want = mirror?.built && wantsFrames() && !store.disposed;
     if (want && !loopFrame) {
       lastHub ||= bus.now();
@@ -278,6 +323,7 @@ function createStore(bus) {
     if (loopFrame) caf(loopFrame);
     if (batchFrame) caf(batchFrame);
     pixels.clear();
+    stopFollows?.();
     scope.dispose();
     mirror = null;
     if (stores.get(bus) === store) stores.delete(bus);
@@ -287,6 +333,7 @@ function createStore(bus) {
     clearTimeout(disposeTimer);
     const c = { fns: new Set(), frameFns: new Set(), suspended: !!ctx.suspended, missed: false, report: (err) => ctx.reportError?.(err) ?? console.error(err) };
     consumers.add(c);
+    followFields();
     ctx.onSuspend?.((on) => {
       c.suspended = on;
       if (!on && c.missed) {
@@ -325,6 +372,7 @@ function createStore(bus) {
       /** A row of an effect for drawing (mirror.js effectLook), or null. */
       effectLook: (id, row) => (mirror?.built ? mirror.effectLook(id, row) : null),
       pixels: (id) => pixels.get(id)?.rgb ?? null,
+      followed: (id, field, row = null) => (row ? follows.get(followTarget(id, field, row)) : undefined) ?? follows.get(followTarget(id, field)),
       groupIds: (id) => pack(model, groupParts(id)).ids,
       groupSelection: (id) => pack(model, groupParts(id)),
       index: () => (derive().index ??= channelIndex(model)),

@@ -97,7 +97,45 @@
     "lyrics/current": {
       "type": "object",
       "readOnly": true,
-      "titleKey": "schemas.current"
+      "titleKey": "schemas.current",
+      "properties": {
+        "path": {
+          "type": "string",
+          "titleKey": "schemas.live.path"
+        },
+        "title": {
+          "type": "string",
+          "titleKey": "schemas.live.title"
+        },
+        "folder": {
+          "type": "string",
+          "titleKey": "schemas.current.folder"
+        },
+        "format": {
+          "type": "string",
+          "titleKey": "schemas.current.format"
+        },
+        "sections": {
+          "type": "array",
+          "titleKey": "schemas.current.sections",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "titleKey": "schemas.live.name"
+              },
+              "text": {
+                "type": "string",
+                "titleKey": "schemas.live.text",
+                "x-ui": {
+                  "widget": "textarea"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "lyrics/live": {
       "type": "object",

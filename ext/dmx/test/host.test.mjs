@@ -392,6 +392,57 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.delete('dmx/bpm');
   });
 
+  await t.test('fields of an effect follow values that are not stored, without a compile', async () => {
+    const key = (field) => `dmx/effect/6/@follow/${field}`;
+    // Always at the top of its curve, so the output is its size.
+    const row = { group: 6, channelType: 2, curve: 'square-pwm', width: 1, seed: 0, mode: 'absolute', size: 1, curveOrigin: 0, rate: 1, phase: 0, offset: 0, direction: 'forward', buddying: 1, wings: 1, swing: 0 };
+    const effect = { name: 'Wash', speedHz: 1, rows: [row] };
+    const shows = (want, what) => until(() => slot(10) === want, { what: `${what}: ${want}` }).catch((err) => assert.fail(`${err.message}, not ${slot(10)}`));
+    await bus.kv.put('dmx/group/6', { name: 'Spot', lines: [{ plus: true, target: 'fixture', from: 2, thru: false, to: 2 }] });
+    await bus.kv.put('dmx/effect/6', effect);
+    await bus.kv.put('dmx/effect/6/level', 1);
+    await shows(255, 'as stored');
+    await until(() => kv.get('dmx/status')?.compiled, { what: 'compiled' });
+    let writes = [];
+    const count = bus.kv.watch('dmx/**', (k) => writes.push(k));
+    await count.ready;
+    await wait(300);
+    writes = [];
+
+    for (let i = 0; i <= 20; i++) bus.publish(key('size'), i / 100), await wait(5);
+    await shows(51, 'the size it follows');
+    bus.publish(key('size/6/2'), 0.4);
+    await shows(102, "the channel's own");
+    for (const [field, v] of [['size', 'x'], ['size', { v: 1 }], ['size/6', 1], ['size/6/2/1', 1], ['curve', 1], ['speedHz/6/2', 1]]) bus.publish(key(field), v);
+    await wait(100);
+    assert.equal(slot(10), 102, 'what is no value of a field that follows changes nothing');
+    await bus.session.delete(key('size/6/2'));
+    await shows(51, 'that of all channels again');
+    assert.deepEqual(writes, [], 'nothing is stored, answered with a write, or compiled');
+    // The speed is told to the browsers, which have the value it follows themselves: once a second while it moves.
+    const until1s = Date.now() + 1000;
+    for (let v = 1; Date.now() < until1s; v += 0.01) bus.publish(key('speedHz'), v), await wait(22);
+    bus.publish(key('speedHz'), 3);
+    await until(() => kv.get('dmx/effect/6/live')?.speedHz === 3, { what: 'the speed it follows' });
+    assert.ok(writes.every((k) => k === 'dmx/effect/6/live') && writes.length <= 4, String(writes));
+    count();
+
+    // It stays through a compile, and an engine that starts asks for it.
+    await bus.kv.put('dmx/effect/6', { rows: [{ ...row, wings: 2 }] }, { merge: true });
+    await wait(300);
+    await shows(51, 'after a compile');
+    const answers = bus.serve(key('size'), () => 0.6);
+    await answers.ready;
+    await bus.request('hub/ext/restart', 'dmx');
+    await shows(153, 'after a restart, as only the answer says');
+    answers();
+    await bus.session.delete(key('size'));
+    await shows(255, 'the stored size again');
+    assert.equal((await bus.kv.fetch('dmx/effect/6')).rows[0].size, 1);
+    await bus.kv.delete('dmx/effect/6');
+    await bus.kv.delete('dmx/group/6');
+  });
+
   await t.test('an effect shows frames of pixels while it runs', async () => {
     const area = { fixture: 2, x: 0.1, y: 0.1, width: 0.2, height: 0.2, columns: 1, rows: 1, reverse: false };
     const pixels = { source: 'input/cam', frameRate: 30, gamma: 1, red: 2, green: 3, blue: 4, areas: [area] };

@@ -246,6 +246,28 @@
         "remote": true
       }
     },
+    "ograf/*/*/data/fileTransition": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "titleKey": "schemas.source.fileTransition",
+      "descriptionKey": "schemas.source.fileTransition.description",
+      "properties": {
+        "style": {
+          "type": "string",
+          "titleKey": "schemas.source.fileTransition.style"
+        },
+        "duration": {
+          "type": "number",
+          "titleKey": "schemas.source.fileTransition.duration",
+          "minimum": 0,
+          "x-ui": {
+            "widget": "duration"
+          }
+        }
+      }
+    },
     "ograf/*/*/link/*": {
       "type": "string",
       "minLength": 1,
@@ -256,7 +278,89 @@
       "type": "object",
       "readOnly": true,
       "titleKey": "schemas.source.state",
-      "descriptionKey": "schemas.source.state.description"
+      "descriptionKey": "schemas.source.state.description",
+      "properties": {
+        "graphicId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.source.graphic"
+        },
+        "instanceId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.instanceId"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.name"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.step"
+        },
+        "stepAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.stepAt",
+          "descriptionKey": "schemas.source.state.stepAt.description"
+        },
+        "action": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.action",
+          "descriptionKey": "schemas.source.state.action.description",
+          "properties": {
+            "type": {
+              "type": "string",
+              "titleKey": "schemas.source.state.action.type"
+            },
+            "id": {
+              "type": "string",
+              "titleKey": "schemas.source.state.action.id"
+            },
+            "at": {
+              "type": "number",
+              "titleKey": "schemas.source.state.action.at"
+            },
+            "duration": {
+              "type": "number",
+              "titleKey": "schemas.source.state.action.duration"
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        },
+        "loadedAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.loadedAt"
+        },
+        "activeAt": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "titleKey": "schemas.source.state.activeAt",
+          "descriptionKey": "schemas.source.state.activeAt.description"
+        }
+      }
     },
     "ograf/hidden": {
       "type": "array",

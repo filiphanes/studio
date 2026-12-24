@@ -32,6 +32,7 @@
 
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,6 +148,7 @@ void dmx_show_destroy(dmx_show_t *s)
     for (int i = 0; i < s->n_effects; i++) effect_free(&s->effects[i]);
     free(s->chtypes); free(s->ftypes); free(s->fixtures); free(s->groups);
     free(s->presets); free(s->cuelists); free(s->effects); free(s->prog);
+    free(s->follows);
     free(s);
 }
 const char *dmx_show_error(const dmx_show_t *s)
@@ -215,6 +217,60 @@ int dmx_show_delete_interface(dmx_show_t *s, dmx_id_t id)
 /* ── tempo ────────────────────────────────────────────────────────── */
 void dmx_show_set_bpm(dmx_show_t *s, float bpm)
 { if (s) s->bpm = !(bpm >= 0.0f) ? 0.0f : bpm > 1000.0f ? 1000.0f : bpm; }
+
+/* ── fields of effects that follow another value ──────────────────── */
+/* None of them is compiled. The ranges are the record's (manifest.json), but a followed speed may stand still. */
+static const struct { const char *name; size_t at; float lo, hi; } FOLLOW[] = {
+    { "speedHz",     0,                                    0.0f,  20.0f },     /* the effect's, the others a row's */
+    { "size",        offsetof(dmx_effect_row_t, size),     0.0f,  1.0f },
+    { "curveOrigin", offsetof(dmx_effect_row_t, origin),   0.0f,  1.0f },
+    { "rate",        offsetof(dmx_effect_row_t, rate),     0.25f, 16.0f },
+    { "phase",       offsetof(dmx_effect_row_t, phase),    0.0f,  1.0f },
+    { "offset",      offsetof(dmx_effect_row_t, offset),   0.0f,  1.0f },
+    { "swing",       offsetof(dmx_effect_row_t, swing),    0.0f,  0.95f },
+    { "seed",        offsetof(dmx_effect_row_t, seed),     0.0f,  1.0f },
+    { "width",       offsetof(dmx_effect_row_t, width),    0.0f,  1.0f },
+};
+#define FOLLOW_SPEED 0
+
+int dmx_show_effect_follow(dmx_show_t *s, dmx_id_t eff_id, const char *field,
+                           dmx_id_t group_id, dmx_id_t channel_type, float value)
+{
+    int f = (int)(sizeof FOLLOW / sizeof *FOLLOW), i = 0, rc;
+    while (--f >= 0 && strcmp(FOLLOW[f].name, field)) {}
+    if (!s || f < 0 || !group_id != !channel_type || (f == FOLLOW_SPEED && group_id)) return -1;
+    while (i < s->n_follows && !(s->follows[i].effect_id == eff_id && s->follows[i].field == f
+                                 && s->follows[i].group_id == group_id && s->follows[i].channel_type == channel_type)) i++;
+    if (isnan(value)) {
+        if (i == s->n_follows) return 0;
+        drop_at(s->follows, &s->n_follows, i, sizeof *s->follows);
+        return 1;
+    }
+    value = value < FOLLOW[f].lo ? FOLLOW[f].lo : value > FOLLOW[f].hi ? FOLLOW[f].hi : value;
+    if (i == s->n_follows) {
+        SHOW_ROOM(rc, s->follows, s->cap_follows, s->n_follows, CAP_FOLLOWS);
+        if (rc < 0) return -1;
+        s->follows[s->n_follows++] = (follow_t){ eff_id, group_id, channel_type, f, value };
+        return 1;
+    }
+    if (s->follows[i].value == value) return 0;
+    s->follows[i].value = value;
+    return 1;
+}
+
+/* A row of an effect with what follows put in; its own values win over those of every row. */
+static dmx_effect_row_t row_followed(const dmx_show_t *s, dmx_id_t eff_id, dmx_effect_row_t row)
+{
+    const dmx_id_t group = row.group_id, type = row.channel_type;
+    for (int own = 0; own < 2; own++)
+        for (int i = 0; i < s->n_follows; i++) {
+            const follow_t *f = &s->follows[i];
+            if (f->effect_id != eff_id || f->field == FOLLOW_SPEED || own != (f->group_id != 0)) continue;
+            if (own && (f->group_id != group || f->channel_type != type)) continue;
+            memcpy((char *)&row + FOLLOW[f->field].at, &f->value, sizeof f->value);
+        }
+    return row;
+}
 
 /* ── id lookup (by id) ────────────────────────────────────────────── */
 int find_fam    (const dmx_show_t *s, dmx_id_t id){ for(int i=0;i<s->n_families;i++) if(s->families[i].id==id) return i; return -1; }
@@ -1102,9 +1158,14 @@ static void fill_to_buf(dmx_show_engine_t *se, cue_t *c,
 }
 
 /* ── effects while they run ─────────────────────────────────────────── */
-/* Cycles per second: a cycle per beat of the tempo, or its own. */
+/* Cycles per second: a cycle per beat of the tempo, the value it follows, or its own. */
 static float effect_speed(const dmx_show_t *s, const effect_t *e)
-{ return e->tempo ? s->bpm * (1.0f / 60.0f) : e->speed_hz; }
+{
+    if (e->tempo) return s->bpm * (1.0f / 60.0f);
+    for (int i = 0; i < s->n_follows; i++)
+        if (s->follows[i].effect_id == e->id && s->follows[i].field == FOLLOW_SPEED) return s->follows[i].value;
+    return e->speed_hz;
+}
 
 /* Where a row is in its cycle. */
 static void row_seek(dmx_show_engine_t *se, const eff_live_t *el, const row_live_t *rl)
@@ -1510,7 +1571,7 @@ dmx_show_engine_t *dmx_show_compile(const dmx_show_t *s_in)
             if (se->n_rows >= CAP_EFF_ROWS)
                 COMPILE_FAIL("compile: effect row cap exceeded");
             row_live_t *rl = &se->rows[se->n_rows++];
-            rl->row = eff->rows[ri];
+            rl->row = row_followed(s, eff->id, eff->rows[ri]);
             int *sel = se->scratch_sel;
             int k = resolve_group_attrs(s, se, rl->row.group_id, rl->row.channel_type, sel);
             if (k <= 0) continue;
@@ -1979,27 +2040,28 @@ int dmx_show_effect_pixels(dmx_show_engine_t *se, dmx_id_t eff_id, const uint8_t
     return 0;
 }
 
-void dmx_show_apply_effects(dmx_show_engine_t *se)
+void dmx_show_apply_effect(dmx_show_engine_t *se, dmx_id_t eff_id)
 {
-    for (int i = 0; se && i < se->n_effs; i++) {
-        eff_live_t *el = &se->effs[i];
-        int ei = find_effect(se->src, el->show_id);
-        if (ei < 0) continue;
-        const effect_t *eff = &se->src->effects[ei];
-        el->speed = effect_speed(se->src, eff);
-        if (el->px.n) pixel_levels(&el->px, eff->gamma);     /* from the next frame on, as the cells */
-        if (el->px.n_areas) pixels_cut(&el->px, eff);
-        for (int r = 0; r < el->n_rows && r < eff->n_rows; r++) {
-            row_live_t *rl = &se->rows[el->row0 + r];
-            const dmx_effect_row_t was = rl->row;
-            rl->row = eff->rows[r];
-            /* compiled into the graph: these wait for the next compile */
-            rl->row.group_id = was.group_id; rl->row.channel_type = was.channel_type;
-            rl->row.curve_id = was.curve_id; rl->row.mode = was.mode;
-        }
-        effect_apply(se, el);
+    eff_live_t *el = effect_live(se, eff_id);
+    int ei = el ? find_effect(se->src, eff_id) : -1;
+    if (ei < 0) return;
+    const effect_t *eff = &se->src->effects[ei];
+    el->speed = effect_speed(se->src, eff);
+    if (el->px.n) pixel_levels(&el->px, eff->gamma);     /* from the next frame on, as the cells */
+    if (el->px.n_areas) pixels_cut(&el->px, eff);
+    for (int r = 0; r < el->n_rows && r < eff->n_rows; r++) {
+        row_live_t *rl = &se->rows[el->row0 + r];
+        const dmx_effect_row_t was = rl->row;
+        rl->row = row_followed(se->src, eff_id, eff->rows[r]);
+        /* compiled into the graph: these wait for the next compile */
+        rl->row.group_id = was.group_id; rl->row.channel_type = was.channel_type;
+        rl->row.curve_id = was.curve_id; rl->row.mode = was.mode;
     }
+    effect_apply(se, el);
 }
+
+void dmx_show_apply_effects(dmx_show_engine_t *se)
+{ for (int i = 0; se && i < se->n_effs; i++) dmx_show_apply_effect(se, se->effs[i].show_id); }
 
 /* After se->default_vals[] + the `base` arena were rewritten for some
    attrs, refresh the engine state that falls back to those defaults so

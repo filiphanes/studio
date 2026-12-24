@@ -7,6 +7,7 @@
  *   m.build(manifest) → compiled?   m.readError()
  *   live: grandMaster(v) groupMaster(id, v) cuelistLevel(id, v) cuelistGoto(id, cue) cuelistSnap(id, cue)
  *         cuelistOff(id) effectLevel(id, v) effectSeek(id, cycles) effectPixels(id, rgb) bpm(v)
+ *         effectFollow({ effect, field, group, channelType }, v)
  *         programmerSet(f, s, ct, v) programmerRelease(f, s, ct) programmerClear()
  *   m.tick(deltaUs)   m.wire(universe) → Uint8Array(512) view (consume before the next wire() call)
  *   m.groupParts(group)   m.effectLook(id, row) → { form, phases }: one cycle of a row's curve, where its channels are
@@ -155,6 +156,10 @@ export class WasmMirror {
       new Uint8Array(m.memory.buffer, this._rgb.at, rgb.length).set(rgb);
       m.wasm_effect_pixels(id, this._rgb.at, rgb.length);
     });
+  }
+  /** The value a field of an effect follows (follow.js parseFollow); null gives the show's own back. */
+  effectFollow({ effect, field, group, channelType }, v) {
+    this.#live((m) => this.#withStr(field, (f) => m.wasm_effect_follow(effect, f, group, channelType, v ?? NaN)));
   }
   bpm(v) {
     this.#live((m) => m.wasm_bpm(v));

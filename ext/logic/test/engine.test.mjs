@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { followKey, isFollowKey } from '../../../public/keyexpr.js';
 import { createLogicEngine } from '../backend.js';
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -22,7 +23,7 @@ function start(options) {
       return () => set.delete(fn);
     },
     get: async (key) => values.get(key),
-    pub: (key) => (value) => void writes.push([key, value]),
+    pub: (key) => Object.assign((value) => void writes.push([key, value]), isFollowKey(key) ? { release: () => writes.push([key, 'released']) } : {}),
     serve: () => () => {},
   };
   const engine = createLogicEngine(transport, { onError: (id, err) => errors.push(`${id}: ${err.message}`), ...options });
@@ -201,4 +202,30 @@ test('logic engine: a rule that feeds itself is stopped, with nothing left waiti
   send('probe/@v', 0);
   await turn();
   assert.deepEqual(written(), []);
+});
+
+test('logic engine: a followed field is given back when no enabled rule writes it any longer, not when Logic stops', async () => {
+  const to = followKey('probe/lamp', 'size');
+  const { engine, rule, send, values, written } = start();
+  values.set('probe/a', 1);
+  const follows = { in: { a: 'probe/a' }, then: [{ to, from: 'a' }] };
+  await rule('one', follows);
+  await rule('two', { ...follows, then: [{ to, formula: 'a * 2' }] });
+  assert.deepEqual(written(), [[to, 1], [to, 2]]);
+  await rule('one', { ...follows, enabled: false });
+  assert.deepEqual(written(), [], 'the other one still writes it');
+  engine.run('one');
+  assert.deepEqual(written(), [[to, 1]]);
+  await rule('two', { ...follows, then: [{ to, formula: 'a * 3' }] });
+  assert.deepEqual(written(), [[to, 3]], 'an edit gives nothing back in between');
+  engine.deleteRule('two');
+  assert.deepEqual(written(), [[to, 'released']]);
+  engine.run('one');
+  send('probe/a', 5);
+  await turn();
+  assert.deepEqual(written(), [], 'one that is off has nothing to hold it with');
+  await rule('one', follows);
+  assert.deepEqual(written(), [[to, 5]]);
+  engine.close();
+  assert.deepEqual(written(), [], 'what it follows stays while Logic is away');
 });

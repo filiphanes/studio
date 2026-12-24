@@ -139,6 +139,13 @@ test('validate reports required, type and range errors with paths', () => {
   assert.equal(validate({}, schema).find((e) => e.rule === 'required').path.join('.'), 'name');
 });
 
+test('a field that is undefined is absent, as in the JSON it becomes', () => {
+  const schema = { type: 'object', properties: { error: { type: 'string' } }, additionalProperties: { type: 'number' } };
+  assert.deepEqual(validate({ error: undefined, pid: undefined }, schema), []);
+  assert.deepEqual(validate({ error: undefined }, { ...schema, required: ['error'] }).map((e) => e.rule), ['required']);
+  assert.equal(validate({ error: null }, schema).length, 1);
+});
+
 test('validate walks arrays and nested objects', () => {
   const schema = {
     type: 'array',

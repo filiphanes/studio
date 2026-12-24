@@ -5,8 +5,10 @@
  */
 import { deref, isReadOnly } from '@studio/schema-registry';
 import * as schemas from '@studio/schemas';
+import { RULE_PREFIX } from '@studio/link-rule';
 import { executeCommand, suggest } from './command.js';
-import { channelsOf, cueKey, fmtCue, get, list, recordKey } from './model.js';
+import { linksEffect } from './follow.js';
+import { channelsOf, cueKey, fmtCue, get, list, parseKey, recordKey } from './model.js';
 import { nextCueId, prevCueId } from './sequencer.js';
 import { incrementName } from './patch-math.js';
 import { pickFile } from './pictures.js';
@@ -309,6 +311,16 @@ export function patchRecord(ctx, key, patch) {
   return ctx.kv.write(key, patch, { merge: true, message: (err) => ctx.t('write.failed', { key, error: err.message }) });
 }
 
+/** Delete a record, and with an effect the links of its fields: they would drive the next effect with its number. */
+export async function removeRecord(ctx, key) {
+  const gone = await ctx.kv.write(key, undefined);
+  const k = parseKey(key);
+  if (gone === null || k?.type !== 'record' || k.kind !== 'effect') return gone;
+  const rules = await ctx.kv.fetchAll(`${RULE_PREFIX}*`).catch(() => new Map());
+  for (const [rule, r] of rules) if (linksEffect(r, k.id)) ctx.kv.write(rule, undefined);
+  return gone;
+}
+
 // ───────────────────────── command line ─────────────────────────
 
 /** The api command.js executes against (see its header). */
@@ -324,7 +336,7 @@ export function commandApi(ctx, show, sel) {
     setGoTarget: (id) => (show.goTarget = id),
     program: programmerWriter(ctx),
     put: (key, value) => ctx.kv.write(key, value),
-    remove: (key) => ctx.kv.write(key, undefined),
+    remove: (key) => removeRecord(ctx, key),
     go: pb.go,
     back: pb.back,
     off: pb.off,

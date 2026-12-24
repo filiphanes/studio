@@ -32,6 +32,54 @@
         "string"
       ]
     },
+    "propGroup": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object",
+          "titleKey": "schemas.runtime.values",
+          "additionalProperties": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "tween": {
+          "type": "object",
+          "titleKey": "schemas.runtime.tween",
+          "descriptionKey": "schemas.runtime.tween.description",
+          "properties": {
+            "startedAt": {
+              "type": "number",
+              "titleKey": "schemas.runtime.startedAt"
+            },
+            "duration": {
+              "type": "number",
+              "titleKey": "schemas.runtime.duration",
+              "minimum": 0,
+              "x-ui": {
+                "widget": "duration"
+              }
+            },
+            "easing": {
+              "type": "string",
+              "titleKey": "schemas.runtime.easing"
+            },
+            "from": {
+              "type": "object",
+              "titleKey": "schemas.runtime.from",
+              "additionalProperties": {
+                "type": "number"
+              },
+              "x-ui": {
+                "whenSet": true
+              }
+            }
+          },
+          "x-ui": {
+            "whenSet": true
+          }
+        }
+      }
+    },
     "transport": {
       "type": "object",
       "titleKey": "schemas.transport",
@@ -1005,12 +1053,57 @@
     "gst/*/channel/*/layer/*": {
       "type": "object",
       "titleKey": "schemas.channel.layerRuntime",
-      "persist": false
+      "persist": false,
+      "properties": {
+        "front": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ],
+          "titleKey": "schemas.channel.front"
+        },
+        "pads": {
+          "type": "object",
+          "titleKey": "schemas.runtime.pads",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/propGroup"
+              }
+            }
+          }
+        },
+        "elements": {
+          "type": "object",
+          "titleKey": "schemas.runtime.elements",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/propGroup"
+            }
+          }
+        }
+      }
     },
     "gst/*/channel/*/master": {
       "type": "object",
       "titleKey": "schemas.channel.masterRuntime",
-      "persist": false
+      "persist": false,
+      "properties": {
+        "elements": {
+          "type": "object",
+          "titleKey": "schemas.runtime.elements",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/propGroup"
+            }
+          }
+        }
+      }
     },
     "gst/*/prefetch": {
       "$ref": "#/$defs/prefetch"

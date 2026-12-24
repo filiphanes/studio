@@ -19,6 +19,7 @@ import { cutOf, lightsOf } from '../lib/pixels.js';
 import { WasmMirror } from '../lib/mirror.js';
 import { tapTempo } from '../lib/tap.js';
 import { EFFECTS, effectOf } from '../lib/effects.js';
+import { FOLLOWED, followTarget, parseFollow } from '../lib/follow.js';
 import { colorIndex, colorRule } from '../lib/render.js';
 import { SETS, goboUrl, symbolOf } from '../lib/icons.js';
 import { cueColors, cueThumb, cueWire, effectSpec, mixLight, presetThumb, typeImage } from '../lib/thumbs.js';
@@ -258,6 +259,30 @@ test('the browser shows an effect of pixels like the host, and compiles again on
   const cut = cutOf(open, (a) => lightsOf(show, a, types)).map((a) => a.columns * a.rows);
   assert.deepEqual(open.map((_, k) => m.m.wasm_effect_cells(9, k)), cut);
   assert.ok(new Set(cut).size > 3 && cut.at(-1) === 3 && cut.at(-1) < cut[groups.length - 1], String(cut));
+});
+
+test('the fields that follow are those of the engine, in the range of the record, and the browser shows them alike', async () => {
+  const c = fs.readFileSync(path.join(DIR, 'engine', 'src', 'dmx_show.c'), 'utf8');
+  const engine = [...c.match(/\} FOLLOW\[\] = \{([^;]*)\};/)[1].matchAll(/\{ "(\w+)",.*?([\d.]+)f,\s+([\d.]+)f \}/g)].map(([, name, lo, hi]) => [name, Number(lo), Number(hi)]);
+  const { speedHz, rows } = readJson('manifest.json').properties['dmx/effect/*'].properties;
+  assert.deepEqual(engine, [['speedHz', 0, speedHz.maximum], ...FOLLOWED.row.map((name) => [name, rows.items.properties[name].minimum, rows.items.properties[name].maximum])]);
+
+  assert.equal(followTarget(3, 'size'), 'dmx/effect/3/@follow/size');
+  assert.deepEqual(parseFollow(followTarget(3, 'size', { group: 4, channelType: 2 })), { effect: 3, field: 'size', group: 4, channelType: 2 });
+  for (const key of ['dmx/effect/3/size', 'dmx/group/3/@follow/size', 'dmx/effect/x/@follow/size', 'dmx/effect/3/@follow/size/1/2/3']) assert.equal(parseFollow(key), null);
+
+  const show = demoShow();
+  const [id, effect] = [...show.rec.effect][0];
+  applyChange(show, `dmx/effect/${id}`, { ...effect, tempo: false, speedHz: 1, rows: [{ ...effect.rows[0], curve: 'square-pwm', width: 1, mode: 'absolute', curveOrigin: 0, size: 1 }] });
+  applyChange(show, `dmx/effect/${id}/level`, 1);
+  const m = await new WasmMirror().load(fs.readFileSync(path.join(DIR, 'lib', 'show.wasm')));
+  assert.ok(m.build(toMirrorManifest(show)), m.readError());
+  const top = () => (m.tick(1000), Math.max(...m.wire(1)));
+  const full = top();
+  m.effectFollow(parseFollow(followTarget(id, 'size')), 0.5);
+  assert.ok(Math.abs(top() - full / 2) <= 1);
+  m.effectFollow(parseFollow(followTarget(id, 'size')), null);
+  assert.equal(top(), full);
 });
 
 test('a cue stores the programmer and the effects the operator runs, and the engine runs the effects of the cue', async () => {

@@ -1656,13 +1656,54 @@ export function recordForm(schema, value, opts = {}) {
     return { el: node, set: w?.set ?? (() => {}), id: w?.id ?? id, scalar: true, group: w?.group === true, addButton: w?.addButton };
   };
 
+  /** One property as it stands in its object: { node, shown }. */
+  const field = (key, p, v, path, obj, required, label = null) => {
+    const node = buildNode(p, v, [...path, key], obj);
+    const shown = node.group
+      ? node.el
+      : p['x-ui']?.block === true
+        ? el(
+            'div',
+            { class: 'sf-group sf-block' },
+            // A list's Add sits on its title row.
+            el('div', { class: 'sf-group-h', title: fieldInfo(p, key, t) || null }, el('b', {}, label ?? shortFieldLabel(p, key, t)), node.addButton ? [el('span', { class: 'sc-grow' }), node.addButton] : null),
+            node.el,
+          )
+        : row(key, p, node, [...path, key], required, { label });
+    return { node, shown };
+  };
+
+  /** Fields that come and go with the value, in `holder`: returns set(the values by name, the object they are in). */
+  const slots = (holder, path, schemaOf, named = false) => {
+    const there = new Map(); // name → { node, shown }
+    return (values, obj) => {
+      for (const [key, f] of there) if (!Object.hasOwn(values, key)) (f.shown.remove(), there.delete(key));
+      for (const [key, v] of Object.entries(values)) {
+        const f = there.get(key);
+        if (f) f.node.set(v, obj);
+        else {
+          const made = field(key, schemaOf(key, v), v, path, obj, false, named ? key : null);
+          there.set(key, made);
+          holder.append(made.shown);
+        }
+      }
+    };
+  };
+
+  /** What a map declares for its entries, for one of them: titled by its name, and of the type it has where several are allowed. */
+  const entrySchema = (item, key, v) => {
+    const { titleKey, titleKeyDerived, ...rest } = item;
+    const type = Array.isArray(rest.type) && rest.type.includes(typeof v) && typeof v !== 'object' ? typeof v : rest.type;
+    return { ...rest, ...(type && { type }), title: key, 'x-ui': { ...rest['x-ui'], heading: key } };
+  };
+
   const buildObject = (s, v, path) => {
     const obj = v != null && typeof v === 'object' && !Array.isArray(v) ? v : {};
     const one = (p) => p['x-ui']?.own === true || widgetOf(p) || p.type === 'array' || p.items; // what several records cannot share a control for
     const box = el('div', { class: path.length ? 'sf-group' : 'sf-fields' });
     // A group is headed when it is titled; a derived catalog key (schema-registry) counts only when it resolves.
     if (path.length && typeof path[path.length - 1] === 'string' && ((s.titleKey && !s.titleKeyDerived) || titleOf(s, t))) {
-      box.append(el('div', { class: 'sf-group-h', title: fieldInfo(s, path[path.length - 1], t) || null }, el('b', {}, shortFieldLabel(s, path[path.length - 1], t))));
+      box.append(el('div', { class: 'sf-group-h', title: fieldInfo(s, path[path.length - 1], t) || null }, el('b', {}, s['x-ui']?.heading ?? shortFieldLabel(s, path[path.length - 1], t))));
     }
     const required = new Set(Array.isArray(s.required) ? s.required : []);
     const props = Object.entries(s.properties ?? {});
@@ -1687,22 +1728,31 @@ export function recordForm(schema, value, opts = {}) {
           continue;
         }
       }
-      const node = buildNode(p, fieldOf(obj, key), [...path, key], obj);
+      if (p['x-ui']?.whenSet === true && !opts.several) {
+        const slot = el('div', { class: 'sf-slot' });
+        const set = slots(slot, path, () => p);
+        const only = (o) => set(fieldOf(o, key) == null ? {} : { [key]: fieldOf(o, key) }, o);
+        only(obj);
+        nodes.set(key, { set: (_v, next) => only(next) });
+        box.append(slot);
+        continue;
+      }
+      const { node, shown } = field(key, p, fieldOf(obj, key), path, obj, required.has(key));
       nodes.set(key, node);
-      const shown = node.group
-        ? node.el
-        : p['x-ui']?.block === true
-          ? el(
-              'div',
-              { class: 'sf-group sf-block' },
-              // A list's Add sits on its title row.
-              el('div', { class: 'sf-group-h', title: fieldInfo(p, key, t) || null }, el('b', {}, shortFieldLabel(p, key, t)), node.addButton ? [el('span', { class: 'sc-grow' }), node.addButton] : null),
-              node.el,
-            )
-          : row(key, p, node, [...path, key], required.has(key));
       const when = p['x-ui']?.visibleWhen;
       if (when && typeof when === 'object') conditional.push({ el: shown, path, s, when });
       box.append(shown);
+    }
+    // A map (`additionalProperties`): a field for each name the value has, called by that name.
+    let setMap = null;
+    if (isObj(s.additionalProperties) && !opts.several) {
+      const holder = el('div', { class: 'sf-slot' });
+      const item = deref(s.additionalProperties, root);
+      const set = slots(holder, path, (key, v) => entrySchema(item, key, v), true);
+      const others = (o) => Object.fromEntries(Object.entries(isObj(o) ? o : {}).filter(([k, v]) => v !== undefined && !Object.hasOwn(s.properties ?? {}, k)));
+      setMap = (o) => set(others(o), o);
+      setMap(obj);
+      box.append(holder);
     }
     return {
       el: box,
@@ -1710,6 +1760,7 @@ export function recordForm(schema, value, opts = {}) {
       fields: path.length === 0,
       set(next) {
         for (const [k, n] of nodes) n.set(fieldOf(next, k), next);
+        setMap?.(next);
       },
     };
   };

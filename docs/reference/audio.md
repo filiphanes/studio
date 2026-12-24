@@ -15,8 +15,8 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `audio/*/*/*/fader` | number |  | not persisted | **Fader.** Level in dB; −144 is off. The level jumps to it, without a fade. |
 | `audio/*/*/*/mute` | boolean |  | not persisted | **Muted** |
 | `audio/*/*/*/send/*/*/level` | number |  | not persisted | **Level.** Level in dB; −144 is off. The level jumps to it, without a fade. |
-| `audio/*/about` | object |  | read-only output; not persisted | **What the desk has** |
-| `audio/*/balance` | object |  | read-only output | **The levels under the VCAs** |
+| `audio/*/about` | object |  | read-only output; not persisted | **What the desk has** Fields: `colors`: array of string; `effects`: object {`count`: integer; `names`: map of string; `takes`: map of array of string}; `groups`: map of object; `mix`: string; `patches`: array of string; `rta`: object {`bands`: integer; `from`: number; `has`: array of string; `kinds`: array of string; `to`: number}; `scenes`: object {`max`: integer; `min`: integer; `names`: boolean}; `strips`: map of object; `type`: string |
+| `audio/*/balance` | object |  | read-only output | **The levels under the VCAs** Fields: `at`: map of number; `base`: map of number; `desk`: string; `held`: array of string; `levels`: map of number; `muted`: array of integer |
 | `audio/*/def/*/*` | object |  | read-only output; not persisted | **Parameters of an open strip** |
 | `audio/*/layer/*` | object |  |  | **Mixer layer** Fields: `name`: string (required; at most 40 chars); `order`: number (default `0`); `strips`: array of string; `to`: string |
 | `audio/*/scenes` | object |  | read-only output; not persisted | **Scenes** Fields: `active`: string; `index`: integer; `list`: array of object {`index`: integer; `name`: string}; `show`: string |

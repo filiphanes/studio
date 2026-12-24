@@ -76,12 +76,16 @@ formula language.
 - A stored target is a `set` request to the key's owner, the newest value waiting while one is in flight; what the owner
   refuses is the rule's error. A stream target is a publish, and the backend answers a get on that key with the last
   value.
+- A followed field, a target `<record>/@follow/<field>` (docs/extensions.md "Followed fields"), is a stream whose owner uses
+  the value in place of the stored one. It gets the newest value at most 44 times a second, and once more a second after
+  the last change. When no enabled rule writes it any longer its key is deleted, and the field has its stored value again.
 - A rule that runs more than `config.maxRunsPerSecond` (100) times a second is stopped as a loop; editing or
   re-enabling it clears that. The panel warns while a loop is being built.
 - A rule with a mistake is not run, nor is the version it replaced. A disabled rule may be unfinished.
 - Parameter links are rules too (`public/link-rule.js`, `public/param-links.js`): an Inspector field's ⇠ link is
   `logic/rule/link-<hash>` with `link: { target, source }`. A rule that follows into a field shows on it as "ƒ <name>",
-  its manual control locked while the rule is enabled; a rule that acts once leaves the field free.
+  its manual control locked while the rule is enabled; a rule that acts once leaves the field free. Where the Inspector
+  offers a followed field, that is the target of the link and of a new rule, and the address its menu copies.
 - Records from when rules were JavaScript (`code`) are kept and shown, never run. A link record is generated again.
 
 ## State and API

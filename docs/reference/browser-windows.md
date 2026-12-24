@@ -11,7 +11,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
-| `browser-windows/*/status` | object |  | read-only output; not persisted | **Status** |
+| `browser-windows/*/status` | object |  | read-only output; not persisted | **Status** Fields: `browserError`: string or null; `browsers`: array of object {`id`: string; `kind`: string; `name`: string}; `items`: map of object; `running`: boolean; `screenError`: string or null; `screens`: array of object {`availHeight`: number; `availLeft`: number; `availTop`: number; `availWidth`: number; `devicePixelRatio`: number; `height`: number; `index`: number; `isInternal`: boolean; `isPrimary`: boolean; `label`: string; `left`: number; `top`: number; `width`: number}; `updatedAt`: number |
 | `config/browser-windows/*` | object |  |  | **Window** Fields: `auto`: boolean (default `true`); `browser`: string (`auto`, `chrome`, `edge`, `chromium`, `brave`, `firefox`, `safari`; default `"auto"`); `machine`: string (at most 64 chars); `mode`: string (`fullscreen`, `kiosk`, `window`; default `"fullscreen"`); `name`: string (at most 60 chars); `order`: number; `screen`: object or null {`availHeight`: number (≥ 1); `availLeft`: number; `availTop`: number; `availWidth`: number (≥ 1); `devicePixelRatio`: number (≥ 0.1); `height`: number (≥ 1); `index`: number; `isInternal`: boolean; `isPrimary`: boolean; `label`: string (at most 80 chars); `left`: number; `top`: number; `width`: number (≥ 1)}; `url`: string (at most 2000 chars) |
 
 ## Commands

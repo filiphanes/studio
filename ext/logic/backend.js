@@ -8,7 +8,9 @@
  *   get(key) => Promise<any>                              the value when a rule starts to read a key
  *   pub(key, { path, onError }) => (value) => void        writes a state key (or one field of it), publishes on a
  *                                                         stream (which does not come back through sub), or runs a
- *                                                         command with the value as its argument
+ *                                                         command with the value as its argument. One with release()
+ *                                                         holds a field at the value: called when no enabled rule
+ *                                                         writes it any longer
  *   flush?() => void                                      a batch is done: what it wrote can go out now
  *   serve?(key, fn) => () => void                         answers a get on a stream a rule publishes
  *   now?() => ms
@@ -60,7 +62,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
   const burst = Math.max(1, Math.floor(Number(maxRunsPerSecond) || 200));
 
   const topics = new Map(); // key → { key, stream, value (undefined: none), hydrated, readers, unsub }
-  const outputs = new Map(); // target address → { target, value, written, rule (the last writer), refs, put, unserve }
+  const outputs = new Map(); // target address → { target, value, written, rule (the last writer), refs, holders (its enabled rules), put, unserve }
   const rules = new Map(); // id → rule
   const due = [];
   let scheduled = false; // a batch is waiting or running
@@ -160,6 +162,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
   }
 
   function write(out, value, rule) {
+    if (out.put.release && !out.holders) return; // run by hand while it is off: nothing would give the field back
     out.value = value;
     out.written = true;
     out.rule = rule;
@@ -218,17 +221,27 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       out.refs++;
       return out;
     }
-    out = { target, value: undefined, written: false, rule: null, refs: 1, put: null, unserve: null };
+    out = { target, value: undefined, written: false, rule: null, refs: 1, holders: 0, put: null, unserve: null };
     out.put = transport.pub(target.key, { path: target.path, onError: (err) => out.rule && reportError(out.rule, err) });
     if (target.kind === 'bus') out.unserve = transport.serve?.(target.key, () => out.value);
     outputs.set(target.to, out);
     return out;
   };
 
+  /** An enabled rule writes a target, or (`by` -1) no longer does. The last one gives a followed field back. */
+  const hold = (out, by) => {
+    out.holders += by;
+    if (out.holders || disposed || !out.put.release) return;
+    out.value = undefined;
+    out.written = false;
+    out.put.release();
+  };
+
   const deleteRule = (id) => {
     const rule = rules.get(id);
     if (!rule) return;
     rules.delete(id);
+    if (rule.enabled) for (const out of rule.outputs) hold(out, -1);
     for (const { topic } of rule.readers) {
       topic.readers = topic.readers.filter((r) => r.rule !== rule);
       if (topic.readers.length) continue;
@@ -282,6 +295,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       topic.readers.push(reader);
       fill(reader, topic.value);
     }
+    if (rule.enabled) for (const out of rule.outputs) hold(out, 1);
     deleteRule(id); // after the new version has its keys: what both use stays subscribed
     rules.set(id, rule);
     schedule(rule);
@@ -387,5 +401,6 @@ export async function activate(ctx) {
     for (const off of offs) off();
     offSession();
     transport.detach();
+    transport.close();
   };
 }

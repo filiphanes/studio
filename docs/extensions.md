@@ -249,6 +249,7 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 | `unit`, `scale`, `origin`, `factor`, `step` | how a number shows: a unit (else a known one the title ends with, such as `(ms)`), `"log"` for a positive range such as frequency, the value a bar fills from (0 when the range holds it, so −24…24 fills from the centre), a factor (0…1 with `factor: 100` and `unit: "%"` shows 50 %) |
 | `meter` | a live level drawn under a threshold where the form has one (the playout layer gate and compressor) |
 | `alpha`, `extensions` | `false` leaves out a color's transparency; the file types a file field takes (`["m3u"]`) |
+| `whenSet` | `true`: the field is drawn only while the value has it, for a part that most records lack |
 | `visibleWhen` | shows a field only while its siblings hold given values: `{ "kind": "stream", "uri": { "pattern": "^srt:" } }`, each a value, a list of them, or a pattern in any case; a list of such objects asks for any one of them |
 | `suggest` | `"<ext>/@<op>"`: the field autocompletes from the value's owner, `{ q, limit, address? }` → `{ items: [{ value, label?, hint?, title?, icon? }] }`. `q` is empty for an empty field, which may offer what there is; `address` is the key the value is for, when the form knows it. A key pattern instead (`"channel/media/*"`) offers the records that exist, by their `name` |
 | `pick` | beside `suggest`: typing is only a search. The value changes when a result is picked or a full path (with a `pattern`: a text it accepts) is entered, and leaving the field brings the old one back. Leave it out where any typed name is a value, such as an audio scene |
@@ -367,6 +368,29 @@ ograf/main/meter/link/level                 "media/program/live#volume"  (any ke
   source, and loading a graphic on the same source again finds it. Deleting the key unlinks the field.
 - The OGraf backend is the linker: it watches each linked key once and applies the values, so an owner only keeps its own state and
   never a list of who follows it.
+
+### Followed fields
+
+A parameter link of the Inspector (`public/param-links.js`) is a Logic rule that writes its target. For a field of a record that
+means a `set` request, a stored record and an answer at every change. A field that changes fast, or whose owner is behind a slow
+link, can have a stream of its own instead, `<record's key>/@follow/<field>` (`followKey` in `public/keyexpr.js`):
+
+```
+dmx/effect/1/@follow/speedHz      0.8        the engine uses 0.8 in place of the stored speed
+dmx/effect/1/@follow/size         (deleted)  the stored size again
+```
+
+- **The owner** subscribes to `<ext>/…/@follow/**` and uses the value in place of the stored one. The record stays as it is. It keeps
+  the last value until the key is deleted, so what follows holds still when Logic or the network is away. When it starts, and when it
+  has a hub again, it asks with a get on the same pattern (`bus.requestAll(pattern)` in JavaScript).
+- **Logic** publishes the newest value at most 44 times a second, and once more a second after the last change, as a message on a
+  stream may be lost. It answers the get, and deletes the key when no enabled rule writes it any longer.
+- **The form** gives `recordForm` such a key as the link's target: `link: ([field]) => links.bag(followKey(key, field))`, only for the
+  fields the owner takes this way. Scaling, formulas and conditions are the rule's.
+- **A link that is deleted while Logic is not running** leaves its last value with the owner until the owner starts again.
+
+DMX does this for effects ([ext/dmx](../ext/dmx/README.md#effects)). Values of many cells at once, such as pixels, have a stream of
+their own format (`playout.sampler`).
 
 ### Contributions
 
@@ -546,7 +570,7 @@ whole protocol.
 The bus contract (requests, error codes, the kinds of keys, KV, revisions, payloads) is [MESH.md](MESH.md) "Node contract", and set
 requests are its "Rule 1". What a client and a backend add to it:
 
-- **The client API:** `bus.request(key, data)`, `bus.serve(key, fn)`, `bus.publish(key, data, { qos })`; `bus.token(key)` holds a
+- **The client API:** `bus.request(key, data)`, `bus.requestAll(pattern)` (every answer, a Map), `bus.serve(key, fn)`, `bus.publish(key, data, { qos })`; `bus.token(key)` holds a
   liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. A panel whose
   backend works only while somebody looks (meters, waveforms) holds one while it is visible: `ctx.ui.holdToken(ctx, () => key)`, with
   `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, startAt })`, `kv.set` and

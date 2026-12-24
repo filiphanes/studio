@@ -34,7 +34,7 @@
 host_t H;
 
 /* ── the event queue: zenoh callbacks → the main thread ─────────────── */
-enum { EV_QUERY, EV_QF, EV_PIXELS, EV_WAKE, EV_HUB };
+enum { EV_QUERY, EV_QF, EV_PIXELS, EV_FOLLOW, EV_WAKE, EV_HUB };
 
 typedef struct ev {
     int       type;
@@ -138,7 +138,7 @@ static const char *local_key(const char *key)
     return (nl && !strncmp(key, H.ns, nl) && key[nl] == '/') ? key + nl + 1 : key;
 }
 
-static ev_t *sample_ev(int type, z_loaned_sample_t *s)
+static ev_t *sample_ev(int type, const z_loaned_sample_t *s)
 {
     ev_t *e = calloc(1, sizeof *e);
     e->type = type;
@@ -155,6 +155,11 @@ static ev_t *sample_ev(int type, z_loaned_sample_t *s)
 static void on_qf(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_QF, s)); }
 /* A frame of an effect's pixels: RGB bytes. */
 static void on_pixels(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_PIXELS, s)); }
+/* A value for a field of an effect that follows another one (follow): a number, a deletion gives the field back. */
+#define FOLLOWED "dmx/effect/*/@follow/**"
+static void on_follow(z_loaned_sample_t *s, void *arg) { (void)arg; push(sample_ev(EV_FOLLOW, s)); }
+static void on_followed(z_loaned_reply_t *r, void *arg)
+{ (void)arg; if (z_reply_is_ok(r)) push(sample_ev(EV_FOLLOW, z_reply_ok(r))); }
 /* A put on ext/dmx/@shutdown names the process it stops, { pid, agent }: every
    engine of the show hears it, and another machine's engine ignores it. */
 static int shutdown_is_mine(const char *json, size_t len)
@@ -252,8 +257,26 @@ static char *stored_keys(size_t *len)
     return out;
 }
 
+/* The values that fields follow now: they are not stored, whoever sends them (ext/logic) answers. */
+static void ask_followed(void)
+{
+    char sel[128];
+    ns_key(sel, sizeof sel, FOLLOWED);
+    z_view_keyexpr_t ke;
+    z_view_keyexpr_from_str(&ke, sel);
+    z_get_options_t opts;
+    z_get_options_default(&opts);
+    opts.timeout_ms = 5000;
+    opts.target = Z_QUERY_TARGET_ALL;
+    opts.consolidation = z_query_consolidation_none();
+    z_owned_closure_reply_t cb;
+    z_closure_reply(&cb, on_followed, NULL, NULL);
+    if (z_get(z_loan(H.session), z_loan(ke), "", z_move(cb), &opts) < 0) LOG("cannot ask for the followed values");
+}
+
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
-   second, which hub is up (a new one gets the outputs again, EV_HUB); every
+   second, which hub is up (a new one gets the outputs again, EV_HUB; after a while without one, what
+   fields follow may have changed); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
 /* catalog/<id> says admitted (on_catalog): set from the Zenoh thread, read by hub_watch. */
 static volatile int g_admitted;
@@ -277,10 +300,13 @@ static void *hub_watch(void *arg)
 {
     (void)arg;
     char seen[160] = "", now[160];
-    int admitted = 0;
+    int admitted = 0, up = 0;
     int64_t clock_at = mono_us() + 15 * 1000000LL;
     while (!H.stop) {
-        if (hub_token(now, sizeof now)) {
+        int was_up = up;
+        up = hub_token(now, sizeof now);
+        if (up && !was_up) ask_followed();
+        if (up) {
             if (seen[0] && strcmp(seen, now)) {
                 hub_clock_sample(3, 500);
                 ev_t *e = calloc(1, sizeof *e);
@@ -323,7 +349,7 @@ static void rewrite_key(entry_t *e, void *arg)
 
 /* ── declarations ───────────────────────────────────────────────────── */
 #define MAX_DECL 16
-static z_owned_subscriber_t g_subs[5];
+static z_owned_subscriber_t g_subs[MAX_DECL];
 static int g_nsubs;
 static z_owned_queryable_t g_qables[MAX_DECL];
 static int g_nqables;
@@ -546,6 +572,19 @@ static int scheduled(ev_t *e)
 }
 
 /* ── main ───────────────────────────────────────────────────────────── */
+/* dmx/effect/<id>/@follow/<field>[/<group>/<channel type>] has a new value: the engine shows it from the next frame
+   on. Nothing is compiled, stored or answered. */
+static void follow(const char *key, const char *payload, int del)
+{
+    unsigned id, group = 0, type = 0;
+    char field[24], *end = "";
+    int n = 0, got = sscanf(key, "dmx/effect/%u/@follow/%23[^/]%n/%u/%u%n", &id, field, &n, &group, &type, &n);
+    if ((got != 2 && got != 4) || key[n]) return;
+    float v = del || !strcmp(payload, "null") ? NAN : !strcmp(payload, "true") ? 1.0f : !strcmp(payload, "false") ? 0.0f : strtof(payload, &end);
+    if (end == payload || *end) return;                      /* not a number */
+    if (dmx_show_effect_follow(tree_show(H.tree), id, field, group, type, v) > 0) dmx_show_apply_effect(tree_engine(H.tree), id);
+}
+
 static void handle(ev_t *e)
 {
     switch (e->type) {
@@ -563,6 +602,7 @@ static void handle(ev_t *e)
     case EV_PIXELS:
         dmx_show_effect_pixels(tree_engine(H.tree), (dmx_id_t)strtoul(e->key + strlen("dmx/effect/"), NULL, 10), (const uint8_t *)e->payload, (uint32_t)e->len);
         break;
+    case EV_FOLLOW: follow(e->key, e->payload, e->del); break;
     case EV_QUERY:
         cmd_handle(e->key, e->params ? e->params : "", e->payload, e->len, &e->q);
         z_drop(z_move(e->q));
@@ -691,6 +731,7 @@ int main(void)
     subscribe("ext/dmx/@shutdown", on_shutdown);
     subscribe("dmx/timecode/@qf", on_qf);
     subscribe("dmx/effect/*/@rgb", on_pixels);
+    subscribe(FOLLOWED, on_follow);
     {
         char ck[96];
         snprintf(ck, sizeof ck, "catalog/%s", DESC_ID);

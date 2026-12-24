@@ -10,17 +10,18 @@ import { fieldAt } from '@studio/link';
 import { createFilePicker, recordForm } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, schemaAt } from '@studio/schema-registry';
 import { schemaFor, schemaT } from '@studio/schemas';
+import { isObj } from '@studio/util';
 import { bytesText, parseBytes } from './bytes.js';
 
 const textOf = (value) => (value === undefined ? '' : value instanceof Uint8Array ? bytesText(value) : JSON.stringify(value, null, 2));
 
-/** Whether a form of this schema shows all of the value: an object needs declared fields, a list declared items. */
+/** Whether a form of this schema shows all of the value: an object needs declared fields (or a map's entries), a list declared items. */
 function draws(schema, root, value) {
   const s = deref(schema, root);
   if (value instanceof Uint8Array) return false;
   const types = [s.type ?? []].flat();
   if (Array.isArray(value) || (value == null && types[0] === 'array')) return !!s.items;
-  if ((value !== null && typeof value === 'object') || (value == null && types[0] === 'object')) return !!s.properties;
+  if ((value !== null && typeof value === 'object') || (value == null && types[0] === 'object')) return !!s.properties || isObj(s.additionalProperties);
   return true;
 }
 

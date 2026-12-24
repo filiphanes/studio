@@ -58,6 +58,7 @@ export function withDerivedKeys(schema, base) {
     }
   }
   if (isObj(schema.items)) out.items = withDerivedKeys(schema.items, base); // a list's item fields are the list's
+  if (isObj(schema.additionalProperties)) out.additionalProperties = withDerivedKeys(schema.additionalProperties, base); // and a map's
   return out;
 }
 const derivedDefs = (defs) => Object.fromEntries(Object.entries(defs).map(([name, d]) => [name, withDerivedKeys(d, name)]));
@@ -375,14 +376,14 @@ function collectErrors(value, schema, root, cache, force) {
     if (props) {
       // for-in rather than Object.entries: no pair array per property on a hot path (schemas are plain JSON)
       for (const key in props) {
-        if (!hasOwn(props, key) || !hasOwn(value, key) || blocked?.has(key)) continue;
+        if (!hasOwn(props, key) || !hasOwn(value, key) || value[key] === undefined || blocked?.has(key)) continue; // JSON has no undefined: such a field is not there
         const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
         for (const e of collectErrors(value[key], props[key], root, cache, next)) out.push(prefixError(key, e));
       }
     }
     if (isObj(s.additionalProperties)) {
       for (const key in value) {
-        if (!hasOwn(value, key) || hasOwn(props ?? {}, key) || blocked?.has(key)) continue;
+        if (!hasOwn(value, key) || value[key] === undefined || hasOwn(props ?? {}, key) || blocked?.has(key)) continue;
         const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
         for (const e of collectErrors(value[key], s.additionalProperties, root, cache, next)) out.push(prefixError(key, e));
       }

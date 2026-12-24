@@ -37,7 +37,7 @@ import { segmented } from '@studio/schema-form';
 import { useShow } from './store.js';
 import { list, nextId, recordKey } from './model.js';
 import { incrementName } from './patch-math.js';
-import { dmxSelection, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, thumbCanvas } from './ui.js';
+import { dmxSelection, formSchema, injectStyles, kindTitle, label, newRecord, putRecord, removeRecord, thumbCanvas } from './ui.js';
 import { imageWidget, openPictures, picture } from './pictures.js';
 import { VIEWS, pickView, refKinds, swipeIds } from './views.js';
 
@@ -215,7 +215,7 @@ function actions(api, spec) {
         const { id: _id, ...rec } = r;
         putRecord(ctx, recordKey(kind, nextId(model, kind)), { ...rec, name: incrementName(rec.name) });
       }),
-    remove: spec.remove ?? ((r) => ctx.kv.write(recordKey(kind, r.id), undefined)),
+    remove: spec.remove ?? ((r) => removeRecord(ctx, recordKey(kind, r.id))),
   };
 }
 

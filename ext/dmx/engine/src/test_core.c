@@ -330,6 +330,50 @@ static void test_effect_wave(void)
     dmx_show_destroy(s);
 }
 
+/* Fields that follow another value: they stand in for the show's without a compile, last through a compile and an edit
+   of the effect, and give it back. */
+static void test_effect_follow(void)
+{
+    dmx_effect_row_t r = ROW;
+    r.mode = DMX_EFF_ABSOLUTE;
+    dmx_show_t *s = fx_rig(1, 1.0f, 1.0f, r);
+    CHECK(dmx_show_effect_follow(s, 1, "size", 0, 0, 0.5f) == 1);                   /* before there is an engine */
+    dmx_show_engine_t *se = dmx_show_compile(s);
+    CHECK(se != NULL && WIRE(se, 1000.4, 20));                                      /* half of 0.4 */
+    CHECK(dmx_show_effect_follow(s, 1, "size", 0, 0, 0.5f) == 0);
+    CHECK(dmx_show_effect_follow(s, 1, "size", 0, 0, 7.0f) == 1);                   /* clamped to 1 */
+    dmx_show_apply_effect(se, 1);
+    CHECK(WIRE(se, 0.0, 40));
+    const dmx_id_t group = s->effects[0].rows[0].group_id, type = s->effects[0].rows[0].channel_type;
+    CHECK(dmx_show_effect_follow(s, 1, "size", group, type, 0.0f) == 1);            /* the row's own wins */
+    CHECK(dmx_show_effect_follow(s, 1, "size", group + 1, type, 1.0f) == 1);        /* another row's */
+    dmx_show_apply_effect(se, 1);
+    CHECK(WIRE(se, 0.0, 0));
+    CHECK(dmx_show_effect_follow(s, 1, "size", group, type, NAN) == 1 && dmx_show_effect_follow(s, 1, "size", group, type, NAN) == 0);
+    CHECK(dmx_show_effect_follow(s, 1, "speedHz", 0, 0, 0.0f) == 1);                /* it stands still */
+    dmx_show_apply_effect(se, 1);
+    CHECK(WIRE(se, 5.0, 40));
+    CHECK(dmx_show_effect_follow(s, 1, "speedHz", 0, 0, 2.0f) == 1);
+    s->effects[0].speed_hz = 0.1f; s->effects[0].rows[0].size = 0.1f;               /* an edit meanwhile */
+    dmx_show_runtime_snap_t *snap = dmx_show_runtime_capture(se);
+    dmx_show_engine_destroy(se);
+    se = dmx_show_compile(s);
+    dmx_show_runtime_restore(se, snap);
+    dmx_show_runtime_snap_free(snap);
+    CHECK(se != NULL && WIRE(se, 0.1, 60));
+    s->effects[0].tempo = 1; dmx_show_set_bpm(s, 60.0f); dmx_show_apply_effects(se); /* the tempo leads */
+    CHECK(WIRE(se, 0.1, 70));
+    s->effects[0].tempo = 0;
+    CHECK(dmx_show_effect_follow(s, 1, "speedHz", 0, 0, NAN) == 1 && dmx_show_effect_follow(s, 1, "size", 0, 0, NAN) == 1);
+    dmx_show_apply_effect(se, 1);
+    CHECK(WIRE(se, 1.0, 8));                                                        /* a tenth of 0.8, at the speed of the edit */
+    CHECK(dmx_show_effect_follow(s, 1, "curve", 0, 0, 1.0f) < 0 && dmx_show_effect_follow(s, 1, "speedHz", group, type, 1.0f) < 0);
+    CHECK(dmx_show_effect_follow(s, 1, "size", group, 0, 1.0f) < 0);
+    for (dmx_id_t i = 0; i < CAP_FOLLOWS + 1; i++) CHECK(dmx_show_effect_follow(s, 100 + i, "size", 0, 0, 1.0f) == (i < CAP_FOLLOWS - 1 ? 1 : -1));
+    dmx_show_engine_destroy(se);
+    dmx_show_destroy(s);
+}
+
 /* Speeds change without a jump, the tempo leads the effects that follow it, a recompile and a seek keep the place. */
 static void test_effect_time(void)
 {
@@ -813,6 +857,7 @@ int main(void)
     test_effect_programmer();
     test_effect_wave();
     test_effect_time();
+    test_effect_follow();
     test_effect_cells();
     test_effect_pixels();
     test_pixel_cells();
