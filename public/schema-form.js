@@ -381,6 +381,8 @@ function waitingSetter(held, show) {
  * `confirm: true` is for a bar that also shows a value from elsewhere (an engine's output): entering that same value
  * (Enter, a key, a double-click) reports it, for the caller to take over.
  *
+ * `onReset()` takes the place of `defaultValue`: a double-click and Delete call it, for a value that can be let go.
+ *
  * A hidden number input carries the value for labels, scripts and tests: setting it with an input or change
  * event commits, and a caller that sets it readOnly or disabled (fieldRow while a link feeds the field, a
  * read-only schema) locks the bar. Returns { el, set(value), input }.
@@ -394,6 +396,7 @@ export function paramSlider({
   step = null,
   integer = false,
   defaultValue = undefined,
+  onReset = null,
   onChange = null,
   label = null,
   unit = null,
@@ -506,7 +509,11 @@ export function paramSlider({
     paint();
     onChange?.(n);
   };
-  const reset = () => defaultValue !== undefined && !locked() && commit(Number(defaultValue));
+  const reset = () => {
+    if (locked()) return;
+    if (onReset) onReset();
+    else if (defaultValue !== undefined) commit(Number(defaultValue));
+  };
   const start = () => numOr(current) ?? o ?? lo ?? 0;
 
   // ── typing ──

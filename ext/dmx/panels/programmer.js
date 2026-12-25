@@ -9,8 +9,8 @@
  * shows its value; the others are grey and follow the engine's output (the local mirror) of the first selected fixture
  * that has the channel; entering the value they show programs it. Values are fast parameters
  * `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`), always 0…1: a button in the header goes through how they show,
- * 0–100 %, 0–255 or 0–1 (lib/levels.js; the command line stays in percent). A double-click on the name releases one
- * row, its menu also the whole selection; Clear in the header empties the programmer.
+ * 0–100 %, 0–255 or 0–1 (lib/levels.js; the command line stays in percent). A double-click on a row, or
+ * Delete on its bar, releases it, its menu also the whole selection; Clear in the header empties the programmer.
  */
 export const icon = 'faders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -126,7 +126,7 @@ export function mount(el, ctx) {
         label: name,
         range,
         fine,
-        defaultValue: type?.defaultValue ?? 0,
+        onReset: () => releaseRows([r]),
         confirm: true, // entering the output's value programs it
         onChange: (v) => program(r.pairs.map((p) => [progKey(p.fixture, p.sub, ct), v])),
       });

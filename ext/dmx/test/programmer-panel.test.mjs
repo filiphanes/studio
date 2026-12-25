@@ -147,6 +147,23 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await holds('1/0/3', null);
   await reads(3, '25%', 'released');
 
+  // So do a double-click on its bar and Delete, which leave no value behind, not the channel's default.
+  await enter(3, '70');
+  await holds('1/0/3', 0.7);
+  const [bx, by] = await middle(bar(3));
+  for (const clickCount of [1, 2]) {
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: bx, y: by, button: 'left', buttons: 1, clickCount });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: bx, y: by, button: 'left', buttons: 0, clickCount });
+  }
+  await holds('1/0/3', null);
+  await reads(3, '25%', 'released by its bar');
+  assert.equal(await page.eval(`${bar(3)}.classList.contains('editing')`), false);
+  await enter(3, '70');
+  await holds('1/0/3', 0.7);
+  await page.eval(`${bar(3)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
+  await holds('1/0/3', null);
+  await reads(3, '25%', 'released by Delete');
+
   // The row's menu releases the row or all of the selection; Clear is there while the programmer holds anything.
   const clear = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.textContent.trim() === 'Clear')`;
   const menuOf = async (ct) => {
