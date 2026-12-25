@@ -737,7 +737,7 @@ toolbar inside the panel:
 
 ```js
 const b = ctx.header.addButton({ icon: 'stop', label: 'BLACKOUT', title, variant: 'danger', onClick }) // b.setActive/setLabel/setIcon/setTitle/setDisabled/remove
-const kill = ctx.header.addButton({ icon: 'trash', title, hold: true, onClick })                       // press-and-hold to fire (destructive)
+const kill = ctx.header.addButton({ icon: 'trash', title, confirm: true, onClick })                    // fires on a second click (destructive)
 const tg = ctx.header.addToggle({ icon: 'frame', value: false, onChange: (on) => … })                  // tg.value
 const url = ctx.header.addInput({ placeholder: 'URL', onSubmit: (v) => …, onInput, mono: true })       // url.value, url.focus()
 const sel = ctx.header.addSelect({ options: [{ value, label }], value, onChange })                     // sel.setOptions(), sel.value
@@ -765,8 +765,9 @@ adds only domain modifiers on top, never a second button, card or field.
 - **Panels open no modal dialogs,** and never call `window.prompt` or `window.confirm`, which block the tab.
   `ctx.ui.inlineEdit(host, { value, onCommit })` renames in place (Enter or leaving it commits, Escape cancels); `ctx.ui.promptPopover(anchor, { label, value })` returns a promise
   for one field in a popover (Enter submits, Escape or a light dismiss cancels).
-- **A destructive control holds:** `holdable(el, { onConfirm })`, or `hold: true` on a button or a menu item, fills red while pressed,
-  and a press that is too short says "Hold to confirm".
+- **A destructive control asks for a second click:** `confirmable(el, { onConfirm })`, or `confirm: true` on a button, a menu item or a row action.
+  The first click turns it red and says "Click again to confirm"; the second one runs it. A press elsewhere, Escape or 4 s without
+  an answer take the question back.
 - **Icons** are semantic names from the shared monochrome set in `public/icons.js`: `clock`, `sources`, `play`, `trash`, `star`, …
   `uiKit.icon(name)` / `uiKit.iconEl(value)` render the same SVG. Single-character glyphs in old manifests still render.
 
@@ -816,7 +817,7 @@ table.expandAll(); table.collapseAll();
   it, and the cell shows the value alone (the images of the DMX tables).
 - **Row selection:** `onRowClick(row)` makes the row a pick target (click, Enter/Space) without stealing clicks from buttons, links and
   form controls; `rowSelected(row)` marks the picked row. A panel keeps the selection in KV or in `ctx.selection`.
-- **Row actions:** `actions.cell(row)` returns `{ icon|label, title, onClick, danger?, disabled?, hold? }` buttons in the last column.
+- **Row actions:** `actions.cell(row)` returns `{ icon|label, title, onClick, danger?, disabled?, confirm? }` buttons in the last column.
   The column is as wide as the icons of the row that has the most of them; buttons with a `label` need a `width`.
   They are also the row's context menu (right-click, a long press on touch, the menu key), unless `rowMenu(row)` returns its own
   items (null leaves the browser's menu).

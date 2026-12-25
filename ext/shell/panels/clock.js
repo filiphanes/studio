@@ -61,7 +61,7 @@ export function mount(el, ctx) {
         ? putTimer({ running: false, startedAt: 0, accumulated: elapsed() })
         : putTimer({ running: true, startedAt: ctx.bus.now(), accumulated: timer.val.accumulated }),
   });
-  ctx.header.addButton({ icon: 'reset', title: t('clock.reset'), hold: true, onClick: () => putTimer({ running: false, startedAt: 0, accumulated: 0 }) });
+  ctx.header.addButton({ icon: 'reset', title: t('clock.reset'), confirm: true, onClick: () => putTimer({ running: false, startedAt: 0, accumulated: 0 }) });
   const setTimer = (v) => {
     timer.val = v ?? { running: false, startedAt: 0, accumulated: 0 };
     startBtn.setActive(timer.val.running);

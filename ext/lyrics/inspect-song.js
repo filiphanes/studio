@@ -118,7 +118,7 @@ export function mount(el, ctx) {
     requestAnimationFrame(() => ui.placePicker(helpBtn, help, { align: 'end' }));
   });
   area.addEventListener('blur', () => help.matches(':popover-open') && help.hidePopover());
-  const revertBtn = ctx.header.addButton({ icon: 'undo', title: t('editor.revert'), hold: true, disabled: true, onClick: () => revert() });
+  const revertBtn = ctx.header.addButton({ icon: 'undo', title: t('editor.revert'), confirm: true, disabled: true, onClick: () => revert() });
   const saveBtn = ctx.header.addButton({ icon: 'check', label: t('editor.save'), disabled: true, pin: true, onClick: () => save() });
   ctx.commands.define({ id: 'lyrics.saveSong', scope: 'panel', keys: ['ctrl+s', 'meta+s'] });
   ctx.commands.handle('lyrics.saveSong', () => save());
@@ -141,8 +141,8 @@ export function mount(el, ctx) {
       ui.Banner(
         { level: 'warn' },
         h('span', {}, t(conflict === 'deleted' ? 'editor.deleted' : song.base == null ? 'editor.taken' : 'editor.changed')),
-        conflict === 'deleted' ? null : ui.Btn({ label: t('editor.useTheirs'), size: 'sm', hold: true, onClick: () => useTheirs() }),
-        ui.Btn({ label: t(conflict === 'deleted' ? 'editor.saveAgain' : 'editor.useMine'), size: 'sm', hold: conflict !== 'deleted', onClick: () => save({ force: true }) }),
+        conflict === 'deleted' ? null : ui.Btn({ label: t('editor.useTheirs'), size: 'sm', confirm: true, onClick: () => useTheirs() }),
+        ui.Btn({ label: t(conflict === 'deleted' ? 'editor.saveAgain' : 'editor.useMine'), size: 'sm', confirm: conflict !== 'deleted', onClick: () => save({ force: true }) }),
       ),
     );
   };

@@ -1879,16 +1879,11 @@ body.resizing .panel-host {
   background: var(--tally);
   color: #fff;
 }
-/* Destructive hold-to-confirm (ui-kit holdable): the red fill grows while pressed. The pointer is always over
-   the button while it holds, so :hover is listed too: a row's hover background (.sc-row-acts > .sc-btn:hover)
-   must not hide the fill. */
-.tb-btn.holding,
-.tb-btn.holding:hover,
-.sc-btn.holding,
-.sc-btn.holding:hover {
-  color: #fff;
-  border-color: var(--err);
-  background: color-mix(in srgb, var(--err) calc(var(--hold, 0) * 65%), var(--panel));
+/* A destructive control after its first click (ui-kit confirmable): red until the second one. The pointer is over it,
+   so it must win over every hover background, also an extension's own. */
+.confirming {
+  color: #fff !important;
+  background: var(--err) !important;
 }
 /* Search inputs (type=search) get a native clear ✕ in WebKit/Blink; make it look clickable. */
 input[type='search']::-webkit-search-cancel-button {
@@ -2375,15 +2370,8 @@ body.dragging-tab .panel-root {
   opacity: 0.5;
   cursor: default;
 }
-/* A destructive menu item holds: the red fill grows while pressed (ui-kit holdable). */
-.picker-item.holding,
-.picker-item.holding:hover,
-.picker-item.holding:focus {
-  background: color-mix(in srgb, var(--err) calc(var(--hold, 0) * 70%), var(--panel));
-  color: #fff;
-}
-/* A short press on a hold control says that it needs a hold (ui-kit holdable). */
-.hold-hint {
+/* What it asks, beside it (ui-kit confirmable). */
+.confirm-hint {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -3202,10 +3190,6 @@ body.dragging-col {
 .sc-act.danger:focus-visible {
   color: #fff;
   background: color-mix(in srgb, var(--err) 25%, var(--header-2));
-}
-.sc-act.holding {
-  color: #fff;
-  background: color-mix(in srgb, var(--err) calc(var(--hold, 0) * 65%), var(--header-2));
 }
 .sc-act:disabled {
   opacity: 0.4;

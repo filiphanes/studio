@@ -101,7 +101,7 @@ Hubs (agents) with the same `--namespace` are one show, and every domain is repl
 - **Controls go in the pane header** (`ctx.header.add…`), not in toolbar rows. Left to right: context selects, back, filters and search, readouts, view toggles, a spacer, transport (prev, next, GO), off-air (blank, stop, clear), utilities, destructive last.
 - **One header control per choice.** Don't put several choices under one menu while the bar has room.
 - **Red is on air, green is next, blue is selection.** In dense lists the state is a bar and tint on the row, without text badges. A status light shows health only.
-- **Destructive controls hold** (`hold: true`, `holdable()`). BLANK and other panic controls act at once. Never `confirm()`, `prompt()` or a modal dialog (the command palette is the only one): edit in place (`inlineEdit`, `promptPopover`).
+- **Destructive controls ask for a second click** (`confirm: true`, `confirmable()`). BLANK and other panic controls act at once. Never `confirm()`, `prompt()` or a modal dialog (the command palette is the only one): edit in place (`inlineEdit`, `promptPopover`).
 - **Panels call commands** (`ctx.commands.run(id, arg)`), never carry them out. Whatever an operator might want is a declared command.
 - **Look:** square controls, 1px gaps and hairlines, no shadows or gradients, one blue accent and the live colors on a graphite ramp. Icons only from `public/icons.js`.
 - **Space must be earned** in live operation. Setup hides behind a menu, tooltip or toggle. A panel's name is one word where one is enough.

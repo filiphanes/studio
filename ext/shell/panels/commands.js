@@ -151,7 +151,7 @@ export function mount(el, ctx) {
 
   ctx.header.addInput({ placeholder: t('sc.search'), type: 'search', title: t('sc.search'), onInput: (v) => ((filter = v), refreshTable()) });
   ctx.header.addSpacer();
-  ctx.header.addButton({ icon: 'reset', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), hold: true, onClick: () => commands.resetAll() });
+  ctx.header.addButton({ icon: 'reset', label: t('sc.resetAll'), title: t('sc.resetAllTitle'), confirm: true, onClick: () => commands.resetAll() });
   const off = commands.onChange(() => refreshTable());
   refreshTable();
   let catalogRev = catalogVersion.val;

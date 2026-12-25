@@ -46,7 +46,7 @@ export function mount(container, ctx) {
 }
 
 function openDesk(container, ctx, deskId) {
-  const { h, Btn, Empty, Select, holdable, rafThrottle } = ctx.ui;
+  const { h, Btn, Empty, Select, confirmable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
   ctx.ui.injectCss('audio-effects', UNIT_CSS + EFFECTS_CSS + GEQ_CSS + COPY_CSS + SPECTRUM_CSS);
@@ -64,7 +64,7 @@ function openDesk(container, ctx, deskId) {
     wanted = model.value === unit.get('model') ? null : model.value;
     render();
   });
-  const load = holdable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-load': '' }), {
+  const load = confirmable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-load': '' }), {
     onConfirm: () => {
       if (wanted) unit.send('model', wanted);
       wanted = null;

@@ -58,6 +58,12 @@ export const locale = van.state(detect());
 // Bumped when any catalog arrives, so t() inside a binding re-renders when a lazily loaded
 // extension catalog makes a title/description available.
 export const catalogVersion = van.state(0);
+// The same per namespace: a binding follows only the catalogs its strings come from, not every extension's.
+const versions = new Map(); // ns → state
+const follow = (ns) => {
+  if (!versions.has(ns)) versions.set(ns, van.state(0));
+  versions.get(ns).val;
+};
 document.documentElement.lang = locale.val;
 
 export function setLocale(lang) {
@@ -84,6 +90,7 @@ export function register(ns, lang, messages) {
   if (!byLang) catalogs.set(ns, (byLang = new Map()));
   byLang.set(lang, { ...(byLang.get(lang) ?? {}), ...messages });
   catalogVersion.val++;
+  if (versions.has(ns)) versions.get(ns).val++;
 }
 
 /** Fetch `<baseUrl>locales/<lang>.json` for each language. Cached per namespace and revision. */
@@ -114,7 +121,8 @@ function find(ns, lang, key) {
 }
 
 export function t(key, params, ns = 'shell') {
-  catalogVersion.val; // read inside VanJS bindings → reactive to late catalog loads
+  follow(ns); // read inside VanJS bindings → reactive to late catalog loads
+  if (ns !== 'shell') follow('shell'); // the fallback
   const lang = locale.val; // read inside VanJS bindings → reactive
   let msg;
   if (params && typeof params.n === 'number') {
@@ -133,7 +141,7 @@ export function t(key, params, ns = 'shell') {
  * never to an unrelated shell string with the same key.
  */
 export function ownText(key, ns) {
-  catalogVersion.val; // reactive to late catalog loads, like t()
+  if (ns) follow(ns); // reactive to late catalog loads, like t()
   return ns ? (get(ns, locale.val, key) ?? get(ns, FALLBACK, key) ?? null) : null;
 }
 

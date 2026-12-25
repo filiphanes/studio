@@ -310,13 +310,13 @@ export function mount(el, ctx) {
       },
       pattern,
     );
-    // Removing a watched pattern is destructive: press and hold, like every other remove in the shell.
-    const row = h('div', { class: 'sc-row' }, name, h('div', { class: 'sc-row-acts' }, ctx.ui.IconBtn({ icon: 'trash', title: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) })));
+    // Removing a watched pattern is destructive: a second click confirms, like every other remove in the shell.
+    const row = h('div', { class: 'sc-row' }, name, h('div', { class: 'sc-row-acts' }, ctx.ui.IconBtn({ icon: 'trash', title: t('patterns.remove'), confirm: true, onClick: () => removePattern(pattern) })));
     // The row's context menu (right-click, a long press, the menu key).
     ctx.ui.contextMenu(row, () => [
       { icon: 'edit', label: t('patterns.rename'), onClick: () => editPattern(name, pattern) },
       '-',
-      { icon: 'trash', label: t('patterns.remove'), hold: true, onClick: () => removePattern(pattern) },
+      { icon: 'trash', label: t('patterns.remove'), confirm: true, onClick: () => removePattern(pattern) },
     ]);
     return row;
   };
@@ -546,7 +546,7 @@ export function mount(el, ctx) {
   clearBtn = ctx.header.addButton({
     icon: 'trash',
     title: t('recorder.clear'),
-    hold: true,
+    confirm: true,
     onClick: () => {
       if (state?.status === 'recording' || state?.status === 'playing') {
         ctx.toast?.(t('recorder.clearBlocked'), 'warn');

@@ -111,8 +111,8 @@ export function mount(el, ctx) {
       ...['auto', 'float'].map((v) => option({ value: v, selected: v === (record.numbers ?? 'auto') }, t(`schemas.device.numbers.${v}`))),
     );
     const remove = () => write(id, undefined);
-    const head = div({ class: 'osc-dev-h' }, name, IconBtn({ class: 'osc-remove', icon: 'trash', title: t('osc.remove'), hold: true, onClick: remove }));
-    contextMenu(head, (e) => (e.target.closest?.('input') ? [] : [{ icon: 'trash', label: t('osc.remove'), hold: true, onClick: remove }]));
+    const head = div({ class: 'osc-dev-h' }, name, IconBtn({ class: 'osc-remove', icon: 'trash', title: t('osc.remove'), confirm: true, onClick: remove }));
+    contextMenu(head, (e) => (e.target.closest?.('input') ? [] : [{ icon: 'trash', label: t('osc.remove'), confirm: true, onClick: remove }]));
     return div(
       { class: 'sc-card osc-dev', 'data-id': id },
       head,

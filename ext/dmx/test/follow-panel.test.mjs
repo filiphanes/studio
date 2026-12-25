@@ -125,10 +125,7 @@ test('a field of an effect follows another value from the Inspector', { timeout:
   await until(async () => (await targets()) === 'size,speedHz', { timeout: 5000, what: 'both links' });
   await page.eval(`[...document.querySelectorAll('.sc-tbl-body .sc-tbl-row')][0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 80 }))`);
   await sees(`!!${item('Delete')}`, 'the menu of the effect');
-  const [x, y] = await page.eval(`(() => { const r = ${item('Delete')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-  await page.mouse('mousePressed', x, y);
-  await wait(1200); // a hold
-  await page.mouse('mouseReleased', x, y, { buttons: 0 });
+  await page.confirm(item('Delete'));
   await until(async () => (await bus.kv.fetch('dmx/effect/1')) === undefined && (await targets()) === '', { timeout: 5000, what: 'the effect and its links gone' }).catch(async (err) => assert.fail(`${err.message}: ${await targets()}`));
   assert.deepEqual(await page.eval(`[...document.querySelectorAll('.toast.error, .toast.err')].map((e) => e.textContent)`), []);
 });

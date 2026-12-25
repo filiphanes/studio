@@ -195,7 +195,7 @@
   "group.leave": "Vybrať zo skupiny",
   "group.ungroup": "Zrušiť skupinu",
   "group.remove": "Odstrániť aj s narážkami",
-  "group.removeHint": "V skupine sú narážky: všetky odstránite podržaním Odstrániť v jej ponuke",
+  "group.removeHint": "V skupine sú narážky: všetky odstránite voľbou Odstrániť v jej ponuke",
   "group.noLength": "Dĺžka tohto klipu nie je známa: nastavte trvanie, inak na ňom skupina zostane",
   "group.durationRow": "Trvanie {time} (podľa skupiny)",
   "cue.durationHold": "{time} podľa skupiny",

@@ -56,11 +56,11 @@ The mixing desks have been tested against simulated ones only. Read [Not verifie
 - It keeps people where they belong; **it is not a security barrier**. The hub has no passwords, so somebody who types its address opens the full interface. Keep the audience's Wi-Fi off the hub's network.
 - The same mix can stand in any layout as the **Monitor mix** panel, which offers those of every desk.
 
-**Channel.** The equaliser's curve is a drawing of the settings, not a measurement; a spectrum can be drawn behind it. **48 V** needs a hold, both ways.
+**Channel.** The equaliser's curve is a drawing of the settings, not a measurement; a spectrum can be drawn behind it. **48 V** needs a second click, both ways.
 
 **Effects.**
 
-- **Another model** needs a hold, because the running effect and its settings are gone then.
+- **Another model** needs a second click, because the running effect and its settings are gone then.
 - **Tap** sets a delay's time in the tempo of the song, from the second tap on. Up to nine taps are averaged, and two seconds without one start anew. Where a beat is longer than the delay can be, it is halved until it fits, and the button says so (`1/2`). A delay whose time has no unit, such as the WING's OilCan and BBD, has no Tap.
 - **Gain reduction** is shown for some models only. On the X32 and X-Air: Precision Limiter, both Combinators, both De-Essers, and the Fair, Leisure and Ultimo Comps. On a WING: the limiter (`LIMITER`) and the Combinator (`C5-CMB`). An X32's or X-Air's Combinator sends it only while its own **Meter** is on *GR*; the panel says so otherwise.
 - An X-Air has a graphic equaliser in every bus and the main mix too. It is in the Channel panel, and works when the equaliser's mode is **GEQ** or **TEQ**; the one that is not heard is drawn faint.
@@ -70,8 +70,8 @@ The mixing desks have been tested against simulated ones only. Read [Not verifie
 
 **Routing.** What each output of the desk gets, and on an X32 also the blocks behind its inputs, AES50 ports and card.
 
-- **Nothing is sent as you choose.** Changed outputs are marked, a hold sends them, and another hold undoes that. Choices that were not sent are gone when the panel is closed or shows another desk.
-- *Second set of inputs* is the desk's own switch for a virtual soundcheck: on an X32 the blocks for playback instead of those for recording, on a WING the alternative source of every channel. **It takes the stage away from the mix**, so it waits for the hold too.
+- **Nothing is sent as you choose.** Changed outputs are marked, **Send changes** sends them and **Undo** takes that back, each with a second click. Choices that were not sent are gone when the panel is closed or shows another desk.
+- *Second set of inputs* is the desk's own switch for a virtual soundcheck: on an X32 the blocks for playback instead of those for recording, on a WING the alternative source of every channel. **It takes the stage away from the mix**, so it waits for **Send changes** too.
 - On a WING an output that gets another group and number is off for the moment between the two, so it never passes a signal nobody chose. If the connection breaks just then, it stays off.
 - What a channel gets is in the Channel panel, under *Source*.
 
@@ -81,7 +81,7 @@ The mixing desks have been tested against simulated ones only. Read [Not verifie
 - **Undo** puts back what the strips held before the last copy. It is gone when the panel is closed or shows another desk, and it does not know what was changed by hand in between.
 - A preset from another make works as far as the desks agree. What this desk does not have, or not in that range, is left out and named, never bent to fit.
 
-**Scenes** need a hold, because a scene moves everything at once. An SQ gives no list, so its scenes are recalled by number.
+**Scenes** need a second click, because a scene moves everything at once. An SQ gives no list, so its scenes are recalled by number.
 
 **In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. Each has a field for the desk: a new cue is for the first one, and a scene or preset that names none is too. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
 

@@ -587,7 +587,7 @@ export function createTable(options = {}) {
         title: a.title,
         size: 'xs',
         disabled: a.disabled,
-        hold: a.hold,
+        confirm: a.confirm,
         onClick: (e) => {
           e?.stopPropagation();
           a.onClick?.(e);
@@ -605,7 +605,7 @@ export function createTable(options = {}) {
     if (!actionsDef?.cell) return [];
     return (actionsDef.cell(row) ?? [])
       .filter(Boolean)
-      .map((a) => (a === '-' ? '-' : { icon: a.icon, label: a.label ?? a.title ?? '', title: a.title, disabled: a.disabled, hold: a.hold, active: a.active, onClick: () => a.onClick?.() }));
+      .map((a) => (a === '-' ? '-' : { icon: a.icon, label: a.label ?? a.title ?? '', title: a.title, disabled: a.disabled, confirm: a.confirm, active: a.active, onClick: () => a.onClick?.() }));
   }
 
   function buildRow(key) {

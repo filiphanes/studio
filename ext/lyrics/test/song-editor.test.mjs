@@ -143,10 +143,8 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
   await saveKey();
   await until(async () => page.eval(`!${saveBtn}.disabled`), { what: 'the refused save' });
   assert.match(await fsp.readFile(path.join(songs, 'Long.txt'), 'utf8'), /theirs$/);
-  const mine = await at(`[...document.querySelectorAll('.lyr-ed .sc-banner button')].find((b) => b.textContent.includes('Save mine'))`);
-  await page.mouse('mousePressed', mine.x, mine.y);
-  await until(async () => (await fsp.readFile(path.join(songs, 'Long.txt'), 'utf8')).startsWith('unsaved words'), { what: 'mine saved by holding' });
-  await page.mouse('mouseReleased', mine.x, mine.y, { buttons: 0 });
+  await page.confirm(`[...document.querySelectorAll('.lyr-ed .sc-banner button')].find((b) => b.textContent.includes('Save mine'))`);
+  await until(async () => (await fsp.readFile(path.join(songs, 'Long.txt'), 'utf8')).startsWith('unsaved words'), { what: 'mine saved' });
   await pageHas(`!document.querySelector('.lyr-ed .sc-banner')`, 'the notice gone');
 
   // With nothing unsaved, a change made elsewhere is shown.

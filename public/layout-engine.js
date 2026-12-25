@@ -25,7 +25,7 @@
  */
 import van from 'vanjs-core';
 import { t } from '@studio/i18n';
-import { closeMenu, contextMenu, cx, holdable, iconEl, keepMenu, openMenu, pickerMenuOpen, wheelAcross } from '@studio/ui-kit';
+import { closeMenu, confirmable, contextMenu, cx, iconEl, keepMenu, openMenu, pickerMenuOpen, wheelAcross } from '@studio/ui-kit';
 import { markUsed } from '@studio/commands';
 import * as commands from '@studio/commands';
 
@@ -1156,18 +1156,18 @@ export class LayoutEngine {
     const add = (el) => (H.append(el), el);
     const header = {
       // `pin`: stays in view when the header is too narrow (the transport); the promoted and panic buttons always do.
-      addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, hold = false, pin = variant === 'go' || variant === 'danger' } = {}) => {
+      addButton: ({ icon, label, title, onClick, variant, active = false, disabled = false, confirm = false, pin = variant === 'go' || variant === 'danger' } = {}) => {
         const ico = span({ class: 'tb-ico' }, icon ? iconEl(icon, { size: 12 }) : '');
         const lbl = span({ class: 'tb-label' }, label ?? '');
         const handle = {};
         const b = add(
           button(
-            { class: cx('tb-btn', variant && `tb-${variant}`, pin && 'pin', active && 'active'), title: title ?? label ?? '', disabled, ...(hold ? {} : { onclick: (e) => safe(onClick)(e, handle) }) },
+            { class: cx('tb-btn', variant && `tb-${variant}`, pin && 'pin', active && 'active'), title: title ?? label ?? '', disabled, ...(confirm ? {} : { onclick: (e) => safe(onClick)(e, handle) }) },
             ico,
             lbl,
           ),
         );
-        if (hold) holdable(b, { onConfirm: () => safe(onClick)({ preventDefault() {} }, handle) });
+        if (confirm) confirmable(b, { onConfirm: () => safe(onClick)({ preventDefault() {} }, handle) });
         return Object.assign(handle, {
           el: b,
           setActive: (v) => b.classList.toggle('active', !!v),

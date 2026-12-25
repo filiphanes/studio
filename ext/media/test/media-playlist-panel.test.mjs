@@ -147,8 +147,8 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   assert.equal(await exists('../graphics/x.svg'), false, 'and writes nothing outside the folder');
   await page.eval(`(() => { const c = ${cardNamed('c.svg')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
   await until(() => page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].some((b) => b.textContent.trim() === 'Delete')`), { what: 'Delete in the file menu' });
-  await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
-  await until(async () => !(await exists('show/c.svg')), { timeout: 5000, what: 'the file deleted after the hold' });
+  await page.confirm(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete')`);
+  await until(async () => !(await exists('show/c.svg')), { timeout: 5000, what: 'the file deleted after the second click' });
   await until(() => page.eval(`!${cardNamed('c.svg')}`), { what: 'the card gone' });
   assert.equal(await exists('show/a.svg'), true, 'only that file is deleted');
 
@@ -158,7 +158,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   await until(() => page.eval(`!!${cardNamed('show', 'md-playlist')}`), { what: 'the playlist card' });
   await page.eval(`(() => { const c = ${cardNamed('show', 'md-playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
   await until(() => page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].some((b) => b.textContent.trim() === 'Delete the playlist')`), { what: 'the playlist menu' });
-  await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete the playlist').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`);
+  await page.confirm(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete the playlist')`);
   await until(async () => !fs.existsSync(listFile) && (await readRundown(bus.kv, 'show')) === undefined, { what: 'the playlist deleted' });
   await until(() => page.eval(`!${cardNamed('show', 'md-playlist')}`), { what: 'its card gone' });
   assert.deepEqual(page.errors(), [], 'no page errors');

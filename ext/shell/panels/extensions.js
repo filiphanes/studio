@@ -5,7 +5,7 @@
  * liveliness tokens svc/** joined with the router's admin space). One place for system health.
  */
 import van from 'vanjs-core';
-import { cx, holdable, iconEl } from '@studio/ui-kit';
+import { confirmable, cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
 import { admitNode, extensionList, extensionOutputs, forgetNode, onExtensionsChange, pendingNodes, stationAgent } from '@studio/extensions';
@@ -75,9 +75,9 @@ export function mount(el, ctx) {
   // From the user's extensions folder, on any machine: updates of the app leave it as it is.
   const isOwn = (x) => Object.values(x.agents ?? {}).some((rec) => rec?.own);
 
-  const actBtn = (label, title, onClick, { danger = false, disabled = false, hold = false } = {}) => {
+  const actBtn = (label, title, onClick, { danger = false, disabled = false, confirm = false } = {}) => {
     const btn = button({ type: 'button', class: cx('sc-btn sc-btn-xs', danger && 'is-danger'), title, 'aria-label': title, disabled }, label);
-    if (hold) holdable(btn, { onConfirm: onClick });
+    if (confirm) confirmable(btn, { onConfirm: onClick });
     else btn.addEventListener('click', onClick);
     return btn;
   };
@@ -114,7 +114,7 @@ export function mount(el, ctx) {
         ...(x.id === 'shell' || x.status === 'incompatible'
           ? []
           : [{ icon: 'dot', label: t(x.enabled ? 'ext.disable' : 'ext.enable'), onClick: () => setEnabled(t(x.enabled ? 'toast.disabled' : 'toast.enabled', { name }), x.id, !x.enabled) }]),
-        ...(running ? ['-', { icon: 'stop', label: t('ext.kill'), title: t('ext.killTitle'), disabled: !x.pid, hold: true, onClick: () => act(t('toast.killed', { name }), 'kill', x.id) }] : []),
+        ...(running ? ['-', { icon: 'stop', label: t('ext.kill'), title: t('ext.killTitle'), disabled: !x.pid, confirm: true, onClick: () => act(t('toast.killed', { name }), 'kill', x.id) }] : []),
       ];
     },
     columns: [
@@ -263,14 +263,14 @@ export function mount(el, ctx) {
             return div(
               { class: 'sc-row-actions' },
               x.status === 'pending' ? actBtn(t('ext.admit'), t('ext.admitTitle'), () => admitNode(x.id).then(...done(t('toast.admitted', { name })))) : null,
-              actBtn(t('ext.forget'), t('ext.forgetTitle'), () => forgetNode(x.id).then(...done(t('toast.forgotten', { name }))), { danger: true, hold: true }),
+              actBtn(t('ext.forget'), t('ext.forgetTitle'), () => forgetNode(x.id).then(...done(t('toast.forgotten', { name }))), { danger: true, confirm: true }),
             );
           return div(
             { class: 'sc-row-actions' },
             actBtn(t('ext.reload'), t('ext.reloadTitle'), () => act(t('toast.reloaded', { name }), 'reload', x.id)),
             x.hasBackend && x.enabled ? actBtn(t('ext.restart'), t('ext.restart'), () => act(t('toast.restarted', { name }), 'restart', x.id)) : null,
             x.hasBackend && x.enabled
-              ? actBtn(t('ext.kill'), t('ext.killTitle'), () => act(t('toast.killed', { name }), 'kill', x.id), { danger: true, disabled: !x.pid, hold: true })
+              ? actBtn(t('ext.kill'), t('ext.killTitle'), () => act(t('toast.killed', { name }), 'kill', x.id), { danger: true, disabled: !x.pid, confirm: true })
               : null,
             // This panel lives in the shell extension: it stays enabled (the hub refuses to disable it).
             x.id === 'shell' || x.status === 'incompatible'

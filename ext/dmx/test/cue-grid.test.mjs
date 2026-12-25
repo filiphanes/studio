@@ -239,10 +239,7 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   // The menu of a header deletes its cuelist; one without cues keeps ＋.
   await click(`${head(2)}.querySelector('.dmx-cl-name')`, 'right');
   await sees(`document.querySelectorAll('.picker-item').length === 1`, 'the menu');
-  const [mx, my] = await at(`document.querySelector('.picker-item')`);
-  await page.mouse('mousePressed', mx, my);
-  await wait(800);
-  await page.mouse('mouseReleased', mx, my, { buttons: 0 });
+  await page.confirm(`document.querySelector('.picker-item')`);
   await sees(`!${head(2)} && !!${head(1)}`, 'the second gone');
   await until(async () => (await bus.kv.fetch('dmx/cue/2/1').catch(() => undefined)) === undefined, { timeout: 5000, what: 'its cues gone' });
   await click(tool('Table view'));

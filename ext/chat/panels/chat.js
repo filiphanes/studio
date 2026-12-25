@@ -99,7 +99,7 @@ export function mount(el, ctx) {
   const banner = el.querySelector('.sc-banner');
 
   // Header: the one destructive control, last. It holds, like every destructive control.
-  const clearBtn = ctx.header.addButton({ icon: 'trash', title: t('chat.clear'), hold: true, onClick: () => clear() });
+  const clearBtn = ctx.header.addButton({ icon: 'trash', title: t('chat.clear'), confirm: true, onClick: () => clear() });
 
   // ── state and rendering ───────────────────────────────────────────
   const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 24;
@@ -180,11 +180,6 @@ export function mount(el, ctx) {
     sendBtn.disabled = !online || sending || !normalizeText(input.value, MAX_TEXT);
   }
 
-  function autoGrow() {
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight || 24, 160)}px`;
-  }
-
   function syncOnline() {
     online = ctx.backend.online;
     banner.hidden = online;
@@ -197,7 +192,6 @@ export function mount(el, ctx) {
     const text = normalizeText(input.value, MAX_TEXT);
     if (!text || !(await post(text))) return;
     input.value = '';
-    autoGrow();
     updateSend();
   }
 
@@ -267,10 +261,7 @@ export function mount(el, ctx) {
     },
     { passive: true },
   );
-  input.addEventListener('input', () => {
-    autoGrow();
-    updateSend();
-  });
+  input.addEventListener('input', updateSend);
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
@@ -278,5 +269,4 @@ export function mount(el, ctx) {
   });
 
   syncOnline();
-  autoGrow();
 }

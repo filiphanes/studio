@@ -263,6 +263,71 @@ test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME
     await mouse('mouseReleased', x, y, { button: 'right' });
   });
 
+  await t.test('a destructive control asks for a second click', async () => {
+    await page.eval(`import('@studio/ui-kit').then(({ Btn, openMenu }) => {
+      const seen = (window.seen = { done: 0, row: 0, taken: 0, item: 0 });
+      const row = document.createElement('div');
+      row.id = 'ask';
+      row.style = 'position:fixed;left:300px;top:300px;z-index:9;display:flex;gap:40px;padding:20px';
+      row.onclick = () => seen.row++;
+      row.ondblclick = () => seen.taken++;
+      const menuBtn = Btn({ label: 'Menu', class: 'more', onClick: (e) => (e.stopPropagation(), openMenu(menuBtn, [{ label: 'Delete', confirm: true, onClick: () => seen.item++ }, { label: 'Other' }])) });
+      row.append(Btn({ label: 'Clear', class: 'clear', confirm: true, onClick: () => seen.done++ }), menuBtn);
+      document.body.append(row);
+    })`);
+    const seen = () => page.eval('Object.values(window.seen).join()');
+    const asks = () => page.eval(`document.querySelector('.confirming')?.textContent ?? null`);
+    const hint = () => page.eval(`document.querySelector('.confirm-hint:popover-open')?.textContent ?? null`);
+    const [x, y] = await at('#ask .clear');
+    const click = (clickCount = 1) => Promise.all(['mousePressed', 'mouseReleased'].map((type) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })));
+
+    await click();
+    await click(2); // a double-click
+    await wait(300);
+    assert.deepEqual([await asks(), await hint(), await seen()], ['Clear', 'Click again to confirm', '0,0,0,0']);
+    await page.shot('confirm-button');
+    await click();
+    assert.deepEqual([await asks(), await hint(), await seen()], [null, null, '1,0,0,0'], 'done once, and nothing reached the row');
+
+    // Taken back: by Escape, by a press elsewhere, by no answer.
+    await click();
+    await page.key('Escape');
+    assert.equal(await asks(), null);
+    await click();
+    await page.click(x, y + 200);
+    assert.equal(await asks(), null);
+    await click();
+    await wait(4400);
+    assert.deepEqual([await asks(), await hint(), await seen()], [null, null, '1,0,0,0']);
+
+    // By keyboard: a held Enter is one press.
+    await page.eval(`document.querySelector('#ask .clear').focus()`);
+    const enter = (type, autoRepeat = false) => page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r', autoRepeat } : {}) });
+    await enter('keyDown');
+    for (let i = 0; i < 8; i++) await wait(60), await enter('keyDown', true);
+    await enter('keyUp');
+    assert.deepEqual([await asks(), await seen()], ['Clear', '1,0,0,0']);
+    await enter('keyDown');
+    await enter('keyUp');
+    assert.deepEqual([await asks(), await seen()], [null, '2,0,0,0']);
+
+    // A menu stays open for the answer, and takes the question with it when it closes.
+    await page.click(...(await at('#ask .more')).slice(0, 2));
+    await wait(200);
+    const item = (await at('.picker:popover-open .picker-item')).slice(0, 2);
+    await page.click(...item);
+    assert.deepEqual([await menu(), (await asks())?.trim(), await seen()], ['auto', 'Delete', '2,0,0,0']);
+    await page.shot('confirm-menu');
+    await page.eval(`document.querySelector('.picker:popover-open').hidePopover()`);
+    await until(async () => !(await hint()), { what: 'the question gone with the menu' });
+    await wait(300);
+    await page.click(...(await at('#ask .more')).slice(0, 2));
+    await wait(200);
+    await page.confirm(`document.querySelector('.picker:popover-open .picker-item')`);
+    assert.deepEqual([await menu(), await seen()], [null, '2,0,0,1']);
+    await page.eval(`document.querySelector('#ask').remove()`);
+  });
+
   await t.test("a source's menu in the Compositor outlives the release", async () => {
     await page.navigate(`${origin}/panel.html?panel=ograf/graphics`);
     await at('.og-card');

@@ -249,7 +249,6 @@ export function mount(el, ctx) {
     }
   };
 
-  // The row's trash button is press-and-hold, so holding it is the confirmation.
   const remove = async (id) => {
     if (!rules.get(id)) return;
     if (id === openId) await saveNow();
@@ -392,7 +391,7 @@ export function mount(el, ctx) {
     const actions = div(
       { class: 'lg-acts' },
       ctx.ui.IconBtn({ class: 'lg-act', icon: 'copy', title: t('duplicate'), onClick: () => duplicate(id) }),
-      ctx.ui.IconBtn({ class: 'lg-act del', icon: 'trash', title: t('delete'), hold: true, onClick: () => remove(id) }),
+      ctx.ui.IconBtn({ class: 'lg-act del', icon: 'trash', title: t('delete'), confirm: true, onClick: () => remove(id) }),
     );
     if (isOpen) head.append(en, toggle, nameInput, status, run, actions);
     else head.append(en, toggle, run, actions);
@@ -406,7 +405,7 @@ export function mount(el, ctx) {
             { icon: 'dot', label: t((id === openId && draft ? draft : rules.get(id))?.enabled ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
             { icon: 'copy', label: t('duplicate'), onClick: () => duplicate(id) },
             '-',
-            { icon: 'trash', label: t('delete'), hold: true, onClick: () => remove(id) },
+            { icon: 'trash', label: t('delete'), confirm: true, onClick: () => remove(id) },
           ],
     );
     const body = div({ class: 'lg-fn-body', id: `lg-body-${id}`, hidden: !isOpen });

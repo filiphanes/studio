@@ -132,19 +132,17 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
     assert.equal((await bus.kv.fetch('rundown/live')).cue, 'fade', 'the playhead stays');
   });
 
-  await t.test('a cue in the same place takes over; the held stop in the header ends them all', async () => {
+  await t.test('a cue in the same place takes over; the confirmed stop in the header ends them all', async () => {
     await go();
     await runs([4], 'the other graphic in its place');
     await bus.kv.put('rundown/cue', 'clip');
     await runs([1, 4], 'the clip as well');
-    const press = (type) => page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('Stop every running cue')).dispatchEvent(new PointerEvent('${type}', { bubbles: true, button: 0 }))`);
-    await press('pointerdown');
-    await press('pointerup');
+    const stopAll = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('Stop every running cue'))`;
+    await page.eval(`${stopAll}.click()`);
     await wait(700);
-    assert.deepEqual(await on(), [1, 4], 'a tap stops nothing');
-    await press('pointerdown');
+    assert.deepEqual(await on(), [1, 4], 'one click stops nothing');
+    await page.confirm(stopAll);
     await runs([], 'nothing running');
-    await press('pointerup');
     assert.equal(await bus.kv.fetch('ograf/main/cue/playing'), false);
   });
 

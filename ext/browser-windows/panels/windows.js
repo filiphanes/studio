@@ -461,7 +461,7 @@ export function mount(el, ctx) {
     };
     const open = IconBtn({ class: 'disp-act', icon: 'play', title: t('windows.openTitle'), onClick: openWindow });
     const close = IconBtn({ class: 'disp-act', icon: 'stop', title: t('windows.closeTitle'), onClick: () => run('browser-windows.close', item.id) });
-    const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('windows.removeTitle'), hold: true, onClick: () => removeItem(item.id) });
+    const remove = IconBtn({ class: 'disp-act del', icon: 'trash', title: t('windows.removeTitle'), confirm: true, onClick: () => removeItem(item.id) });
 
     const head = div({ class: 'disp-card-h' }, led, name, span({ class: 'sc-grow' }), open, close, remove);
     // The header's context menu (right-click, a long press, the menu key); the name field keeps the browser's.
@@ -473,7 +473,7 @@ export function mount(el, ctx) {
             { icon: 'stop', label: t('windows.close'), onClick: () => run('browser-windows.close', item.id) },
             { icon: 'edit', label: t('windows.rename'), onClick: () => (name.focus(), name.select()) },
             '-',
-            { icon: 'trash', label: t('windows.remove'), hold: true, onClick: () => removeItem(item.id) },
+            { icon: 'trash', label: t('windows.remove'), confirm: true, onClick: () => removeItem(item.id) },
           ],
     );
     const card = div(
@@ -543,7 +543,7 @@ export function mount(el, ctx) {
     icon: 'stop',
     label: t('windows.stopAll'),
     title: t('windows.stopTitle'),
-    hold: true,
+    confirm: true,
     onClick: () => run('browser-windows.stop'),
   });
   ctx.header.addButton({ icon: 'plus', label: t('windows.add'), title: t('windows.addTitle'), onClick: () => addItem() }).el.classList.add('disp-add');

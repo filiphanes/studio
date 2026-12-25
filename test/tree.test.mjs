@@ -283,7 +283,7 @@ test(
     await there('channel/media/program');
     await until(() => page.eval(`!${row('config')}`), { what: 'the other keys gone' });
 
-    // A key is deleted from its menu, by a hold.
+    // A key is deleted from its menu, by a second click.
     await bus.kv.delete('config/blob');
     await page.eval(`(() => { const i = document.querySelector('.pane[data-pane="p1"] .sc-input'); i.value = 'config/plain'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await there('config/plain');
@@ -293,10 +293,7 @@ test(
     await wait(300);
     await page.shot('tree-04-menu');
     assert.equal(await page.eval(`${row('config/plain')}.getAttribute('aria-expanded')`), 'false', 'the menu of a row is not its fold');
-    const [dx, dy] = await page.eval(`(() => { const r = [...document.querySelectorAll('.picker:popover-open .picker-item')].at(-1).getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]; })()`);
-    await page.mouse('mousePressed', dx, dy);
-    await wait(900);
-    await page.mouse('mouseReleased', dx, dy, { buttons: 0 });
+    await page.confirm(`[...document.querySelectorAll('.picker:popover-open .picker-item')].at(-1)`);
     await until(async () => (await bus.kv.fetch('config/plain')) === undefined, { what: 'the key deleted' });
     await until(() => page.eval(`!${row('config/plain')}`), { what: 'its row gone' });
 

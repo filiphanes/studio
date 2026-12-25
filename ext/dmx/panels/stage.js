@@ -187,7 +187,7 @@ export function mount(el, ctx) {
     const { id, ...record } = own ?? {};
     return [
       ...Object.keys(PIECES).map((name) => ({ label: t(`stage.add.${name}`), onClick: () => add(name) })),
-      ...(own ? ['-', { icon: 'copy', label: t('objects.duplicate'), onClick: () => putPiece(pieceBeside(record, pieces)) }, { icon: 'trash', label: t('objects.delete'), hold: true, onClick: () => removeRecord(ctx, recordKey('scenery', id)) }] : []),
+      ...(own ? ['-', { icon: 'copy', label: t('objects.duplicate'), onClick: () => putPiece(pieceBeside(record, pieces)) }, { icon: 'trash', label: t('objects.delete'), confirm: true, onClick: () => removeRecord(ctx, recordKey('scenery', id)) }] : []),
     ];
   }
 

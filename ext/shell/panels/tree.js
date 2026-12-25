@@ -176,7 +176,7 @@ export function mount(el, ctx) {
       { icon: 'copy', label: t('tree.copyKey'), title: row.key, onClick: () => copy(row.key) },
       ...(row.path.length && parseLink(link) ? [{ icon: 'link', label: t('tree.copyLink'), title: link, onClick: () => copy(link) }] : []),
       ...(row.held ? [{ icon: 'copy', label: t('tree.copyValue'), onClick: () => copy(row.value instanceof Uint8Array ? bytesText(row.value) : JSON.stringify(row.value, null, 2)) }] : []),
-      ...(row.held && !row.path.length ? ['-', { icon: 'trash', label: t('tree.delete'), title: row.key, danger: true, hold: true, onClick: () => remove(row.key) }] : []),
+      ...(row.held && !row.path.length ? ['-', { icon: 'trash', label: t('tree.delete'), title: row.key, danger: true, confirm: true, onClick: () => remove(row.key) }] : []),
     ];
   }
 

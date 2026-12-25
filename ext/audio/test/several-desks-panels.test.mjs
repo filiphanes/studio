@@ -112,7 +112,7 @@ test('a WING and a Playout mix side by side: each fader its own desk, and the Ch
   await page.eval(`${mixes}.find((b) => b.textContent === 'Anna · WING').click()`);
   await shows(`${title('p4', 'bus/3')} !== undefined && ${title('p4', 'ch/1')} === 'Kick'`, 'the mix on the WING');
 
-  // The form comes and goes; a desk is removed by a hold, and its panel shows the other one.
+  // The form comes and goes; a desk is removed, and its panel shows the other one.
   await menu('p1');
   await shows(`document.querySelectorAll('.picker-item').length === 4`, 'the menu');
   await page.shot('several-desks-menu');

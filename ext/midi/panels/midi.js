@@ -102,8 +102,8 @@ export function mount(el, ctx) {
     const state = span({ class: 'midi-state' });
     leds.set(id, { led, state });
     const remove = () => write(id, undefined);
-    const head = div({ class: 'midi-dev-h' }, led, name, state, IconBtn({ class: 'midi-remove', icon: 'trash', title: t('midi.remove'), hold: true, onClick: remove }));
-    contextMenu(head, (e) => (e.target.closest?.('input') ? [] : [{ icon: 'trash', label: t('midi.remove'), hold: true, onClick: remove }]));
+    const head = div({ class: 'midi-dev-h' }, led, name, state, IconBtn({ class: 'midi-remove', icon: 'trash', title: t('midi.remove'), confirm: true, onClick: remove }));
+    contextMenu(head, (e) => (e.target.closest?.('input') ? [] : [{ icon: 'trash', label: t('midi.remove'), confirm: true, onClick: remove }]));
     return div(
       { class: 'sc-card midi-dev', 'data-id': id },
       head,

@@ -268,11 +268,9 @@ test(
       await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-action="stop"]').click()`);
       await until(async () => (await bus.kv.fetch('playout/main/layer/10/live'))?.producer === null, { timeout: 5000, what: 'the row stop action' });
 
-      // Clear is destructive and held: a press alone does nothing, a 550 ms hold removes the layer.
-      await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-layer-action="clear"]').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }))`);
-      await wait(900);
-      await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-layer-action="clear"]')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }))`);
-      await until(async () => (await bus.kv.fetch('playout/main/layer/20/producer')) === undefined, { timeout: 5000, what: 'the held clear' });
+      // Clear is destructive: one click only asks, a second one removes the layer.
+      await page.confirm(`document.querySelector('.pl-row[data-layer="20"] [data-layer-action="clear"]')`);
+      await until(async () => (await bus.kv.fetch('playout/main/layer/20/producer')) === undefined, { timeout: 5000, what: 'the confirmed clear' });
     }
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
@@ -280,7 +278,7 @@ test(
 );
 
 test(
-  'playout channels: add one, edit its record in the Inspector, remove it with a hold',
+  'playout channels: add one, edit its record in the Inspector, remove it with a second click',
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     const tree = {
@@ -336,17 +334,9 @@ test(
     await until(async () => (await bus.kv.fetch(key))?.name === 'Stage', { timeout: 5000, what: 'the channel name write' });
     await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]')].some((e) => e.textContent === 'Stage')`), { what: 'the renamed row' });
 
-    // Removal is destructive and held, like an input or a layer.
-    await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage');
-      row.querySelector('.sc-row-actions button').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
-    })()`);
-    await wait(900);
-    await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage');
-      row?.querySelector('.sc-row-actions button')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
-    })()`);
-    await until(async () => (await bus.kv.fetch(key)) === undefined, { timeout: 5000, what: 'the held channel remove' });
+    // Removal takes a second click, like an input or a layer.
+    await page.confirm(`[...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage').querySelector('.sc-row-actions button')`);
+    await until(async () => (await bus.kv.fetch(key)) === undefined, { timeout: 5000, what: 'the confirmed channel remove' });
     await until(() => page.eval(`document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]').length === 1`), { what: 'the remaining channel row' });
     assert.equal(await page.eval(`document.querySelector('.ch-tbl .sc-tbl-body [data-col="name"]').textContent`), 'Program');
 

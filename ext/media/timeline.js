@@ -193,9 +193,7 @@ export function createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTri
     endH.style.left = `${pe}%`;
 
     const placeTip = (tip, percent, text, edge) => {
-      tip.style.left = `${percent}%`;
-      tip.classList.toggle('edge-l', percent < 7);
-      tip.classList.toggle('edge-r', percent > 93);
+      tip.style.setProperty('--at', percent); // the CSS keeps it inside the rail
       if (tip.textContent !== text) tip.textContent = text;
       tip.title = `${edge === 'start' ? t('start') : t('end')} · ${text}`;
     };

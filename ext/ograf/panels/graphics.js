@@ -10,7 +10,7 @@
  *  - Header: filter, rescan, upload (the graphic's files: its .ograf.json, .mjs and assets).
  *  - Every card has a context menu (right-click, a long press, the menu key): a new source, add to the Rundown;
  *    a user preset's adds rename, thumbnail and update, a factory preset's a copy to user presets. User presets
- *    also have a trash button (press and hold to delete).
+ *    also have a trash button (a second click confirms).
  */
 export const icon = 'grid'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
@@ -143,7 +143,7 @@ export function mount(el, ctx) {
       {
         icon: 'trash',
         label: t('browser.delete'),
-        hold: true,
+        confirm: true,
         onClick: () =>
           O.graphicDelete(g.id)
             .then(() => ctx.toast?.(t('browser.deleted', { name: g.name }), 'info'))
@@ -226,14 +226,14 @@ export function mount(el, ctx) {
   };
 
   const PresetCard = (p) => {
-    // Deleting a user preset is destructive: press and hold, never a confirm dialog.
+    // Deleting a user preset is destructive: a second click, never a confirm dialog.
     const remove = p.factory
       ? null
       : ctx.ui.IconBtn({
           class: 'og-act del',
           icon: 'trash',
           title: t('presets.delete'),
-          hold: true,
+          confirm: true,
           onClick: () =>
             O.presetDelete({ presetKey: p.key })
               .then(() => ctx.toast?.(t('presets.deleted', { name: p.name }), 'info'))
@@ -339,7 +339,6 @@ export function mount(el, ctx) {
     }
     empty.textContent = graphics.length + presets.length ? (shown ? '' : t('browser.noMatch')) : t('browser.empty');
     empty.hidden = !!shown;
-    scaleThumbs();
   };
 
   ctx.backend.onChange((up) => {
@@ -347,15 +346,6 @@ export function mount(el, ctx) {
     cardsDirty = true; // availability changed: the cards may have been detached while offline
     render();
   });
-
-  // iframe thumbnails render at 1920×1080 and are scaled to the card width (measure a visible card:
-  // a filtered-out one has no layout box)
-  const scaleThumbs = () => {
-    const box = grid.querySelector('.og-card:not([hidden]) .og-thumb');
-    if (box) grid.style.setProperty('--og-s', String(box.clientWidth / 1920));
-  };
-  const ro = new ResizeObserver(scaleThumbs);
-  ro.observe(grid);
 
   van.add(el, div({ class: 'sc-view og-panel' }, div({ class: 'sc-scroll' }, empty, grid)));
 
@@ -395,7 +385,6 @@ export function mount(el, ctx) {
       ctx.state.set({ rows: v });
       viewToggle.setIcon(v ? 'list' : 'grid');
       viewToggle.setTitle(t(v ? 'browser.cardsView' : 'browser.rowsView'));
-      scaleThumbs();
     },
   });
   const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true });
@@ -447,7 +436,6 @@ export function mount(el, ctx) {
     offState = O.watchRenderer(s.renderer, (st) => (state = st));
   });
   return () => {
-    ro.disconnect();
     offGraphics();
     offPresets();
     offSel();

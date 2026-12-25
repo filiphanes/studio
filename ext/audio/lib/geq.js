@@ -45,7 +45,7 @@ export const shortHz = (hz) => (hz < 1000 ? String(hz) : String(hz / 1000).repla
  * → { el, leaves, update(), dispose() } or null without bands.
  */
 export function graphicEq(ctx, unit, prefix, { active = () => true, behind = () => null } = {}) {
-  const { h, Btn, holdable } = ctx.ui;
+  const { h, Btn, confirmable } = ctx.ui;
   const { t } = ctx;
   const { def } = unit;
   const bands = geqBands(def, prefix);
@@ -123,8 +123,8 @@ export function graphicEq(ctx, unit, prefix, { active = () => true, behind = () 
 
   const readout = h('output');
   const zero = Btn({ label: '0 dB', title: t('geq.zero'), onClick: () => move(chosen, 0) });
-  const flat = holdable(h('button', { type: 'button', class: 'sc-btn', 'data-flat': '' }, t('geq.flat')), { onConfirm: () => apply(Object.fromEntries(bands.map(({ leaf }) => [leaf, 0])), true) });
-  const back = holdable(h('button', { type: 'button', class: 'sc-btn', 'data-back': '' }, t('geq.back')), { onConfirm: () => apply(before, false) });
+  const flat = confirmable(h('button', { type: 'button', class: 'sc-btn', 'data-flat': '' }, t('geq.flat')), { onConfirm: () => apply(Object.fromEntries(bands.map(({ leaf }) => [leaf, 0])), true) });
+  const back = confirmable(h('button', { type: 'button', class: 'sc-btn', 'data-back': '' }, t('geq.back')), { onConfirm: () => apply(before, false) });
   const el = h('div', { class: 'wz' }, h('div', { class: 'wz-bands', role: 'group', 'aria-label': t('geq.bands') }, layer?.el, ...columns.map((c) => c.el)), h('div', { class: 'wz-foot' }, readout, zero, h('span', { class: 'sc-grow' }), layer?.button, back, flat));
 
   /** All bands in one request, which answers with what they held. */

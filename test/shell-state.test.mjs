@@ -288,7 +288,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     tree: { type: 'pane', id: 'p-extra', tabs: [{ id: 't-extra', panel: 'shell/clock' }], activePanel: 't-extra' },
   });
   await until(() => page.eval(`!!document.querySelector('.ltab[data-layout="shell-extra"]')`), { what: 'the second layout tab' });
-  // Deleting is in the tab's menu (a hold, then Undo), never an ✕ that reads as "close this tab".
+  // Deleting is in the tab's menu (a second click, then Undo), never an ✕ that reads as "close this tab".
   assert.equal(await page.eval(`document.querySelector('.ltab .ltab-x')`), null, 'layout tabs carry no delete button');
   assert.equal(await page.eval(`(async () => (await import('/commands.js')).has('shell.lockLayout'))()`), true, 'the lock command is registered');
 
@@ -423,18 +423,15 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   );
   const builtInMenu = await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim())`);
   assert.equal(builtInMenu.length, 4, 'Rename, Duplicate, Reset and Delete for a built-in layout');
-  // Destructive menu items hold (no dialog): press the item and keep it pressed until it fires.
-  await page.eval(`(() => {
-    const item = document.querySelectorAll('.picker:popover-open .picker-item')[2];
-    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-  })()`);
+  // Destructive menu items ask for a second click (no dialog); the menu stays open for it.
+  await page.confirm(`document.querySelectorAll('.picker:popover-open .picker-item')[2]`);
   await until(async () => (await bus.kv.fetch('layout/td-desk'))?.name === desk.name, { timeout: 5000, what: 'the factory layout restored' });
   assert.deepEqual((await bus.kv.fetch('layout/td-desk')).tree, desk.tree, 'the reset restores the factory tree');
   assert.notEqual(await page.eval(`document.querySelector('.ltab[data-layout="td-desk"] .ltab-name')?.textContent`), 'Broken desk', 'the tab name follows the reset');
   await page.eval(`document.querySelector('.picker:popover-open')?.hidePopover()`);
   await wait(250);
 
-  // Deleting a layout (a hold on the menu item) is undone from the toast that follows: the record comes back as it was.
+  // Deleting a layout (a second click on the menu item) is undone from the toast that follows: the record comes back as it was.
   const extraBefore = await bus.kv.fetch('layout/shell-extra');
   await until(
     async () => {
@@ -445,10 +442,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     },
     { what: 'the custom layout menu' },
   );
-  await page.eval(`(() => {
-    const items = document.querySelectorAll('.picker:popover-open .picker-item');
-    items[items.length - 1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-  })()`);
+  await page.confirm(`[...document.querySelectorAll('.picker:popover-open .picker-item')].at(-1)`);
   await until(async () => (await bus.kv.fetch('layout/shell-extra')) === undefined, { timeout: 5000, what: 'the layout deleted' });
   // The newest toast: the panes closed above left an Undo of their own.
   const undoToast = `[...document.querySelectorAll('.toast:not(.out):has(.toast-action)')].findLast((el) => /deleted|zmazan/.test(el.textContent))`;

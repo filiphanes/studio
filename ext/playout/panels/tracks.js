@@ -84,7 +84,7 @@ export function mount(container, ctx) {
   const time = ctx.header.addText('', { mono: true, title: t('tracks.time') });
   time.el.classList.add('wt-time');
   const record = ctx.header.addButton({ icon: 'record', label: t('tracks.record'), title: t('commands.record.description'), pin: true, onClick: () => ctx.commands.run('playout.record') });
-  const stop = ctx.header.addButton({ icon: 'stop', label: t('tracks.stop'), title: t('tracks.stop.title'), variant: 'danger', hold: true, onClick: () => ctx.commands.run('playout.stopRecording') });
+  const stop = ctx.header.addButton({ icon: 'stop', label: t('tracks.stop'), title: t('tracks.stop.title'), variant: 'danger', confirm: true, onClick: () => ctx.commands.run('playout.stopRecording') });
   let offered = '';
   /** What there is to choose from: the devices, one that is gone too, and the formats with what an hour of the tracks takes. */
   function showChoices(tracks) {

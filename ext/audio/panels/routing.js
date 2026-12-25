@@ -52,7 +52,7 @@ export function mount(container, ctx) {
 }
 
 function openDesk(container, ctx, deskId) {
-  const { h, Btn, Empty, holdable, rafThrottle } = ctx.ui;
+  const { h, Btn, Empty, confirmable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
   ctx.ui.injectCss('audio-routing', CSS);
@@ -79,9 +79,9 @@ function openDesk(container, ctx, deskId) {
   const picker = h('div', { class: 'wr-pick' }, h('div', { class: 'wr-title' }, title, down), more, groups, picks);
   const left = h('div', { class: 'wr-list' }, loading, whole, rows);
   const both = h('div', { class: 'wr-main' }, left, picker);
-  const apply = holdable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-apply': '' }), { onConfirm: () => send(id(), Object.fromEntries(chosen())) });
+  const apply = confirmable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-apply': '' }), { onConfirm: () => send(id(), Object.fromEntries(chosen())) });
   const discard = Btn({ label: t('routing.discard'), icon: 'close', onClick: () => (chosen().clear(), render()) });
-  const back = holdable(h('button', { type: 'button', class: 'sc-btn', 'data-undo': '' }), { onConfirm: () => undo && send(undo.id, undo.values, true) });
+  const back = confirmable(h('button', { type: 'button', class: 'sc-btn', 'data-undo': '' }), { onConfirm: () => undo && send(undo.id, undo.values, true) });
   const status = h('span', { role: 'status' });
   const main = h('div', { class: 'wr' }, tabs, both, h('div', { class: 'wr-foot' }, apply, discard, back, status));
   const none = Empty(t('routing.none'));

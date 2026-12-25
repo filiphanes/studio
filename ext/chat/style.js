@@ -54,6 +54,8 @@ export const CSS = String.raw`
 }
 .chat-input {
   flex: 1;
+  min-width: 0;
+  field-sizing: content; /* grows with the text, up to max-height */
   min-height: 24px;
   max-height: 160px;
   padding: 4px 5px;

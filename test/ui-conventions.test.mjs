@@ -1,6 +1,6 @@
 // The UI rules of AGENTS.md ("UI") that a reader can check without a browser: every panel
 // declares its icon and role, icons and translation keys exist, both catalogs carry the same keys, panels call
-// commands instead of requesting them, destructive actions hold instead of asking, and panel CSS uses the
+// commands instead of requesting them, destructive actions take a second click instead of a dialog, and panel CSS uses the
 // theme's variables. A new panel or extension is covered without listing it here.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -103,7 +103,7 @@ test("literal t('…') keys exist in the extension's catalog or the shell's", ()
   assert.deepEqual(problems, []);
 });
 
-// A destructive control holds (`hold: true`, also a menu item): the red fill grows while pressed. The
+// A destructive control asks for a second click (`confirm: true`, also a menu item). The
 // browser's native confirm() is never used.
 test('panels go through the commands API and never use native confirm()', () => {
   const problems = [];
@@ -111,7 +111,7 @@ test('panels go through the commands API and never use native confirm()', () => 
     for (const f of uiFiles(id)) {
       const src = fs.readFileSync(f, 'utf8');
       for (const { line } of hits(src, /\.request\(\s*[`'"][^`'"]*\/@command\//g)) problems.push(`${rel(f)}:${line}: request on <ext>/@command/* (use ctx.commands.run, or ctx.commands.request for the reply)`);
-      for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (use hold, or a toast)`);
+      for (const { line } of hits(src, /(?<![\w.])(?:window\.)?confirm\(/g)) problems.push(`${rel(f)}:${line}: native confirm() (use confirm: true, or a toast)`);
     }
   }
   assert.deepEqual(problems, []);

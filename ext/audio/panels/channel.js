@@ -87,7 +87,7 @@ export function mount(container, ctx) {
 }
 
 function openDesk(container, ctx, deskId) {
-  const { h, Btn, Empty, Select, holdable, rafThrottle } = ctx.ui;
+  const { h, Btn, Empty, Select, confirmable, rafThrottle } = ctx.ui;
   const { t } = ctx;
   injectStripCss(ctx);
   ctx.ui.injectCss('audio-channel', UNIT_CSS + CHANNEL_CSS + GEQ_CSS + COPY_CSS + SPECTRUM_CSS);
@@ -276,11 +276,11 @@ function openDesk(container, ctx, deskId) {
     return { el: h('div', {}, plot, detail), button: layer.button, leaves: bands.flatMap((b) => [b.gain, b.freq, b.q, b.type]).filter(Boolean), update, dispose: () => (bandForm?.dispose(), layer.dispose()) };
   }
 
-  /** Phantom power: a hold both ways, because it can damage a device and a switched-off microphone is silent. */
+  /** Phantom power: a second click confirms, both ways, because it can damage a device and a switched-off microphone is silent. */
   function phantom() {
-    const btn = holdable(h('button', { type: 'button', class: 'sc-btn', 'data-phantom': '' }), { onConfirm: () => send(PHANTOM, get(PHANTOM) !== true) });
+    const btn = confirmable(h('button', { type: 'button', class: 'sc-btn', 'data-phantom': '' }), { onConfirm: () => send(PHANTOM, get(PHANTOM) !== true) });
     return {
-      el: h('div', { class: 'wc-phantom' }, btn, h('span', { class: 'sc-hint' }, t('phantom.hold'))),
+      el: h('div', { class: 'wc-phantom' }, btn),
       update() {
         const on = get(PHANTOM) === true;
         btn.classList.toggle('live', on);

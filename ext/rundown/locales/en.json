@@ -192,7 +192,7 @@
   "group.leave": "Take out of the group",
   "group.ungroup": "Ungroup",
   "group.remove": "Remove with its cues",
-  "group.removeHint": "This group has cues in it: hold Remove in its menu to remove them all",
+  "group.removeHint": "This group has cues in it: Remove in its menu removes them all",
   "group.noLength": "The length of this clip is not known: set its duration, or the group stays on it",
   "group.durationRow": "Duration {time} (the group's)",
   "cue.durationHold": "{time} from the group",

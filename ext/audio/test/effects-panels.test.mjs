@@ -36,21 +36,16 @@ async function open(t, type, desk, tree, size) {
     shows: (js, what) => until(() => page.eval(js), { timeout: 10_000, interval: 50, what }),
     click: (selector) => page.eval(`${q(selector)}.click()`),
     text: (selector) => page.eval(`${q(selector)}?.textContent`),
-    async hold(selector, ms = 1200) {
-      const [x, y] = await at(selector);
-      await touch('touchStart', [[1, x, y]]);
-      await wait(ms);
-      await touch('touchEnd', []);
-    },
+    confirm: (selector) => page.confirm(q(selector)),
   };
 }
 const pick = (q, selector, value) => `(() => { const s = ${q(selector)}; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')); })()`;
 
-test('X32: a unit’s effect, another model by a hold, and its graphic equaliser by touch', { timeout: 60_000, skip }, async (t) => {
+test('X32: a unit’s effect, another model by a second click, and its graphic equaliser by touch', { timeout: 60_000, skip }, async (t) => {
   const desk = await startOsc('x32');
   desk.quiet('/ch/10/config/name', 'Pastor');
   desk.quiet('/ch/10/insert/sel', 9); // FX5L
-  const { page, bus, q, shows, click, text, hold, touch, at } = await open(t, 'x32', desk, pane('p1', 'audio/effects'), { width: 1100, height: 760 });
+  const { page, bus, q, shows, click, text, confirm, touch, at } = await open(t, 'x32', desk, pane('p1', 'audio/effects'), { width: 1100, height: 760 });
   await shows(`document.querySelectorAll('.we-slot').length === 8 && ${q('[data-slot="1"] span')}.textContent === 'Hall Reverb'`, 'the units');
   await shows(`${q('[data-slot="5"] small')}.textContent === 'Pastor'`, 'where the fifth is inserted');
   await shows(`document.querySelectorAll('.wc-sec .sf-slider').length >= 12 && ${q('[data-section=feed]')}`, 'the reverb');
@@ -64,13 +59,13 @@ test('X32: a unit’s effect, another model by a hold, and its graphic equaliser
   await page.shot('effects-reverb');
   assert.deepEqual(desk.sets, [], 'looking changes nothing');
 
-  // Another model: chosen first, loaded only by a hold.
+  // Another model: chosen first, loaded only by a second click.
   await page.eval(pick(q, '.we-head select', 'DLY'));
   await shows(`!${q('[data-load]')}.hidden && /Stereo Delay/.test(${q('[data-load]')}.textContent)`, 'the question');
   await click('[data-load]');
   await wait(300);
   assert.equal(desk.get('/fx/1/type'), 0, 'a press is not enough');
-  await hold('[data-load]');
+  await confirm('[data-load]');
   await until(() => desk.get('/fx/1/type') === 10, { what: 'the delay on the desk' });
   await shows(`${q('[data-slot="1"] span')}.textContent === 'Stereo Delay' && ${q('[data-load]')}.hidden && [...document.querySelectorAll('.wc-sec select')].some((s) => [...s.options].some((o) => o.text === '3/8'))`, 'its settings');
 
@@ -115,13 +110,13 @@ test('X32: a unit’s effect, another model by a hold, and its graphic equaliser
   await key(`${band('a', 315)} input`, 'ArrowUp');
   await until(() => Math.abs(desk.get('/fx/5/par/13') - 15.5 / 30) < 0.001, { what: 'half a decibel' });
 
-  // Flat holds, touches one side only, and can be taken back.
+  // Flat touches one side only, and can be taken back.
   desk.quiet('/fx/5/par/44', 0.7);
-  await hold('[data-section=ageq] [data-flat]');
+  await confirm('[data-section=ageq] [data-flat]');
   await until(() => desk.get('/fx/5/par/12') === 0.5 && desk.get('/fx/5/par/13') === 0.5 && desk.get('/fx/5/par/22') === 0.5, { what: 'flat' });
   near(desk.get('/fx/5/par/44'), 0.7, 0.001);
   await shows(`!${q('[data-section=ageq] [data-back]')}.hidden`, 'the way back');
-  await hold('[data-section=ageq] [data-back]');
+  await confirm('[data-section=ageq] [data-back]');
   await until(() => Math.abs(desk.get('/fx/5/par/12') - (db + 15) / 30) < 0.001 && desk.get('/fx/5/par/22') > 0.5, { what: 'the bands as before' });
 
   // A strip it is inserted in opens in Channel: the selection of the layout.
@@ -134,7 +129,7 @@ test('X32: a unit’s effect, another model by a hold, and its graphic equaliser
 test('Wing: an effect kept as a preset and put on another unit; a phone’s width', { timeout: 60_000, skip }, async (t) => {
   const desk = await startWing();
   desk.quiet('/fx/2/1k', -6);
-  const { page, bus, q, shows, click, text, hold } = await open(t, 'wing', desk, pane('p1', 'audio/effects'), { width: 390, height: 780 });
+  const { page, bus, q, shows, click, text, confirm } = await open(t, 'wing', desk, pane('p1', 'audio/effects'), { width: 390, height: 780 });
   await shows(`document.querySelectorAll('.we-slot').length === 16`, 'the units');
   // The five bands of the combinator.
   for (const [i, word] of [-5 * 256, -6 * 256, -9 * 256, -8 * 256, 1365, 2731, 0, 4096, 683].entries()) desk.effect(1, i, word);
@@ -160,7 +155,7 @@ test('Wing: an effect kept as a preset and put on another unit; a phone’s widt
   await click('[data-pick="rack/9"]');
   await page.shot('effects-copy');
   assert.match(await text('[data-copy]'), /EFFECT 9/, 'the unit, not what it holds');
-  await hold('[data-copy]');
+  await confirm('[data-copy]');
   await until(() => desk.get('/fx/9/mdl') === 'GEQ' && desk.get('/fx/9/1k') === -6, { what: 'the copy' });
   await shows(`/EFFECT 9/.test(${q('.wy [role=status]')}.textContent)`, 'what was done');
   // The same by a cue.

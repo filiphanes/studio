@@ -88,7 +88,7 @@
   "songs.exists": "„{title}“ už v tomto priečinku je",
   "editor.save": "Uložiť",
   "editor.saveTitle": "Uložiť pieseň",
-  "editor.revert": "Zahodiť neuložené zmeny (podržať)",
+  "editor.revert": "Zahodiť neuložené zmeny",
   "editor.help": "Ako zapísať pieseň",
   "editor.rename": "Kliknutím premenujete pieseň",
   "editor.none": "Pri piesni v paneli Piesne alebo Pieseň zvoľte „Upraviť text…“.",

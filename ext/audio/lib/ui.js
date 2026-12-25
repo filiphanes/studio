@@ -378,7 +378,7 @@ export function watchMeters(ctx, desk, onFrame, metering = METERING.strips) {
   }));
 }
 
-/** The scene menu in the header, for a desk that has scenes: recalls hold, because a scene moves everything at once. */
+/** The scene menu in the header, for a desk that has scenes: a recall asks for a second click, because a scene moves everything at once. */
 export function sceneMenu(ctx, desk) {
   const { t } = ctx;
   let scenes = {};
@@ -389,14 +389,14 @@ export function sceneMenu(ctx, desk) {
     if (names !== false && !list.length) return [{ label: t('scenes.none'), disabled: true }];
     const twice = (name) => list.filter((s) => s.name === name).length > 1;
     return [
-      { label: t('commands.sceneNext'), icon: 'chevronRight', hold: true, onClick: () => run('sceneNext') },
-      { label: t('commands.scenePrevious'), icon: 'chevronLeft', hold: true, onClick: () => run('scenePrevious') },
-      { group: t('scenes.hold') },
-      ...list.map(({ index, name }) => ({ label: `${index}  ${name}`, active: index === scenes.index, hold: true, onClick: () => run('sceneRecall', twice(name) ? { index } : { name }) })),
+      { label: t('commands.sceneNext'), icon: 'chevronRight', confirm: true, onClick: () => run('sceneNext') },
+      { label: t('commands.scenePrevious'), icon: 'chevronLeft', confirm: true, onClick: () => run('scenePrevious') },
+      { group: t('scenes.recall') },
+      ...list.map(({ index, name }) => ({ label: `${index}  ${name}`, active: index === scenes.index, confirm: true, onClick: () => run('sceneRecall', twice(name) ? { index } : { name }) })),
       ...(names === false ? [{ label: t('scenes.number'), icon: 'edit', onClick: () => setTimeout(() => askNumber(min, max)) }] : []),
     ];
   };
-  /** A desk that does not tell its scenes' names: the number is typed, and that is as deliberate as a hold. */
+  /** A desk that does not tell its scenes' names: the number is typed, and that is as deliberate as a second click. */
   const askNumber = async (min, max) => {
     const text = await ctx.ui.promptPopover(menu.el, { label: t('scenes.number.label', { min, max }), okLabel: t('scenes.recall') });
     const index = Number(text);

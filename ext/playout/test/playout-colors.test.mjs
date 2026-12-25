@@ -113,17 +113,9 @@ test(
       return v?.type === 'input' && v.input === addedId;
     }, { what: 'the added color take' });
 
-    // Removing the record removes the source (the row action is a hold).
+    // Removing the record removes the source (the row action takes a second click).
     await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .sc-tbl-row')].some((r) => r.querySelector('.pi-name')?.textContent === 'Color 1')`), { what: 'the added row' });
-    await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Color 1');
-      row.querySelector('.sc-act').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
-    })()`);
-    await wait(700);
-    await page.eval(`(() => {
-      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Color 1');
-      row?.querySelector('.sc-act')?.dispatchEvent(new PointerEvent('pointerup', { button: 0, bubbles: true }));
-    })()`);
+    await page.confirm(`[...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Color 1').querySelector('.sc-act')`);
     await until(async () => (await bus.kv.fetch(added.key).catch(() => null)) == null, { what: 'the removed color record' });
     await until(() => page.eval(`!document.querySelector('.sw-srcs .sw-src[data-source="input:${addedId}"]')`), { what: 'the removed source button' });
 

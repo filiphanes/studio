@@ -18,7 +18,7 @@
  *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
  *    auto-continue wait. Red = running (its content is still on air; any number of cues), green = what GO fires
  *    next, blue = selection. A running row fills as its clip or its own duration goes, shows the time gone and left
- *    in place of the duration, and has ■; the header's ■ (press and hold) stops them all.
+ *    in place of the duration, and has ■; the header's ■ (a second click confirms) stops them all.
  *    A planned cue shows the time it fires by itself; the header counts down to the next one and holds them.
  *  - Groups (../groups.js): a group's subcues are set in under it, numbered 3.1, 3.2…, and folded away with its chevron
  *    (or ←/→; what is folded is this panel's own view). A cue dropped
@@ -148,10 +148,13 @@ export function mount(el, ctx) {
     playing.val = Array.isArray(v) ? v : [];
     for (const show of runShown.values()) show();
   });
+  // `rawVal` in playOf and runOf: rows read them while the list is drawn, which would tie the whole list to every GO. The
+  // watches above bring the rows up to date (runShown), and a row's classes name both states themselves.
   /** The playing state of a group: { cue, followAt, followDuration, paused, left }, or null. */
-  const playOf = (group) => (group && playing.val.find((g) => g.group === group.id && g.list === activeId.val)) ?? null;
+  const playOf = (group) => (group && playing.rawVal.find((g) => g.group === group.id && g.list === activeId.val)) ?? null;
   const runShown = new Map(); // cue id → its row shows whether and how far it runs
-  const runOf = (id) => running.val.find((r) => r.cue === id && r.list === activeId.val) ?? null;
+  const refreshed = new Map(); // cue id → its row on screen shows the cue's fields again
+  const runOf = (id) => running.rawVal.find((r) => r.cue === id && r.list === activeId.val) ?? null;
   const runTick = setInterval(() => {
     for (const r of running.val) if (r.list === activeId.val) runShown.get(r.cue)?.();
   }, 250);
@@ -373,6 +376,7 @@ export function mount(el, ctx) {
     if (!c) return;
     Object.assign(c, patch);
     bump.val++; // rows read this in their class bindings: enable/disable restyles at once
+    refreshed.get(id)?.(); // the row on screen: an edit may come from the menu of one drawn before it
     R.cue.patch(activeId.val, id, patch);
   };
   /** Put a new cue at a place (moveTo), select it, and say so. */
@@ -631,6 +635,7 @@ export function mount(el, ctx) {
     const isAt = (x, id) => !!id && (x.id === id || (folded.val.has(x.id) && subcues(x).some((sub) => sub.id === id)));
     const classes = () => {
       const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
+      running.val, playing.val; // isRunning reads them without following them
       return cx(
         'rd-cue',
         group && 'group',
@@ -677,7 +682,7 @@ export function mount(el, ctx) {
         ...(others.length ? [{ group: t('group.into') }, ...others.map((x) => ({ icon: GROUP_ICON[x.group], label: `${numberOf(x)}. ${cueName(x)}`, onClick: () => moveTo(c, { parent: x.id }) }))] : []),
         ...(c.parent || group ? [] : [{ group: t('group.wrap') }, ...groupMenu((made) => wrap(c, made))]),
         '-',
-        { icon: 'trash', label: t(group ? 'group.remove' : 'cue.remove'), hold: true, onClick: () => removeCue(c) },
+        { icon: 'trash', label: t(group ? 'group.remove' : 'cue.remove'), confirm: true, onClick: () => removeCue(c) },
       ];
     };
     /** What a group's + offers: files from the computer, an empty cue. */
@@ -908,6 +913,7 @@ export function mount(el, ctx) {
     );
     contextMenu(row, menuItems);
     runShown.set(c.id, showRun);
+    refreshed.set(c.id, refresh);
     refresh();
     if (renameOnMount === c.id) {
       requestAnimationFrame(() => {
@@ -953,6 +959,7 @@ export function mount(el, ctx) {
         () => {
           R.cues.version.val; // a backend registered a cue item: row icons and detail lines follow
           runShown.clear();
+          refreshed.clear();
           if (!lists.val.length) return ctx.ui.Empty(t('rundown.none'));
           if (!active()) return ctx.ui.Empty(t('rundown.pick'));
           return div(
@@ -989,7 +996,7 @@ export function mount(el, ctx) {
           { icon: 'loop', label: t('rundown.loop'), active: active()?.loop === true, disabled: !active(), onClick: toggleLoop },
           { icon: 'settings', label: t('rundown.settings'), disabled: !active(), onClick: openSettings },
           '-',
-          { icon: 'trash', label: t('rundown.delete'), hold: true, disabled: !active(), onClick: deleteList },
+          { icon: 'trash', label: t('rundown.delete'), confirm: true, disabled: !active(), onClick: deleteList },
         ],
         { fromKeyboard: kb },
       );
@@ -1037,8 +1044,8 @@ export function mount(el, ctx) {
   const backBtn = ctx.header.addButton({ icon: 'chevronLeft', title: t('rundown.backTitle'), pin: true, disabled: true, onClick: () => ctx.commands.run('rundown.back') });
   const goBtn = ctx.header.addButton({ label: 'GO', title: t('rundown.atEnd'), variant: 'go', disabled: true, onClick: () => ctx.commands.run('rundown.go') });
   goBtn.el.classList.add('rd-go-hdr');
-  const stopAllBtn = ctx.header.addButton({ icon: 'stop', title: t('rundown.stopAll'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.stop') });
-  const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, hold: true, onClick: () => ctx.commands.run('rundown.reset') });
+  const stopAllBtn = ctx.header.addButton({ icon: 'stop', title: t('rundown.stopAll'), disabled: true, confirm: true, onClick: () => ctx.commands.run('rundown.stop') });
+  const resetBtn = ctx.header.addButton({ icon: 'arrowUp', title: t('rundown.resetTitle'), disabled: true, confirm: true, onClick: () => ctx.commands.run('rundown.reset') });
   function syncTransport() {
     const down = engineDown.val;
     const i = nextIdx();

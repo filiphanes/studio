@@ -38,24 +38,12 @@ export function mount(el, ctx) {
     if (frame.getAttribute('src') !== src) frame.setAttribute('src', src);
   };
 
-  // Full-resolution frame, CSS-scaled to fit the panel; refit on resize.
-  let fw = 1920;
-  let fh = 1080;
-  const fit = () => {
-    box.style.width = `${fw}px`;
-    box.style.height = `${fh}px`;
-    const s = Math.min(el.clientWidth / fw, el.clientHeight / fh) || 0.1;
-    box.style.transform = `scale(${s})`;
-  };
+  // The frame has the renderer's full resolution; the CSS scales it to fit the panel (.og-frame).
   const sizeTo = (w, h) => {
-    if (w && h && (w !== fw || h !== fh)) {
-      fw = w;
-      fh = h;
-    }
-    fit();
+    if (!w || !h) return;
+    box.style.setProperty('--w', `${w}px`);
+    box.style.setProperty('--h', `${h}px`);
   };
-  const ro = new ResizeObserver(fit);
-  ro.observe(el);
 
   // ── header ──
   // The channel is per panel (tab state), so several Previews can show several channels at once.
@@ -125,7 +113,6 @@ export function mount(el, ctx) {
   });
 
   return () => {
-    ro.disconnect();
     offRenderers();
   };
 }

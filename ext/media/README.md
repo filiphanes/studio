@@ -24,7 +24,7 @@ track are in its folder `recordings`.
 
 - **The listing holds every agent's files:** one only another agent has plays from there and says so in its tooltip. A rename or delete
   reaches every agent with that version of the file. Cues and playlists that name a renamed file follow it.
-- **Rename and Delete** (hold) work only for paths inside `media/`; a renamed file keeps its extension and its folder.
+- **Rename and Delete** work only for paths inside `media/`; a renamed file keeps its extension and its folder.
 - **No transcoding:** the browser decides which files play; MP4/H.264 and WebM are the safe choices. (A web page in Playout plays no H.264:
   see [ext/gst](../gst/README.md) "Web pages".)
 - **Thumbnails** are made in the browser (`@studio/media-thumb`: a frame of a video, once its card is in view); there is no ffmpeg.

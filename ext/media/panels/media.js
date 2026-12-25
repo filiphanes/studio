@@ -72,16 +72,16 @@ const CSS = `
 /* The visual grip stays narrow; the hit area is twice as wide so a marker is easy to catch. */
 .md-tl-handle::before { content:''; position:absolute; inset:-3px -6px; }
 .md-tl-grip { width:1px; height:9px; pointer-events:none; background:rgba(255,255,255,.85); }
-.md-tl-tips { position:relative; height:12px; margin-top:1px; }
-.md-tl-tip { position:absolute; top:0; transform:translateX(-50%); font:11px var(--mono); color:var(--text-dim);
+.md-tl-tips { position:relative; height:12px; margin-top:1px; container-type:inline-size; }
+/* Centred under its marker (--at, percent of the rail), and never past either end. */
+.md-tl-tip { position:absolute; top:0; left:0; transform:translateX(clamp(0px, var(--at) * 1cqw - 50%, 100cqw - 100%)); font:11px var(--mono); color:var(--text-dim);
   white-space:nowrap; pointer-events:none; font-variant-numeric:tabular-nums; }
-.md-tl-tip.edge-l { transform:none; }
-.md-tl-tip.edge-r { transform:translateX(-100%); }
 .md-tl.empty .md-tl-range, .md-tl.empty .md-tl-fill, .md-tl.empty .md-tl-head,
 .md-tl.empty .md-tl-handle, .md-tl.empty .md-tl-tip { display:none; }
 .md-tl.empty .md-tl-rail, .md-tl.empty .md-tl-seek { cursor:default; }
 .md-tl.dragging, .md-tl.dragging * { cursor:ew-resize !important; }
-.md-vol-pop { position:fixed; inset:auto; margin:0; padding:8px 5px 5px; border:1px solid var(--border-strong); border-radius:0;
+/* Under the speaker (its implicit anchor), moved sideways where the window ends. */
+.md-vol-pop { position:fixed; inset:auto; position-area:bottom; margin:2px 4px; padding:8px 5px 5px; border:1px solid var(--border-strong); border-radius:0;
   background:var(--panel); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.45); }
 .md-vol-pop:popover-open { display:flex; flex-direction:column; align-items:center; gap:4px; }
 .md-vol { display:block; width:18px; height:110px; margin:0; writing-mode:vertical-lr; direction:rtl; accent-color:var(--accent); }
@@ -499,7 +499,7 @@ export function mount(el, ctx) {
       ? [
           '-',
           { icon: 'edit', label: t('rename.item'), onClick: () => renameEntry(anchor, entry) },
-          { icon: 'trash', label: t(isDir(entry) ? 'deleteFolder' : 'delete'), hold: true, onClick: () => deleteEntry(entry) },
+          { icon: 'trash', label: t(isDir(entry) ? 'deleteFolder' : 'delete'), confirm: true, onClick: () => deleteEntry(entry) },
         ]
       : [];
   const urlName = (url) => {
@@ -632,7 +632,7 @@ export function mount(el, ctx) {
     ctx.ui.contextMenu(card, () => [
       { icon: 'plus', label: t('addToRundown'), onClick: () => playlistToRundown(rec) },
       '-',
-      { icon: 'trash', label: t('playlist.delete'), hold: true, onClick: () => deleteList(rec.id) },
+      { icon: 'trash', label: t('playlist.delete'), confirm: true, onClick: () => deleteList(rec.id) },
     ]);
     // Its length when it scrolls into view (a video without a length of its own is probed).
     whenSeen(card, () =>
@@ -891,11 +891,7 @@ export function mount(el, ctx) {
   const showVolume = () => {
     clearTimeout(volumeHide);
     if (volumeEl.disabled || volumeOpen()) return;
-    volumePop.showPopover();
-    const r = muteBtn.el.getBoundingClientRect();
-    const left = r.left + r.width / 2 - volumePop.offsetWidth / 2;
-    volumePop.style.left = `${Math.round(Math.max(4, Math.min(left, innerWidth - volumePop.offsetWidth - 4)))}px`;
-    volumePop.style.top = `${Math.round(r.bottom + 2)}px`;
+    volumePop.showPopover({ source: muteBtn.el });
   };
   // A short grace period lets the pointer cross the gap from the speaker to the slider.
   const hideVolume = (ms = 200) => {

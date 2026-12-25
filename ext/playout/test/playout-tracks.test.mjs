@@ -246,19 +246,16 @@ test('the panel: the waveforms before and while recording, and the recordings', 
   for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await pointer(type, low.top + low.height - 2, { clickCount });
   await until(async () => (await row(1)).height === before.height, { ...WAIT, what: 'the panel shared out again' });
 
-  // Stop needs a hold. A short press says so, and nothing cuts that off, though the header has no room for it.
-  const at = await page.eval(`(() => { const { x, y, width, height } = ${button('Stop')}.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
-  const hold = async (ms) => {
-    await pointer('mousePressed', at.y, { x: at.x });
-    await wait(ms);
-    await pointer('mouseReleased', at.y, { x: at.x });
-  };
-  await hold(60);
-  assert.equal(await page.eval(`(() => { const hint = document.querySelector('.hold-hint:popover-open'); const { x, y, width, height } = hint.getBoundingClientRect(); return y >= 0 && x + width <= innerWidth && height > 10 && hint.textContent; })()`), 'Hold to confirm');
-  await page.shot('tracks-hold');
-  assert.equal((await get('playout/recording/state')).recording.state, 'recording');
-  await hold(800);
-  await shows(`!!${button('Record')} && !document.querySelector('.hold-hint:popover-open')`, 'ready for the next');
+  // Stop needs a second click. The first one says so, and nothing cuts that off, though the header has no room for it.
+  const { x, y } = await page.eval(`(() => { const { x, y, width, height } = ${button('Stop')}.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
+  await page.click(x, y);
+  assert.equal(await page.eval(`(() => { const hint = document.querySelector('.confirm-hint:popover-open'); const { x, y, width, height } = hint.getBoundingClientRect(); return y >= 0 && x + width <= innerWidth && height > 10 && hint.textContent; })()`), 'Click again to confirm');
+  await page.shot('tracks-confirm');
+  await page.click(x, y);
+  await wait(300);
+  assert.equal((await get('playout/recording/state')).recording.state, 'recording', 'a double-click is no answer');
+  await page.click(x, y);
+  await shows(`!!${button('Record')} && !document.querySelector('.confirm-hint:popover-open')`, 'ready for the next');
   await page.eval(`document.querySelector('[data-track="1"] .wt-num').click()`);
   await until(async () => (await get('playout/recording/track/1')).on === false, WAIT);
   assert.equal(await page.eval(`${select(DEVICE)}.disabled`), false);

@@ -184,11 +184,8 @@ test('＋ makes an effect that moves the lights; the Inspector edits its channel
   await holds('dmx/effect/1/level', (v) => v === 0, 'stopped from the row');
   await click(act(1, 'Duplicate'));
   await holds('dmx/effect/3', (e) => e?.rows.length === 7, 'the copy');
-  await sees(`!!${row(3)} && !!${act(3, 'Delete (hold)')}`, 'the row of the copy');
-  const [x, y] = await page.eval(`(() => { const r = ${act(3, 'Delete (hold)')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-  await page.mouse('mousePressed', x, y);
-  await wait(800);
-  await page.mouse('mouseReleased', x, y, { buttons: 0 });
+  await sees(`!!${row(3)} && !!${act(3, 'Delete')}`, 'the row of the copy');
+  await page.confirm(act(3, 'Delete'));
   await sees(`${effects}.querySelectorAll('.sc-tbl-body > .sc-tbl-row').length === 2`, 'the copy deleted');
   await page.shot('effects-table-image');
 });

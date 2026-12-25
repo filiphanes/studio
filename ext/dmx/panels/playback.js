@@ -9,7 +9,7 @@
  * one (green bar); clicking a row takes that cue.
  *
  * The header menu holds the show files, which the DMX show files extension serves (dmx-files: save, load and its
- * @shows list): save the show, load a saved one (hold) and load the bundled demo show (hold; without dmx-files its
+ * @shows list): save the show, load a saved one and load the bundled demo show (a second click confirms; without dmx-files its
  * records are written here, so the mirror previews it).
  */
 export const icon = 'play'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -134,9 +134,9 @@ export function mount(el, ctx) {
     const down = !ctx.backend.online || !filesUp;
     return [
       { icon: 'download', label: t('show.saveShow'), disabled: down, onClick: saveShow },
-      ...(shows.length ? shows.map((name) => ({ icon: 'folder', label: t('show.loadShow', { name }), hold: true, disabled: down, onClick: () => runFiles('load', { name }) })) : [{ icon: 'folder', label: t('show.noShows'), disabled: true }]),
+      ...(shows.length ? shows.map((name) => ({ icon: 'folder', label: t('show.loadShow', { name }), confirm: true, disabled: down, onClick: () => runFiles('load', { name }) })) : [{ icon: 'folder', label: t('show.noShows'), disabled: true }]),
       '-',
-      { icon: 'reset', label: t('show.loadDemo'), hold: true, onClick: loadDemo },
+      { icon: 'reset', label: t('show.loadDemo'), confirm: true, onClick: loadDemo },
     ];
   }
 

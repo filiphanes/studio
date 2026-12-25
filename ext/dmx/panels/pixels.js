@@ -457,7 +457,7 @@ export function mount(el, ctx) {
     return [
       ...(map.colors.tones ? [] : [{ group: t('pixels.cells') }, shape('single', 1, 1), ...(chosen.some((a) => cells(a) > 1) ? [shape('row', 0, 1), shape('down', 1, 0)] : []), '-']),
       { label: t('schemas.colors.reverse'), title: t('schemas.colors.reverse.description'), active: every((a) => a.reverse), onClick: () => set(() => ({ reverse: !every((a) => a.reverse) })) },
-      { icon: 'trash', label: t('pixels.remove'), hint: 'Del', hold: true, onClick: remove },
+      { icon: 'trash', label: t('pixels.remove'), hint: 'Del', confirm: true, onClick: remove },
     ];
   });
 

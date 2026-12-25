@@ -338,7 +338,9 @@ export const CSS = `
   /* The card is the drag source, not the picture: without this, Safari starts a native image drag
      (or a text selection) instead of the card's HTML5 dragstart. */
   pointer-events: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
-.og-thumb iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; transform: scale(var(--og-s, .08)); pointer-events: none; }
+/* An iframe thumbnail renders at 1920×1080 and is scaled to the card. tan(atan2(a, b)) is a / b as a plain number:
+   browsers without typed arithmetic cannot divide two lengths. */
+.og-thumb iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; transform-origin: 0 0; transform: scale(tan(atan2(100cqw, 1920px))); pointer-events: none; }
 /* the renderer document is light; a dark (or "normal" under a dark page) iframe would get an opaque white backdrop */
 .og-thumb iframe, .og-canvas iframe, .og-frame iframe { color-scheme: light; }
 
@@ -377,10 +379,11 @@ export const CSS = `
 
 /* compositor and preview */
 .og-comp { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-deep); outline: none; }
-.og-preview { height: 100%; min-height: 0; background: var(--panel-2); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.og-preview { container-type: size; height: 100%; min-height: 0; background: var(--panel-2); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 /* The frame holds a full-resolution iframe scaled to fit. Theme font sizes are vw-based, so the iframe must
-   stay at the renderer's real size. Solid mode and the canvas are the output's own black, not chrome. */
-.og-frame { position: relative; flex: none; transform-origin: center center; background-size: 24px 24px; outline: 1px solid var(--border); }
+   stay at the renderer's real size (--w × --h). Solid mode and the canvas are the output's own black, not chrome. */
+.og-frame { --w: 1920px; --h: 1080px; position: relative; flex: none; width: var(--w); height: var(--h);
+  transform: scale(tan(min(atan2(100cqw, var(--w)), atan2(100cqh, var(--h))))); background-size: 24px 24px; outline: 1px solid var(--border); }
 .og-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .og-preview.solid .og-frame { background: black; }
 .og-canvas { position: absolute; transform-origin: 0 0; outline: 1px solid var(--border-strong); background: black; }

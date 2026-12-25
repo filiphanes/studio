@@ -82,8 +82,8 @@ export function mount(el, ctx) {
     const warnTitle = warn.map(warningText).join(' · ');
     const totalSteps = steps(l);
     const stepText = l.step != null && totalSteps !== 1 ? `${l.step + 1}${totalSteps === -1 ? '' : `/${totalSteps}`}` : '';
-    // On air, clearing is press-and-hold; an idle source clears on click. holdable fires without an event.
-    const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'trash', title: t('layers.clear'), hold: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
+    // On air, clearing asks for a second click; an idle source clears at once. confirmable calls without an event.
+    const clearBtn = ctx.ui.IconBtn({ class: 'og-act del', icon: 'trash', title: t('layers.clear'), confirm: !!playing, onClick: (e) => (e?.stopPropagation(), clearSource(l)) });
     // Rename in place: the title becomes an input; Enter or blur commits, Escape cancels.
     const rename = () => ctx.ui.inlineEdit(row.querySelector('.og-row-t'), { value: l.label ?? l.name, onCommit: (label) => run('rename', l, { label }) });
     /** The layer number in place (same numbers are an exclusive slot). */
@@ -122,7 +122,7 @@ export function mount(el, ctx) {
           else if (e.key === 'ArrowUp') row.previousElementSibling?.focus(), row.previousElementSibling?.click();
           else if (e.key === 'Delete' || e.key === 'Backspace') {
             // Destructive, so never a confirm dialog: an idle source clears, an on-air one hands focus to its
-            // clear button, where Enter is held like the mouse.
+            // clear button, where Enter is pressed twice.
             e.preventDefault();
             if (playing) clearBtn.focus();
             else clearSource(l);
@@ -194,7 +194,7 @@ export function mount(el, ctx) {
         { icon: 'edit', label: t('layers.renameItem'), onClick: rename },
         { icon: 'arrowUpDown', label: t('layers.layerItem'), onClick: editLayer },
         '-',
-        { icon: 'trash', label: t('layers.clear'), hold: !!playing, onClick: () => clearSource(l) },
+        { icon: 'trash', label: t('layers.clear'), confirm: !!playing, onClick: () => clearSource(l) },
       ];
     });
     return row;
@@ -295,8 +295,8 @@ export function mount(el, ctx) {
     rename: () => renameChannel(),
   });
   ctx.header.addSpacer();
-  const stopAllBtn = ctx.header.addButton({ icon: 'stop', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), hold: true, onClick: () => ctx.commands.run('ograf.stopAll') });
-  const clearAllBtn = ctx.header.addButton({ icon: 'trash', title: t('layers.clearAll'), hold: true, onClick: () => ctx.commands.run('ograf.clearAll') });
+  const stopAllBtn = ctx.header.addButton({ icon: 'stop', label: t('layers.stopAll'), title: t('layers.stopAllTitle'), confirm: true, onClick: () => ctx.commands.run('ograf.stopAll') });
+  const clearAllBtn = ctx.header.addButton({ icon: 'trash', title: t('layers.clearAll'), confirm: true, onClick: () => ctx.commands.run('ograf.clearAll') });
   // The shortcut hint is assigned in the Commands panel (ograf.stopAll/clearAll have no default keys).
   const syncTitles = () => {
     stopAllBtn.setTitle(ctx.commands.titleFor(t('layers.stopAllTitle'), 'ograf.stopAll'));

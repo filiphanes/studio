@@ -87,7 +87,7 @@
   "songs.exists": "“{title}” is already in this folder",
   "editor.save": "Save",
   "editor.saveTitle": "Save the song",
-  "editor.revert": "Drop the unsaved changes (hold)",
+  "editor.revert": "Drop the unsaved changes",
   "editor.help": "How to write a song",
   "editor.rename": "Click to rename the song",
   "editor.none": "Pick “Edit lyrics…” on a song in the Songs or Song panel.",

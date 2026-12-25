@@ -337,7 +337,7 @@ export function mount(el, ctx) {
         timeRow,
       ),
       ctx.ui.Section(
-        { title: t('inspector.data'), actions: ctx.ui.Btn({ size: 'xs', label: t('inspector.resetData'), title: t('inspector.resetDataTitle'), hold: true, onClick: resetData }) },
+        { title: t('inspector.data'), actions: ctx.ui.Btn({ size: 'xs', label: t('inspector.resetData'), title: t('inspector.resetDataTitle'), confirm: true, onClick: resetData }) },
         ...(fields.length ? fields : [ctx.ui.Empty(t('inspector.noFields'))]),
       ),
       tfBox,

@@ -646,8 +646,8 @@ test(
     assert.equal(await bus.kv.fetch('rundown/cue'), 'cue-l');
 
     // A follow cue publishes its schedule on the hub clock: the next row carries the countdown sweep, offset
-    // for a station that joins mid-wait (negative delay). Back cancels it everywhere; a tap on Reset does
-    // nothing while a held press resets the playhead.
+    // for a station that joins mid-wait (negative delay). Back cancels it everywhere; one click on
+    // Reset only asks, a second one resets the playhead.
     await bus.kv.put('rundown/list/show/cues/cue-n', { continue: 'follow', postWait: 10000 }, { merge: true });
     await bus.kv.put('rundown/cue', 'cue-n');
     await until(
@@ -715,21 +715,11 @@ test(
 
     const resetBtn = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title.startsWith('Playhead to the top'))`;
     await until(() => page1.eval(`(() => { const b = ${resetBtn}; return !!b && !b.disabled; })()`), { what: 'the enabled Reset button' });
-    const tap = await page1.eval(`(() => {
-      const b = ${resetBtn};
-      if (!b) return null;
-      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-      b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
-      return b.title;
-    })()`);
-    assert.ok(tap, 'the Reset header button exists');
+    await page1.eval(`${resetBtn}.click()`);
     await wait(800);
-    assert.equal((await bus.kv.fetch('rundown/live')).cue, 'cue-l', 'a tap on Reset does not reset the show');
-    await page1.eval(`(() => { const b = ${resetBtn}; window.__resetBtn = b; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); })()`);
-    await wait(250);
-    assert.equal((await bus.kv.fetch('rundown/live')).cue, 'cue-l', 'Reset fires only when the hold completes');
-    await until(async () => (await bus.kv.fetch('rundown/live'))?.cue == null, { what: 'the held Reset to fire' });
-    await page1.eval(`window.__resetBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))`);
+    assert.equal((await bus.kv.fetch('rundown/live')).cue, 'cue-l', 'one click on Reset does not reset the show');
+    await page1.confirm(resetBtn);
+    await until(async () => (await bus.kv.fetch('rundown/live'))?.cue == null, { what: 'the confirmed Reset' });
     const afterReset = await bus.kv.fetch('rundown/live');
     assert.equal(afterReset.cue, null);
     assert.equal(afterReset.index, -1);

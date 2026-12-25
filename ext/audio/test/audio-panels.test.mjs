@@ -171,26 +171,24 @@ test('mixer: faders, mutes and sends by touch, and what the desk does by itself'
   assert.equal(desk.sets.length, last, 'a finger still down from before moves nothing');
   assert.ok(await has('.wm-pinned .wm-strip'));
 
-  // A scene takes a hold.
+  // A scene takes a second tap.
   await click('.pane-toolbar .tb-btn[title^="Scenes"]');
   await shows(`[...document.querySelectorAll('.picker-item')].some((e) => e.textContent.includes('Sermon'))`, 'the scenes');
   await wait(300);
   await page.shot('mixer-scenes-tablet');
   await page.eval(`(() => { [...document.querySelectorAll('.picker-item')].find((e) => e.textContent.includes('Sermon')).setAttribute('data-test', 'scene'); })()`);
   await tap('[data-test=scene]', 80);
-  await wait(300);
-  assert.equal(desk.get('/$ctl/lib/$actidx'), 0, 'a tap recalls nothing');
-  if (!(await has('[data-test=scene]'))) {
-    await click('.pane-toolbar .tb-btn[title^="Scenes"]');
-    await page.eval(`(() => { [...document.querySelectorAll('.picker-item')].find((e) => e.textContent.includes('Sermon')).setAttribute('data-test', 'scene'); })()`);
-  }
-  await tap('[data-test=scene]', 900);
-  await until(() => desk.get('/$ctl/lib/$actidx') === 3, { what: 'the held scene' });
+  await shows(`document.querySelector('[data-test=scene].confirming') && document.querySelector('.confirm-hint:popover-open')`, 'the question');
+  await wait(350);
+  await page.shot('mixer-scenes-confirm');
+  assert.equal(desk.get('/$ctl/lib/$actidx'), 0, 'one tap recalls nothing');
+  await tap('[data-test=scene]', 80);
+  await until(() => desk.get('/$ctl/lib/$actidx') === 3, { what: 'the scene' });
   await shows(`document.querySelector(${sel('ch/12', '.wg-db')}).textContent === '-15.0'`, 'the levels of the scene');
   noErrors(page);
 });
 
-test('channel: the selected strip in detail, its curve, and phantom power behind a hold', { timeout: 100_000, skip }, async (t) => {
+test('channel: the selected strip in detail, its curve, and phantom power behind a second click', { timeout: 100_000, skip }, async (t) => {
   const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.36, a: pane('p1', 'audio/mixer'), b: pane('p2', 'audio/channel') };
   const { page, desk, bus, at, touch, tap, text, click, shows } = await open(t, tree, { width: 1600, height: 1000 });
   await shows(`document.querySelectorAll('.wc-sec').length > 8`, 'the sections of the first strip');
@@ -225,11 +223,11 @@ test('channel: the selected strip in detail, its curve, and phantom power behind
   await click('[data-section=dyn] .wc-switch');
   await until(() => desk.get('/ch/10/dyn/on') === 1, { what: 'the dynamics on' });
 
-  // Phantom: a tap does nothing, a hold switches it.
+  // Phantom: one tap only asks, a second one switches it.
   await tap('[data-phantom]', 60);
   await wait(300);
   assert.equal(desk.get('/ch/10/in/set/$vph'), 0);
-  await tap('[data-phantom]', 800);
+  await tap('[data-phantom]', 60);
   await until(() => desk.get('/ch/10/in/set/$vph') === 1, { what: 'phantom power' });
   await shows(`document.querySelector('[data-phantom]').textContent === '48 V on'`, 'its state');
 

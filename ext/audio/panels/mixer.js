@@ -98,7 +98,7 @@ function openDesk(container, ctx, deskId) {
         ? [
             { label: t('layer.edit'), icon: 'edit', onClick: () => edit(true) },
             ...(isMonitor(bank) ? [{ label: t('share.open'), icon: 'headphones', onClick: () => setTimeout(() => shareMix(ctx, layerMenu.el, bank)) }] : []),
-            { label: t('layer.delete', { name: bank.label }), icon: 'trash', hold: true, onClick: () => deleteLayer(ctx, bank) },
+            { label: t('layer.delete', { name: bank.label }), icon: 'trash', confirm: true, onClick: () => deleteLayer(ctx, bank) },
           ]
         : []),
     ],

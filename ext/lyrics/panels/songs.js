@@ -8,7 +8,7 @@
  *  - Click loads the song into the Song panel; double-click loads it and goes live; + adds it to the end of the
  *    Rundown open in this layout (the same cue a drag makes). The row's context menu (right-click, a long press)
  *    offers those two, then Edit lyrics… (the Inspector's song editor), Rename (the title, in its row: Enter or
- *    leaving the field renames, Escape leaves it as it was; the file keeps its format and folder) and Delete (hold).
+ *    leaving the field renames, Escape leaves it as it was; the file keeps its format and folder) and Delete (a second click confirms).
  *    A folder's menu renames or deletes it. Rundown cues of a renamed song follow it.
  *  - New song (header, or an empty folder) asks for a title and opens the editor; the first save makes the file.
  *  - Upload (files dropped on the list, or the button of an empty folder) adds .txt/.md/.xml/.json song files to
@@ -26,6 +26,7 @@ export function mount(el, ctx) {
   const L = lyrics(ctx);
 
   const query = van.state(ctx.state.get().query ?? '');
+  const searching = van.derive(() => !!query.val.trim()); // what the views follow: a keystroke draws nothing, its results do
   const results = van.state(null); // search response
   const folders = van.state([]); // [{ folder, count }] every folder, flat
   const level = van.state(ctx.state.get().folder ?? null); // the open folder, null at the root
@@ -59,8 +60,10 @@ export function mount(el, ctx) {
       else if (answered(err)) error.val = err.message;
     }
   };
-  const loadFolders = () => load(() => L.folders(), (v) => (folders.val = v));
-  const loadSongs = () => load(() => L.folder(level.val ?? ''), (v) => (songs.val = v));
+  /** The same list again leaves the rows as they are. */
+  const put = (state, list) => JSON.stringify(state.val) === JSON.stringify(list) || (state.val = list);
+  const loadFolders = () => load(() => L.folders(), (v) => put(folders, v));
+  const loadSongs = () => load(() => L.folder(level.val ?? ''), (v) => put(songs, v));
   const openLevel = (path) => {
     level.val = path || null;
     ctx.state.set({ folder: level.val });
@@ -111,7 +114,7 @@ export function mount(el, ctx) {
     try {
       const found = await L.search(q, 120);
       if (naming) return void (stale = true);
-      results.val = found;
+      put(results, found);
       error.val = null;
     } catch (err) {
       if (naming) return void (stale = true);
@@ -156,7 +159,7 @@ export function mount(el, ctx) {
       label: t(item.folder ? 'songs.renameFolder' : 'songs.renameSong'),
       onCommit: (name) => {
         host.textContent = name; // until the list is loaded again
-        saveName(item, name).then((ok) => ok || (host.textContent = item.name));
+        saveName(item, name).then((path) => path && path !== item.path || (host.textContent = item.name)); // refused, or the same name after all
       },
       onEnd: (byKey) => {
         naming = false;
@@ -172,10 +175,10 @@ export function mount(el, ctx) {
       const res = await L.rename(item.path, name);
       if (item.folder && level.val && (level.val === item.path || level.val.startsWith(`${item.path}/`))) openLevel(res.path + level.val.slice(item.path.length));
       reload();
-      return true;
+      return res.path;
     } catch (err) {
       failed(err);
-      return false;
+      return null;
     }
   };
   const remove = async (item) => {
@@ -188,7 +191,7 @@ export function mount(el, ctx) {
   };
   const manage = (item) => [
     { icon: 'edit', label: t('songs.rename'), onClick: () => rename(item) },
-    { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), hold: true, onClick: () => remove(item) },
+    { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), confirm: true, onClick: () => remove(item) },
   ];
 
   /** A new song in the open folder: its title, then the editor. The backend refuses a title that is no file name. */
@@ -334,13 +337,13 @@ export function mount(el, ctx) {
       },
       picker,
       // Only inside a folder (the root is the panel itself), and not for search results, which span folders.
-      () => (level.val && !query.val.trim() ? Crumbs() : span({ hidden: true })),
+      () => (level.val && !searching.val ? Crumbs() : span({ hidden: true })),
       div({ class: 'sc-scroll' }, () => {
         if (!online.val) return ctx.ui.Empty(t('common.backendDown'));
         if (error.val) {
           return div({}, ctx.ui.Banner({ level: 'err' }, error.val), div({ class: 'sc-row-acts' }, ctx.ui.Btn({ label: t('songs.retry'), icon: 'refresh', onClick: () => reload() })));
         }
-        if (query.val.trim()) {
+        if (searching.val) {
           const r = results.val;
           if (!r) return ctx.ui.Empty('…');
           if (!r.results.length) return ctx.ui.Empty(r.indexed < r.total ? t('noMatchesIndexing', { done: r.indexed, total: r.total }) : t('noMatches'));

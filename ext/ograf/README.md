@@ -111,7 +111,7 @@ of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_su
 
 - **A card shows** the manifest's `thumbnails` image, or else a live render with the graphic's default data.
 - **Rename and delete touch no files.** `ograf/names` maps an id to the operator's name, shown everywhere except `GET /graphics/{id}`,
-  which returns the manifest as its file has it. **Delete** (hold) hides a graphic completely, in `ograf/hidden`. Sources and cues name
+  which returns the manifest as its file has it. **Delete** hides a graphic completely, in `ograf/hidden`. Sources and cues name
   graphics by id, so a rename breaks nothing.
 - **Presets:** operators save a source's data as `ograf/presets/<id>` (`{ name, graphic, data, thumbnail?, updated }`): the Inspector's ★
   saves at once under the source's name, and the card's menu renames it and gives it a thumbnail. Fields that follow a link are left

@@ -676,9 +676,9 @@ const layoutMenu = (anchor, layout) => [
     },
   },
   { icon: 'copy', label: t('layouts.duplicate'), disabled: locked.val, onClick: () => saveAs(layout) },
-  ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), hold: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
+  ...(factoryOf(layout) ? [{ icon: 'reset', label: t('layouts.resetBuiltIn'), confirm: true, disabled: locked.val, onClick: () => resetBuiltInLayout(layout) }] : []),
   '-',
-  { icon: 'trash', label: t('layouts.delete'), hold: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
+  { icon: 'trash', label: t('layouts.delete'), confirm: true, disabled: locked.val || layouts.val.length <= 1, onClick: () => deleteLayout(layout) },
 ];
 
 const LayoutTabs = () =>

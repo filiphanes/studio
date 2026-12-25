@@ -27,7 +27,7 @@ const CSS = `
 .po-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .po-kbps { flex:none; font:600 10px/1 var(--mono); color:var(--text-faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .po-on { --h:24px; }
-.po-on.holding::part(button) { color:var(--text); background:color-mix(in srgb, var(--err) calc(var(--hold, 0) * 100%), var(--header-2)); }
+.po-on.confirming::part(button) { color:#fff; background:var(--err); }
 `;
 
 
@@ -38,7 +38,6 @@ export function mount(container, ctx) {
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   const outputs = new Map(); // output id → { record, on, status }
-  const heldOff = new Set(); // output ids whose hold completed: swallow the click the release generates
   let watchOff = null;
 
   const keyOf = (id) => `playout/${channel}/output/${id}`;
@@ -47,7 +46,7 @@ export function mount(container, ctx) {
 
   const engine = engineBanner(ctx, 'po-banner');
 
-  /** An on/off toggle whose off direction is held: a press turns on, a 550 ms hold turns off. */
+  /** An on/off toggle that turns on at once and off at a second click. */
   function outputToggle(id, on) {
     const toggle = h(
       'sc-toggle',
@@ -61,44 +60,7 @@ export function mount(container, ctx) {
       t('outputs.on'),
     );
     toggle.checked = on;
-    let suppressClick = false;
-    // Only an output that is on can be stopped by a hold. With the holdable off while off, a plain press
-    // (mouse or keyboard) keeps its native activation and turns the output on.
-    if (on) {
-      ctx.ui.holdable(toggle, {
-        onConfirm: () => {
-          suppressClick = true;
-          heldOff.add(id);
-          toggle.checked = false;
-          write(`${keyOf(id)}/on`, false);
-        },
-      });
-    } else {
-      // A new gesture starts from the off state: the release of an earlier hold, if its row re-rendered
-      // under the pointer, must not block this one.
-      const clear = () => heldOff.delete(id);
-      toggle.addEventListener('pointerdown', clear, { capture: true });
-      toggle.addEventListener('keydown', clear, { capture: true });
-    }
-    // The shadow button flips itself on click. Block that for every press while on: only the hold above
-    // may stop an output, and the click that follows a completed hold must not turn it back on.
-    toggle.addEventListener(
-      'click',
-      (e) => {
-        if (heldOff.delete(id)) {
-          e.preventDefault();
-          e.stopPropagation();
-        } else if (suppressClick) {
-          suppressClick = false;
-          e.preventDefault();
-          e.stopPropagation();
-        } else if (toggle.checked) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      },
-      { capture: true },
-    );
+    if (on) ctx.ui.confirmable(toggle, { onConfirm: () => write(`${keyOf(id)}/on`, false) });
     toggle.addEventListener('change', () => {
       if (toggle.checked) write(`${keyOf(id)}/on`, true);
     });
@@ -202,7 +164,6 @@ export function mount(container, ctx) {
     if (!prop) {
       if (value === undefined) {
         outputs.delete(id);
-        heldOff.delete(id);
         if (isSelected(selection.get(), 'output', channel, id)) clearSelection();
       } else entry.record = value;
     } else if (prop === 'on') {

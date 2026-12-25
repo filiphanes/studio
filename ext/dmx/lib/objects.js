@@ -11,7 +11,7 @@
  *    (`showTable`). A row click selects the object for the Inspector. Row states come from the kit (`.sc-tbl-row`
  *    is-live / is-next / is-warn).
  *  - Both: ＋ in the header, the empty state, the selection highlight, and each item's context menu: the panel's own
- *    items, then edit in the Inspector (selects it), duplicate, delete (hold).
+ *    items, then edit in the Inspector (selects it), duplicate, delete (a second click confirms).
  *
  *   mountObjects(el, ctx, (api) => ({
  *     kind, views: ['tiles', 'table'] | ['table'], view: default view,
@@ -189,14 +189,14 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
 
 // ───────────────────────── the view ─────────────────────────
 
-/** The default menu of a show object: edit in the Inspector (select it), duplicate, delete (hold). */
+/** The default menu of a show object: edit in the Inspector (select it), duplicate, delete (a second click confirms). */
 function baseMenu(api, r, { pick, duplicate, remove }) {
   const t = api.t;
   return [
     { icon: 'edit', label: t('objects.edit'), onClick: () => pick(r) },
     { icon: 'copy', label: t('objects.duplicate'), onClick: () => duplicate(r) },
     '-',
-    { icon: 'trash', label: t('objects.delete'), hold: true, onClick: () => remove(r) },
+    { icon: 'trash', label: t('objects.delete'), confirm: true, onClick: () => remove(r) },
   ];
 }
 

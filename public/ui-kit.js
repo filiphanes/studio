@@ -4,6 +4,7 @@
  * Helpers:   h(tag, props, ...children), rafThrottle(fn), clamp(), fmtNum()
  * Icons:     icon(name) / iconEl(value) — the one monochrome line set for every panel and action
  * Components: Btn(), IconBtn(), Field(), Card(), Grid(), Select()
+ * Confirm:   confirmable(btn, { onConfirm }) — a destructive control asks for a second click
  * Prompts:   promptPopover(anchor) — one field in a popover, never a modal
  * Popovers:  openMenu() / closeMenu() / keepMenu(), contextMenu(), endPressOnContextMenu(), placePicker(), pickerDismissed(), autocomplete()
  * Drag&drop: cueDrag() / hasCueDrop() / cueDrop() — offer content (a song, a media file, a graphic)
@@ -153,7 +154,7 @@ export function endPressOnContextMenu() {
  * Popup menu anchored to its trigger: a native popover="auto" (top layer, light dismiss, Esc),
  * placed in JS (script fallback included), arrow-key navigation via focusgroup (script fallback
  * without it). Keyboard opens focus the first item; closing returns focus to the trigger.
- * items: { label, icon?, title?, active?, disabled?, hold?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ * items: { label, icon?, title?, active?, disabled?, confirm?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
  * `at: { x, y }` opens it at a point (a right-click) instead of under the anchor; `detached` puts it in the body
  * rather than after the anchor (an anchor inside a list, whose children and keys must not see the menu).
  * `manual` drops the browser's light dismiss for a press outside, Esc or the window losing focus of its own: a menu
@@ -198,15 +199,15 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
       heading = it.group;
       return h('div', { class: 'picker-group', 'aria-hidden': 'true' }, it.group);
     }
-    // `hold` marks a destructive item: press and hold (or hold Enter/Space), never a dialog.
+    // `confirm` marks a destructive item: a second click runs it, never a dialog. The menu stays open for it.
     const btn = h(
       'button',
-      { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, ...(it.hold ? {} : { onclick: run(it.onClick) }) },
+      { type: 'button', class: cx('picker-item', it.active && 'active'), title: it.title ?? '', disabled: !!it.disabled, ...(it.confirm ? {} : { onclick: run(it.onClick) }) },
       h('span', { class: 'picker-ico', 'aria-hidden': 'true' }, iconEl(it.icon, { size: 14 })),
       it.label,
       it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
     );
-    if (it.hold) holdable(btn, { onConfirm: run(it.onClick) });
+    if (it.confirm) confirmable(btn, { onConfirm: run(it.onClick) });
     if (searchField) btn.dataset.search = [heading, it.label, it.hint, it.title].filter(Boolean).join(' ').toLowerCase();
     return btn;
   });
@@ -259,7 +260,7 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
     searchField.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        matches()[0]?.click();
+        if (!e.repeat) matches()[0]?.click(); // held, it would answer its own question (confirmable)
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const all = matches();
@@ -600,97 +601,71 @@ export function fmtNum(v, digits = 2) {
   return Number.isInteger(v) ? String(v) : v.toFixed(digits);
 }
 
-// One for the page, in the top layer: a panel's header and a scrolled list cut off whatever stands beside their controls.
-let holdHint = null;
-let holdHintTimer = 0;
-function hideHoldHint() {
-  clearTimeout(holdHintTimer);
-  if (holdHint?.matches(':popover-open')) holdHint.hidePopover();
+// The control whose first click asked, and the hint beside it: one of each for the page. The hint is in the top layer,
+// because a panel's header and a scrolled list cut off whatever stands beside their controls.
+let asking = null; // { btn, at, timer }
+let confirmHint = null;
+function stopAsking() {
+  if (!asking) return;
+  clearInterval(asking.timer);
+  asking.btn.classList.remove('confirming');
+  asking = null;
+  window.removeEventListener('pointerdown', onPressWhileAsking, true);
+  window.removeEventListener('keydown', onKeyWhileAsking, true);
+  if (confirmHint.matches(':popover-open')) confirmHint.hidePopover();
 }
-function showHoldHint(btn) {
-  hideHoldHint();
-  holdHint ??= h('div', { class: 'hold-hint', popover: 'manual', role: 'status' });
-  if (!holdHint.isConnected) document.body.append(holdHint);
-  holdHint.textContent = t('hold.hint');
-  holdHint.showPopover();
-  placePicker(btn, holdHint, { align: 'end' });
-  holdHintTimer = setTimeout(hideHoldHint, 1600);
+const onPressWhileAsking = (e) => e.composedPath().includes(asking.btn) || stopAsking();
+function onKeyWhileAsking(e) {
+  if (e.key === 'Enter' || e.key === ' ') return;
+  stopAsking();
+  if (e.key !== 'Escape') return;
+  // Escape takes the question back and nothing else (it also clears an output, or closes the menu).
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+function ask(btn) {
+  stopAsking();
+  const at = performance.now();
+  // It ends after a while, and at once when its control is gone (redrawn, its menu closed).
+  const follow = () => {
+    if (performance.now() - at > 4000 || btn.disabled || !btn.checkVisibility()) stopAsking();
+    else placePicker(btn, confirmHint, { align: 'end' });
+  };
+  asking = { btn, at, timer: setInterval(follow, 200) };
+  btn.classList.add('confirming');
+  window.addEventListener('pointerdown', onPressWhileAsking, true);
+  window.addEventListener('keydown', onKeyWhileAsking, true);
+  confirmHint ??= h('div', { class: 'confirm-hint', popover: 'manual', role: 'status' });
+  if (!confirmHint.isConnected) document.body.append(confirmHint);
+  confirmHint.textContent = t('confirm.hint');
+  confirmHint.showPopover();
+  follow();
 }
 
 /**
- * holdable(btn): press-and-hold-to-fire for destructive controls (blackout-adjacent buttons, kill, clear).
- * A plain click does nothing; the fill sweeps across the button while held and fires on completion.
- * Works with mouse, touch (long-press) and keyboard (hold Enter/Space). No margins, no dialogs.
- * The pointer is captured while held, so a hand that drifts off a small control keeps the hold; releasing early
- * or dragging clearly away (more than 24 px) cancels it. `onShort` runs when a press is released before it fired
- * (a plain click), so a control can say that it needs a hold.
+ * confirmable(btn, { onConfirm }): a destructive control (kill, clear, delete) that a second click confirms. The first
+ * click, or Enter, turns it red and says "Click again to confirm"; the second one runs `onConfirm()`. A press elsewhere,
+ * another key or 4 s without an answer take the question back. The second click of a double-click is no answer.
+ * The clicks stay at the control: the row or card it stands in does not see them.
  */
-export function holdable(btn, { ms = 550, onConfirm, onShort = null } = {}) {
+export function confirmable(btn, { onConfirm } = {}) {
   if (!btn || typeof onConfirm !== 'function') return btn;
-  // A plain click does nothing but say so: "Hold to confirm" stands at the control for a moment (and is its tooltip).
-  if (!btn.title) btn.title = t('hold.hint');
-  onShort ??= () => showHoldHint(btn);
-  let timer = null;
-  let raf = 0;
-  let origin = null;
-  const paint = (p) => btn.style.setProperty('--hold', p.toFixed(4));
-  const stop = (fire, { short = false } = {}) => {
-    if (!timer) return;
-    clearTimeout(timer);
-    cancelAnimationFrame(raf);
-    timer = null;
-    origin = null;
-    if (!fire && short) onShort?.();
-    if (fire) {
-      paint(1);
+  // In the capture phase: a control with a button of its own inside (sc-toggle) must not see the click either.
+  btn.addEventListener(
+    'click',
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (asking?.btn !== btn) return ask(btn);
+      if (performance.now() - asking.at < 300) return;
+      stopAsking();
       onConfirm();
-      setTimeout(() => {
-        btn.classList.remove('holding');
-        paint(0);
-      }, 180);
-    } else {
-      btn.classList.remove('holding');
-      paint(0);
-    }
-  };
-  const start = () => {
-    if (timer || btn.disabled) return;
-    hideHoldHint();
-    btn.classList.add('holding');
-    const t0 = performance.now();
-    timer = setTimeout(() => stop(true), ms);
-    const tick = () => {
-      paint(Math.min(1, (performance.now() - t0) / ms));
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-  };
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button === 0) {
-      e.preventDefault();
-      start();
-      if (!timer) return;
-      origin = { x: e.clientX, y: e.clientY };
-      try {
-        btn.setPointerCapture(e.pointerId);
-      } catch {
-        /* a synthetic or already-released pointer: the hold still runs, it just is not captured */
-      }
-    }
-  });
-  btn.addEventListener('pointermove', (e) => {
-    if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 24) stop(false);
-  });
-  btn.addEventListener('pointerup', () => stop(false, { short: true }));
-  btn.addEventListener('pointercancel', () => stop(false));
-  btn.addEventListener('keydown', (e) => {
-    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-      e.preventDefault();
-      start();
-    }
-  });
-  btn.addEventListener('keyup', (e) => (e.key === 'Enter' || e.key === ' ') && stop(false, { short: true }));
-  btn.addEventListener('contextmenu', (e) => timer && e.preventDefault()); // long-press on touch
+    },
+    true,
+  );
+  btn.addEventListener('dblclick', (e) => e.stopPropagation());
+  // A held Enter clicks at the keyboard's repeat rate: that is one press.
+  btn.addEventListener('keydown', (e) => e.repeat && e.key === 'Enter' && e.preventDefault());
   return btn;
 }
 
@@ -723,9 +698,9 @@ const { button: vbutton, div: vdiv, span: vspan, select: vselect, option: voptio
 
 /**
  * Flat button. `size` is sm | xs | icon; `active` fills with the accent. `icon` accepts a shared icon
- * name or legacy glyph. `hold: true` uses press-and-hold and calls onClick only on completion.
+ * name or legacy glyph. `confirm: true` calls onClick only on a second click (confirmable).
  */
-export function Btn({ label, icon, title, size = '', active = false, hold = false, onClick, class: cls = '', disabled = false, type = 'button', ...rest } = {}, ...children) {
+export function Btn({ label, icon, title, size = '', active = false, confirm = false, onClick, class: cls = '', disabled = false, type = 'button', ...rest } = {}, ...children) {
   const el = vbutton(
     {
       type,
@@ -733,14 +708,14 @@ export function Btn({ label, icon, title, size = '', active = false, hold = fals
       title: title ?? (typeof label === 'string' ? label : ''),
       'aria-label': title ?? (typeof label === 'string' ? label : ''),
       disabled,
-      ...(hold ? {} : { onclick: onClick }),
+      ...(confirm ? {} : { onclick: onClick }),
       ...rest,
     },
     icon ? vspan({ class: 'sc-btn-ico' }, iconEl(icon, { size: size === 'sm' ? 11 : size === 'xs' ? 10 : 13 })) : null,
     label != null ? vspan({ class: 'sc-btn-label' }, label) : null,
     ...children,
   );
-  if (hold) holdable(el, { onConfirm: onClick });
+  if (confirm) confirmable(el, { onConfirm: onClick });
   return el;
 }
 
@@ -1231,7 +1206,7 @@ export function channelPicker(
       if (items.length) items.push('-');
       items.push({ icon: 'edit', label: labels.rename ?? 'Rename', onClick: () => (rename ? rename(rec) : defaultRename(rec)) });
       if (menuAfter) items.push(...(menuAfter(api) ?? []));
-      items.push('-', { icon: 'trash', label: labels.remove ?? 'Remove', hold: true, onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
+      items.push('-', { icon: 'trash', label: labels.remove ?? 'Remove', confirm: true, onClick: () => (remove ? remove(rec) : defaultRemove(rec)) });
     } else if (menuAfter) {
       items.push(...(menuAfter(api) ?? []));
     }
@@ -1270,7 +1245,7 @@ export function channelPicker(
   }
 
   function defaultRemove(rec) {
-    // The menu item holds before it fires (no dialog); the record can be re-created from the menu.
+    // The menu item asks for a second click (no dialog); the record can be re-created from the menu.
     write(rec.id, null);
   }
 

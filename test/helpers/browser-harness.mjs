@@ -153,6 +153,14 @@ export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
     mouse(type, x, y, { buttons = 1 } = {}) {
       return send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
     },
+    /** Answer a control that asks for a second click (ui-kit confirmable); `js` is its element. */
+    async confirm(js) {
+      const [x, y] = await this.eval(`(() => { const e = ${js}; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      if (!(await this.eval(`${js}.matches('.confirming')`))) await this.click(x, y);
+      await until(() => this.eval(`!!document.querySelector('.confirming') && !!document.querySelector('.confirm-hint:popover-open')`), { what: `the question of ${js}` });
+      await wait(350); // the second click of a double-click is no answer
+      await this.click(x, y);
+    },
     /** Press and release a mouse button at a point (a right press fires `contextmenu` before the release). */
     async click(x, y, button = 'left') {
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });

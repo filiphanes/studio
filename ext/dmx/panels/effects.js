@@ -111,7 +111,7 @@ export function mount(el, ctx) {
       actions: (r, { duplicate, remove }) => [
         running(r) ? { icon: 'stop', title: t('effects.stop'), onClick: () => setLevel(r.id, 0) } : { icon: 'play', title: t('effects.start'), onClick: () => setLevel(r.id, 1) },
         { icon: 'copy', title: t('objects.duplicate'), onClick: () => duplicate(r) },
-        { icon: 'trash', title: t('objects.delete'), danger: true, hold: true, onClick: () => remove(r) },
+        { icon: 'trash', title: t('objects.delete'), danger: true, confirm: true, onClick: () => remove(r) },
       ],
     };
   });

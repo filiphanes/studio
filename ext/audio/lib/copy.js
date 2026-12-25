@@ -30,7 +30,7 @@ const APPLY_TIMEOUT_MS = 20_000;
 const STRIPS = (about) => stripsOf(about, (k) => k.detail);
 const OF_STRIPS = Object.keys(PARTS).filter((part) => !['effect', 'patch'].includes(part));
 export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targetsOf = STRIPS, parts: allowed = OF_STRIPS, many = 'copy.strips' }) {
-  const { h, Btn, Select, holdable } = ctx.ui;
+  const { h, Btn, Select, confirmable } = ctx.ui;
   const { t } = ctx;
   let open = false;
   let presets = new Map(); // id → record
@@ -50,12 +50,12 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     update();
   });
   const save = Btn({ label: t('copy.save'), icon: 'plus', onClick: () => savePreset() });
-  const remove = holdable(Btn({ label: t('copy.delete'), icon: 'trash' }), { onConfirm: () => ctx.kv.delete(PRESETS + from) });
+  const remove = confirmable(Btn({ label: t('copy.delete'), icon: 'trash' }), { onConfirm: () => ctx.kv.delete(PRESETS + from) });
   const note = h('div', { class: 'sc-hint' });
   const parts = h('div', { class: 'wy-row' });
   const picks = h('div', { class: 'wm-picks' });
-  const run = holdable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-copy': '' }), { onConfirm: () => copy() });
-  const back = holdable(h('button', { type: 'button', class: 'sc-btn', 'data-undo': '' }), { onConfirm: () => undoLast() });
+  const run = confirmable(h('button', { type: 'button', class: 'sc-btn sc-btn-primary', 'data-copy': '' }), { onConfirm: () => copy() });
+  const back = confirmable(h('button', { type: 'button', class: 'sc-btn', 'data-undo': '' }), { onConfirm: () => undoLast() });
   const status = h('span', { role: 'status' });
   const el = h(
     'div',

@@ -4,7 +4,7 @@
  * A cuelist's header: the button that folds its cues away, its name, where it is, its look (table, pictures of the stage), BACK / GO / OFF (the backend's
  * commands, or an absolute take with no backend) and ＋, which stores the programmer and the effects the operator runs
  * as a new cue after the last one. A click on the name selects the cuelist: the Inspector has its settings and level, and
- * Space and ← are for it. So they are for the cuelist that was used last. Its context menu deletes it (hold).
+ * Space and ← are for it. So they are for the cuelist that was used last. Its context menu deletes it (a second click confirms).
  * Both looks show a cue by its own image, else the colors the cue makes, or a picture of the stage in it
  * (lib/stage-pictures.js).
  * Tiles: a tile takes its cue; its name and number stand on the picture. The live tile has a red frame and the next one a green frame.
@@ -198,7 +198,7 @@ export function mount(el, ctx) {
         cell: (r) => [
           { icon: 'play', title: t('cues.take', { cue: fmtCue(r.id) }), onClick: () => pb.take(cl, r.id) },
           { icon: 'record', title: t('cues.update'), onClick: () => update(cl, r) },
-          { icon: 'trash', title: t('cues.delete'), danger: true, hold: true, onClick: () => ctx.kv.write(cueKey(cl, r.id), undefined) },
+          { icon: 'trash', title: t('cues.delete'), danger: true, confirm: true, onClick: () => ctx.kv.write(cueKey(cl, r.id), undefined) },
         ],
       },
     });
@@ -229,7 +229,7 @@ export function mount(el, ctx) {
       IconBtn({ icon: 'stop', title: t('playback.off'), onClick: act(pb.off) }),
       IconBtn({ icon: 'plus', title: t('cues.store'), onClick: () => store(cl) }),
     );
-    ctx.ui.contextMenu(head, () => [{ icon: 'trash', label: t('cues.deleteCuelist'), hold: true, onClick: () => removeCuelist(cl) }]);
+    ctx.ui.contextMenu(head, () => [{ icon: 'trash', label: t('cues.deleteCuelist'), confirm: true, onClick: () => removeCuelist(cl) }]);
     const body = h('div', { class: 'dmx-cl-body' });
     const part = { el: h('section', { 'data-cuelist': cl }, head, body), view: null, table: false };
     const press = (btn, on) => {

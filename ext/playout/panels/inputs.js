@@ -3,7 +3,7 @@
  *
  * Inputs are global, not per channel: a source is opened once and every layer that names it reads the same
  * graph. The table follows the records and the backend's read-only `status` / `tally` keys; a row is added from
- * the header menu by kind and removed with a press-and-hold. Clicking a row selects the input for the Inspector
+ * the header menu by kind and removed with a second click. Clicking a row selects the input for the Inspector
  * (../selection.js), which edits its schema form; double-clicking the name or kind cell edits that writable field
  * in place. The red row bar is program tally, the green one preview. The panel keeps no mirror: the table renders
  * what the watch delivers.

@@ -207,11 +207,7 @@ test('copying a strip’s settings, keeping them as a preset, and taking them ba
   desk.quiet('/ch/01/dyn/on', 1);
   desk.quiet('/ch/01/eq/on', 1);
   const { page, bus, q, shows, click, text } = await open(t, 'x32', desk, pane('p1', 'audio/channel'), { width: 1100, height: 800 });
-  const hold = async (selector) => {
-    await page.eval(`${q(selector)}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, isPrimary: true }))`);
-    await wait(700);
-    await page.eval(`${q(selector)}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, isPrimary: true }))`);
-  };
+  const confirm = (selector) => page.confirm(q(selector));
   const said = (pattern) => shows(`${pattern}.test(${q('.wy-foot [role=status]')}.textContent)`, `the word ${pattern}`);
   await shows(`!!${q('[data-section=eq] .wc-switch.on')}`, 'the first strip');
   await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => /^(Copy these|Kopírovať tieto)/.test(b.title)).click()`);
@@ -227,12 +223,12 @@ test('copying a strip’s settings, keeping them as a preset, and taking them ba
   desk.sets.length = 0;
   await click('[data-copy]');
   await wait(100);
-  assert.deepEqual(desk.sets, [], 'a press is no hold');
-  await hold('[data-copy]');
+  assert.deepEqual(desk.sets, [], 'one click only asks');
+  await confirm('[data-copy]');
   await said('/Choir, Piano/');
   assert.deepEqual([...new Set(desk.sets.map((s) => s.address))].sort(), ['/ch/02/dyn/on', '/ch/02/eq/on', '/ch/03/dyn/on', '/ch/03/eq/on'], 'what differed, and no gate');
   await page.shot('copy-done');
-  await hold('[data-undo]');
+  await confirm('[data-undo]');
   await said('/as before|pôvodný/');
   for (const n of [2, 3]) assert.deepEqual([desk.get(`/ch/0${n}/dyn/on`), desk.get(`/ch/0${n}/eq/on`)], [0, 0]);
   assert.equal(await page.eval(`${q('[data-undo]')}.hidden`), true);
@@ -248,7 +244,7 @@ test('copying a strip’s settings, keeping them as a preset, and taking them ba
   await bus.kv.put(key, { ...preset, desk: 'wing', values: { ...preset.values, 'eq/2/gain': 99 } });
   await page.eval(`(() => { const s = ${q('.wy select')}; s.value = ${JSON.stringify(key.split('/').at(-1))}; s.dispatchEvent(new Event('change')); })()`);
   await shows(`/WING/.test(${q('.wy-body > .sc-hint')}.textContent) && !!${q('.wy [data-pick="ch/1"]')}`, 'that it is from another make, and every strip to choose');
-  await hold('[data-copy]');
+  await confirm('[data-copy]');
   await said('/2 (Gain|Zisk)/');
   assert.equal(desk.get('/ch/02/dyn/on'), 1);
   await page.shot('preset');

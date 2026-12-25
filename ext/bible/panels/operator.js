@@ -178,6 +178,8 @@ export function mount(el, ctx) {
     }
   }
 
+  /** Whether two answers show the same: all but the verse asked for. */
+  const sameChapter = (a, b) => JSON.stringify({ ...a, verse: 0, vcount: 0 }) === JSON.stringify({ ...b, verse: 0, vcount: 0 });
   let seq = 0;
   async function lookup(params) {
     const my = ++seq;
@@ -189,7 +191,7 @@ export function mount(el, ctx) {
         return;
       }
       const before = view.val;
-      view.val = res;
+      if (!sameChapter(before, res)) view.val = res; // else its rows stay: only the selection moves
       if (before?.book !== res.book || before.chapter !== res.chapter) follow.restart();
       sel.val = res.verse ? { from: res.verse, to: res.verse + (res.vcount ?? 1) - 1 } : null;
       if (res.verse) anchor = res.verse;
@@ -381,7 +383,7 @@ export function mount(el, ctx) {
   };
   const Status = () => {
     const v = view.val;
-    return div({ class: 'scr-status', hidden: mode.val !== 'ref' }, v ? Chapters(v) : null, div({ class: 'scr-h' }, heading));
+    return div({ class: 'scr-status', hidden: () => mode.val !== 'ref' }, v ? Chapters(v) : null, div({ class: 'scr-h' }, heading));
   };
 
   const Body = () => {

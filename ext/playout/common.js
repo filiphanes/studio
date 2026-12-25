@@ -89,7 +89,7 @@ export const removeAction = (title, onRemove) => ({
   width: '32px',
   title: '',
   version: (r) => r.id,
-  cell: (r) => [{ icon: 'trash', title, danger: true, hold: true, onClick: () => onRemove(r.id) }],
+  cell: (r) => [{ icon: 'trash', title, danger: true, confirm: true, onClick: () => onRemove(r.id) }],
 });
 
 // ───────────────────────── a new record ─────────────────────────
