@@ -28,19 +28,19 @@ The only part that is built, besides the two native engines.
 | `clock.rs`, `mdns.rs` | the show clock; `<name>.local` |
 | `services.rs`, `control.rs`, `events.rs`, `log.rs` | the hub's own services (`hub/…`), events, log |
 
-`core/release` is the release tool (`cargo rel`), and `core/spike` holds the measurements behind MESH.md (`cargo spike`).
+`core/dev` holds the developer's commands (`cargo doctor`, `cargo engines`, `cargo ci`), `core/release` is the release tool (`cargo rel`), which also gathers what a release is made of (Node.js in `node.rs`, the third-party notices in `licenses.rs`), and `core/spike` holds the measurements behind MESH.md (`cargo spike`).
 
 Every backend is started detached and outlives a crash of the hub, whose next run adopts it (MESH.md "Local launch"). State is written to disk within 20 ms and synced every 2 s, so a hub that crashes under the on-air engines leaves state that matches what they run.
 
 ## Extensions: `ext/<id>`
 
-One folder each, described by a `manifest.json`. An extension can have a backend (Node or any executable), panels (`panels/*.js`), Inspector editors (`inspect/`), output pages for OBS and vMix, commands, a schema for its keys, events, translations (`locales/`), factory layouts (`layouts/`, seeded once per show), HTTP mounts, and `contributes` entries that plug into other extensions. A JS backend gets its `ctx` from `sdk/node/host.js`: parameters, channels, commands, files and the presenter kit are each a module beside it.
+One folder each, described by a `manifest.json`. An extension can have a backend (Node or any executable), panels (`panels/*.js`), Inspector editors (`inspect-*.js`), output pages for OBS and vMix, commands, a schema for its keys, events, translations (`locales/`), factory layouts (`layouts/`, seeded once per show), HTTP mounts, and `contributes` entries that plug into other extensions. A JS backend gets its `ctx` from `sdk/node/host.js`: parameters, channels, commands, files and the presenter kit are each a module beside it.
 
-[README.md](../README.md#extensions) lists the extensions.
+[README.md](../README.md#extensions) lists the extensions. The hub reads a second folder too, `ext/` in its working folder, for [the user's own](extensions.md#your-own-extensions): an update replaces the bundled ones and leaves these alone.
 
 ## UI: `public/`
 
-Plain ES2024 with [VanJS](https://vanjs.org), no build step. [importmap.json](../public/importmap.json) maps `@studio/*` to these modules.
+Plain ES2024 with [VanJS](https://vanjs.org), no build step. [importmap.json](../public/importmap.json) maps `@studio/*` to these modules, for backends too ([sdk/node/names.js](../sdk/node/names.js)).
 
 | Files | What |
 | --- | --- |

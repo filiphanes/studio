@@ -39,7 +39,7 @@ are needed system-wide.
 - The mixer wants a GL context. Without one it runs on per-pipeline contexts and pays the copy.
 
 ```bash
-make -C ext/gst/engine         # checks, builds and installs
+make -C ext/gst/engine         # checks, builds and installs (cargo engines gst does the same)
 make -C ext/gst/engine check   # only checks: GStreamer 1.24+ with its development files, and the common elements
 make -C ext/gst/engine test    # clippy and the Rust tests
 ```
@@ -87,8 +87,8 @@ in the engine.
 ### Running as a service
 
 On a dedicated video machine the engine runs as an operating-system service instead of being started by the
-agent (docs/MESH.md "Local launch"). `service/studio-gst.service` (systemd, one instance per node name:
-`systemctl enable --now studio-gst@video-a`) and `service/studio.gst.plist` (a launchd user agent, so screen
+agent (docs/MESH.md "Local launch"). `studio-gst.service` (systemd, one instance per node name:
+`systemctl enable --now studio-gst@video-a`) and `studio.gst.plist` (a launchd user agent, so screen
 outputs can open windows) start `gst-host` with:
 
 | variable | value |
@@ -182,10 +182,12 @@ keys are not held up. It waits 5 s at most: a pipeline that hangs in its plugin 
 is closed with pictures on their way) is left behind with its thread, logged as `a pipeline does not stop`. Only the shutdown stops pipelines inline. An input that holds the queue for 40 ms or
 more (two frames at 50p) is logged as `an input held the engine queue`, with what it was.
 
-**A branch comes off without the mixer's help.** Its pad is blocked, unlinked and stopped before
-the block is lifted, so a late picture is no error of the Channel. A branch that waits for room in a mixer that stands still is flushed after 1 s.
+**A branch comes off without the mixer's help.** What it still sends is dropped from
+the moment it goes until it has stopped, so a late picture is no error of the Channel. A branch that waits for room in a mixer that stands still is flushed after 1 s.
 Both mixers start at the present: the pipelines share the base time of the engine's start, and from running time 0 a Channel
-made hours later would first mix all those hours, with its inputs full.
+made hours later would first mix all those hours, with its inputs full. The engine sets that start itself at a mixer's
+first buffer: GStreamer 1.28's own `start-time-selection=now` locks the mixer out for good when a buffer comes before the
+mixer's thread has looked at the clock, as on a busy machine, and the Channel then never reports `playing`.
 
 **When a Producer is replaced,** a Channel that reads it re-plugs the branches of that producer: a branch left waiting at the
 old producer's hold or EOS is not reliably re-attached to the new `intersink`, which would freeze the channel after a media
@@ -280,7 +282,7 @@ A Capture opens one audio device and records it by track ([ext/playout](../playo
   `bars` bars, each the loudest of `step` columns: the last `span` columns, or everything since the recording began. The
   engine keeps at least the last 12 hours, 1.7 MB an hour for 48 channels.
 
-`src/capture/tests.rs` records test tones and reads the files back; what it costs is in ext/playout's README.
+`src/tests/capture.rs` records test tones and reads the files back; what it costs is in ext/playout's README.
 
 ## Samplers
 
@@ -306,7 +308,7 @@ A Sampler turns a picture into colors, for lights that follow it ([ext/dmx](../d
 - **Only what changed is sent,** and the last frame again once a second for a reader that has just come.
 - **Areas, `rate`, `fade` and `frames` change while it runs.** Another `source` starts it again.
 
-A palette (`sampler/palette.rs`) counts up to 4096 pixels of its area in boxes of similar colors and groups those by k-medians in
+A palette (`palette.rs`) counts up to 4096 pixels of its area in boxes of similar colors and groups those by k-medians in
 Oklab, where a distance is what an eye sees. The groups go on from the frame before, so a tone keeps its place in the list, and a new
 scene sorts them again by share. What is nearly black does not count, unless there is nothing else. Where there are fewer tones than
 `colors`, the most common ones come again with a share of 0. 8 tones take about 0.5 ms a frame (`cargo test --release palette_cost --
@@ -371,7 +373,7 @@ a branch a Channel hot-plugs gets the current record when it appears. RTSP mount
 `gst/producer/<id>/transport` has the shape and meaning of `public/media-channel.js` (`{ paused, position,
 startedAt, speed, loop, start, end, duration? }`, `startedAt` in hub ms). `transport.rs` ports `mediaElapsed`,
 `mediaLimit` and `mediaEnded` with JavaScript's `Number()` and truthiness rules, tested against the 52 cases of
-`ext/playout/test/vectors/transport.json` within 1e-9. The target is `mediaElapsed(record, hub now, loaded duration)`; the
+`ext/playout/test/transport.json` within 1e-9. The target is `mediaElapsed(record, hub now, loaded duration)`; the
 loaded duration (the pipeline's duration query) is the fallback duration, as for a loaded media element. The
 engine's own "at the limit" is `mediaEnded` without its `file` check (a transport has no file).
 
@@ -384,12 +386,15 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   segment stop, on a first record and on any change of `paused`, `position`, `startedAt` or `speed`. A change
   of `loop`, `start`, `end` or `duration` is kept for the drift check and the limit, and does not seek by
   itself. A seek the Producer cannot take yet (no pipeline, a state change under way, no hub clock sample, spec
-  state `null`, a Producer still `loading` its files) is pending: it runs when the pipeline settles in PAUSED or
-  PLAYING, or on the next tick. A seek the pipeline refuses is retried every 20 ms, up to 10 times, then on each tick:
-  `uridecodebin3` often refuses the first seek just after it prerolls, and a live source refuses every seek.
-- **Building with a transport.** A Producer whose transport exists when it is built starts at PAUSED; once it
-  has prerolled it seeks, then plays. The PAUSED of that preroll is not reported. A transport written before
-  its Producer (the replay order) is kept, like a runtime record.
+  state `null`, a Producer still `loading` its files, a source that has not delivered) is pending: it runs when the
+  pipeline settles in PAUSED or PLAYING, when the source delivers, or on the next tick. A seek the pipeline refuses is
+  retried every 20 ms, up to 10 times, then on each tick: a live source refuses every seek.
+- **Building with a transport.** A Producer whose transport exists when it is built starts at PAUSED; once its source has
+  delivered the first data of its streams it seeks, then plays. PAUSED alone does not say that: the silence beside a clip is
+  live, so its pipeline is PAUSED before the file is open, and a seek while `uridecodebin3` adds its decoders may leave
+  the clip without a picture. A stream that stays away for 500 ms after the other one, and a live source, are not waited for.
+  The PAUSED of that preroll is not reported. A transport written before its Producer (the replay order) is kept, like a
+  runtime record.
 - **Paused** (or `blank`, which freezes `mediaElapsed` too) runs a playing spec at PAUSED, on the committed
   frame. The status then says `paused`. A replaced spec keeps that rule (the target state uses the same
   effective state).
@@ -509,10 +514,25 @@ header of `engine/page/src/main.rs` has the protocol.
 - **Nobody is there to click:** dialogs (`alert`) are dismissed, pop-ups do not open, and sound plays without a
   gesture. Each page has an empty profile of its own, deleted when it ends, so logins do not last.
 
-**Install** once per engine machine, then restart the engine (turn the extension off and on):
+**Install** once per engine machine, as an extension of its own, `gst-page`: with Chromium it takes 350 to 470 MB, several
+times the size of everything else. Unpack `gst-page-<version>-<target>` from the release that the hub is from into the
+folder `ext/` beside the show's `data/` (for the Mac app `~/Library/Application Support/Studio Hub/ext`), then restart the
+engine (turn the extension off and on). The hub takes only the package of its own version, so an update of the hub needs a new one;
+the Extensions panel shows **Version** at an old one:
+
+```bash
+mkdir -p ext && curl -fL https://github.com/filiphanes/studio/releases/download/v1.0.0/gst-page-1.0.0-macos-arm64.tar.xz | tar -xJ -C ext
+```
+
+On Windows it is a `.zip`. On a Mac use the command: macOS refuses to start programs from an archive that a browser downloaded,
+unless you clear its mark first (`xattr -dr com.apple.quarantine ext/gst-page`). Linux also needs the libraries (`lib…`) in
+the table below. To take it away, delete `ext/gst-page`.
+
+**In a checkout** build it instead; what is built here comes before the package:
 
 ```bash
 make -C ext/gst/engine/page     # builds and installs; `make -C … test` runs its lint and unit tests
+cargo rel page                  # the package for this machine → dist/release/
 ```
 
 | OS | Needs, besides rustup |
@@ -521,9 +541,9 @@ make -C ext/gst/engine/page     # builds and installs; `make -C … test` runs i
 | Linux (Debian/Ubuntu) | `apt install build-essential cmake ninja-build libnss3 libatk-bridge2.0-0 libcups2 libgbm1 libxkbcommon0 libasound2t64 libxdamage1 libxrandr2 libxcomposite1 libxfixes3 libpango-1.0-0 libcairo2` |
 | Windows | Visual Studio C++ build tools, `winget install Kitware.CMake Ninja-build.Ninja ezwinports.make`; run it in Git Bash |
 
-It downloads Chromium once (about 150 MB, kept in `engine/page/.cef/`) and installs 350 to 470 MB into
-`bin/page/<goos>-<goarch>/`, which is why it is a step of its own and not in the releases. `STUDIO_GST_PAGE` names a
-`gst-page` elsewhere. Without it `gst/status#browser` is `null` and page inputs answer `no-browser`; everything else works.
+It downloads Chromium once (about 150 MB, kept in `engine/page/.cef/`) and installs into `bin/page/<goos>-<goarch>/`.
+`STUDIO_GST_PAGE` names a `gst-page` elsewhere. Without any, `gst/status#browser` is `null` and page inputs answer
+`no-browser`; everything else works.
 
 **Limits:**
 
@@ -714,7 +734,7 @@ element does not exist. Which pad transition playout runs underneath each effect
 [ext/playout](../playout/README.md), "Master FX".
 
 **Tests.** `mixer::master_fx` parses every name, checks the uniforms and the endpoints and peak of a CPU reference
-(`src/mixer/master_fx/tests.rs`), and `channel::tests` builds the real `glshader` and checks the passthrough switches
+(`src/tests/mixer_master_fx.rs`), and `channel::tests` builds the real `glshader` and checks the passthrough switches
 (`a_channel_hot_plugs_and_releases_color_branches`). The effects themselves are not read back from the GPU.
 
 **Measurement.** Eight live 1080p50 layers through the mixer and the pass (Apple M5 Pro,
@@ -747,7 +767,7 @@ All twelve are in `engine/src/probe.rs`, so `gst/status#elements` reports them:
 - **`stromdsp-broadcastprocessor`** adds 269 frames in `standard` mode at 48 kHz (5.60 ms, 257 at
   44.1 kHz, 133 in `low` mode); the channel budget is one frame at the channel rate (20 ms at 50p).
 - **License:** `MIT OR Apache-2.0`, copyright © 2026 Eyevinn Technology. Both license texts are in
-  [`third_party/strom-dsp/`](third_party/strom-dsp/); the upstream URL, revision, crate list and licensed
+  [`third_party/`](third_party/); the upstream URL, revision, crate list and licensed
   elements are recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 - **Cost** (Apple M5 Pro, Rust 1.100.1, GStreamer 1.28.9): a clean release build takes 32.4 s with the plugin against
   31.0 s without, and the binary is 16,753,744 B against 15,335,808 B (+1.35 MiB, +9.2 %).
@@ -809,7 +829,7 @@ port, a temporary home; `HUB_BIN` names another) and are skipped when `bin/<goos
   picture to a JPEG file, waits for `playing`, hides the layer with its `look` group and sees the file's growth drop. Then
   `gst-host` gets SIGKILL: `ext/gst/<agent>` comes back to `running` with a new pid, the units and the layer runtime are
   replayed from KV (the test writes nothing after the kill), and frames flow again. It also opens a 640×360 window and then a
-  full-screen one and checks them on screen with `test/helpers/windows.swift` (macOS; skipped without a window server). A run
+  full-screen one and checks them on screen with `test/windows.swift` (macOS; skipped without a window server). A run
   takes about 12 s.
 - **`gst-mirror`** runs two agents: a file only one of them has, a newer upload, a missing file, the first agent gone, a merged
   listing, a prefetched folder kept copied through an upload, a copy evicted to make room, and a copy removed after its source

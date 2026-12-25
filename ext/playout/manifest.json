@@ -101,7 +101,7 @@
           "playout.layer",
           "playout.master"
         ],
-        "module": "inspect/item.js"
+        "module": "inspect-item.js"
       }
     },
     "dmx.picture": {

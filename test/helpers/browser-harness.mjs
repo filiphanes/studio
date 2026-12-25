@@ -6,7 +6,6 @@
  * used); `setup(home)` prepares files or extra extensions before it starts and `env` adds variables.
  */
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
@@ -27,19 +26,47 @@ export const CHROME =
 
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
+/** Waits until a child process has ended, `ms` at most. Unlike a race with `wait`, it leaves no timer that keeps the test file running. */
+export function exited(proc, ms = 10_000) {
+  if (!proc || proc.exitCode != null || proc.signalCode != null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      proc.off('exit', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    proc.once('exit', done);
   });
 }
 
-export async function until(fn, { timeout = 15_000, interval = 100, what = 'condition' } = {}) {
+/** Ends a browser and waits until it is gone, so that its profile can be deleted. */
+export async function killBrowser(chrome) {
+  if (!chrome || chrome.exitCode != null || chrome.signalCode != null) return;
+  chrome.kill('SIGKILL');
+  await exited(chrome, 2000);
+}
+
+/**
+ * A port nobody listens on. Not one the system gives (`listen(0)`): those are also the ports of outgoing connections, so
+ * another process could take it before the test does.
+ */
+export async function freePort() {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const free = await new Promise((resolve) => {
+      const srv = net.createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, '0.0.0.0', () => srv.close(() => resolve(true)));
+    });
+    if (free) return port;
+  }
+}
+
+/** Waits until `fn` gives something true. It asks often at first and then less, up to every 100 ms, unless `interval` says how often. */
+export async function until(fn, { timeout = 15_000, interval = 0, what = 'condition' } = {}) {
   const end = Date.now() + timeout;
+  let pause = interval || 10;
   let last;
   while (Date.now() < end) {
     try {
@@ -48,7 +75,8 @@ export async function until(fn, { timeout = 15_000, interval = 100, what = 'cond
     } catch (err) {
       last = err;
     }
-    await wait(interval);
+    await wait(pause);
+    if (!interval) pause = Math.min(100, pause * 1.4);
   }
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
@@ -114,7 +142,12 @@ export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
       return this;
     },
     navigate: (url) => send('Page.navigate', { url }),
-    reload: () => send('Page.reload', { ignoreCache: false }),
+    /** Resolves once the new page answers: the old one still does for a moment. */
+    async reload() {
+      await this.eval('void (window.__reloading = true)');
+      await send('Page.reload', { ignoreCache: false });
+      await until(() => this.eval('!window.__reloading'), { interval: 20, what: 'the page again' });
+    },
     addInitScript: (source) => send('Page.addScriptToEvaluateOnNewDocument', { source }),
     resize: (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }),
     mouse(type, x, y, { buttons = 1 } = {}) {
@@ -183,7 +216,7 @@ export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, s
     // Ask first: backends outlive a killed agent (local launch), and this one may have started some already.
     if (hub && hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(10_000)]);
+      await exited(hub);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     if (!reuse) await fsp.rm(home, { recursive: true, force: true });
@@ -197,7 +230,7 @@ export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, s
     async stop({ keep = false } = {}) {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       if (!keep) await fsp.rm(home, { recursive: true, force: true });

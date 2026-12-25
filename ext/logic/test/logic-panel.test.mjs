@@ -8,20 +8,20 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+/** The panel moves the focus on by itself only where there is a mouse, and a CI runner has none. */
+const MOUSE = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
@@ -49,14 +49,14 @@ test('logic panel: a rule is built from sources, conditions and targets, and sho
   hub.stderr.on('data', (d) => (log += d));
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
   const DEBUG_PORT = await freePort();
-  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', `--user-data-dir=${profile}`, 'about:blank']);
+  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', MOUSE, `--user-data-dir=${profile}`, 'about:blank']);
   chrome.stderr.on('data', () => {});
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${PORT}` });
   t.after(async () => {
     chrome.kill('SIGKILL');
     bus.close();
     hub.kill('SIGINT');
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await wait(200);
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});

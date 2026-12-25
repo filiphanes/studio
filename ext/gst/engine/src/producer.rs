@@ -36,6 +36,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, ensure};
 use gst::prelude::*;
@@ -60,6 +61,12 @@ pub const SILENCE_RATE: u32 = 200;
 
 /// The event that tells the readers of a picture that no frame follows for now.
 pub const CLIP_END: &str = "studio-clip-end";
+
+/// The application message a Producer posts once its source has delivered (`Producer::delivers`).
+pub const DELIVERS: &str = "studio-delivers";
+
+/// How long a stream that the spec names may stay away after the other one came: a file may lack it.
+const STREAM_WAIT: Duration = Duration::from_millis(500);
 
 /// One producer, as the JS templates or a user write it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -104,6 +111,7 @@ pub struct Producer {
     /// The live tail targets; `linked()` reads them when asked (a dynamic pad links after spawn).
     #[cfg_attr(not(test), allow(dead_code))]
     targets: Arc<Targets>,
+    delivered: Arc<Mutex<Delivered>>,
     /// Every element of the producer by name: the user bin's elements and the tails, for prop groups.
     elements: BTreeMap<String, gst::Element>,
 }
@@ -176,6 +184,14 @@ impl Producer {
         if audio_fallback {
             attach_silence(&pipeline, &targets.audio.sink)?;
         }
+        let awaited: Vec<&gst::Pad> = [(&video.entry, video_fallback), (&audio.entry, audio_fallback)]
+            .into_iter()
+            .filter_map(|(entry, fallback)| (!fallback).then_some(entry))
+            .collect();
+        let delivered = Arc::new(Mutex::new(Delivered { missing: awaited.len(), since: None }));
+        for entry in awaited {
+            watch_delivery(&pipeline, entry, &delivered);
+        }
         if !video_fallback || !audio_fallback {
             watch_sources(&user, &targets);
         }
@@ -192,6 +208,7 @@ impl Producer {
             pipeline,
             user,
             targets,
+            delivered,
             elements,
         };
         Ok(producer)
@@ -215,6 +232,17 @@ impl Producer {
             .set_state(state)
             .with_context(|| format!("producer {:?} cannot go to {state:?}", self.spec.id))?;
         Ok(())
+    }
+
+    /// Whether the source has delivered, so that it can be sought. PAUSED does not say so: the filler of a clip without sound
+    /// is live, and a live pipeline is PAUSED at once. `uridecodebin3` refuses a seek while it opens its file, and one that
+    /// comes while it adds its decoders may leave it without a picture for good. A live source delivers only in PLAYING, so it
+    /// is not waited for.
+    pub fn delivers(&self) -> bool {
+        let delivered = *self.delivered.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        delivered.missing == 0
+            || delivered.since.is_some_and(|since| since.elapsed() >= STREAM_WAIT)
+            || self.user.state(gst::ClockTime::ZERO).0 == Ok(gst::StateChangeSuccess::NoPreroll)
     }
 
     pub fn duration(&self) -> Option<f64> {
@@ -323,6 +351,37 @@ fn announce_the_end(sink: &gst::Element) -> anyhow::Result<()> {
             gst::PadProbeReturn::Ok
         });
     Ok(())
+}
+
+/// What the source of a Producer has delivered: how many of its streams have not come yet, and when the first one came.
+#[derive(Debug, Clone, Copy)]
+struct Delivered {
+    missing: usize,
+    since: Option<Instant>,
+}
+
+/// Notes the first data at `entry`, a tail's sink pad, and posts `DELIVERS` when no stream is missing any more.
+fn watch_delivery(pipeline: &gst::Pipeline, entry: &gst::Pad, delivered: &Arc<Mutex<Delivered>>) {
+    let (pipeline, delivered) = (pipeline.downgrade(), delivered.clone());
+    entry.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST | gst::PadProbeType::EVENT_DOWNSTREAM,
+        move |_, info| {
+            // A stream may begin with a gap, or be empty.
+            if info.event().is_some_and(|event| !matches!(event.type_(), gst::EventType::Gap | gst::EventType::Eos)) {
+                return gst::PadProbeReturn::Ok;
+            }
+            let mut delivered = delivered.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            delivered.since.get_or_insert_with(Instant::now);
+            delivered.missing -= 1;
+            if delivered.missing == 0
+                && let Some(pipeline) = pipeline.upgrade()
+            {
+                let message = gst::message::Application::builder(gst::Structure::new_empty(DELIVERS)).src(&pipeline).build();
+                let _ = pipeline.post_message(message);
+            }
+            gst::PadProbeReturn::Remove
+        },
+    );
 }
 
 /// The GStreamer error as the text a user reads (the top-level message, then its cause).
@@ -600,4 +659,5 @@ fn attach_silence(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<(
 }
 
 #[cfg(test)]
+#[path = "tests/producer.rs"]
 mod tests;

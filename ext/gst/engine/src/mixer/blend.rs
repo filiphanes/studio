@@ -171,4 +171,5 @@ pub fn argb_of_rgba(rgba: u32) -> u32 {
 }
 
 #[cfg(test)]
+#[path = "../tests/mixer_blend.rs"]
 mod tests;

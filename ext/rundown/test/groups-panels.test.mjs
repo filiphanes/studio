@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { readRundown, split } from '../store.js';
 
 test('rundown groups: files dropped, folded, dragged, played and edited', { timeout: 100_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {

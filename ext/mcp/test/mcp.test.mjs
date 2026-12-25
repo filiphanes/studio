@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchKey } from '../../../public/keyexpr.js';
 import { activate } from '../backend.js';
-import { createHttp } from '../server/http.js';
-import { createTools } from '../server/tools.js';
+import { createHttp } from '../http.js';
+import { createTools } from '../tools.js';
 
 const LYRICS = {
   id: 'lyrics',

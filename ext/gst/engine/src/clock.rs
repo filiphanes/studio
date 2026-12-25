@@ -137,4 +137,5 @@ async fn sample(
 }
 
 #[cfg(test)]
+#[path = "tests/clock.rs"]
 mod tests;

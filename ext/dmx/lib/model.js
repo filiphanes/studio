@@ -25,7 +25,7 @@ const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 /** The record kinds, as their KV segment. */
 export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'interface', 'scenery'];
 
-/** Lowercase record enums → the engine's ints (engine/src/dmx_show.h, dag/dmxe.h). */
+/** Lowercase record enums → the engine's ints (engine/src/dmx_show.h, dmxe.h). */
 export const ENUMS = {
   blend: { ltp: 0, htp: 1, min: 2, mult: 3 },
   res: { '8bit': 0, '16bit': 1 },

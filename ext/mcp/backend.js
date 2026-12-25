@@ -2,9 +2,9 @@
  * MCP backend: the Model Context Protocol server an agent talks to.
  *
  * One HTTP mount and one JSON-RPC dispatcher. The manifest lists `"http": ["/mcp"]`, so the hub forwards
- * /mcp on its own port here as `ext/mcp/@http`; `server/http.js` is the Streamable HTTP framing (POST,
- * JSON replies, no SSE stream), `server/mcp.js` the protocol methods, `server/tools.js` the six tools
- * and `server/catalog.js` the discovery document they read from the catalog domain.
+ * /mcp on its own port here as `ext/mcp/@http`; `http.js` is the Streamable HTTP framing (POST,
+ * JSON replies, no SSE stream), `mcp.js` the protocol methods, `tools.js` the six tools
+ * and `catalog.js` the discovery document they read from the catalog domain.
  *
  * Why the descriptions are so short: an agent does not need the show described to it up front. It
  * needs to know that `studio_catalog` answers what exists, and the five verbs to act on the answer.
@@ -12,9 +12,9 @@
  * here the day an extension changes.
  */
 import { handle } from '../../sdk/node/ext-http.js';
-import { createHttp } from './server/http.js';
-import { createProtocol } from './server/mcp.js';
-import { createTools } from './server/tools.js';
+import { createHttp } from './http.js';
+import { createProtocol } from './mcp.js';
+import { createTools } from './tools.js';
 
 export async function activate(ctx) {
   const { definitions, handlers } = createTools(ctx);

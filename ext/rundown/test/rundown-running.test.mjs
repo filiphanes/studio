@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { CHROME, ROOT, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { readRundown, split } from '../store.js';
 
 const cue = (id, title, actions, more = {}) => ({ id, title, actions: actions.map(([key, value]) => ({ op: 'set', key, value })), ...more });
@@ -32,6 +32,7 @@ function wav(seconds, rate = 8000) {
 test('rundown: running cues, their progress and stops, and the fields of a graphic', { timeout: 110_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
   const { hub, page, bus } = await startStation(t, {
+    setup: (home) => fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true }),
     prefix: 'studio-running-',
     layout: 'running',
     width: 1200,

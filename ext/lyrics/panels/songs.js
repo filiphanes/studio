@@ -130,6 +130,7 @@ export function mount(el, ctx) {
     const row = div(
       {
         class: 'lyr-folder',
+        'data-path': f.path,
         tabindex: '0',
         onmousedown: keepNaming,
         onclick: () => isNaming(row) || openLevel(f.path),
@@ -139,13 +140,16 @@ export function mount(el, ctx) {
       span({ class: 'lyr-fname' }, f.name),
       span({ class: 'lyr-fcount' }, String(f.count)),
     );
-    return withMenu(row, () => manage(row, '.lyr-fname', { path: f.path, name: f.name, folder: true }));
+    return withMenu(row, () => manage({ path: f.path, name: f.name, folder: true }));
   };
 
   // ── rename and delete (the backend keeps both inside the song library) ──
   const failed = (err) => ctx.toast?.(t('songs.failed', { error: err.message }), 'error');
-  /** Rename in the row itself: `host` is the element with its name. */
-  const rename = (row, host, item) => {
+  /** Rename in the row itself, as it is in the list now: the list may have been drawn again while the menu was open. */
+  const rename = (item) => {
+    const row = el.querySelector(`${item.folder ? '.lyr-folder' : '.lyr-song'}[data-path="${CSS.escape(item.path)}"]`);
+    if (!row) return; // renamed or deleted elsewhere meanwhile
+    const host = row.querySelector(item.folder ? '.lyr-fname' : '.lyr-t');
     naming = true;
     ctx.ui.inlineEdit(host, {
       value: item.name,
@@ -182,8 +186,8 @@ export function mount(el, ctx) {
       failed(err);
     }
   };
-  const manage = (row, name, item) => [
-    { icon: 'edit', label: t('songs.rename'), onClick: () => rename(row, row.querySelector(name), item) },
+  const manage = (item) => [
+    { icon: 'edit', label: t('songs.rename'), onClick: () => rename(item) },
     { icon: 'trash', label: t(item.folder ? 'songs.deleteFolder' : 'songs.delete'), hold: true, onClick: () => remove(item) },
   ];
 
@@ -213,6 +217,7 @@ export function mount(el, ctx) {
     const row = div(
       {
         class: 'lyr-song',
+        'data-path': s.path,
         tabindex: '0',
         draggable: 'true', // drag into the Rundown to make it a cue
         ondragstart: (e) => (isNaming(row) ? e.preventDefault() : ctx.ui.cueDrag(e, { item: 'lyrics.song', value: s.path, title: s.title })), // typing a name: a drag selects its text
@@ -244,7 +249,7 @@ export function mount(el, ctx) {
       { icon: 'plus', label: t('songs.addToRundown'), onClick: () => addToRundown(s) },
       '-',
       { icon: 'edit', label: t('songs.edit'), onClick: () => L.edit(s.path) },
-      ...manage(row, '.lyr-t', { path: s.path, name: s.title }),
+      ...manage({ path: s.path, name: s.title }),
     ]);
   };
 

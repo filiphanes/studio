@@ -298,4 +298,5 @@ fn unique(id: String, taken: &mut HashSet<String>) -> String {
 }
 
 #[cfg(test)]
+#[path = "tests/devices.rs"]
 mod tests;

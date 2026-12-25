@@ -9,7 +9,7 @@ so a show machine compiles nothing.
 | Version | 3.9.0 | the copy in that package |
 | License | **MIT**: [`LICENSE`](vendor/julusian-midi-3.9.0/LICENSE) | **MIT** with a request: [`LICENSE-RtMidi`](vendor/julusian-midi-3.9.0/LICENSE-RtMidi) |
 
-**Copied, unmodified:** `LICENSE` and `prebuilds/midi-<platform>/node-napi-v7.node` for macOS (arm64, x64), Linux with
+**Copied, unmodified:** `LICENSE` and `prebuilds/midi-<platform>/node-napi-v7.node`, here `midi-<platform>.node`, for macOS (arm64, x64), Linux with
 glibc (arm64, x64) and Windows (x64), the platforms Studio Hub is released for. `LICENSE-RtMidi` is the notice of
 `vendor/rtmidi/RtMidi.h`. The package's JavaScript and its other platforms are left out: `native.js` loads the binary
 itself.

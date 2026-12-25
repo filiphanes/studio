@@ -375,7 +375,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return song;
   }
 
-  // ── the song editor (inspect/song.js) ──
+  // ── the song editor (inspect-song.js) ──
   const readRaw = (abs) =>
     fsp.readFile(abs, 'utf8').catch((err) => {
       if (err.code === 'ENOENT') return null;

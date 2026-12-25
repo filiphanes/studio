@@ -2,7 +2,7 @@
 //!
 //! Ported from Eyevinn/strom, commit b06d0a99bfad93d633a8fe6e653d124cb55a1209 (`backend/src/gst/shaders/mod.rs`
 //! and `backend/src/gst/shaders/glsl/wipe_*.glsl`). Copyright (c) 2025 Eyevinn Technology AB, licensed under
-//! the Apache License, Version 2.0; a copy is in `ext/gst/third_party/strom/LICENSE-APACHE`. See
+//! the Apache License, Version 2.0; a copy is in `ext/gst/third_party/strom-LICENSE-APACHE`. See
 //! `ext/gst/THIRD_PARTY.md`.
 //!
 //! The channel graph puts a `glshader` with [`FRAGMENT`] (the ported Strom wipe shader, `wipe.glsl`) in
@@ -491,4 +491,5 @@ fn heart_scale(q: (f32, f32)) -> f32 {
 }
 
 #[cfg(test)]
+#[path = "../tests/mixer_wipe.rs"]
 mod tests;

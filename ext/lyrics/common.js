@@ -2,7 +2,7 @@
  * Shared bits of the lyrics panels: styles, the song-search API and the library's requests.
  */
 
-/** The selection kind of a song (`id`: its path), which the Inspector opens in inspect/song.js. */
+/** The selection kind of a song (`id`: its path), which the Inspector opens in inspect-song.js. */
 export const SONG_KIND = 'lyrics.song';
 
 export const CSS = `

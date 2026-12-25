@@ -1,18 +1,20 @@
 # The Studio Hub core: the embedded Zenoh router (bus, storage, queryables, liveliness) with its plugins
 # linked statically, the HTTP server, persistence and the extension process manager. One static binary.
 [workspace]
-# The release tool (core/release) shares this lock file and target folder.
-members = [".", "release"]
+# The release tool (core/release) and the developer's commands (core/dev) share this lock file and target folder.
+members = [".", "release", "dev"]
 
 # The project's version: the hub reports it, and the release tool names the archives and checks v* tags by it.
 [workspace.package]
 version = "1.0.0"
+license = "GPL-3.0-only"
 
 [package]
 name = "studio-agent"
 version.workspace = true
 edition = "2024"
 rust-version = "1.92"
+license.workspace = true
 publish = false
 
 [dependencies]
@@ -27,6 +29,8 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# The versions of the hub that an extension names.
+semver = "1"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

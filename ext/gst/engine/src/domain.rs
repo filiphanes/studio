@@ -49,7 +49,7 @@ use crate::holds::{Holds, PropTarget};
 use crate::kv::{Change, Event, Publish, Streams, send_stream};
 use crate::mirror::Mirror;
 use crate::owner::{self, Owners};
-use crate::producer::Producer;
+use crate::producer::{DELIVERS, Producer};
 use crate::rtsp::{self, MountSpec};
 use crate::sampler::{Sampler, SamplerSpec};
 use crate::spec_error::SpecError;
@@ -126,6 +126,7 @@ impl Input {
             Self::Pipeline { unit, message, .. } => {
                 let kind = match message {
                     PipelineMessage::State(_) => "state",
+                    PipelineMessage::Delivers => "delivers",
                     PipelineMessage::Eos => "eos",
                     PipelineMessage::Error { .. } => "error",
                     PipelineMessage::Warning { .. } => "warning",
@@ -159,6 +160,8 @@ const RETIRE_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq)]
 pub enum PipelineMessage {
     State(gst::State),
+    /// A Producer's source has delivered (`Producer::delivers`).
+    Delivers,
     Eos,
     Error {
         message: String,
@@ -1473,6 +1476,13 @@ impl Engine {
                 }
                 self.settled(key, state_name(state));
             }
+            PipelineMessage::Delivers => {
+                if let UnitKey::Producer(id) = key
+                    && self.transports.get(id).is_some_and(|follow| follow.pending)
+                {
+                    self.seek_transport(id);
+                }
+            }
             PipelineMessage::Eos => self.eos(key),
             PipelineMessage::Warning { message, element } => {
                 tracing::info!(unit = %key.spec_key(), %message, ?element, "unit warning");
@@ -1662,10 +1672,8 @@ impl Engine {
             }
             Ok(false) => follow.pending = true,
             Err(err) => {
-                // A prerolled pipeline may refuse its first seek (uridecodebin3 just after PAUSED, the usual case
-                // of a producer built under an existing transport record): retry it soon, not at the next tick,
-                // so a clip on a timed take is not late. A source that keeps refusing (a live one) is tried on
-                // each tick.
+                // A pipeline may refuse a seek for a moment: retry it soon, not at the next tick, so a clip on a timed take is
+                // not late. A source that keeps refusing (a live one) is tried on each tick.
                 if follow.pending {
                     tracing::debug!(producer, %err, "the transport seek failed again");
                 } else {
@@ -1695,6 +1703,9 @@ impl Engine {
         let Some(Live::Producer(live)) = &unit.live else {
             return Ok(false);
         };
+        if !live.delivers() {
+            return Ok(false);
+        }
         let pipeline = live.pipeline().clone();
         let (_, current, _) = pipeline.state(gst::ClockTime::ZERO);
         if !matches!(current, gst::State::Paused | gst::State::Playing) {
@@ -2059,6 +2070,7 @@ fn watch_bus(
             gst::MessageType::Error,
             gst::MessageType::Warning,
             gst::MessageType::Eos,
+            gst::MessageType::Application,
             gst::MessageType::StateChanged,
             gst::MessageType::Element,
             gst::MessageType::Latency,
@@ -2167,6 +2179,11 @@ fn watch_bus(
                     let _ = pipeline.recalculate_latency();
                     continue;
                 }
+                gst::MessageView::Application(message)
+                    if message.structure().is_some_and(|structure| structure.name() == DELIVERS) =>
+                {
+                    PipelineMessage::Delivers
+                }
                 gst::MessageView::Eos(_) => PipelineMessage::Eos,
                 gst::MessageView::StateChanged(change)
                     if from_pipeline && change.pending() == gst::State::VoidPending =>
@@ -2212,4 +2229,5 @@ pub async fn run(
 }
 
 #[cfg(test)]
+#[path = "tests/domain.rs"]
 mod tests;

@@ -25,7 +25,7 @@ const extensions = fs
 /** The browser modules of an extension that render UI: panels, contributed views and their shared module. */
 function uiFiles(id) {
   const dir = path.join(EXT, id);
-  return [...jsIn(path.join(dir, 'panels')), ...jsIn(path.join(dir, 'inspect')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
+  return [...jsIn(path.join(dir, 'panels')), ...jsIn(dir).filter((f) => path.basename(f).startsWith('inspect-')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
 }
 
 const ICONS = new Set([...fs.readFileSync(path.join(ROOT, 'public', 'icons.js'), 'utf8').matchAll(/^ {2}([a-zA-Z][a-zA-Z0-9]*):/gm)].map((m) => m[1]));
@@ -174,7 +174,7 @@ test('no two extensions ship a factory layout with the same id', () => {
 });
 
 test('a field that searches its owner (x-ui.suggest) names a request that extension serves, or the keys to offer', () => {
-  const graphics = path.join(ROOT, 'files', 'ograf', 'graphics');
+  const graphics = path.join(ROOT, 'ograf', 'graphics');
   const files = [
     ...extensions.map((id) => path.join(EXT, id, 'manifest.json')),
     ...fs.readdirSync(graphics, { recursive: true }).filter((f) => f.endsWith('.ograf.json')).map((f) => path.join(graphics, f)),

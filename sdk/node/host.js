@@ -22,7 +22,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { format } from 'node:util';
 import { BusClient, elected } from '../../public/bus-client.js';
-import { NativeSession } from './zenoh/session.js';
+import { NativeSession } from './zenoh.js';
 import { createCommands } from './commands.js';
 import { createEvents } from '../../public/events.js';
 import { backendFiles } from './files.js';
@@ -32,6 +32,7 @@ import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
 import { describe, serveDescription } from './describe.js';
 import { failure } from './values.js';
+import './names.js';
 
 // The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
 console.warn = (...args) => void process.stderr.write(`${format(...args).replace(/^/gm, '⚠ ')}\n`);

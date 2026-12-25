@@ -1114,4 +1114,5 @@ struct Negotiated {
 }
 
 #[cfg(test)]
+#[path = "tests/webrtc.rs"]
 mod tests;

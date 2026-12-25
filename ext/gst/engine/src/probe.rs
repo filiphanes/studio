@@ -255,4 +255,5 @@ pub async fn run(
 }
 
 #[cfg(test)]
+#[path = "tests/probe.rs"]
 mod tests;

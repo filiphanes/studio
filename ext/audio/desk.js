@@ -58,7 +58,7 @@ async function inChunks(list, fn) {
 export function createDesk(id, { bus, kv, params, log, warn }) {
   let core = new Set(); // what the mixer shows of this desk
   const extra = new Set(); // parameters a set named that no view mirrors (a cue switching an EQ on)
-  const open = new Map(); // `ch/1` → { tokens, timer, params }
+  const open = new Map(); // `ch/1` → { tokens, timer, params, desk: the session it was read from }
   const dirty = new Map(); // parameter → value reported and not written yet
   const setting = new Set(); // parameters a set is waiting for: their reports are written once it is settled
   let session = null; // the connected desk, once it has been read
@@ -207,6 +207,8 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
         await setStatus({ state: 'syncing', ...known, error: '' });
         await sync(desk);
         session = desk;
+        // Opened after `sync` had read the open ones: until now there was no session to read them from.
+        await Promise.all([...open].filter(([, entry]) => entry.desk !== desk).map(([strip]) => load(strip, desk)));
         await vcas.connected(`${known.type} ${known.address}`);
         attempt = 0;
         const { identity } = desk;
@@ -407,6 +409,7 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
     if (!desk || !entry) return;
     const found = opens(desk.desk, strip) ? await desk.detail(strip) : null;
     if (open.get(strip) !== entry) return; // closed meanwhile
+    entry.desk = desk;
     const before = entry.params;
     entry.params = new Set(found?.keys());
     if (!found) return void (await Promise.all([dropKeys([...before]), dropDef(strip)]));

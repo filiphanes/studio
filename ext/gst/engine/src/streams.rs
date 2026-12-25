@@ -268,4 +268,5 @@ impl Meter {
 }
 
 #[cfg(test)]
+#[path = "tests/streams.rs"]
 mod tests;

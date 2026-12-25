@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { cellAt, gridCells, gridValues, watchGrid } from './grid.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, until } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';

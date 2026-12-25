@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { NativeSession } from '../sdk/node/zenoh/session.js';
+import { NativeSession } from '../sdk/node/zenoh.js';
 import { wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

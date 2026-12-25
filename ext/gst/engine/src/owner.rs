@@ -151,4 +151,5 @@ pub fn track(owners: &mut Owners, event: Event) {
 }
 
 #[cfg(test)]
+#[path = "tests/owner.rs"]
 mod tests;

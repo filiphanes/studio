@@ -7,10 +7,8 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -19,30 +17,19 @@ import { BusClient } from '../public/bus-client.js';
 import { intersects, keyKind, matchKey } from '../public/keyexpr.js';
 import { Kv } from '../public/kv.js';
 import { decode, encodeJSON, JSON_ENCODING } from '../public/payload.js';
-import { NativeSession } from '../sdk/node/zenoh/session.js';
+import { NativeSession } from '../sdk/node/zenoh.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { CongestionControl, Locality } from '../public/zenoh-native/types.js';
-import { until, wait } from './helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const td = new TextDecoder();
 
-function freeTcpPort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
-
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-native-'));
-  const [port, zenohPort, wsPort] = [await freeTcpPort(), await freeTcpPort(), await freeTcpPort()];
+  const [port, zenohPort, wsPort] = [await freePort(), await freePort(), await freePort()];
   let log = '';
   const hub = spawn(BIN, [], {
     env: {
@@ -69,7 +56,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

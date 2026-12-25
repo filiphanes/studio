@@ -2,7 +2,7 @@
 //! its media at the position the record names on the hub clock: the record has the shape and meaning of
 //! `public/media-channel.js` (`{ paused, position, startedAt, speed, loop, start, end, duration? }`), and the
 //! target is computed with the Rust ports of `mediaElapsed`, `mediaLimit` and `mediaEnded` below, which match
-//! `ext/playout/test/vectors/transport.json`.
+//! `ext/playout/test/transport.json`.
 //!
 //! The domain engine (`domain.rs`) owns one `Follow` per transport key and drives it: a seek (`FLUSH |
 //! ACCURATE`) on a change of `paused`, `position`, `startedAt` or `speed`, an optional drift check every 500 ms
@@ -332,4 +332,5 @@ pub fn seek(pipeline: &gst::Pipeline, seek: &Seek) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "tests/transport.rs"]
 mod tests;

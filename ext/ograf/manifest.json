@@ -80,7 +80,7 @@
         "kinds": [
           "ograf.source"
         ],
-        "module": "inspect/source.js"
+        "module": "inspect-source.js"
       }
     }
   },

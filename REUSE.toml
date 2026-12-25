@@ -1,0 +1,151 @@
+# Whose work each file is and under which licence, in the format of https://reuse.software. Studio Hub is GPL-3.0-only;
+# the parts below are other people's. LICENSES/ holds the texts.
+#
+# - Add an entry together with the files it covers. For one file the last matching entry counts.
+# - SPDX-PackageName and SPDX-PackageDownloadLocation put an entry into the THIRD_PARTY_NOTICES.txt of a release,
+#   which the release tool writes (core/release/src/licenses.rs) together with the Rust crates, the C libraries and
+#   Node.js. LICENSE and NOTICE files among an entry's files are copied into it whole.
+# - A licence has to be one that GPL-3.0 code may ship with: the tool holds the list, and its tests check this file.
+# - How a part was changed, and how to update it, is in the extension's THIRD_PARTY.md.
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "Studio Hub contributors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# ── the UI ────────────────────────────────────────────────────────────
+
+[[annotations]]
+path = "public/vendor/**"
+SPDX-FileCopyrightText = "2023 VanJS (Vanilla JavaScript)"
+SPDX-License-Identifier = "MIT"
+SPDX-PackageName = "VanJS 1.6.1"
+SPDX-PackageDownloadLocation = "https://github.com/vanjs-org/van"
+
+# ── lighting ──────────────────────────────────────────────────────────
+
+[[annotations]]
+path = "ext/dmx/viz/**"
+SPDX-FileCopyrightText = ["Timé Kadel and contributors", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only"
+SPDX-PackageName = "ASLS Studio, the 3D visualizer"
+SPDX-PackageDownloadLocation = "https://github.com/ASLS-org/studio"
+
+[[annotations]]
+path = ["ext/dmx/viz/arrange.js", "ext/dmx/viz/orbit.js", "ext/dmx/viz/scenery.js", "ext/dmx/viz/three.js"]
+SPDX-FileCopyrightText = "Studio Hub contributors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "ext/dmx/vendor/three-*/**"
+SPDX-FileCopyrightText = "2010-2026 three.js authors"
+SPDX-License-Identifier = "MIT"
+SPDX-PackageName = "three.js 0.185.1"
+SPDX-PackageDownloadLocation = "https://github.com/mrdoob/three.js"
+
+[[annotations]]
+path = "ext/dmx/lib/icons.js"
+SPDX-FileCopyrightText = ["2020-2026 Paweł Kuna", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "Tabler Icons"
+SPDX-PackageDownloadLocation = "https://github.com/tabler/tabler-icons"
+
+[[annotations]]
+path = "ext/dmx/gobos/**"
+SPDX-FileCopyrightText = ["Massimo Callegari and the QLC+ contributors", "Studio Hub contributors"]
+SPDX-License-Identifier = "Apache-2.0"
+SPDX-PackageName = "QLC+, the gobos"
+SPDX-PackageDownloadLocation = "https://github.com/mcallegari/qlcplus"
+
+[[annotations]]
+path = "ext/dmx/engine/src/yyjson.*"
+SPDX-FileCopyrightText = "2020 YaoYuan <ibireme@gmail.com>"
+SPDX-License-Identifier = "MIT"
+SPDX-PackageName = "yyjson"
+SPDX-PackageDownloadLocation = "https://github.com/ibireme/yyjson"
+
+# The engine core compiled with zig, which links its C library in.
+[[annotations]]
+path = "ext/dmx/lib/show.wasm"
+SPDX-FileCopyrightText = ["Studio Hub contributors", "2005-2020 Rich Felker, et al.", "the wasi-libc authors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "wasi-libc and musl, in the engine compiled for the browser"
+SPDX-PackageDownloadLocation = "https://github.com/WebAssembly/wasi-libc"
+
+# ── MIDI ──────────────────────────────────────────────────────────────
+
+[[annotations]]
+path = "ext/midi/vendor/julusian-midi-*/**"
+SPDX-FileCopyrightText = ["2011-2021 Justin Latimer", "2022 Julian Waller", "2003-2023 Gary P. Scavone"]
+SPDX-License-Identifier = "MIT"
+SPDX-PackageName = "node-midi 3.9.0 with RtMidi"
+SPDX-PackageDownloadLocation = "https://github.com/Julusian/node-midi"
+
+# ── video ─────────────────────────────────────────────────────────────
+
+[[annotations]]
+path = ["ext/gst/engine/src/mixer/wipe.*", "ext/gst/engine/src/mixer/master_fx.*", "ext/gst/third_party/strom-LICENSE-*"]
+SPDX-FileCopyrightText = ["2025 Eyevinn Technology AB", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND (MIT OR Apache-2.0)"
+SPDX-PackageName = "Strom, the wipes and master effects"
+SPDX-PackageDownloadLocation = "https://github.com/Eyevinn/strom"
+
+# ── graphics ──────────────────────────────────────────────────────────
+
+[[annotations]]
+path = "ograf/graphics/ebu-ograf/**"
+SPDX-FileCopyrightText = "2026 European Broadcasting Union (EBU)"
+SPDX-License-Identifier = "MIT"
+SPDX-PackageName = "OGraf example graphics"
+SPDX-PackageDownloadLocation = "https://github.com/ebu/ograf"
+
+# These three embed the Open Sans font and lottie-web.
+[[annotations]]
+path = [
+  "ograf/graphics/ebu-ograf/bar-chart/graphic.mjs",
+  "ograf/graphics/ebu-ograf/bar-chart/lib/**",
+  "ograf/graphics/ebu-ograf/headline/graphic.mjs",
+  "ograf/graphics/ebu-ograf/headline/lib/**",
+  "ograf/graphics/ebu-ograf/weather/graphic.mjs",
+  "ograf/graphics/ebu-ograf/weather/lib/**",
+]
+SPDX-FileCopyrightText = ["2026 European Broadcasting Union (EBU)", "2015 Bodymovin", "2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans)"]
+SPDX-License-Identifier = "MIT AND OFL-1.1"
+SPDX-PackageName = "Open Sans and lottie-web 5.12.2, in the OGraf example graphics"
+SPDX-PackageDownloadLocation = "https://github.com/airbnb/lottie-web"
+
+[[annotations]]
+path = "ograf/paper-shaders/**"
+SPDX-FileCopyrightText = ["the Paper Shaders authors", "Studio Hub contributors"]
+SPDX-License-Identifier = "Apache-2.0"
+SPDX-PackageName = "Paper Shaders 0.0.77"
+SPDX-PackageDownloadLocation = "https://github.com/paper-design/shaders"
+
+[[annotations]]
+path = "ograf/graphics/broadcast/neon_text.mjs"
+SPDX-FileCopyrightText = ["Giana (https://codepen.io/giana/pen/qmKNeE)", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "CSS-only shimmering neon text, in the graphic Neon text"
+SPDX-PackageDownloadLocation = "https://codepen.io/giana/pen/qmKNeE"
+
+[[annotations]]
+path = "ograf/graphics/broadcast/metallic_text.mjs"
+SPDX-FileCopyrightText = ["TajShireen (https://codepen.io/TajShireen/pen/LYyOzJL)", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "Metallic Bordered Text with CSS, in the graphic Metallic text"
+SPDX-PackageDownloadLocation = "https://codepen.io/TajShireen/pen/LYyOzJL"
+
+[[annotations]]
+path = "ograf/graphics/broadcast/morphing_text.mjs"
+SPDX-FileCopyrightText = ["Álvaro (https://codepen.io/alvarotrigo/pen/eYEqPZa)", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "Dark Text Animation, in the graphic Morphing text"
+SPDX-PackageDownloadLocation = "https://codepen.io/alvarotrigo/pen/eYEqPZa"
+
+[[annotations]]
+path = "ograf/graphics/broadcast/stacked_text.mjs"
+SPDX-FileCopyrightText = ["Álvaro (https://codepen.io/alvarotrigo/pen/gOJRYRz)", "Studio Hub contributors"]
+SPDX-License-Identifier = "GPL-3.0-only AND MIT"
+SPDX-PackageName = "Pure CSS Text Animation, in the graphic Stacked text"
+SPDX-PackageDownloadLocation = "https://codepen.io/alvarotrigo/pen/gOJRYRz"

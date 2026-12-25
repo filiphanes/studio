@@ -7,6 +7,7 @@ name = "studio-release"
 version.workspace = true
 edition = "2024"
 rust-version = "1.92"
+license.workspace = true
 publish = false
 
 [[bin]]
@@ -14,13 +15,19 @@ name = "release"
 path = "src/main.rs"
 
 [dependencies]
+studio-dev = { path = "../dev" }
 anyhow = "1"
 flate2 = "1"
 tar = "0.4"
+# xz, built from its own sources with the tool.
+liblzma = { version = "0.4", default-features = false, features = ["parallel", "static"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 hex = "0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# REUSE.toml, for the third-party notices.
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 # The smoke test speaks to the release's router as any Zenoh client does (TCP).
 zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

@@ -4,11 +4,11 @@
 //
 // The release tool (core/release/src/macos.rs) compiles it with swiftc into the bundle; there is no Xcode project.
 //
-// Environment, for the smoke test and power users (the hub reads its own variables too, e.g. ZENOH_PORT):
+// Environment, for the smoke test and power users (the hub reads its own variables too, e.g. ZENOH_PORT and STUDIO_NODE;
+// without that it runs the Node.js beside it, Contents/MacOS/node):
 //   PORT                   the HTTP port (default 8080)
 //   STUDIO_APP_HOME        the working folder (data/, files/ and the log; default as above, log in ~/Library/Logs)
 //   STUDIO_APP_HEADLESS=1  no browser and no dialogs
-//   STUDIO_NODE            the node executable for JavaScript extensions (default: looked up, see findNode)
 import AppKit
 
 let environment = ProcessInfo.processInfo.environment
@@ -31,42 +31,6 @@ func probe(_ done: @escaping (Bool) -> Void) {
         let ok = (res as? HTTPURLResponse)?.statusCode == 200
         DispatchQueue.main.async { done(ok) }
     }.resume()
-}
-
-/// The output of a short command, or nil when it fails or takes longer than `timeout` seconds.
-func output(_ path: String, _ args: [String], timeout: Double = 3) -> String? {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: path)
-    p.arguments = args
-    let pipe = Pipe()
-    p.standardOutput = pipe
-    p.standardError = FileHandle.nullDevice
-    p.standardInput = FileHandle.nullDevice
-    let done = DispatchSemaphore(value: 0)
-    p.terminationHandler = { _ in done.signal() }
-    guard (try? p.run()) != nil else { return nil }
-    if done.wait(timeout: .now() + timeout) == .timedOut {
-        p.terminate()
-        return nil
-    }
-    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return p.terminationStatus == 0 ? text : nil
-}
-
-/// Node.js for the JavaScript extensions. An app started from Finder gets PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
-/// besides STUDIO_NODE and this PATH: the login shell's PATH (Homebrew's shellenv lives in .zprofile), the usual
-/// install folders, and the newest nvm version.
-func findNode() -> String? {
-    if let node = environment["STUDIO_NODE"], !node.isEmpty { return node }
-    var dirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-    let shell = environment["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
-    if let path = output(shell, ["-l", "-c", "printf %s \"$PATH\""]) { dirs += path.split(separator: ":").map(String.init) }
-    let user = fm.homeDirectoryForCurrentUser.path
-    dirs += ["/opt/homebrew/bin", "/usr/local/bin", "\(user)/.volta/bin", "\(user)/.local/bin", "\(user)/.asdf/shims", "\(user)/.local/share/mise/shims"]
-    let nvm = "\(user)/.nvm/versions/node"
-    let versions = ((try? fm.contentsOfDirectory(atPath: nvm)) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-    dirs += versions.map { "\(nvm)/\($0)/bin" }
-    return dirs.map { "\($0)/node" }.first { fm.isExecutableFile(atPath: $0) }
 }
 
 /// The menu bar icon: the app's ring and dot, as a template image (it follows the menu bar's appearance).
@@ -146,8 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         var env = environment
         env["STUDIO_HOME"] = home.path
-        let node = findNode()
-        if let node { env["STUDIO_NODE"] = node }
 
         let p = Process()
         p.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/studio-agent")
@@ -172,15 +134,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hub = p
         state.title = "Starting on port \(port)…"
         waitUntilUp(since: Date())
-        if node == nil && !headless {
-            let alert = NSAlert()
-            alert.messageText = "Node.js was not found"
-            alert.informativeText = "Studio Hub runs, but its bundled extensions need Node.js 22 or newer. Install it, then quit and open Studio Hub again."
-            alert.addButton(withTitle: "Download Node.js")
-            alert.addButton(withTitle: "Continue")
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "https://nodejs.org/")!) }
-        }
     }
 
     private func waitUntilUp(since: Date) {

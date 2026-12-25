@@ -139,4 +139,5 @@ pub fn configure_pipeline(pipeline: &gst::Pipeline) {
 }
 
 #[cfg(test)]
+#[path = "tests/engine_context.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 //! The smoke test: starts a built executable in an empty folder and checks what a fresh install must do — serve
-//! the UI, unpack and seed the bundled files, run the bundled extension backends (needs Node.js), answer the OGraf
-//! API, carry bus, queryable and KV traffic through its Zenoh router, accept the WebSocket browsers use, and stop
-//! cleanly.
+//! the UI, run the bundled extension backends, answer the OGraf API, carry bus,
+//! queryable and KV traffic through its Zenoh router, accept the WebSocket browsers use, and stop cleanly. A release has
+//! its Node.js beside the executable; this machine's own is then hidden from the hub, since a show machine may have none.
 
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -114,7 +114,12 @@ fn run(exe: &Path, home: &PathBuf) -> bool {
             return false;
         }
     };
-    let mut child = match Command::new(exe)
+    let bundled = exe.with_file_name(NODE).is_file();
+    let mut command = Command::new(exe);
+    if bundled {
+        hide_node(&mut command);
+    }
+    let mut child = match command
         .args(["--port", &port.to_string(), "--zenoh-port", "0", "--ws-port", "0", "--rest-port", "0", "--no-scouting", "--no-mdns"])
         .current_dir(home)
         .env("STUDIO_MDNS", "0")
@@ -154,12 +159,9 @@ fn run(exe: &Path, home: &PathBuf) -> bool {
         let status = http_get(port, p).map(|(s, _)| s).unwrap_or(0);
         r.check(&format!("GET {p}"), status == 200, if status == 200 { String::new() } else { format!("status {status}") });
     }
-    let count = |dir: &str| std::fs::read_dir(home.join("files").join("ograf").join(dir)).map(|d| d.count()).unwrap_or(0);
-    let (graphics, paper) = (count("graphics"), count("paper-shaders"));
-    r.check("bundled files seeded into ./files", graphics > 0 && paper > 0, format!("{graphics} graphics, {paper} paper-shaders"));
     r.check("the WebSocket listener browsers use accepts an upgrade", ws_port > 0 && websocket_upgrade(ws_port), format!("ws://127.0.0.1:{ws_port}"));
 
-    let node = which("node").is_some() || std::env::var_os("STUDIO_NODE").is_some();
+    let node = bundled || path_folders().iter().any(|d| d.join(NODE).is_file()) || std::env::var_os("STUDIO_NODE").is_some();
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
     if zenoh_port > 0 {
         rt.block_on(bus_checks(&mut r, zenoh_port, node, port));
@@ -188,9 +190,16 @@ fn run(exe: &Path, home: &PathBuf) -> bool {
     r.ok
 }
 
-fn which(cmd: &str) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { format!("{cmd}.exe") } else { cmd.to_string() };
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(&exe)).find(|p| p.is_file())
+const NODE: &str = if cfg!(windows) { "node.exe" } else { "node" };
+
+fn path_folders() -> Vec<PathBuf> {
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default()
+}
+
+/// Starts a command as on a machine without Node.js.
+fn hide_node(command: &mut Command) {
+    let without = path_folders().into_iter().filter(|d| !d.join(NODE).is_file());
+    command.env_remove("STUDIO_NODE").env("PATH", std::env::join_paths(without).unwrap_or_default());
 }
 
 /// The first reply of a get, decoded as JSON (None on no reply or an error reply).
@@ -235,8 +244,9 @@ async fn bus_checks(r: &mut Report, zenoh_port: u16, node: bool, http_port: u16)
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         r.check("extension backends running (Node)", rundown == "running" && ograf == "running", format!("rundown={rundown} ograf={ograf}"));
-        let graphics = get_json(http_port, "/ograf/v1/graphics").and_then(|v| v["graphics"].as_array().map(Vec::len)).unwrap_or(0);
-        r.check("OGraf Server API with the bundled graphics", graphics > 0, format!("{graphics} graphics"));
+        // Graphics are a download of their own (graphics.rs), so the list is there and empty.
+        let answered = get_json(http_port, "/ograf/v1/graphics").is_some_and(|v| v["graphics"].is_array());
+        r.check("OGraf Server API", answered, "");
     }
 
     // pub/sub
@@ -284,7 +294,9 @@ pub fn smoke_app(app: &Path) -> bool {
     let launcher = app.join("Contents").join("MacOS").join("Studio Hub");
     println!("▸ smoke test: {} on port {port} (in {})", app.file_name().unwrap_or_default().to_string_lossy(), home.display());
     let mut r = Report { ok: true };
-    let mut child = match Command::new(&launcher)
+    let mut command = Command::new(&launcher);
+    hide_node(&mut command);
+    let mut child = match command
         .env("PORT", port.to_string())
         .env("STUDIO_APP_HOME", &home)
         .env("STUDIO_APP_HEADLESS", "1")
@@ -320,6 +332,13 @@ pub fn smoke_app(app: &Path) -> bool {
         r.check("the launcher starts the hub", true, format!("{:.1}s", started.elapsed().as_secs_f64()));
         r.check("the hub runs from the embedded app", info["packaged"] == true, "");
         r.check("the working folder holds data/ and files/", home.join("data").is_dir() && home.join("files").is_dir(), home.display().to_string());
+        let asked = Instant::now();
+        let mut answered = false;
+        while !answered && asked.elapsed() < Duration::from_secs(20) {
+            answered = get_json(port, "/ograf/v1/graphics").is_some_and(|v| v["graphics"].is_array());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        r.check("the extensions run on the app's own Node.js", answered, "");
         r.check("the log is written", std::fs::metadata(home.join("studio-agent.log")).is_ok(), "");
         #[cfg(unix)]
         unsafe {

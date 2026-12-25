@@ -126,4 +126,5 @@ fn flags_value(ty: glib::Type, json: &Json) -> anyhow::Result<glib::Value> {
 }
 
 #[cfg(test)]
+#[path = "tests/props.rs"]
 mod tests;

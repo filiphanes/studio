@@ -12,16 +12,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../store.js';
 
@@ -43,7 +41,7 @@ const CHROME =
 async function startHub({ seed }, attempt = 0) {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-panels-'));
   await writeState(home, seed);
-  await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
+  await fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'media', 'loops'), { recursive: true });
   for (const file of ['walk-in.mp4', 'loops/sunset.mp4']) await fsp.writeFile(path.join(home, 'files', 'ograf', 'media', file), 'x');
@@ -70,7 +68,7 @@ async function startHub({ seed }, attempt = 0) {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     // a free-port probe is a TOCTOU: something else may take the port before the hub binds it — just retry
@@ -84,7 +82,7 @@ async function startHub({ seed }, attempt = 0) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

@@ -7,7 +7,7 @@
  * Header: song search, the section-label toggle (off by default, saved per panel), then the presenter transport
  * shared with the Bible (ctx.presenter.transport): previous, NEXT and BLANK (the two controls used all service)
  * and clear (held). The loaded song is a heading above the verses. Its edit button, the context menu of a verse or of
- * the heading, and the command "Edit the loaded song" open it in the Inspector's editor (inspect/song.js), at that verse.
+ * the heading, and the command "Edit the loaded song" open it in the Inspector's editor (inspect-song.js), at that verse.
  * Commands (see the manifest; keys are reassignable in the Commands panel): H blank (anywhere) · with the panel
  * focused: → ↓ Space PgDn next, ← ↑ PgUp previous, Esc clear, / focuses the song search. Clicking a verse sends it live.
  */

@@ -1,5 +1,5 @@
 /**
- * Shared by the Rundown panel and its Inspector editor (inspect/cue.js): the cue selection (the layout's
+ * Shared by the Rundown panel and its Inspector editor (inspect-cue.js): the cue selection (the layout's
  * `ctx.selection`, kind `rundown.cue`), styles, and the KV list API.
  *
  * The model is deliberately dumb: a cue is a flat list of actions, each a Zenoh operation (`{ op, key, value }`)

@@ -1,0 +1,183 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Voronoi",
+    "description": "Paper Shaders Voronoi: glowing cells with dark gaps.",
+    "id": "paper-voronoi",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "voronoi.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One color per line or comma-separated hex values.",
+                "default": "#ff8247, #ffe53d",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "stepsPerColor": {
+                "type": "number",
+                "title": "Steps per color",
+                "default": 3,
+                "minimum": 1,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorGlow": {
+                "type": "string",
+                "title": "Glow",
+                "default": "#ffffff",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorGap": {
+                "type": "string",
+                "title": "Gap",
+                "default": "#2e0000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "distortion": {
+                "type": "number",
+                "title": "Distortion",
+                "default": 0.4,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "gap": {
+                "type": "number",
+                "title": "Gap",
+                "default": 0.04,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "glow": {
+                "type": "number",
+                "title": "Glow",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-voronoi.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Voronoi · Default",
+            "thumbnail": "thumbnails/paper-voronoi-default.webp",
+            "data": {
+                "speed": 0.5,
+                "colors": "#ff8247, #ffe53d",
+                "stepsPerColor": 3,
+                "colorGlow": "#ffffff",
+                "colorGap": "#2e0000",
+                "distortion": 0.4,
+                "gap": 0.04,
+                "glow": 0
+            }
+        },
+        {
+            "name": "Voronoi · Cells",
+            "thumbnail": "thumbnails/paper-voronoi-cells.webp",
+            "data": {
+                "speed": 0.5,
+                "colors": "#ffffff",
+                "stepsPerColor": 1,
+                "colorGlow": "#ffffff",
+                "colorGap": "#000000",
+                "distortion": 0.5,
+                "gap": 0.03,
+                "glow": 0.8
+            }
+        },
+        {
+            "name": "Voronoi · Bubbles",
+            "thumbnail": "thumbnails/paper-voronoi-bubbles.webp",
+            "data": {
+                "speed": 0.5,
+                "colors": "#83c9fb",
+                "stepsPerColor": 1,
+                "colorGlow": "#ffffff",
+                "colorGap": "#ffffff",
+                "distortion": 0.4,
+                "gap": 0,
+                "glow": 1
+            }
+        },
+        {
+            "name": "Voronoi · Lights",
+            "thumbnail": "thumbnails/paper-voronoi-lights.webp",
+            "data": {
+                "speed": 0.5,
+                "colors": "#fffffffc, #bbff00, #00ffff",
+                "stepsPerColor": 2,
+                "colorGlow": "#ff00d0",
+                "colorGap": "#ff00d0",
+                "distortion": 0.38,
+                "gap": 0,
+                "glow": 1
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

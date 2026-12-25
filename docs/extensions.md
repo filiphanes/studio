@@ -15,6 +15,24 @@ ext/my-ext/
   layouts/mixing.json  { "name": "Mixing", "i18n": { "sk": { "name": "Mix" } }, "order": 4, "tree": { … } }
 ```
 
+### Your own extensions
+
+In a checkout an extension is a folder in `ext/`. An installed hub has its bundled extensions in a cache folder that every update
+replaces, so your own go into `ext/` in the hub's working folder, beside `data/` and `files/`. The hub reads both folders:
+
+- **One with the id of a bundled extension takes its place**; the log and the Extensions panel (**Yours**) say so. Delete the folder
+  to have the bundled one back. An update no longer changes that extension, so copy one only to change it.
+- **A new folder is found** at the next start, by **Rescan** in the Extensions panel (it restarts every backend), or at once in dev
+  mode.
+- **To share an extension**, archive its folder; the other person unpacks it there. A native program goes into
+  `bin/<goos>-<goarch>/` ([Backends](#backends)), so make one archive for each platform. A folder without a backend and panels
+  is an extension too: `gst-page` carries only a program for the gst engine.
+- **Say which hub it needs** with `"hub": "1.2"` in the manifest: 1.2 or a later 1.x. Other forms are Cargo's: `">=1.2, <3"`,
+  `"=1.2.0"`. One that does not fit the hub stays off; the Extensions panel says **Version** and, in the opened row, why; if it was in the
+  place of a bundled extension, the bundled one runs again.
+- **It imports the hub's modules by name**, in panels and backends ([The hub's modules](#the-hubs-modules)).
+- **It runs with the rights of the hub's user.** There is no sandbox: install what you trust.
+
 ### The manifest
 
 It is the extension's whole declaration. Stations read it resolved from the catalog (`catalog/<id>`), and the hub warns about
@@ -25,6 +43,7 @@ entries that cannot work, without refusing the extension.
 | `id`, `name`, `version`, `description`, `author` | Identity. The id is the extension's namespace (see **Id** below) |
 | `i18n` | `{ "<lang>": { "name", "description" } }`: the extension's own name and description in other languages |
 | `backend` | How to start its process (see [Backends](#backends)); omit it for a UI-only extension |
+| `hub` | The versions of the hub it runs on, such as `"1.2"` (see [Your own extensions](#your-own-extensions)); omit it for any |
 | `enabled` | Default enable state (absent = `true`); `false` keeps the extension off until an operator enables it in `config/ext/<id>` (the shell is always enabled) |
 | `config` | Defaults passed to the backend (`ctx.config`); a machine's launch list can set others |
 | `instances` | `"agent"`: one active instance of the backend on every agent instead of one leader per show |
@@ -79,7 +98,7 @@ it can be written in any language. The manifest's `backend` says how to start it
 
 | `backend` | Runs |
 | --- | --- |
-| `"backend.js"` (`.mjs`, `.cjs`) | Node 22+ through `sdk/node/host.js`, with the `ctx` below |
+| `"backend.js"` (`.mjs`, `.cjs`) | Node.js 22.15+ (a release brings its own) through `sdk/node/host.js`, with the `ctx` below |
 | `"bin/driver"` | that executable, from the extension folder |
 | `{ "command": "bin/driver", "args": ["--fast"] }` | the same, with arguments; a bare name (`"deno"`, `"bun"`) is looked up on `PATH`, `"entry": "main.ts"` adds a script |
 | `{ "command": { "darwin-arm64": "bin/drv-mac", "windows-amd64": "bin/drv.exe", "linux": "bin/drv-linux" } }` | one binary per platform (`<os>-<arch>`, then `<os>`, then `"*"`; `macos` works as an alias of `darwin`) |
@@ -95,6 +114,7 @@ other examples, and [MESH.md](MESH.md) "What is built" has the reasons.
   | `STUDIO_ZENOH_WS_URL` | the same router over WebSocket; the Node SDK uses it only with `STUDIO_BUS_LINK=ws` |
   | `STUDIO_NAMESPACE` | the Zenoh session namespace; empty when the hub runs without one |
   | `STUDIO_EXTENSION` | JSON: `id`, `name`, `version`, `dir`, `backendPath`, `config` |
+  | `STUDIO_EXTENSION_DIRS` | JSON: the folder of every extension that is on, by id; one may carry a program for another |
   | `STUDIO_FILES_DIR` | the agent's files folder: yours is `<that>/<id>` |
   | `STUDIO_FILES_TOKEN` | lets the backend change files outside its `managed` folders (`ctx.files` sends it) |
   | `STUDIO_HTTP_URL`, `STUDIO_HOME` | the agent's HTTP address, its home folder |
@@ -184,6 +204,21 @@ keys, and an extension can override one by defining the same key.
     the `<id>.*` commands;
   - `createStageCore(...)` for crossfade, shrink-to-fit and full/lower modes;
   - `outputPage({ kvKey, createStage })` in an `output.html`, which is a whole OBS browser source.
+
+### The hub's modules
+
+An extension imports what it shares with the hub by name, never by the path of a file in the hub:
+
+- **`@studio/<name>`**, in panels and in Node.js backends alike: the modules in [importmap.json](../public/importmap.json). Those
+  without a browser in them work in a backend: `agent-records`, `codes`, `files`, `keyexpr`, `link`, `link-rule`, `m3u`,
+  `media-channel`, `payload`, `revision`, `rundown-format`, `schema-registry`, `sequence`, `util`, `zenoh`.
+- **`@studio/node/<name>`**, in backends only: `ext-http` (HTTP endpoints), `files` (paths inside a folder), `osc` (OSC packets),
+  `pace` (rate limits), `values` (patches).
+
+[sdk/node/names.js](../sdk/node/names.js) gives a backend these names; a test of your extension loads it with
+`node --import <hub>/sdk/node/names.js --test`. The bundled extensions use the paths of the checkout (`../../public/…`,
+`../../sdk/…`), so that their tests run without it. In the user's folder these paths lead to the hub's files too, so a copy of a
+bundled extension runs there as it is.
 
 ### Properties, commands, events
 
@@ -488,7 +523,7 @@ files?, match?, order? }`:
   palettes, as bytes on a key of your own ([ext/playout](../ext/playout/README.md#colors-for-lights)). DMX lights follow a picture this way.
 - **`dmx.picture`**: `{ module }`. The picture under the areas of the DMX Pixels panel ([ext/dmx](../ext/dmx/README.md#pixels)).
   Playout contributes its preview.
-- **`shell.inspector`**: `{ kinds: ["<ext>.<kind>", …], module }`. The Inspector mounts `module` (`ext/<id>/inspect/*.js`,
+- **`shell.inspector`**: `{ kinds: ["<ext>.<kind>", …], module }`. The Inspector mounts `module` (`ext/<id>/inspect-<what>.js`,
   `export function mount(el, ctx)`) while the layout's selection is one of those kinds. Without an editor, an item with an `address`
   (and a `path`, for a field inside the value) gets the form of its schema, or its raw JSON or bytes: that is how the Tree panel edits any value.
 - **`shell.cueTarget`**: `{ request }`. A panel's "add to the rundown" (`ctx.ui.addCue(payload)`, the payload it drags) goes to a

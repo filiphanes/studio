@@ -664,4 +664,5 @@ async fn newest_from(bus: &Bus, agent: &str, rel: &str) -> Option<Meta> {
 }
 
 #[cfg(test)]
+#[path = "tests/mirror.rs"]
 mod tests;

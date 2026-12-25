@@ -4,6 +4,7 @@
 name = "gst-host"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 # The statically linked plugins set the floor: gst-plugin-stromdsp (and gstreamer-rs 0.25, which it
 # and the engine share) needs 1.92; the strom-dsp library alone would take 1.89.
 rust-version = "1.92"

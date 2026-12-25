@@ -3,7 +3,7 @@
  * when the file gives none. Read: plain text, Markdown, OpenLyrics, OpenSong and ProPresenter JSON. In text and
  * Markdown a heading names all that is under it, up to the next one, and with nothing under it repeats what was under
  * the last one of that name, so a chorus is written once; `at` is where the section's words start in the file. toSections() makes the verses shown of a model, toText() writes verses
- * as plain text. No Node modules here: the song editor (inspect/song.js) reads what is typed with the same code.
+ * as plain text. No Node modules here: the song editor (inspect-song.js) reads what is typed with the same code.
  */
 
 function decodeEntities(s) {

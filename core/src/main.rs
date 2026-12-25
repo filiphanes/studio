@@ -42,7 +42,8 @@ Usage: studio-agent [options]
   --port <n>             HTTP port (default 8080, env PORT)
   --data <dir>           layouts, settings and extension state (default ./data, env STUDIO_DATA_DIR)
   --files <dir>          uploaded and bundled files (default ./files, env STUDIO_FILES_DIR)
-  --ext <dir>            extensions folder (default: the bundled ones, env STUDIO_EXT_DIR)
+  --ext <dir>            extensions folder (default: the bundled ones, env STUDIO_EXT_DIR). Your own go into ./ext,
+                         beside them: updates leave it alone, and one with the id of a bundled one takes its place
   --export-ext <dir>     copy the bundled extensions to <dir> to customise them, then exit
   --zenoh-port <n>       Zenoh router TCP port for backends, devices and other hubs (default 7447, 0 random, env ZENOH_PORT)
   --zenoh-host <addr>    Zenoh listen address (default 0.0.0.0, env ZENOH_HOST)
@@ -70,7 +71,7 @@ Usage: studio-agent [options]
                          otherwise the Extensions panel's toggle decides, and a show runs with it off)
   --version, --help
 Relative paths in extension configs resolve against the working folder (env STUDIO_HOME).
-JavaScript extensions need Node.js 22+ (on PATH or STUDIO_NODE).
+JavaScript extensions run on the Node.js beside this program, else the one on PATH (22 or newer), or STUDIO_NODE.
 ";
 
 fn env(name: &str) -> Option<String> {
@@ -218,7 +219,7 @@ fn main() {
             error!("{e}");
             std::process::exit(1);
         }
-        println!("Bundled extensions copied to {}. Run with --ext {} to use them.", dst.display(), dst.display());
+        println!("Bundled extensions copied to {}. Run with --ext {} to use them instead of the bundled ones.", dst.display(), dst.display());
         return;
     }
     let home = env("STUDIO_HOME").map(PathBuf::from).unwrap_or_else(|| if packaged { std::env::current_dir().unwrap_or_default() } else { root.clone() });
@@ -244,6 +245,8 @@ fn main() {
         if p.is_absolute() { p } else { home.join(p) }
     });
     let port_flag = |flag: &str, var: &str, def: u16| -> u16 { args.get(flag).and_then(|v| v.parse().ok()).unwrap_or_else(|| env_num(var, def)) };
+    let ext_dir = abs(args.get("ext").or_else(|| env("STUDIO_EXT_DIR")), &root.join("ext").to_string_lossy());
+    let own_ext_dir = Some(home.join("ext")).filter(|own| *own != ext_dir && !std::fs::canonicalize(own).is_ok_and(|a| std::fs::canonicalize(&ext_dir).is_ok_and(|b| a == b)));
     let cfg = Config {
         version,
         root: root.clone(),
@@ -251,7 +254,8 @@ fn main() {
         packaged,
         data_dir: abs(args.get("data").or_else(|| env("STUDIO_DATA_DIR")), "data"),
         files_dir: abs(args.get("files").or_else(|| env("STUDIO_FILES_DIR")), "files"),
-        ext_dir: abs(args.get("ext").or_else(|| env("STUDIO_EXT_DIR")), &root.join("ext").to_string_lossy()),
+        ext_dir,
+        own_ext_dir,
         port: port_flag("port", "PORT", 8080),
         bind: env("HOST").unwrap_or_else(|| "0.0.0.0".into()),
         mdns: !(args.has("no-mdns") || env("STUDIO_MDNS").as_deref() == Some("0")),

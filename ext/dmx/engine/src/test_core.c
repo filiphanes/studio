@@ -9,7 +9,7 @@
 #include "dmx_show.h"
 #include "dmx_show_internal.h"
 #include "sacn.h"
-#include "server/tc_clock.h"
+#include "tc_clock.h"
 
 #include <math.h>
 #include <stdio.h>

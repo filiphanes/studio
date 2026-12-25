@@ -1,6 +1,6 @@
 /**
  * The values of a cue (`[{ fixtureId, subId, channelType, value }]`) as a sheet: a row per fixture, a column per channel
- * type. Pure (the Inspector's inspect/values.js draws it). The list keeps its order: a change is made in place, a new
+ * type. Pure (the Inspector's inspect-values.js draws it). The list keeps its order: a change is made in place, a new
  * value goes to the end.
  */
 import { channelsOf } from './model.js';

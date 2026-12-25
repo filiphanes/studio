@@ -4,7 +4,9 @@
     "#link": "/link.js",
     "@studio/link": "/link.js",
     "@studio/link-rule": "/link-rule.js",
+    "@studio/agent-records": "/agent-records.js",
     "@studio/bus": "/bus-client.js",
+    "@studio/codes": "/codes.js",
     "@studio/commands": "/commands.js",
     "@studio/events": "/events.js",
     "@studio/extensions": "/extensions.js",
@@ -18,6 +20,7 @@
     "@studio/m3u": "/m3u.js",
     "@studio/sequence": "/sequence.js",
     "@studio/panel-url": "/panel-url.js",
+    "@studio/payload": "/payload.js",
     "@studio/presence": "/presence.js",
     "@studio/presenter": "/presenter.js",
     "@studio/schema-form": "/schema-form.js",
@@ -28,10 +31,13 @@
     "@studio/keyexpr": "/keyexpr.js",
     "@studio/received": "/received.js",
     "@studio/record-table": "/record-table.js",
+    "@studio/revision": "/revision.js",
+    "@studio/rundown-format": "/rundown-format.js",
     "@studio/station": "/station.js",
     "@studio/table": "/table.js",
     "@studio/ui-kit": "/ui-kit.js",
     "@studio/util": "/util.js",
+    "@studio/zenoh": "/zenoh.js",
     "vanjs-core": "/vendor/van-1.6.1.js"
   }
 }

@@ -5,16 +5,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, diagnose, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { cdp, diagnose, exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -66,7 +64,7 @@ test('schema table editing: inline scalars, record form popover and writable-onl
     chrome.kill('SIGKILL');
     bus.close();
     hub.kill('SIGINT');
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await wait(200);
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});

@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIBLE = path.join(ROOT, 'files', 'bible'); // this checkout's translations (not in git), read only
@@ -53,7 +51,7 @@ async function startHub() {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -65,7 +63,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

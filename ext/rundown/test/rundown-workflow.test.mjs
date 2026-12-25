@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, writeRundown } from '../store.js';
 
@@ -46,7 +44,7 @@ async function startHub({ prepare = null, env = () => ({}) } = {}) {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -58,7 +56,7 @@ async function startHub({ prepare = null, env = () => ({}) } = {}) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -250,7 +248,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   const panels = Object.fromEntries(manifest.panels.map((p) => [p.id, p]));
   assert.equal(panels.rundown?.module, 'panels/rundown.js', 'Rundown panel discovered');
   assert.equal(panels.cue, undefined, 'the cue editor is an Inspector contribution, not a panel');
-  assert.deepEqual(manifest.contributes['shell.inspector'].cue, { kinds: ['rundown.cue'], module: 'inspect/cue.js' });
+  assert.deepEqual(manifest.contributes['shell.inspector'].cue, { kinds: ['rundown.cue'], module: 'inspect-cue.js' });
   assert.ok(panels.rundown.icon, 'the icon is read from the module');
   assert.equal(panels.rundown.role, 'sequence', 'the role is read from the module');
   assert.deepEqual(manifest.locales, ['en', 'sk']);

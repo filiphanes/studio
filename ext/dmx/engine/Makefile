@@ -5,8 +5,11 @@
 #   make                 builds dmx-host and installs it into ../bin/<os>-<arch>/. The first build downloads the
 #                        pinned zenoh-pico source and builds it. Needs a C compiler (clang), make and node (for the
 #                        description it carries, sdk/node/describe-bundle.mjs); the first build also cmake, curl and tar
+#   make check           only checks that those are there
 #   make TARGET=darwin-amd64   the other architecture of a Mac (clang -arch)
 #   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
+#   make notices         the C libraries that dmx-host links, for the release's THIRD_PARTY_NOTICES.txt: name, licence,
+#                        source and notice files, with tabs between them
 #   make clean           objects and binaries (keeps the downloaded zenoh-pico)
 #
 # Objects and binaries go to .build/, zenoh-pico's build and install prefix
@@ -74,14 +77,13 @@ else
 endif
 CFLAGS += $(OS_CFLAGS)
 
-I_CORE   := -Isrc -Isrc/dag -Isrc/common
-I_SERVER := -Isrc/server -Isrc/server/deps $(I_CORE)
+INC := -Isrc
 
-CORE_OBJ   := $(B)/dmx_show.o $(B)/dag/dmxe.o
-TREE_OBJ   := $(B)/server/tree_enums.o $(B)/server/tree_addr.o \
-              $(B)/server/tree_leaf.o $(B)/server/tree_proto.o $(B)/server/tc_clock.o
+CORE_OBJ   := $(B)/dmx_show.o $(B)/dmxe.o
+TREE_OBJ   := $(B)/tree_enums.o $(B)/tree_addr.o \
+              $(B)/tree_leaf.o $(B)/tree_proto.o $(B)/tc_clock.o
 OUT_OBJ    := $(B)/artnet.o $(B)/sacn.o
-JSON_OBJ   := $(B)/server/deps/yyjson.o
+JSON_OBJ   := $(B)/yyjson.o
 HOST_SRC   := $(wildcard host/*.c)
 HOST_OBJ   := $(patsubst host/%.c,$(B)/host/%.o,$(HOST_SRC))
 HOST_HDR   := $(wildcard host/*.h)
@@ -89,16 +91,23 @@ HOST_HDR   := $(wildcard host/*.h)
 # changed (sdk/node/describe-bundle.mjs), so it recompiles only then. The UI is no part of it.
 DESC_OBJ   := $(B)/description.o
 
-TREE_HDR := src/server/tree.h src/server/tree_priv.h src/dmx_show.h src/dmx_show_internal.h src/server/tc_clock.h
+TREE_HDR := src/tree.h src/tree_priv.h src/dmx_show.h src/dmx_show_internal.h src/tc_clock.h
 
 BIN := ../bin/$(TARGET)/dmx-host
 
-.PHONY: install zenoh-pico test clean FORCE
+.PHONY: install check notices zenoh-pico test clean FORCE
 # Copied as *.tmp and renamed, so the hub's extension watcher never sees a half-copied executable; the same program is
 # left alone, so the hub does not restart it.
 install: $(B)/dmx-host
 	@if cmp -s $< $(BIN); then echo "bin/$(TARGET)/dmx-host is up to date"; else \
 	  mkdir -p $(dir $(BIN)) && cp $< $(BIN).tmp && chmod 755 $(BIN).tmp && mv $(BIN).tmp $(BIN) && echo "installed bin/$(TARGET)/dmx-host"; fi
+
+check:
+	@$(call need,$(firstword $(CC)) node$(if $(wildcard $(ZP_LIB)),, cmake curl tar))
+
+# yyjson is in the repository, so REUSE.toml has it.
+notices: | $(ZP_SRC)/CMakeLists.txt
+	@printf '%s\t%s\t%s\t%s\n' 'zenoh-pico $(ZP_VERSION)' 'EPL-2.0 OR Apache-2.0' 'https://github.com/eclipse-zenoh/zenoh-pico' '$(ZP_SRC)/LICENSE $(ZP_SRC)/NOTICE.md'
 
 $(B)/CACHEDIR.TAG:
 	@$(call need,$(firstword $(CC)) node)
@@ -141,37 +150,34 @@ $(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_O
 
 $(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
-	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost $(I_SERVER) -I$(ZP_PFX)/include -c -o $@ $<
+	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost $(INC) -I$(ZP_PFX)/include -c -o $@ $<
 
 $(B)/description.c: FORCE | $(B)/CACHEDIR.TAG
 	@node ../../../sdk/node/describe-bundle.mjs .. --c $@
 $(B)/description.o: $(B)/description.c host/description.h
 	$(CC) $(HOST_CFLAGS) -Ihost -c -o $@ $<
 
-$(B)/dmx_show.o: src/dmx_show.c src/dmx_show.h src/dmx_show_internal.h src/dag/dmxe.h | $(B)/CACHEDIR.TAG
-	$(CC) $(CFLAGS) $(I_CORE) -c -o $@ $<
-$(B)/dag/dmxe.o: src/dag/dmxe.c src/dag/dmxe.h src/common/dmxe_math.h | $(B)/CACHEDIR.TAG
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(I_CORE) -c -o $@ $<
+$(B)/dmx_show.o: src/dmx_show.c src/dmx_show.h src/dmx_show_internal.h src/dmxe.h | $(B)/CACHEDIR.TAG
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(B)/dmxe.o: src/dmxe.c src/dmxe.h src/dmxe_math.h | $(B)/CACHEDIR.TAG
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-$(B)/server/%.o: src/server/%.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
+$(TREE_OBJ): $(B)/%.o: src/%.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-$(B)/server/deps/yyjson.o: src/server/deps/yyjson.c src/server/deps/yyjson.h | $(B)/CACHEDIR.TAG
-	@mkdir -p $(dir $@)
+$(B)/yyjson.o: src/yyjson.c src/yyjson.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(B)/artnet.o: src/artnet.c src/artnet.h | $(B)/CACHEDIR.TAG
-	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 $(B)/sacn.o: src/sacn.c src/sacn.h | $(B)/CACHEDIR.TAG
-	$(CC) $(CFLAGS) $(I_SERVER) -c -o $@ $<
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 
 # ── tests ─────────────────────────────────────────────────────────────
 # The core, the sACN encoder and the timecode clock, built from source with AddressSanitizer (and UBSan); exit code = failure count.
 SAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g
-$(B)/test_core: src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/sacn.h src/server/tc_clock.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
-	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(I_CORE) -o $@ src/test_core.c src/dmx_show.c src/dag/dmxe.c src/sacn.c src/server/tc_clock.c -lm
+$(B)/test_core: src/test_core.c src/dmx_show.c src/dmxe.c src/sacn.c src/sacn.h src/tc_clock.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
+	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(INC) -o $@ src/test_core.c src/dmx_show.c src/dmxe.c src/sacn.c src/tc_clock.c -lm
 test: $(B)/test_core
 	$(B)/test_core
 

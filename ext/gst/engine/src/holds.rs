@@ -534,4 +534,5 @@ fn set_value(object: &gst::Object, prop: &str, value: &Json) {
 }
 
 #[cfg(test)]
+#[path = "tests/holds.rs"]
 mod tests;

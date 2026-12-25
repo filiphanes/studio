@@ -161,4 +161,5 @@ fn round(v: f64) -> i32 {
 }
 
 #[cfg(test)]
+#[path = "../tests/mixer_geometry.rs"]
 mod tests;

@@ -134,7 +134,10 @@ test(
 
     // A form edit writes the merged record; the media backend keeps it.
     await page.eval(`(() => { const i = ${inputWith('Program')}; i.focus(); i.value = 'Program HD'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('channel/media/program'))?.name === 'Program HD', { what: 'the KV write' });
+    await until(async () => (await bus.kv.fetch('channel/media/program'))?.name === 'Program HD', { what: 'the KV write' }).catch(async (err) => {
+      const seen = await page.eval(`({ inputs: [...document.querySelectorAll('.sc-inspector input')].map((i) => i.value), toasts: [...document.querySelectorAll('[class*="toast"]')].map((x) => x.textContent) })`);
+      throw new Error(`${err.message}: ${JSON.stringify({ ...seen, record: await bus.kv.fetch('channel/media/program') })}`);
+    });
     await wait(300);
     assert.equal(await page.eval(`document.activeElement?.value`), 'Program HD', 'the echo does not move focus or overwrite the typing');
 

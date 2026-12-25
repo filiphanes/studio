@@ -7,19 +7,19 @@
 //! The release workflow runs it after publishing a release and commits the result, so the checked-in formula
 //! always describes the latest release.
 
-use crate::{ALL_TARGETS, Os, Target};
+use crate::{ALL_TARGETS, Os, Target, archive_ext};
 use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// The release archive of one target, as `pack` makes it.
 pub fn archive_name(version: &str, t: &Target) -> String {
-    if t.os == Os::Linux { format!("studio-agent-{version}-{}.tar.gz", t.name) } else { format!("studio-agent-{version}-{}.zip", t.name) }
+    format!("studio-agent-{version}{}", archive_suffix(t))
 }
 
 /// Identifies a target's archive in the formula, whatever its version.
 fn archive_suffix(t: &Target) -> String {
-    if t.os == Os::Linux { format!("-{}.tar.gz", t.name) } else { format!("-{}.zip", t.name) }
+    format!("-{}.{}", t.name, archive_ext(t.os))
 }
 
 fn target_of_archive(name: &str) -> Option<&'static Target> {
@@ -94,7 +94,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("studio-formula-test-{}", std::process::id()));
         let archives = dir.join("archives");
         std::fs::create_dir_all(&archives).unwrap();
-        std::fs::write(archives.join("studio-agent-2.0.0-macos-arm64.zip"), b"payload").unwrap();
+        std::fs::write(archives.join("studio-agent-2.0.0-macos-arm64.tar.xz"), b"payload").unwrap();
         let sha = hex::encode(Sha256::digest(b"payload"));
         let formula = dir.join("studio-agent.rb");
         std::fs::write(
@@ -104,10 +104,10 @@ mod tests {
 
   on_macos do
     on_arm do
-      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-arm64.zip"
+      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-arm64.tar.xz"
     end
     on_intel do
-      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-amd64.zip"
+      url "https://github.com/filiphanes/studio/releases/download/v1.0.0/studio-agent-1.0.0-macos-amd64.tar.xz"
     end
   end
 end
@@ -119,10 +119,10 @@ end
         let got = std::fs::read_to_string(&formula).unwrap();
         for want in [
             r#"version "2.0.0""#.to_string(),
-            r#"url "https://github.com/filiphanes/studio/releases/download/v2.0.0/studio-agent-2.0.0-macos-arm64.zip""#.to_string(),
+            r#"url "https://github.com/filiphanes/studio/releases/download/v2.0.0/studio-agent-2.0.0-macos-arm64.tar.xz""#.to_string(),
             format!(r#"sha256 "{sha}""#),
             // A target with no archive keeps its lines.
-            "studio-agent-1.0.0-macos-amd64.zip".to_string(),
+            "studio-agent-1.0.0-macos-amd64.tar.xz".to_string(),
         ] {
             assert!(got.contains(&want), "formula does not contain {want:?}:\n{got}");
         }

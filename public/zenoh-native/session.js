@@ -3,7 +3,7 @@
  * messages go out in one frame and one write; a received batch is decoded in place.
  *
  * The session is the protocol; a link carries its bytes. Node opens it over the router's TCP listener
- * (sdk/node/zenoh/session.js); browsers over the router's WebSocket listener (websocket.js). A link is reliable and
+ * (sdk/node/zenoh.js); browsers over the router's WebSocket listener (websocket.js). A link is reliable and
  * ordered, is { write(bytes, done?), queued(), close() }, and feeds the session with _onStream(chunk) (a byte stream:
  * batches carry a u16le length, as on TCP) or _onDatagram(bytes) (one batch per message: WebSocket), and _lost(reason).
  */

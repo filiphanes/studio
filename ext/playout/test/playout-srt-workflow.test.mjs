@@ -13,16 +13,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import dgram from 'node:dgram';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -78,7 +76,7 @@ async function startHub() {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: LIMIT.hub, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -90,7 +88,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -124,10 +122,10 @@ async function startBoundListener(file, params = '') {
 async function stopListener(listener) {
   if (!listener || listener.child.exitCode != null) return;
   listener.child.kill('SIGINT');
-  await Promise.race([once(listener.child, 'exit'), wait(5000)]);
+  await exited(listener.child, 5000);
   if (listener.child.exitCode == null) {
     listener.child.kill('SIGKILL');
-    await Promise.race([once(listener.child, 'exit'), wait(2000)]);
+    await exited(listener.child, 2000);
   }
 }
 

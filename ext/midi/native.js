@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 /** The binding: `{ Input, Output }`. Throws where there is none, or where its system library (Linux: ALSA) is missing. */
 export function loadMidi() {
   const platform = `${process.platform}-${process.arch}`;
-  const file = fileURLToPath(new URL(`./vendor/julusian-midi-3.9.0/prebuilds/midi-${platform}/node-napi-v7.node`, import.meta.url));
+  const file = fileURLToPath(new URL(`./vendor/julusian-midi-3.9.0/midi-${platform}.node`, import.meta.url));
   if (!fs.existsSync(file)) throw new Error(`no MIDI library for ${platform}`);
   const addon = { exports: {} };
   process.dlopen(addon, file);

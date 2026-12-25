@@ -8,17 +8,15 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { NativeSession } from '../../../sdk/node/zenoh/session.js';
-import { until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { NativeSession } from '../../../sdk/node/zenoh.js';
+import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
 import { GDTF_XML, PNG, zip } from './gdtf-fixture.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -26,17 +24,6 @@ const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-
 const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
 const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(ROOT, 'ext', 'dmx', 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
-
-function freeTcpPort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-files-'));
@@ -47,7 +34,7 @@ async function startHub() {
   await fsp.cp(dmx, path.join(extDir, 'dmx'), { recursive: true, filter: (src) => !src.startsWith(path.join(dmx, 'engine')) });
   await fsp.cp(files, path.join(extDir, 'dmx-files'), { recursive: true, filter: (src) => !src.startsWith(path.join(files, 'test')) });
   for (const dir of ['public', 'sdk']) await fsp.symlink(path.join(ROOT, dir), path.join(home, dir));
-  const [port, zenohPort] = [await freeTcpPort(), await freeTcpPort()];
+  const [port, zenohPort] = [await freePort(), await freePort()];
   let log = '';
   const hub = spawn(BIN, [], {
     env: {
@@ -77,7 +64,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });

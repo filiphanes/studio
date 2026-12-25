@@ -2,7 +2,6 @@
 
 What Studio is for, and the rules that keep it coherent. Read this before changing anything. Where it disagrees with the code about *what exists*, trust the code.
 
-- [FIRST-PRINCIPLES.md](FIRST-PRINCIPLES.md): the goals of sound, visuals and lights. People write it; never edit it.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the parts, how they connect, and where their code is.
 - [docs/MESH.md](docs/MESH.md): the bus contract, and several machines as one show.
 - [docs/extensions.md](docs/extensions.md): the extension and panel APIs.
@@ -89,6 +88,7 @@ Hubs (agents) with the same `--namespace` are one show, and every domain is repl
 
 - **No build step, no `.ts`, no dependency that needs one** outside the core and the native engines (`ext/gst/engine`, `ext/dmx/engine`). `node --check` is the only "compiler" for JS.
 - **Vendored code stays unmodified:** VanJS in `public/vendor/`, three.js in `ext/dmx/vendor/`, RtMidi's binaries in `ext/midi/vendor/`. `public/zenoh-native` is ours and speaks the Zenoh 1.10 wire protocol: on a Zenoh update, run `test/native-zenoh.test.mjs` against the new router.
+- **Whatever comes from others has an entry in `REUSE.toml`,** in the same change, under a licence that GPL-3.0 code may contain (`ALLOWED` in `core/release/src/licenses.rs`). What a build only needs is downloaded against a pinned checksum into a `.deps/` folder that git ignores (zenoh-pico, Node.js), never committed. What may not be passed on stays out of git, and git-ignored files never ship. A test and the release build check this.
 - **One implementation per concept, per language.** Key expressions exist twice, kept identical: `public/keyexpr.js` and `core/src/keyexpr.rs`. The link grammar is `public/link.js`. Extend these, never copy them.
 - **No hub-specific protocol, no translating gateway.** What a client needs is a key, a queryable or, for bootstrapping only, `/api/info`. Keep the public API of `public/bus-client.js` stable.
 - **No migrations or compatibility shims, for now.** A changed key, format, id or URL changes everywhere; reset `data/state/` instead of converting it. The exception is `ext/rundown/address.js`, because rundown files are user content.
@@ -123,10 +123,13 @@ Hubs (agents) with the same `--namespace` are one show, and every domain is repl
 ## Working here
 
 ```bash
+cargo doctor                                             # what this machine has and lacks
+cargo engines                                            # the native engines (dmx, gst; gst/page only when named)
 cargo hub                                                # the hub from this checkout (dev mode) → http://localhost:8080
 cargo dist                                               # dist/studio-agent, which the Node tests start
+cargo ci                                                 # every check below, except the release build
 cargo test --release --workspace --manifest-path core/Cargo.toml   # core and release tool (a debug build fills core/target twice)
-node --test test ext/*/test                              # UI and extensions (after cargo dist; HUB_BIN overrides)
+node test/run.mjs                                        # UI and extensions (after cargo dist; HUB_BIN overrides)
 node docs/reference.mjs                                  # regenerate docs/reference (--check verifies)
 cargo rel --targets host --smoke                         # release build + smoke test
 ```
@@ -134,4 +137,4 @@ cargo rel --targets host --smoke                         # release build + smoke
 - **Verify in the real UI:** drive headless Brave or Chrome over CDP, assert on the DOM and KV, and expect no console errors. Any Zenoh client (`z_get`, `z_sub`, REST) can check the bus.
 - **After a core change,** run `cargo dist`, restart, and run the core's tests. UI and extension files hot-reload in dev mode.
 - **`data/` is a running show's state:** edit it only when asked.
-- **Don't commit** `data/`, `dist/`, `node_modules/`, `core/payload/app.tar.gz`, built engines, uploads under `files/`, or secrets.
+- **Don't commit** `data/`, `dist/`, `node_modules/`, `core/payload/app.tar.gz`, built engines, downloads (`.deps/`), uploads under `files/`, or secrets.

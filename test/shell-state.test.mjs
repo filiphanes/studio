@@ -5,16 +5,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 import { writeState } from './helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -55,7 +53,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
     chrome.kill('SIGKILL');
     bus.close();
     hub.kill('SIGINT');
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await wait(200);
     await fsp.rm(profile, { recursive: true, force: true }).catch(() => {});
@@ -495,7 +493,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   const ids = (text) => new Set([...text.matchAll(/\[([\w-]+)\] (?:backend running|adopted the backend already running) \(pid/g)].map((m) => m[1]));
   const running = ids(log);
   hub.kill('SIGKILL');
-  await Promise.race([once(hub, 'exit'), wait(10_000)]);
+  await exited(hub);
   const before = log.length;
   await until(() => page.eval(`document.body.classList.contains('bus-offline')`), { timeout: 20_000, what: 'the offline class' });
   await until(() => page.eval(`!!document.getElementById('workspace')?.dataset.offlineText`), { what: 'the offline banner text' });

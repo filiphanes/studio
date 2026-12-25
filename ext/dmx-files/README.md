@@ -34,8 +34,8 @@ cuelist's `current`), skipping values already stored. A cue that the file makes 
 ## Code
 
 - `backend.js`: the commands and the two requests.
-- `server/shows.js`: which keys a show holds and the order a load writes in (no I/O).
-- `server/gdtf.js`, `server/xml.js`, `server/zip.js`: the GDTF importer, ported from dmx-host's C importer
+- `shows.js`: which keys a show holds and the order a load writes in (no I/O).
+- `gdtf.js`, `xml.js`, `zip.js`: the GDTF importer, ported from dmx-host's C importer
   (`importGdtf(bytes, existing)` → the records it creates, the artwork, the warnings), with its streaming XML
   reader and a ZIP reader over `node:zlib`.
 

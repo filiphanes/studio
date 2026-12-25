@@ -2,12 +2,12 @@
  * Inspector: the one editor of whatever the operator selected in this layout (`ctx.selection`).
  *
  * The Inspector knows no extension. An extension contributes the editor for its own kinds of selection in its
- * manifest, `"contributes": { "shell.inspector": { "<id>": { "kinds": ["ograf.source"], "module": "inspect/source.js" } } }`,
+ * manifest, `"contributes": { "shell.inspector": { "<id>": { "kinds": ["ograf.source"], "module": "inspect-source.js" } } }`,
  * and the Inspector mounts that module as a nested view of its extension (`ctx.mountView`: that extension's bus,
  * catalog, files and backend state, the layout's selection, header items in this pane's header). While the
  * same editor serves the selection it stays mounted and follows the selection itself; a selection of another
  * extension swaps it. An item no extension edits but that names a KV value (`address`, and `path` for a field inside it)
- * gets the generic editor (lib/value-editor.js): the declared schema as a form, so a parameter is editable the moment its
+ * gets the generic editor (value-editor.js): the declared schema as a form, so a parameter is editable the moment its
  * extension declares it, or the raw JSON or bytes.
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -15,7 +15,7 @@ export const role = 'inspect';
 import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
 import { onSchemasChange } from '@studio/schemas';
 import { useStyle } from '../common.js';
-import { valueEditor } from '../lib/value-editor.js';
+import { valueEditor } from '../value-editor.js';
 
 const POINT = 'shell.inspector';
 

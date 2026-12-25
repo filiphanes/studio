@@ -10,16 +10,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -75,7 +73,7 @@ async function startHub() {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -87,7 +85,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -238,7 +236,7 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
 
   await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
-  await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
+  await fsp.copyFile(path.join(ROOT, 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
   await bus.kv.put('config/ext/gst', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: 30_000, what: 'ext/gst running' });
   await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' });

@@ -1,0 +1,255 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Static Radial Gradient",
+    "description": "Paper Shaders static radial gradient: a still radial glow.",
+    "id": "paper-static-radial-gradient",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "static-radial-gradient.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One color per line or comma-separated hex values.",
+                "default": "#00bbff, #00ffe1, #ffffff",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "radius": {
+                "type": "number",
+                "title": "Radius",
+                "default": 0.8,
+                "minimum": 0,
+                "maximum": 2,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "focalDistance": {
+                "type": "number",
+                "title": "Focal distance",
+                "default": 0.99,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "focalAngle": {
+                "type": "number",
+                "title": "Focal angle",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 360,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "falloff": {
+                "type": "number",
+                "title": "Falloff",
+                "default": 0.24,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "mixing": {
+                "type": "number",
+                "title": "Mixing",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortion": {
+                "type": "number",
+                "title": "Distortion",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortionShift": {
+                "type": "number",
+                "title": "Distortion shift",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortionFreq": {
+                "type": "number",
+                "title": "Distortion freq.",
+                "default": 12,
+                "minimum": 0,
+                "maximum": 30,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainMixer": {
+                "type": "number",
+                "title": "Grain mixer",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "grainOverlay": {
+                "type": "number",
+                "title": "Grain overlay",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-static-radial-gradient.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Static Radial Gradient · Default",
+            "thumbnail": "thumbnails/paper-static-radial-gradient-default.webp",
+            "data": {
+                "speed": 0,
+                "colorBack": "#000000",
+                "colors": "#00bbff, #00ffe1, #ffffff",
+                "radius": 0.8,
+                "focalDistance": 0.99,
+                "focalAngle": 0,
+                "falloff": 0.24,
+                "mixing": 0.5,
+                "distortion": 0,
+                "distortionShift": 0,
+                "distortionFreq": 12,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Static Radial Gradient · Cross Section",
+            "thumbnail": "thumbnails/paper-static-radial-gradient-cross-section.webp",
+            "data": {
+                "speed": 0,
+                "colorBack": "#3d348b",
+                "colors": "#7678ed, #f7b801, #f18701, #37a066",
+                "radius": 1,
+                "focalDistance": 0,
+                "focalAngle": 0,
+                "falloff": 0,
+                "mixing": 0,
+                "distortion": 1,
+                "distortionShift": 0,
+                "distortionFreq": 12,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Static Radial Gradient · Radial",
+            "thumbnail": "thumbnails/paper-static-radial-gradient-radial.webp",
+            "data": {
+                "speed": 0,
+                "colorBack": "#264653",
+                "colors": "#9c2b2b, #f4a261, #ffffff",
+                "radius": 1,
+                "focalDistance": 0,
+                "focalAngle": 0,
+                "falloff": 0,
+                "mixing": 1,
+                "distortion": 0,
+                "distortionShift": 0,
+                "distortionFreq": 12,
+                "grainMixer": 0,
+                "grainOverlay": 0
+            }
+        },
+        {
+            "name": "Static Radial Gradient · Lo-Fi",
+            "thumbnail": "thumbnails/paper-static-radial-gradient-lo-fi.webp",
+            "data": {
+                "speed": 0,
+                "colorBack": "#2e1f27",
+                "colors": "#d72638, #3f88c5, #f49d37",
+                "radius": 1,
+                "focalDistance": 0,
+                "focalAngle": 0,
+                "falloff": 0.9,
+                "mixing": 0.7,
+                "distortion": 0,
+                "distortionShift": 0,
+                "distortionFreq": 12,
+                "grainMixer": 1,
+                "grainOverlay": 0.5
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

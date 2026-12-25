@@ -775,4 +775,5 @@ pub async fn write_all(
 }
 
 #[cfg(test)]
+#[path = "tests/kv.rs"]
 mod tests;

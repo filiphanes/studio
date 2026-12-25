@@ -11,7 +11,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -19,7 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
 import { BusClient } from '../../../public/bus-client.js';
-import { BIN, ROOT, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { BIN, ROOT, exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
 
 function engineBinary() {
   if (process.env.GST_HOST_BIN) return path.resolve(process.env.GST_HOST_BIN);
@@ -88,7 +87,7 @@ async function startAgent(t, name, env = {}) {
     async stop() {
       if (proc.exitCode == null) {
         proc.kill('SIGINT');
-        await Promise.race([once(proc, 'exit'), wait(10_000)]);
+        await exited(proc);
         if (proc.exitCode == null) proc.kill('SIGKILL');
       }
     },
@@ -120,7 +119,7 @@ test('gst: an engine plays a file only another agent has, from its own mirrored 
     bus.close();
     if (engine.exitCode == null) {
       engine.kill('SIGTERM');
-      await Promise.race([once(engine, 'exit'), wait(5000)]);
+      await exited(engine, 5000);
       if (engine.exitCode == null) engine.kill('SIGKILL');
     }
   });
@@ -204,7 +203,7 @@ test('gst: a listing holds what only another agent has, and an engine keeps a pr
     bus.close();
     if (engine.exitCode == null) {
       engine.kill('SIGTERM');
-      await Promise.race([once(engine, 'exit'), wait(5000)]);
+      await exited(engine, 5000);
       if (engine.exitCode == null) engine.kill('SIGKILL');
     }
   });
@@ -260,7 +259,7 @@ test('gst: the copies are a cache: the oldest one goes to make room, and one who
     bus.close();
     if (engine.exitCode == null) {
       engine.kill('SIGTERM');
-      await Promise.race([once(engine, 'exit'), wait(5000)]);
+      await exited(engine, 5000);
       if (engine.exitCode == null) engine.kill('SIGKILL');
     }
   });

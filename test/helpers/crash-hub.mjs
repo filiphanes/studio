@@ -15,7 +15,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BusClient } from '../../public/bus-client.js';
-import { BIN, ROOT, freePort, until, wait } from './browser-harness.mjs';
+import { BIN, ROOT, exited, freePort, until } from './browser-harness.mjs';
 
 /** Whether a process runs (EPERM: it runs as someone else). */
 export const alive = (pid) => {
@@ -104,7 +104,7 @@ export async function crashableHub({ extDir, env = {}, home } = {}) {
       if (current?.exitCode == null && current?.signalCode == null) {
         await collect();
         current.kill('SIGINT');
-        await Promise.race([once(current, 'exit'), wait(10_000)]);
+        await exited(current);
       }
     },
     /** An extension's backend pid, once it runs. */

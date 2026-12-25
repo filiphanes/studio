@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { until } from '../../../test/helpers/browser-harness.mjs';
-import { LAYOUTS } from '../drivers/osc/layout.js';
+import { LAYOUTS } from '../drivers/osc-layout.js';
 import { METERING, meterReader } from '../lib/model.js';
 import { startDesk } from './fake-osc.mjs';
 import { WAIT, near, startAudio } from './hub.mjs';

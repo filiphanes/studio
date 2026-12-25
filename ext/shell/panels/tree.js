@@ -10,8 +10,8 @@ export const role = 'system';
 import { CORE_DOMAINS } from '@studio/keyexpr';
 import { formatLink, parseLink } from '@studio/link';
 import { useStyle } from '../common.js';
-import { bytesText } from '../lib/bytes.js';
-import { idsAbove, KeyTree, previewOf, rowId, treeRows } from '../lib/tree.js';
+import { bytesText } from '../bytes.js';
+import { idsAbove, KeyTree, previewOf, rowId, treeRows } from '../tree.js';
 
 const KIND = 'shell.value';
 

@@ -25,15 +25,13 @@
  *   cpu       backend and hub CPU (µs) per trigger under load
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { NativeSession } from '../../../sdk/node/zenoh/session.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { NativeSession } from '../../../sdk/node/zenoh.js';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -96,7 +94,7 @@ async function startHub(configPatch = {}) {
     await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     throw new Error(`${err.message}\n${log}`);
   }
@@ -107,7 +105,7 @@ async function startHub(configPatch = {}) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fs.rm(scratch, { recursive: true, force: true });

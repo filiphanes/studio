@@ -91,6 +91,13 @@ pub struct ExtState {
     pub_seq: u64,
 }
 
+impl ExtState {
+    /// Its status while it is off.
+    fn off(&self) -> &'static str {
+        if self.manifest.unfit.is_some() { "incompatible" } else { "disabled" }
+    }
+}
+
 pub struct Ext {
     pub id: String,
     pub st: Mutex<ExtState>,
@@ -208,6 +215,12 @@ impl Manager {
     /// extension's saved state back, starting nothing. The hub announces its state only then (hub.rs).
     pub async fn prepare(&self) -> anyhow::Result<Vec<Arc<Ext>>> {
         std::fs::create_dir_all(&self.cfg.ext_dir)?;
+        // In a release it is there from the start, beside data/ and files/, for who wants to add one.
+        if let Some(own) = self.cfg.own_ext_dir.as_ref().filter(|_| self.cfg.packaged)
+            && let Err(e) = std::fs::create_dir_all(own)
+        {
+            warn!("cannot create {}: {e}", own.display());
+        }
         // Readiness: a backend declares its service token svc/<id>/<zid> once activated; it goes with its session.
         // Other services (the hub's own, browser pages) name no extension and are ignored.
         let me = self.me.clone();
@@ -245,13 +258,15 @@ impl Manager {
             self.apply(&ext, false).await;
         }
         self.watch_dev().await;
-        let me = self.me.clone();
-        if let Some(t) = crate::watch::spawn(self.cfg.ext_dir.clone(), self.cfg.watch_every, self.dev.clone(), move |changes| {
-            if let Some(m) = me.upgrade() {
-                tokio::spawn(async move { m.on_fs_changes(changes).await });
+        for dir in self.ext_dirs() {
+            let me = self.me.clone();
+            if let Some(t) = crate::watch::spawn(dir.clone(), self.cfg.watch_every, self.dev.clone(), move |changes| {
+                if let Some(m) = me.upgrade() {
+                    tokio::spawn(async move { m.on_fs_changes(changes).await });
+                }
+            }) {
+                self.tasks.lock().unwrap().push(t);
             }
-        }) {
-            self.tasks.lock().unwrap().push(t);
         }
         let me = self.me.clone();
         let sweeper = tokio::spawn(async move {
@@ -461,16 +476,35 @@ impl Manager {
         }
     }
 
-    /// Reads the extensions folder: stops and removes what is gone, and puts the saved state of every extension back
+    /// The folders that extensions are read from, the user's own first: of two with one id, the first counts.
+    fn ext_dirs(&self) -> impl Iterator<Item = &PathBuf> {
+        self.cfg.own_ext_dir.iter().chain([&self.cfg.ext_dir])
+    }
+
+    /// Whether a folder is one of the user's own extensions.
+    fn is_own(&self, dir_path: &Path) -> bool {
+        self.cfg.own_ext_dir.as_ref().is_some_and(|own| dir_path.starts_with(own))
+    }
+
+    /// Reads the extensions folders: stops and removes what is gone, and puts the saved state of every extension back
     /// (`bring_back`) before any of them is applied. Returns them in id order.
     async fn discover(&self) -> Vec<Arc<Ext>> {
         let _g = self.scan_lock.lock().await;
-        let mut found: HashMap<String, bool> = HashMap::new();
-        let mut entries: Vec<_> = std::fs::read_dir(&self.cfg.ext_dir).map(|r| r.flatten().collect()).unwrap_or_else(|e| {
-            warn!("cannot read {}: {e}", self.cfg.ext_dir.display());
-            Vec::new()
-        });
-        entries.sort_by_key(|e| e.file_name());
+        let mut found: HashMap<String, PathBuf> = HashMap::new();
+        let mut entries = Vec::new();
+        for dir in self.ext_dirs() {
+            let mut in_dir: Vec<_> = match std::fs::read_dir(dir) {
+                Ok(r) => r.flatten().collect(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // nobody added one
+                Err(e) => {
+                    warn!("cannot read {}: {e}", dir.display());
+                    continue;
+                }
+            };
+            in_dir.sort_by_key(|e| e.file_name());
+            entries.extend(in_dir);
+        }
+        let mut read = Vec::new();
         for d in entries {
             let name = d.file_name().to_string_lossy().into_owned();
             if !d.file_type().map(|t| t.is_dir()).unwrap_or(false) || name.starts_with('.') || name == "node_modules" {
@@ -480,18 +514,23 @@ impl Manager {
             if !dir_path.join("manifest.json").exists() {
                 continue;
             }
-            let rec = match manifest::read_manifest(&dir_path, &name) {
-                Ok(r) => r,
-                Err(e) => {
-                    error!("extension {name:?} failed to load: {e}");
-                    continue;
+            match manifest::read_manifest(&dir_path, &name, &self.cfg.version) {
+                Ok(r) => read.push(r),
+                Err(e) => error!("extension {name:?} failed to load: {e}"),
+            }
+        }
+        // One of the user's that does not fit this hub leaves the place to the bundled one, after an update for example.
+        read.sort_by_key(|r| r.manifest.unfit.is_some());
+        for rec in read {
+            if let Some(first) = found.get(&rec.id) {
+                match &rec.manifest.unfit {
+                    _ if self.is_own(first) && !self.is_own(&rec.dir_path) => info!("extension {}: yours, in {}, takes the place of the bundled one", rec.id, first.display()),
+                    Some(why) => warn!("extension {}: yours, in {}, {why}: the one in {} takes its place", rec.id, rec.dir_path.display(), first.display()),
+                    None => warn!("duplicate extension id {:?} in {}, skipped", rec.id, rec.dir_name),
                 }
-            };
-            if found.contains_key(&rec.id) {
-                warn!("duplicate extension id {:?} in {name}, skipped", rec.id);
                 continue;
             }
-            found.insert(rec.id.clone(), true);
+            found.insert(rec.id.clone(), rec.dir_path.clone());
             let mut exts = self.exts.lock().unwrap();
             if let Some(ext) = exts.get(&rec.id) {
                 let mut st = ext.st.lock().unwrap();
@@ -554,6 +593,7 @@ impl Manager {
         futures::future::join_all(all.iter().map(|ext| async move {
             self.bring_back(ext).await;
             self.write_catalog(ext).await; // what is installed here, before the catalog sorts its records (catalog.rs start)
+            self.refresh_enabled(ext).await; // of all of them before the first one starts (`child_env`)
         }))
         .await;
         all
@@ -603,6 +643,12 @@ impl Manager {
             warn!("extension {}: {issue}", ext.id);
         }
         if self.refresh_enabled(ext).await {
+            {
+                let mut st = ext.st.lock().unwrap();
+                if st.status == "incompatible" {
+                    st.last_error = None; // another version of it is here now
+                }
+            }
             if man.has_backend() && remote {
                 ext.st.lock().unwrap().status = "remote".into();
             } else if man.has_backend() && !self.runs_here(&ext.id) {
@@ -629,8 +675,16 @@ impl Manager {
                 ext.st.lock().unwrap().status = "ui-only".into();
             }
         } else {
+            let was = ext.st.lock().unwrap().status.clone();
             self.stand_down(ext, "disabled").await;
-            ext.st.lock().unwrap().status = "disabled".into();
+            let mut st = ext.st.lock().unwrap();
+            st.status = st.off().into();
+            if let Some(why) = st.manifest.unfit.clone() {
+                if was != "incompatible" {
+                    warn!("extension {}: {why}. It stays off", ext.id);
+                }
+                st.last_error = Some(why);
+            }
         }
         ext.st.lock().unwrap().applied = true;
         self.publish(ext).await;
@@ -678,6 +732,9 @@ impl Manager {
             let mut rec = Self::info_locked(&st);
             // The session that wrote it: the record counts while this agent's svc/studio-agent/<zid> is up.
             rec["zid"] = json!(self.session.zid().to_string());
+            if self.is_own(&st.dir_path) {
+                rec["own"] = json!(true); // from the user's extensions folder
+            }
             (st.pub_seq, rec)
         };
         self.rebuild_routes();
@@ -741,7 +798,7 @@ impl Manager {
         let mut routes = Vec::new();
         for ext in self.exts.lock().unwrap().values() {
             let st = ext.st.lock().unwrap();
-            if !st.manifest.has_backend() || st.status == "disabled" {
+            if !st.manifest.has_backend() || st.status == st.off() {
                 continue;
             }
             for p in &st.manifest.http_paths {
@@ -824,7 +881,7 @@ impl Manager {
             let st = ext.st.lock().unwrap();
             (st.dir_path.clone(), st.dir_name.clone())
         };
-        let rec = manifest::read_manifest(&dir_path, &dir_name).map_err(|e| anyhow::anyhow!("manifest error: {e}"))?;
+        let rec = manifest::read_manifest(&dir_path, &dir_name, &self.cfg.version).map_err(|e| anyhow::anyhow!("manifest error: {e}"))?;
         let (rev, sup) = {
             let mut st = ext.st.lock().unwrap();
             st.manifest = rec.manifest;
@@ -877,15 +934,22 @@ impl Manager {
             return;
         }
         let mut known: HashMap<String, Arc<Ext>> = HashMap::new();
+        let mut folders = Vec::new();
         for e in self.exts.lock().unwrap().values() {
             let st = e.st.lock().unwrap();
             known.insert(st.dir_name.clone(), e.clone());
+            folders.push((e.clone(), st.dir_path.clone()));
         }
         let mut rescan = false;
         for dir_name in changes.keys() {
             let gone = match known.get(dir_name) {
                 None => true,
-                Some(e) => !e.st.lock().unwrap().dir_path.join("manifest.json").exists(),
+                Some(e) => {
+                    let dir_path = e.st.lock().unwrap().dir_path.clone();
+                    // Its folder went, or the user added one that takes its place.
+                    let added = self.cfg.own_ext_dir.as_ref().is_some_and(|own| !self.is_own(&dir_path) && own.join(dir_name).join("manifest.json").exists());
+                    added || !dir_path.join("manifest.json").exists()
+                }
             };
             if gone {
                 rescan = true;
@@ -894,6 +958,15 @@ impl Manager {
         }
         if rescan {
             self.scan(false).await;
+            // One that comes from the other folder now: its backend still runs the files it was started with.
+            for (ext, was) in folders {
+                let now = ext.st.lock().unwrap().dir_path.clone();
+                if now != was
+                    && let Err(e) = self.reload(&ext.id).await
+                {
+                    error!("hot reload failed: {e}");
+                }
+            }
         }
         for (dir_name, files) in changes {
             if let Some(ext) = known.get(&dir_name) {
@@ -1010,11 +1083,21 @@ impl Manager {
             "id": ext.id, "name": man.name(&ext.id), "version": man.version(),
             "dir": dir, "backendPath": spec.entry, "config": config,
         });
+        // Where the extensions that are on have their files: one may carry a program for another (gst-page for gst).
+        let dirs: Map<String, Value> = {
+            let exts = self.exts.lock().unwrap();
+            let on = exts.values().filter_map(|e| {
+                let st = e.st.lock().unwrap();
+                st.enabled.then(|| (e.id.clone(), json!(st.dir_path)))
+            });
+            on.collect()
+        };
         // The hub's own environment, with these over it (a later pair wins in Command::envs).
         let mut env: Vec<(String, String)> = std::env::vars().collect();
         let c = &self.cfg;
         env.extend([
             ("STUDIO_EXTENSION".into(), info.to_string()),
+            ("STUDIO_EXTENSION_DIRS".into(), Value::Object(dirs).to_string()),
             ("STUDIO_ZENOH_URL".into(), format!("tcp/127.0.0.1:{}", c.zenoh_port)),
             ("STUDIO_ZENOH_WS_URL".into(), format!("ws/127.0.0.1:{}", c.ws_port)),
             ("STUDIO_NAMESPACE".into(), c.namespace.clone().unwrap_or_default()),
@@ -1159,7 +1242,10 @@ impl Manager {
             self.take_over(&ext, pid).await;
             if applied && !(enabled && self.runs_here(id)) {
                 self.stop(&ext).await;
-                ext.st.lock().unwrap().status = if enabled { "elsewhere" } else { "disabled" }.into();
+                {
+                    let mut st = ext.st.lock().unwrap();
+                    st.status = if enabled { "elsewhere" } else { st.off() }.into();
+                }
                 self.publish(&ext).await;
             }
         } else if launched_here {
@@ -1284,7 +1370,7 @@ impl Manager {
             let mut how = String::new();
             let mut write = true;
             if e.reason == Reason::Stopped || shutting {
-                st.status = if st.enabled { "stopped" } else { "disabled" }.into();
+                st.status = if st.enabled { "stopped" } else { st.off() }.into();
                 write = !shutting;
             } else if e.reason == Reason::Clean {
                 st.status = "stopped".into();
@@ -1324,9 +1410,12 @@ impl Manager {
     }
 }
 
-/// The effective enable state for one config value: the shell is always enabled; otherwise the config decides,
-/// and an unset value falls back to the manifest's "enabled" default.
+/// The effective enable state for one config value: one that does not fit this hub is off, the shell is always enabled;
+/// otherwise the config decides, and an unset value falls back to the manifest's "enabled" default.
 fn enabled_value(id: &str, man: &Manifest, cfg: Option<bool>) -> bool {
+    if man.unfit.is_some() {
+        return false;
+    }
     if id == SHELL {
         return true;
     }

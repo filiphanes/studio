@@ -280,7 +280,7 @@ test('the browser and the engine name the settings of an effect alike', async ()
   for (const [name, manifest] of Object.entries({ direction, color, steps })) assert.deepEqual(Object.entries(ENUMS[name]), manifest.enum.map((v, i) => [v, i]), name);
   assert.deepEqual(names('src/dmx_show.h', 'DMX_EFF_FORWARD', 'DMX_EFF_'), direction.enum);
   assert.deepEqual(names('src/dmx_show.h', 'DMX_EFF_NO_COLOR', 'DMX_EFF_').map((n) => (n === 'no_color' ? 'none' : n)), color.enum);
-  assert.deepEqual(names('src/dag/dmxe.h', 'DMXE_COLORS_EVEN', 'DMXE_COLORS_'), steps.enum);
+  assert.deepEqual(names('src/dmxe.h', 'DMXE_COLORS_EVEN', 'DMXE_COLORS_'), steps.enum);
   assert.deepEqual([...c('host/records.c').match(/steps_of[\s\S]*?\{ (".*?) \};/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]), steps.enum);
   assert.deepEqual([Number(c('src/dmx_show.h').match(/DMX_TONES_MAX (\d+)/)[1]), Number(c('src/dmx_show.h').match(/DMX_COLORS_MAX (\d+)/)[1])], [tones.maximum, PIXELS_MAX]);
 });
@@ -694,6 +694,86 @@ test('the command line selects parts and every nth, and writes only them', () =>
   assert.equal(run('Fixture 6.2 Full'), '6.2');
   assert.deepEqual([...new Set(programmerPreset(api.show, [6], { 6: [3] }))], [], 'part 3 has no value');
   for (const bad of ['Every 2', '1 Every', '1 Every 0', '1 Every x']) assert.equal(executeCommand(api, bad).error?.code, 'everyN', bad);
+});
+
+test('playback from the command line: GO, back, a cue by its number, off, and what there is none of', () => {
+  const api = fakeApi();
+  const { show } = api;
+  const run = (text) => { const r = executeCommand(api, text); return r.ok ? r.code : r.error.code; };
+  const now = (cl = 1) => show.live.current.get(cl) ?? 0;
+  assert.equal(run('Go Cue 2 Cuelist 1'), 'go');
+  assert.equal(now(), 2);
+  assert.equal(run('Go-'), 'back');
+  assert.equal(now(), 1);
+  assert.equal(run('Goto Cue 2'), 'goto');
+  assert.equal(now(), 2);
+  assert.equal(run('Cue 1'), 'goto');
+  assert.equal(now(), 1);
+  assert.equal(run('Off Cuelist 1'), 'offList');
+  assert.equal(now(), 0);
+  api.writes.length = 0;
+  for (const [text, code] of [['Goto', 'gotoCue'], ['Goto 99', 'notFound'], ['Go Cuelist 99', 'noCuelist'], ['Go Cuelist Nobody', 'noNamed'], ['Go Cue', 'needRef'], ['Back x', 'unknownAfter']]) assert.equal(run(text), code, text);
+  assert.deepEqual(api.writes, [], 'a refused line changes nothing');
+});
+
+test('records from the command line: stored, updated, labeled, copied and deleted', () => {
+  const api = fakeApi();
+  const { show } = api;
+  const run = (text) => { const r = executeCommand(api, text); assert.equal(r.ok, true, `${text}: ${JSON.stringify(r)}`); return r; };
+  const refused = (text) => executeCommand(api, text).error?.code;
+  const cue = (id) => show.cues.get(1).get(id);
+  run('Cuelist 1');
+  assert.equal(refused('Store Cue'), 'emptyProgrammer');
+  assert.equal(refused('Store Preset'), 'emptyProgrammer');
+  assert.equal(refused('Store Group'), 'nothingSelected');
+  run('Fixture 1 At 50');
+  assert.equal(run('Store Cue 77.5 "Half"').params.cue, '77.5');
+  assert.equal(run('Goto 77.5').code, 'goto');
+  run('Fixture 1 At Full');
+  assert.equal(run('Update').code, 'updated');
+  const values = () => cue(77.5).values.filter((v) => v.fixtureId === 1);
+  assert.ok(values().length && values().every((v) => v.value === 1), JSON.stringify(values()));
+  assert.equal(cue(77.5).name, 'Half', 'and keeps its name');
+  run('Label Cue 77.5 Big look');
+  assert.equal(cue(77.5).name, 'Big look');
+  assert.equal(run('Copy Cue 77.5').params.to, '78', 'after the last one: the next whole number');
+  assert.equal(run('Copy Cue 77.5').params.to, '77.75', 'else halfway to the next');
+  run('Delete Cue 77.5');
+  assert.equal(cue(77.5), undefined);
+  const { id, to } = run('Copy Group 1').params;
+  assert.deepEqual(get(show, 'group', to).lines, get(show, 'group', id).lines);
+  run(`Label Group ${to} "Front row"`);
+  assert.equal(run('Group "Front row"').code, 'selected');
+  run(`Delete Group ${to}`);
+  assert.equal(refused('Group "Front row"'), 'noGroup');
+  const copy = run('Copy Fixture 1').params.to;
+  assert.notDeepEqual([get(show, 'fixture', copy).universe, get(show, 'fixture', copy).address], [get(show, 'fixture', 1).universe, get(show, 'fixture', 1).address], 'at an address of its own');
+});
+
+test('levels from the command line: relative, held between nothing and full, released', () => {
+  const api = fakeApi();
+  const at = () => api.show.live.programmer.get('1/0/1');
+  const run = (text) => assert.equal(executeCommand(api, text).ok, true, text);
+  run('Fixture 1 At 50');
+  run('At +10');
+  assert.ok(Math.abs(at() - 0.6) < 1e-9);
+  run('At -100');
+  assert.equal(at(), 0);
+  run('At +250');
+  assert.equal(at(), 1);
+  run('Off');
+  assert.equal(at(), 0);
+  run('Release');
+  assert.equal(at(), undefined);
+  run('Fade 3 At 25');
+  assert.equal(at(), 0.25);
+  run('Clear');
+  api.select([]);
+  for (const [text, code] of [['At 50', 'nothingSelected'], ['Release', 'nothingSelected'], ['Fixture 1 At x', 'atExpected'], ['Fixture 1 Nobody At 5', 'noScope'], ['Thru 5', 'thruStart'], ['Group', 'groupRef'], ['Group 1 Thru 99', 'noGroup'], ['Fixture 1 Fade', 'timing'], ['Delete', 'needKind'], ['Delete Group', 'missingRef'], ['Label Group 1', 'labelName'], ['Update now', 'unknownAfter']]) {
+    const r = executeCommand(api, text);
+    assert.equal(r.error?.code, code, text);
+    assert.ok(CODES.includes(code));
+  }
 });
 
 test('completion suggests the console words', () => {

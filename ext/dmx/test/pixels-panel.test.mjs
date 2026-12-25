@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, ROOT, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';

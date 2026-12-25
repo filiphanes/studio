@@ -406,4 +406,5 @@ fn range_of(spec: &glib::ParamSpec) -> Option<(f64, f64)> {
 }
 
 #[cfg(test)]
+#[path = "tests/tween.rs"]
 mod tests;

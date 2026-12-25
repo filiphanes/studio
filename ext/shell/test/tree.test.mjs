@@ -1,8 +1,8 @@
-/** Pure tests of the Tree panel's model (lib/tree.js) and of the hex text of raw bytes (lib/bytes.js). */
+/** Pure tests of the Tree panel's model (tree.js) and of the hex text of raw bytes (bytes.js). */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bytesLine, bytesText, parseBytes } from '../lib/bytes.js';
-import { idsAbove, KeyTree, previewOf, rowId, treeRows } from '../lib/tree.js';
+import { bytesLine, bytesText, parseBytes } from '../bytes.js';
+import { idsAbove, KeyTree, previewOf, rowId, treeRows } from '../tree.js';
 
 const VALUES = {
   'demo/list/2': { name: 'Two', cues: [{ at: 1 }, { at: 2 }] },

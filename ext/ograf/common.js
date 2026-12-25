@@ -1,6 +1,6 @@
 /**
  * Shared by the OGraf panels (browser, sources, compositor, preview) and the Inspector's source editor
- * (inspect/source.js): API client, the selection, field keys, declared live-record link suggestions and
+ * (inspect-source.js): API client, the selection, field keys, declared live-record link suggestions and
  * styles. The selected source is the layout's selection (`ctx.selection`, kind `ograf.source`, channel = its
  * renderer), so a source picked in Sources or the Compositor opens in the Inspector of the same layout.
  */

@@ -2,10 +2,8 @@
 // server steps, and a renderer page that opens later shows the same item (the step's origin is on the hub clock).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +12,7 @@ import { BusClient } from '../../../public/bus-client.js';
 import { parseM3u as parsePlaylist, serializeM3u as serializePlaylist } from '../../../public/m3u.js';
 import { serializeRundown } from '../../../public/rundown-format.js';
 import { itemDurations, positionAt, sequenceOf } from '../../../public/sequence.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -83,7 +81,7 @@ test('playlist M3U: relative paths, lengths and the timeline walk', () => {
 test('the Playlist graphic: timed, stepped and the same in a window that opens later', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-playlist-'));
   await fsp.mkdir(path.join(home, 'files', 'ograf', 'media', 'show'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'files', 'ograf', 'graphics'), path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
+  await fsp.cp(path.join(ROOT, 'ograf', 'graphics'), path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
   for (const [name, fill] of [['a', '#d00'], ['b', '#0a0'], ['c', '#00d']]) await fsp.writeFile(path.join(home, 'files', 'ograf', 'media', 'show', `${name}.svg`), svg(fill));
   // 2 s each, written the way the Media panel writes it.
   const listUrl = '/files/ograf/media/show/loop.m3u';
@@ -132,7 +130,7 @@ test('the Playlist graphic: timed, stepped and the same in a window that opens l
     bus?.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(10_000)]);
+      await exited(hub);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     await wait(200);

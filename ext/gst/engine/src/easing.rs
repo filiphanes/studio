@@ -5,7 +5,7 @@
 //! overshoots with s = 1.70158 (scaled by 1.525 inside easeInOutBack) and Elastic runs with amplitude 1
 //! and period 0.3 (scaled by 1.5 inside easeInOutElastic). `easeOutIn*` is the half/half composition of
 //! `easeOut*` and `easeIn*`. Expo uses the clean Penner forms, without Tweener's ±0.001 fudge, so the
-//! ends are exact. The values match `ext/playout/test/vectors/easing.json` (written from the JS module) within 1e-9.
+//! ends are exact. The values match `ext/playout/test/easing.json` (written from the JS module) within 1e-9.
 //!
 //! Pure and standalone: the engine's generic property tweens use it.
 
@@ -243,4 +243,5 @@ fn in_out_elastic(t: f64) -> f64 {
 }
 
 #[cfg(test)]
+#[path = "tests/easing.rs"]
 mod tests;

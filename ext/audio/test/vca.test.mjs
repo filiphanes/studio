@@ -179,7 +179,7 @@ test('linked: a fader moved here takes the others along, one moved on the desk d
   desk.sets.length = 0;
   await set('audio/desk/ch/1/fader', -8);
   level(1, -8), level(2, -13), level(3, -23);
-  assert.ok(Math.abs((await get('audio/desk/vca/1/fader')) + 3) < 0.1);
+  await until(async () => Math.abs((await get('audio/desk/vca/1/fader')) + 3) < 0.1, { ...WAIT, what: 'the VCA at -3' });
   desk.change(fader(1), RAW(-20));
   await until(async () => (await get('audio/desk/ch/1/fader')) < -19, { ...WAIT, what: 'the change' });
   await wait(100);

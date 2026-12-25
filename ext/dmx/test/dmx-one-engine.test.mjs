@@ -7,14 +7,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BIN, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { BIN, exited, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { alive, crashableHub } from '../../../test/helpers/crash-hub.mjs';
 
 const EXT = fileURLToPath(new URL('..', import.meta.url));
@@ -68,9 +67,9 @@ test('dmx: a second engine stays inert, and a shutdown stops only the process it
   assert.doesNotMatch(out, /dmx-host .* up/, 'the twin serves nothing');
 
   // Its own shutdown stops the twin, and only the twin.
-  const exited = once(twin, 'exit');
   bus.publish('ext/dmx/@shutdown', { pid: twin.pid, agent: 'twin' });
-  const [code] = await Promise.race([exited, wait(5000).then(() => ['timeout'])]);
+  await exited(twin, 5000);
+  const code = twin.exitCode ?? 'timeout';
   assert.equal(code, 0, `the twin stops on its own shutdown\n${out}`);
   twin = null;
   assert.ok(alive(pid), 'the first engine is still on air');

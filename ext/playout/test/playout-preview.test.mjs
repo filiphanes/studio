@@ -13,16 +13,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -63,7 +61,7 @@ async function startHub({ seed }, attempt = 0) {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     if (attempt < 2) return startHub({ seed }, attempt + 1);
@@ -76,7 +74,7 @@ async function startHub({ seed }, attempt = 0) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -180,8 +178,9 @@ test(
     await page.eval(`document.querySelector('.pl-row[data-layer="10"] [data-layer-on]').shadowRoot.querySelector('button').click()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/10/on')) === false, { what: 'the on toggle' });
 
-    // A pane too small for a preview hides it instead of crushing the controls (container queries).
-    await page.resize(500, 600);
+    // A pane too small for a preview hides it instead of crushing the controls. (Below 720 px the panes are stacked, each
+    // as wide as the window: the switcher would have the room.)
+    await page.resize(1000, 600);
     await wait(300);
     assert.equal(await page.eval(`getComputedStyle(document.querySelector('.sw-previews')).display`), 'none');
     // A preview that CSS hid releases its WHEP session (the helper's ResizeObserver).

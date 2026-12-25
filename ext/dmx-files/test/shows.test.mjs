@@ -1,12 +1,12 @@
 /**
- * server/shows.js against DMX Lighting's real manifest: which keys a show holds, and the order a load writes in.
+ * shows.js against DMX Lighting's real manifest: which keys a show holds, and the order a load writes in.
  *
  *   node --test ext/dmx-files/test/shows.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { plan, rank, recordsOf, savable, snapshot, validName } from '../server/shows.js';
+import { plan, rank, recordsOf, savable, snapshot, validName } from '../shows.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../../dmx/manifest.json', import.meta.url), 'utf8'));
 

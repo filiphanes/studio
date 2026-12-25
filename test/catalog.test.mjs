@@ -16,7 +16,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
 import { fingerprint } from '../sdk/node/describe.js';
-import { freePort, until, wait } from './helpers/browser-harness.mjs';
+import { exited, freePort, until } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -58,7 +58,7 @@ test('the catalog: installed extensions, pending and admitted nodes, the gateway
     bus.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(10_000)]);
+      await exited(hub);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     await fsp.rm(home, { recursive: true, force: true });

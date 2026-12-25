@@ -1,0 +1,198 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Waves",
+    "description": "Paper Shaders waves: banded waves across the frame.",
+    "id": "paper-waves",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "waves.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorFront": {
+                "type": "string",
+                "title": "Front",
+                "default": "#ffbb00",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "shape": {
+                "type": "number",
+                "title": "Shape",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 6,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "frequency": {
+                "type": "number",
+                "title": "Frequency",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "amplitude": {
+                "type": "number",
+                "title": "Amplitude",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "spacing": {
+                "type": "number",
+                "title": "Spacing",
+                "default": 1.2,
+                "minimum": 0,
+                "maximum": 5,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "proportion": {
+                "type": "number",
+                "title": "Proportion",
+                "default": 0.1,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "softness": {
+                "type": "number",
+                "title": "Softness",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-waves.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Waves · Default",
+            "thumbnail": "thumbnails/paper-waves-default.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#ffbb00",
+                "colorBack": "#000000",
+                "shape": 0,
+                "frequency": 0.5,
+                "amplitude": 0.5,
+                "spacing": 1.2,
+                "proportion": 0.1,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Waves · Groovy",
+            "thumbnail": "thumbnails/paper-waves-groovy.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#fcfcee",
+                "colorBack": "#ff896b",
+                "shape": 3,
+                "frequency": 0.2,
+                "amplitude": 0.25,
+                "spacing": 1.17,
+                "proportion": 0.57,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Waves · Tangled up",
+            "thumbnail": "thumbnails/paper-waves-tangled-up.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#133a41",
+                "colorBack": "#c2d8b6",
+                "shape": 2.07,
+                "frequency": 0.44,
+                "amplitude": 0.57,
+                "spacing": 1.05,
+                "proportion": 0.75,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Waves · Ride the wave",
+            "thumbnail": "thumbnails/paper-waves-ride-the-wave.webp",
+            "data": {
+                "speed": 0,
+                "colorFront": "#fdffe6",
+                "colorBack": "#1f1f1f",
+                "shape": 2.25,
+                "frequency": 0.2,
+                "amplitude": 1,
+                "spacing": 1.25,
+                "proportion": 1,
+                "softness": 0
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

@@ -6,7 +6,7 @@
 //
 // Copyright (c) 2025 Eyevinn Technology AB
 // Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in
-// compliance with the License. A copy is in ext/gst/third_party/strom/LICENSE-APACHE.
+// compliance with the License. A copy is in ext/gst/third_party/strom-LICENSE-APACHE.
 //
 // The upstream shaders are GLES2 style (varying/texture2D/gl_FragColor). `glshader` compiles this with
 // profile NONE, so the ES version header must be in the source (GStreamer prepends none); macOS's GL 4.1

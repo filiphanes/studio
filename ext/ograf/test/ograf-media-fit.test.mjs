@@ -1,5 +1,5 @@
 /**
- * The `fit` of the image cues (files/ograf/graphics/_media.mjs), measured on the pixels headless Chromium draws: a
+ * The `fit` of the image cues (ograf/graphics/_media.mjs), measured on the pixels headless Chromium draws: a
  * picture smaller or larger than the frame is scaled to it, whole (contain), cropped (cover) or stretched (fill).
  * No hub: a static server gives the page the graphics and the browser modules they import.
  *
@@ -47,7 +47,7 @@ async function serve() {
         ? ['text/html', page]
         : size
           ? ['image/png', png(Number(size[1]), Number(size[2]))]
-          : [/\.m?js$/.test(url) ? 'text/javascript' : 'application/octet-stream', await fsp.readFile(path.join(ROOT, url.startsWith('/files/') ? '' : 'public', url))];
+          : [/\.m?js$/.test(url) ? 'text/javascript' : 'application/octet-stream', await fsp.readFile(path.join(ROOT, url.startsWith('/files/') ? url.slice('/files/'.length) : `public${url}`))];
       res.writeHead(200, { 'content-type': type }).end(body);
     } catch {
       res.writeHead(404).end();

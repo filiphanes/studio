@@ -226,4 +226,5 @@ impl Server {
 }
 
 #[cfg(test)]
+#[path = "tests/rtsp.rs"]
 mod tests;

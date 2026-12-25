@@ -74,20 +74,28 @@ linked and how a link behaves is in [docs/extensions.md](../../docs/extensions.m
 
 ## Graphics
 
-101 graphics come with Studio, as ordinary files in two folders that are watched for changes (⟳ rescans on demand):
+The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ograf/paper-shaders/`, watched for changes (⟳ rescans
+on demand).
 
-- `files/ograf/graphics/`, by category (`broadcast/`, `media/`, `time/`, `interaction/`, `background/`, `utility/`, `scripture/`): 59
-  copied from SPX-GC (the `church-bg/` collection among them), four transparent CSS-effect texts (neon, metallic, morphing, stacked),
-  **Liquid glass** (lyrics on a refracting glass card over an image or video), **Media from URL** for direct image, video and audio
-  addresses, **Playlist** (below), and under `ebu-ograf/` the nine examples of the
-  [EBU repository](https://github.com/ebu/ograf/tree/main/v1/examples) (MIT, copied unmodified: do not edit them).
-- `files/ograf/paper-shaders/`: 26 backgrounds and image filters generated from
-  [Paper Shaders](https://github.com/paper-design/shaders) 0.0.77 (Apache-2.0). Their parameters are data fields and 21 of them carry the
-  official looks as presets, 90 in all. Position, scale and rotation stay in the source's transform, so the shaders' own `sizing` is
-  not offered.
+**The graphics pack** is Studio's own 73 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
+they appear in the Graphics panel. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
+show a media channel, a verse or a title with, only your own. Its source is [ograf/](../../ograf/) in the repository; in a checkout,
+copy it in with `mkdir -p files && cp -R ograf files/`. In `graphics/`, by category:
+
+- `broadcast/`, `media/`, `scripture/`, `church-bg/`: 32 copied from SPX-GC, four
+  transparent CSS-effect texts (neon, metallic, morphing, stacked), **Liquid glass** (lyrics on a refracting glass card over an image or video), **Media from URL** for direct image, video and audio
+  addresses, and **Playlist** (below).
+- `ebu-ograf/`: eight of the nine
+  examples of the [EBU repository](https://github.com/ebu/ograf/tree/main/v1/examples) (MIT, copied unmodified: do not edit them). The
+  ninth, `l3rd-name`, carries GSAP, whose licence gives Studio no right to pass it on; a show that wants it copies that folder in.
+
+In `paper-shaders/`: 26 backgrounds and image filters generated from
+[Paper Shaders](https://github.com/paper-design/shaders) 0.0.77 (Apache-2.0). Their parameters are data fields and 21 of them carry the
+official looks as presets, 90 in all. Position, scale and rotation stay in the source's transform, so the shaders' own `sizing` is
+not offered.
 
 **Your own graphics:** **Upload** takes a graphic's `.ograf.json`, `.mjs` and asset files together and stores them in
-`files/ograf/graphics/<manifest name>/`; files copied into the folders by hand are picked up too. Manifests follow the EBU graphics
+`files/ograf/graphics/<manifest name>/`; files copied into that folder by hand are picked up too. Manifests follow the EBU graphics
 schema, and Studio reads a few fields of its own:
 
 | Field | Meaning |
@@ -97,6 +105,9 @@ schema, and Studio reads a few fields of its own:
 | `mediaKind` | `image`, `video`, `audio`, `any` (default) or `external`: what a media graphic plays |
 | `v_step` on a custom action | an integer other than 0 makes the action a step (`-1` back, `1` forward) |
 | `v_icon` on a custom action | its button's icon; without one the button shows its name |
+
+A graphic of Studio's own extends the class in `ograf/graphics/_base.mjs` (the actions, the fade in and out, the fields, the moment
+of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_surface.mjs`.
 
 - **A card shows** the manifest's `thumbnails` image, or else a live render with the graphic's default data.
 - **Rename and delete touch no files.** `ograf/names` maps an id to the operator's name, shown everywhere except `GET /graphics/{id}`,
@@ -152,7 +163,7 @@ away, with a message saying so; the page catches up when it opens.
 | `server/api.js` | Bus requests `ograf/@<op>` and the Server API's routes |
 | `keys.js`, `state.js` | The key layout, and the ordered view of it for the backend, the panels and the renderer pages |
 | `renderer.html`, `renderer.js` | The renderer page |
-| `panels/`, `inspect/source.js` | Graphics, Sources, Compositor and Preview; the source's editor in the Inspector |
+| `panels/`, `inspect-source.js` | Graphics, Sources, Compositor and Preview; the source's editor in the Inspector |
 
 The server modules share one object, `og`: each adds its functions to it, and lists the names it uses from the other modules at its top
 (destructured from modules created earlier, late-bound for `links.js`, which `composition.js` calls back into).
@@ -181,6 +192,6 @@ The server modules share one object, `og`: each adds its functions to it, and li
   (`MediaFollower`; never a seek per frame, which would keep long clips buffering), so several windows stay within about one source frame
   of each other. The Playlist follows its own timeline the same way.
 - **The way into a file:** a link to `#file` also brings the live record's `transition` (`{ style, duration }`, null for a cut), as the data
-  field `fileTransition`. The media graphics (`files/ograf/graphics/_media.mjs`) then load the new file unseen, at most 3 s, while the old
+  field `fileTransition`. The media graphics (`ograf/graphics/_media.mjs`) then load the new file unseen, at most 3 s, while the old
   one stays, and the two change places (`_transition.mjs`, shared with the Playlist); the sound goes over with them. A take in the middle
   of one starts from the newest picture, and a page that opens shows what is on air at once.

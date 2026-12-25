@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { until } from '../../../test/helpers/browser-harness.mjs';
-import sq, { LAWS, createParser, numbers } from '../drivers/sq/index.js';
+import sq, { LAWS, createParser, numbers } from '../drivers/sq.js';
 import { startSq } from './fake-sq.mjs';
 import { WAIT, near, startAudio } from './hub.mjs';
 

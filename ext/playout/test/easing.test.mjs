@@ -5,7 +5,7 @@ import test from 'node:test';
 import { EASINGS, ease } from '../easing.js';
 import { mediaElapsed, mediaEnded, mediaLimit } from '../../../public/media-channel.js';
 
-const vectors = (name) => JSON.parse(readFileSync(new URL(`./vectors/${name}`, import.meta.url), 'utf8'));
+const vectors = (name) => JSON.parse(readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'));
 
 test('EASINGS holds the 41 names of the tween signal', () => {
   assert.equal(EASINGS.length, 41);

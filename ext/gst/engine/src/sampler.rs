@@ -33,9 +33,7 @@ use serde::Deserialize;
 
 use crate::engine_context;
 use crate::kv::{Publish, Streams, send_stream};
-
-mod palette;
-use palette::{COLORS_MAX, Palette};
+use crate::palette::{COLORS_MAX, Palette};
 
 /// The cells of one Sampler, a tone counting as one: 12 kB a frame.
 pub const CELLS_MAX: usize = 4096;
@@ -486,4 +484,5 @@ impl Drop for Sampler {
 }
 
 #[cfg(test)]
+#[path = "tests/sampler.rs"]
 mod tests;

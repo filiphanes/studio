@@ -9,12 +9,12 @@
  *
  * The files stay in DMX Lighting's namespace (files/dmx/), as before. This backend owns no keys: it writes the show
  * through the engine's set requests (ctx.kv), so the engine checks every record as it does any client's, and it
- * reads which keys a show holds from DMX Lighting's manifest in the catalog (server/shows.js). Files are read
+ * reads which keys a show holds from DMX Lighting's manifest in the catalog (shows.js). Files are read
  * through the agent's gateway, which answers from any agent that has them.
  */
 import { createFiles } from '../../public/files.js';
-import { importGdtf } from './server/gdtf.js';
-import { plan, recordsOf, showPath, snapshot, validName } from './server/shows.js';
+import { importGdtf } from './gdtf.js';
+import { plan, recordsOf, showPath, snapshot, validName } from './shows.js';
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 

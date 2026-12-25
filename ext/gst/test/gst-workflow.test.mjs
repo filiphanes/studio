@@ -10,16 +10,14 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -69,7 +67,7 @@ async function startHub() {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: LIMIT.hub, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -81,7 +79,7 @@ async function startHub() {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -208,11 +206,11 @@ test('gst: a producer/channel/consumer chain plays, takes a pad group, and is re
   assert.equal(bus.kv.entry(RUNTIME_KEY)?.revision, visibleRev, 'the runtime record was replayed, not rewritten');
 });
 
-/** The engine's on-screen windows (macOS, through helpers/windows.swift), or null where that cannot be read. */
+/** The engine's on-screen windows (macOS, through windows.swift), or null where that cannot be read. */
 function engineWindows(pid) {
   if (process.platform !== 'darwin') return null;
   try {
-    const out = execFileSync('swift', [path.join(ROOT, 'ext', 'gst', 'test', 'helpers', 'windows.swift'), String(pid)], { encoding: 'utf8', timeout: 60_000 });
+    const out = execFileSync('swift', [path.join(ROOT, 'ext', 'gst', 'test', 'windows.swift'), String(pid)], { encoding: 'utf8', timeout: 60_000 });
     return JSON.parse(out.trim().split('\n').pop());
   } catch {
     return null;
@@ -304,7 +302,7 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   const hub = await startHub();
   const info = await (await fetch(`http://127.0.0.1:${hub.port}/api/info`)).json();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-service-test' }).connect();
-  // What ext/gst/service/ starts: no agent parent (no STUDIO_NAME), the node named in the environment.
+  // What ext/gst/studio-gst.service starts: no agent parent (no STUDIO_NAME), the node named in the environment.
   const env = { ...process.env, STUDIO_ZENOH_URL: `tcp/127.0.0.1:${info.zenoh.port}`, STUDIO_GST_NODE: 'video-a' };
   delete env.STUDIO_EXTENSION;
   delete env.STUDIO_NAME;
@@ -316,7 +314,7 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
     bus.close();
     if (engine.exitCode == null) {
       engine.kill('SIGTERM');
-      await Promise.race([once(engine, 'exit'), wait(5000)]);
+      await exited(engine, 5000);
       if (engine.exitCode == null) engine.kill('SIGKILL');
     }
     await hub.stop();
@@ -328,7 +326,8 @@ test('gst: run as a service, the engine is node video-a of the show and answers 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
   await until(async () => (await bus.kv.fetch('gst/video-a/status')) ?? null, { timeout: LIMIT.engine, what: 'gst/video-a/status' }).catch(fail);
   assert.equal(await bus.kv.fetch('gst/main/status'), undefined, 'nothing is written for the default node');
-  assert.equal((await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status, 'disabled', 'the agent did not start an engine of its own');
+  const record = await until(() => bus.kv.fetch(`ext/gst/${bus.server.name}`), { timeout: LIMIT.engine, what: "the agent's own record of gst" });
+  assert.equal(record.status, 'disabled', 'the agent did not start an engine of its own');
 
   const key = 'gst/video-a/producer/test=bars';
   await bus.kv.put(key, { owner: 'test', id: 'test=bars', pipeline: 'videotestsrc is-live=true', has_video: true, has_audio: false });

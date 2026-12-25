@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { assembleRenderer } from '../state.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
@@ -38,8 +38,7 @@ async function startHub({ seed } = {}) {
   }
   const lyrics = path.join(home, 'files', 'lyrics');
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'files', 'ograf', 'graphics'), path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'files', 'ograf', 'paper-shaders'), path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
+  await fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.mkdir(path.join(lyrics, 'songs', 'Test'), { recursive: true });
   await fsp.writeFile(
     path.join(lyrics, 'songs', 'Test', 'workflow.txt'),
@@ -67,7 +66,7 @@ async function startHub({ seed } = {}) {
     await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
   } catch (err) {
     hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await Promise.race([once(hub, 'exit'), wait(10_000)]);
+    await exited(hub);
     if (hub.exitCode == null) hub.kill('SIGKILL');
     await fsp.rm(home, { recursive: true, force: true });
     throw new Error(`${err.message}\n${log}`);
@@ -79,7 +78,7 @@ async function startHub({ seed } = {}) {
     async stop() {
       if (hub.exitCode == null) {
         hub.kill('SIGINT');
-        await Promise.race([once(hub, 'exit'), wait(10_000)]);
+        await exited(hub);
         if (hub.exitCode == null) hub.kill('SIGKILL');
       }
       await fsp.rm(home, { recursive: true, force: true });
@@ -124,9 +123,9 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   assert.ok(paperGraphics.every((g) => g.category === 'paper-shaders'));
   const paperMesh = await request('ograf/@graphic', { graphicId: 'paper-mesh-gradient' });
   assert.equal(paperMesh.category, 'paper-shaders');
-  assert.equal(paperMesh.baseUrl, '/files/ograf/paper-shaders/mesh-gradient/');
-  assert.equal(paperMesh.mainUrl, '/files/ograf/paper-shaders/mesh-gradient/mesh-gradient.mjs');
-  assert.equal(paperMesh.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/paper-mesh-gradient.webp');
+  assert.equal(paperMesh.baseUrl, '/files/ograf/paper-shaders/');
+  assert.equal(paperMesh.mainUrl, '/files/ograf/paper-shaders/mesh-gradient.mjs');
+  assert.equal(paperMesh.thumbnailUrl, '/files/ograf/paper-shaders/thumbnails/paper-mesh-gradient.webp');
   assert.equal(paperMesh.manifest.schema.properties.colors.type, 'string');
   const transparentBack = (v) => typeof v === 'string' && (/^#[0-9a-f]{6}00$/i.test(v) || /^#[0-9a-f]{3}0$/i.test(v) || v === 'transparent');
   for (const paper of paperGraphics) {
@@ -143,13 +142,11 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   // A graphic declares the media kind it plays; the media extension keeps no graphic-id list.
   for (const [id, kind] of [
     ['image', 'image'],
-    ['slideshow', 'image'],
     ['video', 'video'],
     ['lower-clip', 'video'],
     ['audio', 'audio'],
     ['media-url', 'any'],
     ['youtube', 'external'],
-    ['image-with-message', 'image'],
     ['title-card', 'image'],
     ['quote-card', 'image'],
     ['logo-bug', 'image'],
@@ -169,7 +166,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   const paperPresets = await request('ograf/@presets');
   const beach = paperPresets.find((p) => p.graphic === 'paper-mesh-gradient' && p.factory && p.name === 'Mesh Gradient · Beach');
   assert.ok(beach, 'paper shader factory preset');
-  assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/mesh-gradient/thumbnails/presets/beach.webp');
+  assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/thumbnails/paper-mesh-gradient-beach.webp');
 
   // Renderer outputs are declared once, per channel: stations repeat the output for every channel/ograf/<id>.
   const manifest = (await bus.kv.fetch('catalog/ograf')).manifest;
@@ -752,11 +749,11 @@ test('Server API clear, step, duration, custom action and epoch details follow t
 
   // Static action duration reaches the source state for the row progress background.
   await request('ograf/@clear', { renderer: 'main', filters: [] });
-  const lt = await load(5, 'lower-third-animated');
+  const lt = await load(5, 'name-super-dual');
   const ltSrc = await byId(lt.graphicInstanceId);
   assert.equal(ltSrc.data.v_epochID, lt.graphicInstanceId);
   assert.equal('epochID' in ltSrc.data, false);
-  await request('ograf/@play', { renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'lower-third-animated', layer: 5 });
+  await request('ograf/@play', { renderer: 'main', graphicInstanceId: lt.graphicInstanceId, key: 'name-super-dual', layer: 5 });
   const acting = await until(async () => {
     const l = await byId(lt.graphicInstanceId);
     return l?.action?.type === 'playAction' ? l : null;
@@ -773,12 +770,13 @@ test('Server API clear, step, duration, custom action and epoch details follow t
   await bus.kv.put('channel/ograf/main', { name: 'Program', width: 1920, height: 1080, frameRate: 50, renderType: 'non-realtime' });
   await until(async () => (await state())?.renderType === 'non-realtime', { what: 'non-realtime renderer state' });
   calls.length = 0;
-  const l3 = await load(7, 'l3rd-name');
-  await request('ograf/@goToTime', { renderer: 'main', graphicInstanceId: l3.graphicInstanceId, key: 'l3rd-name', layer: 7, timestamp: 1234 });
+  const headline = JSON.parse(fs.readFileSync(path.join(ROOT, 'ograf/graphics/ebu-ograf/headline/headline.ograf.json'), 'utf8')).id;
+  const timed = await load(7, headline);
+  await request('ograf/@goToTime', { renderer: 'main', graphicInstanceId: timed.graphicInstanceId, key: timed.key, layer: 7, timestamp: 1234 });
   assert.deepEqual(calls.find((c) => c.method === 'goToTime')?.params, { timestamp: 1234 });
 
   // Thumbnails are the image bytes (200), not a redirect to the file.
-  const thumbnail = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/l3rd-name/thumbnail?file=${encodeURIComponent('thumbnail.webp')}`, { redirect: 'manual' });
+  const thumbnail = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/${headline}/thumbnail?file=${encodeURIComponent('thumbnail.jpg')}`, { redirect: 'manual' });
   assert.equal(thumbnail.status, 200);
   assert.match(thumbnail.headers.get('content-type') ?? '', /^image\//);
   assert.ok((await thumbnail.arrayBuffer()).byteLength > 500);

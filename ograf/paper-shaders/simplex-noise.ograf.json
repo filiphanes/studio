@@ -1,0 +1,131 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Simplex Noise",
+    "description": "Paper Shaders simplex noise: soft banded color noise.",
+    "id": "paper-simplex-noise",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "simplex-noise.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One color per line or comma-separated hex values.",
+                "default": "#4449CF, #FFD1E0, #F94446, #FFD36B, #FFFFFF",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "stepsPerColor": {
+                "type": "number",
+                "title": "Steps per color",
+                "default": 2,
+                "minimum": 1,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "softness": {
+                "type": "number",
+                "title": "Softness",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-simplex-noise.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Simplex Noise · Default",
+            "thumbnail": "thumbnails/paper-simplex-noise-default.webp",
+            "data": {
+                "speed": 0.5,
+                "colors": "#4449CF, #FFD1E0, #F94446, #FFD36B, #FFFFFF",
+                "stepsPerColor": 2,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Simplex Noise · Bubblegum",
+            "thumbnail": "thumbnails/paper-simplex-noise-bubblegum.webp",
+            "data": {
+                "speed": 2,
+                "colors": "#ffffff, #ff9e9e, #5f57ff, #00f7ff",
+                "stepsPerColor": 1,
+                "softness": 1
+            }
+        },
+        {
+            "name": "Simplex Noise · Spots",
+            "thumbnail": "thumbnails/paper-simplex-noise-spots.webp",
+            "data": {
+                "speed": 0.6,
+                "colors": "#ff7b00, #f9ffeb, #320d82",
+                "stepsPerColor": 1,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Simplex Noise · First contact",
+            "thumbnail": "thumbnails/paper-simplex-noise-first-contact.webp",
+            "data": {
+                "speed": 2,
+                "colors": "#e8cce6, #120d22, #442c44, #e6baba, #fff5f5",
+                "stepsPerColor": 2,
+                "softness": 0
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

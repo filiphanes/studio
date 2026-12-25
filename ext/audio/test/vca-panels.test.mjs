@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from './fake-osc.mjs';
 import { deskSeed } from './hub.mjs';

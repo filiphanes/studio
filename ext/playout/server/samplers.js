@@ -29,7 +29,7 @@ import { parseTarget } from './whep.js';
 
 export const POINT = 'playout.sampler';
 const FRAME_RATE = 30;
-/** The most tones of a palette (ext/gst/engine/src/sampler/palette.rs COLORS_MAX) and the longest fade. */
+/** The most tones of a palette (ext/gst/engine/src/palette.rs COLORS_MAX) and the longest fade. */
 const TONES_MAX = 16;
 const FADE_MAX = 60;
 

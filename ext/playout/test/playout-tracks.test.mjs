@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { startStation } from './helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { BIN, CHROME, ROOT, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { crashableHub } from '../../../test/helpers/crash-hub.mjs';
 

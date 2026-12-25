@@ -1,12 +1,12 @@
 /**
- * The values of a cue in the Inspector (`dmxValues`, inspect/values.js) in headless Chromium against a real
+ * The values of a cue in the Inspector (`dmxValues`, inspect-values.js) in headless Chromium against a real
  * hub and dmx-host: the sheet, its edits, what it records and takes out.
  *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/inspector-values.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';

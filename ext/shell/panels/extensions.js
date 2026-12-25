@@ -72,6 +72,9 @@ export function mount(el, ctx) {
       );
   };
 
+  // From the user's extensions folder, on any machine: updates of the app leave it as it is.
+  const isOwn = (x) => Object.values(x.agents ?? {}).some((rec) => rec?.own);
+
   const actBtn = (label, title, onClick, { danger = false, disabled = false, hold = false } = {}) => {
     const btn = button({ type: 'button', class: cx('sc-btn sc-btn-xs', danger && 'is-danger'), title, 'aria-label': title, disabled }, label);
     if (hold) holdable(btn, { onConfirm: onClick });
@@ -108,7 +111,7 @@ export function mount(el, ctx) {
       return [
         { icon: 'refresh', label: t('ext.reload'), title: t('ext.reloadTitle'), onClick: () => act(t('toast.reloaded', { name }), 'reload', x.id) },
         ...(running ? [{ icon: 'reset', label: t('ext.restart'), onClick: () => act(t('toast.restarted', { name }), 'restart', x.id) }] : []),
-        ...(x.id === 'shell'
+        ...(x.id === 'shell' || x.status === 'incompatible'
           ? []
           : [{ icon: 'dot', label: t(x.enabled ? 'ext.disable' : 'ext.enable'), onClick: () => setEnabled(t(x.enabled ? 'toast.disabled' : 'toast.enabled', { name }), x.id, !x.enabled) }]),
         ...(running ? ['-', { icon: 'stop', label: t('ext.kill'), title: t('ext.killTitle'), disabled: !x.pid, hold: true, onClick: () => act(t('toast.killed', { name }), 'kill', x.id) }] : []),
@@ -139,8 +142,8 @@ export function mount(el, ctx) {
         width: 'minmax(110px, 1fr)',
         sortable: true,
         value: (x) => localized(x, 'name'),
-        cell: (x) => div({ class: 'ext-name' }, localized(x, 'name')),
-        version: (x) => localized(x, 'name'),
+        cell: (x) => div({ class: 'ext-name' }, localized(x, 'name'), ' ', isOwn(x) ? span({ class: 'badge info', title: t('ext.ownTitle') }, t('ext.own')) : null),
+        version: (x) => `${localized(x, 'name')}|${isOwn(x)}`,
       },
       {
         id: 'description',
@@ -270,7 +273,7 @@ export function mount(el, ctx) {
               ? actBtn(t('ext.kill'), t('ext.killTitle'), () => act(t('toast.killed', { name }), 'kill', x.id), { danger: true, disabled: !x.pid, hold: true })
               : null,
             // This panel lives in the shell extension: it stays enabled (the hub refuses to disable it).
-            x.id === 'shell'
+            x.id === 'shell' || x.status === 'incompatible'
               ? null
               : label(
                   { class: 'switch', title: t(x.enabled ? 'ext.disable' : 'ext.enable') },

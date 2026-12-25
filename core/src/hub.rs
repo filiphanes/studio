@@ -49,12 +49,6 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     for d in [&cfg.data_dir, &cfg.files_dir] {
         std::fs::create_dir_all(d)?;
     }
-    // Content shipped with a release executable (the OGraf graphics) is copied into files/ once per version.
-    match crate::home::seed_files(&cfg.root.join("files"), &cfg.files_dir, &cfg.version) {
-        Ok(n) if n > 0 => info!("seeded {n} bundled files into {}", cfg.files_dir.display()),
-        Err(e) => warn!("could not seed bundled files: {e}"),
-        _ => {}
-    }
 
     // Bind the HTTP port first, so a port conflict never leaves processes behind. Zenoh's ports are checked here
     // too (0 picks a free one): the router binds them itself, and a clear message beats a plugin panic.
@@ -69,6 +63,12 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         cfg.rest_port = l.local_addr()?.port();
     }
     let cfg = Arc::new(cfg);
+    // Extensions start one after another, so what the first one waits for, all of them do: the node is looked up
+    // while the router and the saved state come up.
+    if !cfg.remote() {
+        let node = cfg.node_bin.clone();
+        std::thread::spawn(move || crate::runtime::find_node(node.as_deref()));
+    }
 
     let router = crate::router::start(&cfg).await?;
     let session = router.session.clone();
@@ -169,7 +169,8 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         info!("site {}: remote operators only (no clock, no backends, no extension domains: the venue's are read)", cfg.site);
     }
     if cfg.packaged {
-        info!("  data: {} · files: {} · ext: {}", cfg.data_dir.display(), cfg.files_dir.display(), cfg.ext_dir.display());
+        let own = cfg.own_ext_dir.as_ref().unwrap_or(&cfg.ext_dir);
+        info!("  data: {} · files: {} · ext: {}", cfg.data_dir.display(), cfg.files_dir.display(), own.display());
     }
     for u in urls {
         info!("  → {u}");

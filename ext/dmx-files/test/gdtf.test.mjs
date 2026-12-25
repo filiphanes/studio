@@ -1,5 +1,5 @@
 /**
- * gdtf.test.mjs — the GDTF importer's tests: server/gdtf.js with its zip.js and
+ * gdtf.test.mjs — the GDTF importer's tests: gdtf.js with its zip.js and
  * xml.js helpers.
  *
  * Ports every case of ext/dmx/engine/src/server/test_gdtf.c (the packages are the
@@ -14,9 +14,9 @@ import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { importGdtf, mediaSanitize, mediaSanitizePrefix } from '../server/gdtf.js';
-import { readZipEntry } from '../server/zip.js';
-import { decodeEntities, xmlAttr, xmlNext, xmlOpen, xmlTextCopy } from '../server/xml.js';
+import { importGdtf, mediaSanitize, mediaSanitizePrefix } from '../gdtf.js';
+import { readZipEntry } from '../zip.js';
+import { decodeEntities, xmlAttr, xmlNext, xmlOpen, xmlTextCopy } from '../xml.js';
 
 // @fixtures:begin
 // Synthetic packages for the tests below; each builds the bytes of one .gdtf file.

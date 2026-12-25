@@ -46,7 +46,7 @@
         "kinds": [
           "lyrics.song"
         ],
-        "module": "inspect/song.js"
+        "module": "inspect-song.js"
       }
     }
   },

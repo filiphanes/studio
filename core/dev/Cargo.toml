@@ -1,0 +1,20 @@
+# The developer's commands: cargo doctor, cargo engines and cargo ci (.cargo/config.toml). No dependencies, so on a
+# fresh clone `cargo doctor` answers in a second, before anything large is compiled. The release tool uses the library.
+#
+#   cargo run --manifest-path core/Cargo.toml -p studio-dev --release -- doctor
+[package]
+name = "studio-dev"
+version.workspace = true
+# Lower than the core's, so that an old Rust gets doctor's answer.
+rust-version = "1.85"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "studio_dev"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dev"
+path = "src/main.rs"

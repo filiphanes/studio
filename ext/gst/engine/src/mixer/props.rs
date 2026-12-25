@@ -383,4 +383,5 @@ pub fn plan(
 }
 
 #[cfg(test)]
+#[path = "../tests/mixer_props.rs"]
 mod tests;

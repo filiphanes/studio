@@ -155,7 +155,7 @@ The **run token** is the only "already running" signal:
 
 **The launch list.** `config/ext/<id>` says whether an extension is on in the show; the document `config/agent/<name>` says which of the enabled backends this machine runs ([core/src/launch.rs](../core/src/launch.rs)): `{ "launch": ["gst"] }` only those, `{ "skip": ["gst"] }` all but those, no record all of them, so a one-machine show needs none. A change applies at once: a backend left out stops, and its agent's record says `elsewhere`; readers take `elsewhere` like `remote`, as no word on the extension. The agent still stores the extension's domain. The record's `config` sets an extension's configuration on that machine, over its manifest's (`{ "config": { "gst": { "node": "video-b" } } }`: the engine there is node `video-b`); a change restarts the backend. The Extensions panel's **This machine** switch edits the list of the station's agent.
 
-There are no pid files. A backend run as an operating-system service ([ext/gst/service/](../ext/gst/service/)) has no `STUDIO_NAME`, holds no run token, and is no agent's to stop. `test/local-launch.test.mjs`, `ext/playout/test/playout-survive.test.mjs` and `ext/dmx/test/dmx-survive.test.mjs` cover it.
+There are no pid files. A backend run as an operating-system service ([ext/gst](../ext/gst/README.md#running-as-a-service)) has no `STUDIO_NAME`, holds no run token, and is no agent's to stop. `test/local-launch.test.mjs`, `ext/playout/test/playout-survive.test.mjs` and `ext/dmx/test/dmx-survive.test.mjs` cover it.
 
 **Status records** are one per agent, `ext/<id>/<agent>`, and name the agent's session (`zid`). A record counts only while that agent's token `svc/studio-agent/<zid>` is up, so a departed agent's last word (a `running` from a machine that is gone) never speaks for the show. Readers merge the live ones: [public/extensions.js](../public/extensions.js) `extensionStatus`, gst's [owner.rs](../ext/gst/engine/src/owner.rs), playout and rundown, the backends through [public/agent-records.js](../public/agent-records.js). The agents that remain delete a departed agent's records after `STUDIO_DEPARTED_MS` (60 s: longer than a restart and its reconnect wait); the delete is stamped just after the record it removes, so an agent that came back and wrote again keeps its new one.
 
@@ -545,7 +545,6 @@ The time follows the number of keys, not the bytes, and grows much faster than l
 - **Lease length and replication interval.** Shorter means faster failover and repair, but more traffic and false positives. We start with Zenoh's defaults and measure.
 - **Placement automation.** Is volunteering in rank order enough, or should placement weigh disk, wired links and machine role?
 - **Pending-node preview.** May stations load a pending node's UI to decide on admission? The design says no.
-- **Node runtime.** Agents that launch Node controllers need Node 22+: should the payload bundle it, or the agent require it?
 - **Windows service packaging** for output nodes.
 - **VPN or edge agent first** for remote operators.
 - **Which roles may be remote.** A timing-critical GO cannot be, unless it is scheduled. Lyrics NEXT is in between.

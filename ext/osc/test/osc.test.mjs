@@ -123,6 +123,7 @@ test('osc: messages to a device', { timeout: 90_000, skip: SKIP }, async (t) => 
   const pad = await startDevice(t);
   const device = (more) => ({ name: 'iPad', machine: 'foh', host: '127.0.0.1', port: pad.port, numbers: 'auto', ...more });
   const { bus, port, status } = await startAgent(t, 'foh', { seed: { 'config/osc/ipad': device() } });
+  await until(async () => (await bus.kv.fetch('ext/rundown/foh'))?.status === 'running', { what: 'the rundowns' });
   const send = (arg, opts) => bus.request('osc/@command/send', arg, opts);
 
   await send({ device: 'ipad', address: '/led', args: [1, 0.5, 'on'] });

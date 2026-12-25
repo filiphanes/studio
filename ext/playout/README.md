@@ -108,7 +108,7 @@ Every key with its fields, ranges and defaults, every command and every event is
 | `easing.js`, `audio.js` | the 41 tween easings; the audio contract |
 | `node.js` | the engine node from `config/playout/node`; maps node-relative `gst/…` keys to `gst/<node>/…` |
 | `common.js`, `fields.js`, `engine-notice.js`, `selection.js` | what the panels share: the engine banner, status cells and new records; editing one field in a table; the notice when the engine is not running or renders in software; the item selection |
-| `panels/`, `inspect/item.js` | the panels; the Inspector's editor of an input, a channel, an output, a layer or a master |
+| `panels/`, `inspect-item.js` | the panels; the Inspector's editor of an input, a channel, an output, a layer or a master |
 
 ## How it works
 
@@ -396,7 +396,7 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
 
 - **Page** (`kind: "page"`, `pageUrl`, and a `width`, `height` and `frameRate` for its viewport). The engine runs it
   through `pagesrc`, the same page source as a page producer, with the page's alpha and its sound
-  ([ext/gst](../gst/README.md), "Web pages"). It needs one install per engine machine, `make -C ext/gst/engine/page`; without
+  ([ext/gst](../gst/README.md), "Web pages"). It needs `gst-page` installed once per engine machine; without
   it the input is an error (`no-browser`). A relative URL loads from the engine's own agent (`gst/<node>/status#httpUrl`),
   so the engine's machine renders it, else from playout's agent. The Add menu lists the other extensions' output pages
   under **From output page**; an OGraf renderer picked there comes with its channel's format.

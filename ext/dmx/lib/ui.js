@@ -123,14 +123,14 @@ export async function importGdtf(ctx) {
 
 // ───────────────────────── selection ─────────────────────────
 
-/** Selected fixtures as an item of the layout's selection; `parts`: only these of some of them. */
-const fixtureItem = (ids, parts) => ({ kind: 'dmx.fixture', id: ids[0] ?? null, ids, ...(Object.keys(parts).length ? { parts } : {}), ...(ids.length ? { address: recordKey('fixture', ids[0]) } : {}) });
+/** Selected fixtures as an item of the layout's selection; `parts`: only these of some of them; `groups`: the groups picked to select them. */
+const fixtureItem = (ids, parts, groups = []) => ({ kind: 'dmx.fixture', id: ids[0] ?? null, ids, ...(groups.length ? { groups } : {}), ...(Object.keys(parts).length ? { parts } : {}), ...(ids.length ? { address: recordKey('fixture', ids[0]) } : {}) });
 
 /**
  * The DMX view of the layout's selection. Fixtures are one item `{ kind: 'dmx.fixture', id, ids, address }` (the
  * programmer's selection); every other object is `{ kind: 'dmx.<kind>', id, address }` (a cue: id
  * `<cuelist>/<cue>`, with `cuelist` and `cue`). While another DMX object is selected the programmer keeps the
- * last fixture selection.
+ * last fixture selection; a group brings its own.
  */
 export function dmxSelection(ctx, show) {
   const current = () => ctx.selection.get('dmx');
@@ -142,25 +142,35 @@ export function dmxSelection(ctx, show) {
   /** The parts of the selected fixtures that are not selected as a whole: { [fixture]: [part, …] } (selection.js). */
   const parts = () => picked().parts ?? {};
   /** `fresh`: ids just written (their records may not have come back from the hub yet). `parts`: only these of some of them. */
-  const selectFixtures = (ids, { fresh = false, parts: some = {} } = {}) => {
+  const selectFixtures = (ids, { fresh = false, parts: some = {}, groups = [] } = {}) => {
     const list = [...new Set(ids.map(Number).filter((id) => fresh || show.model.rec.fixture.has(id)))];
     const only = Object.fromEntries(Object.entries(some).filter(([id]) => list.includes(Number(id))));
-    if (list.length) ctx.selection.set(fixtureItem(list, only));
+    if (list.length) ctx.selection.set(fixtureItem(list, only, groups));
     else ctx.selection.clear('dmx.fixture');
+  };
+  /** Whether a group is marked as selected: it was picked, or nobody picked a group and it has exactly the selected fixtures (in any order). */
+  const isGroupSelected = (id) => {
+    const { groups } = picked();
+    if (groups) return groups.includes(id);
+    const own = show.groupSelection(id);
+    const all = (ids, some) => String(unpack(show.model, ids, some).map(String).sort());
+    return own.ids.length > 0 && own.ids.length === fixtures().length && all(own.ids, own.parts) === all(fixtures(), parts());
   };
   return {
     current,
     fixtures,
     parts,
+    isGroupSelected,
     selectFixtures,
     /** What a group selects, instead of the selection or beside it. */
     selectGroup(id, { add = false } = {}) {
       const { model } = show;
       const own = show.groupSelection(id);
-      if (!add) return selectFixtures(own.ids, { parts: own.parts });
+      if (!add) return selectFixtures(own.ids, { parts: own.parts, groups: [id] });
       const all = new Map([...unpack(model, fixtures(), parts()), ...unpack(model, own.ids, own.parts)].map((x) => [String(x), x]));
       const both = pack(model, [...all.values()]);
-      selectFixtures(both.ids, { parts: both.parts });
+      const groups = list(model, 'group').map((g) => g.id).filter((g) => g === id || isGroupSelected(g));
+      selectFixtures(both.ids, { parts: both.parts, groups });
     },
     /** The channels of a fixture that are selected: those of its selected parts. Every write to a selection goes by it. */
     channels(id) {
@@ -177,11 +187,12 @@ export function dmxSelection(ctx, show) {
       const { [id]: _, ...others } = parts();
       selectFixtures(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id], { parts: others });
     },
-    /** Select one show object for the Inspector. */
+    /** Select one show object for the Inspector; a group with the fixtures it selects, which the programmer writes to. */
     pick(kind, id, extra = {}) {
       if (kind === 'fixture') return selectFixtures([id]);
       if (kind === 'cue') return ctx.selection.set({ kind: 'dmx.cue', id: `${extra.cuelist}/${fmtCue(id)}`, cuelist: extra.cuelist, cue: id, address: cueKey(extra.cuelist, id) });
-      ctx.selection.set({ kind: `dmx.${kind}`, id, address: recordKey(kind, id) });
+      const own = kind === 'group' ? show.groupSelection(id) : null;
+      ctx.selection.set({ kind: `dmx.${kind}`, id, address: recordKey(kind, id) }, own && fixtureItem(own.ids, own.parts, [id]));
     },
     isPicked(kind, id, cuelist = null) {
       const s = current();

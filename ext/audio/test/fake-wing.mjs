@@ -404,6 +404,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
   }
 
   const udp = dgram.createSocket('udp4');
+  let stopped = false;
   const server = net.createServer({ noDelay: true }, (socket) => {
     let selected = null; // the channel the client selected
     let esc = false;
@@ -495,7 +496,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
       return true;
     };
     const metering = setInterval(() => {
-      if (!udpPort || frozen) return;
+      if (!udpPort || frozen || stopped) return;
       for (const { id, spec, until } of collections.values()) {
         if (!spec || until < Date.now()) continue;
         const values = spec.includes(0xaa) ? bands : spec.includes(0xa6) ? units : words;
@@ -572,6 +573,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
     thaw: () => (frozen = false),
     drop,
     async stop() {
+      stopped = true;
       drop();
       await Promise.all([new Promise((r) => server.close(r)), new Promise((r) => udp.close(r))]);
     },

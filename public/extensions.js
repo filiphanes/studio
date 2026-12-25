@@ -68,7 +68,7 @@ export const extensionOnline = (id) => (ready.get(id)?.size ?? 0) > 0;
 // Which agent's record speaks for an extension when this station's own agent runs no instance of it: the most
 // alive one. `remote` (a remote site) and `elsewhere` (not on that agent's launch list, config/agent/<name>) say
 // nothing about the extension.
-const STATUS_RANK = { running: 0, restarting: 1, starting: 2, crashed: 3, stopped: 4, disabled: 5, remote: 6, elsewhere: 6 };
+const STATUS_RANK = { running: 0, restarting: 1, starting: 2, crashed: 3, stopped: 4, disabled: 5, incompatible: 5, remote: 6, elsewhere: 6 };
 const RUNS_NONE = new Set(['remote', 'elsewhere']);
 const rankOf = (rec) => STATUS_RANK[rec?.status] ?? 7;
 

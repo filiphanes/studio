@@ -5,7 +5,7 @@ import { createTable } from '@studio/table';
 import { t } from '@studio/i18n';
 import { isInternal } from '@studio/bus';
 import { pad, useStyle } from '../common.js';
-import { bytesLine } from '../lib/bytes.js';
+import { bytesLine } from '../bytes.js';
 
 export const icon = 'bus'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'system';

@@ -24,9 +24,9 @@
  * have changed); `shape` (the strip has other parameters now; none named: any may); `desk` (it has other strips now, and
  * `desk` is another object).
  */
-import { x32, xair } from './osc/index.js';
-import playout from './playout/index.js';
-import sq from './sq/index.js';
-import wing from './wing/index.js';
+import { x32, xair } from './osc.js';
+import playout from './playout.js';
+import sq from './sq.js';
+import wing from './wing.js';
 
 export const DRIVERS = [wing, x32, xair, sq, playout];

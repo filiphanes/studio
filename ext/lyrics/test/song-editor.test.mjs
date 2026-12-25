@@ -9,7 +9,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { CHROME, until } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 
 const LONG = Array.from({ length: 40 }, (_, i) => `[V${i + 1}]\nverse number ${i + 1}\nand its second line`).join('\n\n');
 

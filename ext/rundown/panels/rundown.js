@@ -1164,7 +1164,7 @@ export function mount(el, ctx) {
     R.list.patch(list.id, { loop });
     status.textContent = t(loop ? 'rundown.loopOn' : 'rundown.loopOff', { name: list.name ?? list.id });
   };
-  /** The rundown's own settings (name, loop, transition) in the Inspector (inspect/list.js). */
+  /** The rundown's own settings (name, loop, transition) in the Inspector (inspect-list.js). */
   const openSettings = () => {
     const list = active();
     if (list) ctx.selection.set({ kind: 'rundown.list', id: list.id });

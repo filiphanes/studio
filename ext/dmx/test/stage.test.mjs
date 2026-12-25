@@ -67,7 +67,7 @@ test('every standard channel type has the job its name says, or none', () => {
   const jobs = Object.fromEntries(CHANNEL_TYPES.map((c) => [c.name, jobOf(c.name)?.role ?? null]));
   assert.deepEqual(Object.entries(jobs).filter(([, r]) => !r).map(([n]) => n).sort(), ['Color wheel', 'Control', 'Fan', 'Focus', 'Fog', 'Speed']);
   assert.equal(jobs['Gobo rotation'], 'goboAngle');
-  // What GDTF import writes (ext/dmx-files/server/gdtf.js).
+  // What GDTF import writes (ext/dmx-files/gdtf.js).
   for (const [name, role] of [['intensity', 'dimmer'], ['gobo1', 'gobo'], ['prism1', 'prism'], ['colorsub_m', 'filter'], ['dimmercurve', undefined], ['shutter', undefined], ['pantiltspeed', undefined]]) assert.equal(jobOf(name)?.role, role, name);
 });
 
@@ -195,6 +195,8 @@ test('scenery stops a beam that lands on it whole, and none that partly misses',
   put({ ...deck, shape: 'truss' });
   assert.equal(set.reach(beam(0)), Infinity, 'light goes through a truss');
   assert.equal(set.pick({ origin: new THREE.Vector3(0, 0, 5), direction: new THREE.Vector3(0, 0, -1) }).distance, 4);
+  set.setPieces(new Map([[2, { ...deck, position: { x: 9, y: 0, z: 0 } }]]));
+  assert.equal(set.pick(beam(9))?.id, 2, 'a new piece can be taken before a frame is drawn');
   set.setPieces(new Map());
   assert.equal(set.instances.size, 0);
 });

@@ -1,7 +1,9 @@
 /**
- * Groups: a tile selects what the group does, whole fixtures or parts of them (Shift/Ctrl/⌘ adds it); the table edits
- * the groups, with the live group master (`dmx/group/<id>/master`, a fast parameter) as a knob. ＋ makes a group of the selected
- * fixtures, or an empty one to fill in the Inspector; a group's menu stores the selection into it. Built on lib/objects.js.
+ * Groups: a tile selects what the group does, whole fixtures or parts of them (Shift/Ctrl/⌘ adds it), and so does a row
+ * of the table, which also opens the group in the Inspector. The groups that were picked are marked; when fixtures are
+ * selected another way, a group that has exactly these. The table edits the groups, with the live group master
+ * (`dmx/group/<id>/master`, a fast parameter) as a knob. ＋ makes a group of the selected fixtures, or an empty one to
+ * fill in the Inspector; a group's menu stores the selection into it. Built on lib/objects.js.
  */
 export const icon = 'layout'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
@@ -10,24 +12,20 @@ import { mountObjects } from '../lib/objects.js';
 import { linesOf } from '../lib/selection.js';
 import { kindTitle, putRecord } from '../lib/ui.js';
 
+const adds = (e) => !!(e?.shiftKey || e?.metaKey || e?.ctrlKey);
+
 export function mount(el, ctx) {
   mountObjects(el, ctx, ({ t, model, show, sel }) => {
     const members = (r) => show.groupIds(r.id) ?? [];
-    /** Everything the group selects is selected. */
-    const allSelected = (r) => {
-      const { ids, parts } = show.groupSelection(r.id);
-      const cur = new Set(sel.fixtures());
-      const some = sel.parts();
-      return ids.length > 0 && ids.every((id) => cur.has(id) && (!some[id] || (parts[id]?.every((part) => some[id].includes(part)) ?? false)));
-    };
     return {
       kind: 'group',
       view: 'tiles',
       empty: [t('groups.empty')],
       addTitle: t('groups.add'),
-      selected: (r) => sel.isPicked('group', r.id) || allSelected(r),
+      selected: (r) => sel.isGroupSelected(r.id),
       tile: (r) => ({ sub: String(members(r).length), title: t('groups.title', { n: members(r).length }) }),
-      onTile: (r, e) => sel.selectGroup(r.id, { add: e?.shiftKey || e?.metaKey || e?.ctrlKey }),
+      onTile: (r, e) => sel.selectGroup(r.id, { add: adds(e) }),
+      onRow: (r, e) => (adds(e) ? sel.selectGroup(r.id, { add: true }) : sel.pick('group', r.id)),
       menu: (r) => [{ icon: 'record', label: t('groups.storeSelection'), disabled: !sel.fixtures().length, onClick: () => putRecord(ctx, recordKey('group', r.id), { ...model.rec.group.get(r.id), lines: linesOf(model, sel.fixtures(), sel.parts()) }) }],
       hidden: ['image'],
       watch: ['fixture'],

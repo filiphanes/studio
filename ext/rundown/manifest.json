@@ -487,13 +487,13 @@
         "kinds": [
           "rundown.cue"
         ],
-        "module": "inspect/cue.js"
+        "module": "inspect-cue.js"
       },
       "list": {
         "kinds": [
           "rundown.list"
         ],
-        "module": "inspect/list.js"
+        "module": "inspect-list.js"
       }
     }
   }

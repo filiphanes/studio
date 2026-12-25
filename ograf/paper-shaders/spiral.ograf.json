@@ -1,0 +1,226 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Spiral",
+    "description": "Paper Shaders spiral: a tapered spiral drawn in light.",
+    "id": "paper-spiral",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "spiral.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 1,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#001429",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colorFront": {
+                "type": "string",
+                "title": "Front",
+                "default": "#79D1FF",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "density": {
+                "type": "number",
+                "title": "Density",
+                "default": 1,
+                "minimum": 0,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "distortion": {
+                "type": "number",
+                "title": "Distortion",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "strokeWidth": {
+                "type": "number",
+                "title": "Stroke width",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "strokeTaper": {
+                "type": "number",
+                "title": "Stroke taper",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "strokeCap": {
+                "type": "number",
+                "title": "Stroke cap",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noise": {
+                "type": "number",
+                "title": "Noise",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noiseFrequency": {
+                "type": "number",
+                "title": "Noise frequency",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 10,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "softness": {
+                "type": "number",
+                "title": "Softness",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-spiral.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Spiral · Default",
+            "thumbnail": "thumbnails/paper-spiral-default.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#001429",
+                "colorFront": "#79D1FF",
+                "density": 1,
+                "distortion": 0,
+                "strokeWidth": 0.5,
+                "strokeTaper": 0,
+                "strokeCap": 0,
+                "noise": 0,
+                "noiseFrequency": 0,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Spiral · Droplet",
+            "thumbnail": "thumbnails/paper-spiral-droplet.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#effafe",
+                "colorFront": "#bf40a0",
+                "density": 0.9,
+                "distortion": 0,
+                "strokeWidth": 0.75,
+                "strokeTaper": 0.18,
+                "strokeCap": 1,
+                "noise": 0.74,
+                "noiseFrequency": 0.33,
+                "softness": 0.02
+            }
+        },
+        {
+            "name": "Spiral · Jungle",
+            "thumbnail": "thumbnails/paper-spiral-jungle.webp",
+            "data": {
+                "speed": 0.75,
+                "colorBack": "#a0ef2a",
+                "colorFront": "#288b18",
+                "density": 0.5,
+                "distortion": 0,
+                "strokeWidth": 0.5,
+                "strokeTaper": 0,
+                "strokeCap": 0,
+                "noise": 1,
+                "noiseFrequency": 0.25,
+                "softness": 0
+            }
+        },
+        {
+            "name": "Spiral · Swirl",
+            "thumbnail": "thumbnails/paper-spiral-swirl.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#b3e6d9",
+                "colorFront": "#1a2b4d",
+                "density": 0.2,
+                "distortion": 0,
+                "strokeWidth": 0.5,
+                "strokeTaper": 0,
+                "strokeCap": 0,
+                "noise": 0,
+                "noiseFrequency": 0.3,
+                "softness": 0.5
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

@@ -1022,7 +1022,7 @@ const producer = (id, pipeline, hasVideo, hasAudio) => ({
 
 /** A browser page as a producer pipeline: the engine's `pagesrc`, with the page's alpha and sound. */
 function pagePipeline(status, url, { width, height, fps }) {
-  if (!status?.browser) fail('no-browser', 'the engine has no browser source: run make -C ext/gst/engine/page on its machine and restart the engine');
+  if (!status?.browser) fail('no-browser', 'the engine has no browser source: install gst-page on its machine (ext/gst/README.md "Web pages") and restart the engine');
   return element('pagesrc', { url, width, height, framerate: fps });
 }
 

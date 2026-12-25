@@ -1,0 +1,213 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "name": "Paper Grain Gradient",
+    "description": "Paper Shaders grain gradient: color fields with film grain.",
+    "id": "paper-grain-gradient",
+    "version": "1",
+    "v_category": "paper-shaders",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "grain-gradient.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "speed": {
+                "type": "number",
+                "title": "Speed",
+                "description": "Animation speed (0 = still).",
+                "default": 1,
+                "minimum": 0,
+                "maximum": 20,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "colorBack": {
+                "type": "string",
+                "title": "Background",
+                "default": "#000000",
+                "v_procue": {
+                    "ftype": "color"
+                }
+            },
+            "colors": {
+                "type": "string",
+                "title": "Colors",
+                "description": "One color per line or comma-separated hex values.",
+                "default": "#7300ff, #eba8ff, #00bfff, #2a00ff",
+                "v_procue": {
+                    "ftype": "textarea"
+                }
+            },
+            "softness": {
+                "type": "number",
+                "title": "Softness",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "intensity": {
+                "type": "number",
+                "title": "Intensity",
+                "default": 0.5,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "noise": {
+                "type": "number",
+                "title": "Noise",
+                "default": 0.25,
+                "minimum": 0,
+                "maximum": 1,
+                "v_procue": {
+                    "ftype": "number"
+                }
+            },
+            "shape": {
+                "type": "string",
+                "title": "Shape",
+                "default": "corners",
+                "enum": [
+                    "wave",
+                    "dots",
+                    "truchet",
+                    "corners",
+                    "ripple",
+                    "blob",
+                    "sphere"
+                ],
+                "gddType": "select",
+                "gddOptions": {
+                    "labels": {
+                        "wave": "Wave",
+                        "dots": "Dots",
+                        "truchet": "Truchet",
+                        "corners": "Corners",
+                        "ripple": "Ripple",
+                        "blob": "Blob",
+                        "sphere": "Sphere"
+                    }
+                }
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/paper-grain-gradient.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ],
+    "v_presets": [
+        {
+            "name": "Grain Gradient · Default",
+            "thumbnail": "thumbnails/paper-grain-gradient-default.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#000000",
+                "colors": "#7300ff, #eba8ff, #00bfff, #2a00ff",
+                "softness": 0.5,
+                "intensity": 0.5,
+                "noise": 0.25,
+                "shape": "corners"
+            }
+        },
+        {
+            "name": "Grain Gradient · Wave",
+            "thumbnail": "thumbnails/paper-grain-gradient-wave.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#000a0f",
+                "colors": "#c4730b, #bdad5f, #d8ccc7",
+                "softness": 0.7,
+                "intensity": 0.15,
+                "noise": 0.5,
+                "shape": "wave"
+            }
+        },
+        {
+            "name": "Grain Gradient · Dots",
+            "thumbnail": "thumbnails/paper-grain-gradient-dots.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#0a0000",
+                "colors": "#6f0000, #0080ff, #f2ebc9, #33cc33",
+                "softness": 1,
+                "intensity": 1,
+                "noise": 0.7,
+                "shape": "dots"
+            }
+        },
+        {
+            "name": "Grain Gradient · Truchet",
+            "thumbnail": "thumbnails/paper-grain-gradient-truchet.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#0a0000",
+                "colors": "#6f2200, #eabb7c, #39b523",
+                "softness": 0,
+                "intensity": 0.2,
+                "noise": 1,
+                "shape": "truchet"
+            }
+        },
+        {
+            "name": "Grain Gradient · Ripple",
+            "thumbnail": "thumbnails/paper-grain-gradient-ripple.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#140a00",
+                "colors": "#6f2d00, #88ddae, #2c0b1d",
+                "softness": 0.5,
+                "intensity": 0.5,
+                "noise": 0.5,
+                "shape": "ripple"
+            }
+        },
+        {
+            "name": "Grain Gradient · Blob",
+            "thumbnail": "thumbnails/paper-grain-gradient-blob.webp",
+            "data": {
+                "speed": 1,
+                "colorBack": "#0f0e18",
+                "colors": "#3e6172, #a49b74, #568c50",
+                "softness": 0,
+                "intensity": 0.15,
+                "noise": 0.5,
+                "shape": "blob"
+            }
+        }
+    ],
+    "v_procue": {
+        "playserver": "OVERLAY",
+        "playchannel": "1",
+        "playlayer": "2",
+        "webplayout": "2",
+        "out": "manual",
+        "uicolor": "2",
+        "format": "ograf"
+    }
+}

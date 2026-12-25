@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from './helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 
 test(
   'playout color inputs: the Inputs panel adds one, the Inspector recolors it and the Switcher takes it',

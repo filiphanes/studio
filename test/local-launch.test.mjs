@@ -13,12 +13,11 @@
  *   HUB_BIN=dist/studio-agent node --test test/local-launch.test.mjs
  */
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { until, wait } from './helpers/browser-harness.mjs';
+import { exited, until, wait } from './helpers/browser-harness.mjs';
 import { alive, crashableHub } from './helpers/crash-hub.mjs';
 
 const BACKEND = `export async function activate(ctx) {
@@ -137,7 +136,7 @@ test('a disabled extension holds no restart back; a stop during the reconnect wa
   const proc = await hub.start();
   const t0 = Date.now();
   proc.kill('SIGINT');
-  await Promise.race([once(proc, 'exit'), wait(20_000)]);
+  await exited(proc, 20_000);
   assert.equal(proc.exitCode, 0, `a clean exit\n${hub.log().slice(before)}`);
   assert.ok(Date.now() - t0 < 8000, `stopped within the reconnect wait (${Date.now() - t0} ms)`);
   assert.doesNotMatch(hub.log().slice(before), /\[keeper\] backend running/, 'nothing started during the stop');

@@ -1,13 +1,19 @@
 # The project's commands, run from the repo root (the core and its release tool are the cargo workspace in core/).
 # All of them build in release, tests included, so core/target holds one set of compiled dependencies:
 #
+#   cargo doctor                     what this machine has and lacks for working on Studio Hub
 #   cargo hub                        the hub from this checkout in dev mode (hot reload) → http://localhost:8080 (options after it: cargo hub --port 8090)
+#   cargo engines [dmx|gst|gst/page]  build the native engines, which cargo hub and cargo dist then run
 #   cargo dist                       build the hub → dist/studio-agent (what the Node tests start by default)
 #   cargo rel --targets host --smoke  a release build for this machine, then the smoke test (cargo rel --help)
+#   cargo ci                         every check CI runs; the two parts of it by hand:
 #   cargo test --release --workspace --manifest-path core/Cargo.toml    the core's and the release tool's tests
-#   node --test test ext/*/test      the Node tests (after cargo dist)
+#   node test/run.mjs                the Node tests (after cargo dist)
 #   cargo spike [scenario…]          the Zenoh measurements behind docs/MESH.md (core/spike)
 [alias]
+doctor = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- doctor"
+engines = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- engines"
+ci = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- ci"
 hub = "run --release --manifest-path core/Cargo.toml -p studio-agent -- --dev"
 dist = "run --manifest-path core/Cargo.toml -p studio-release --release -- dist"
 rel = "run --manifest-path core/Cargo.toml -p studio-release --release --"

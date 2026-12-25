@@ -21,7 +21,7 @@ import { get, list, progKey } from '../lib/model.js';
 import { commandLine, dmxSelection, injectStyles, playback, programmerWriter } from '../lib/ui.js';
 
 const CSS = `
-.dmx-range { min-width:40px; justify-content:center; }
+.dmx-range { width:44px; padding:0; justify-content:center; } /* as wide for each of its labels: it stays under the pointer */
 .dmx-pg .sc-field-label { cursor:default; user-select:none; -webkit-user-select:none; }
 .dmx-pg .sc-sec + .sc-sec { margin-top:6px; border-top:1px solid var(--border); }
 .dmx-pg .sc-field:not(.on) :is(.sc-field-label b, .sf-slider-val) { color:var(--text-faint); }

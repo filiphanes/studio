@@ -35,8 +35,7 @@
 //! when an operator edits them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Once};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -334,15 +333,15 @@ struct Branch {
     side: LayerSideSpec,
 }
 
-/// A live `audiomixer` that starts at the present. The pipelines share the base time of the engine's start, and by
-/// default a mixer starts at running time 0: one made hours later first mixes all those hours, silent, on a whole core.
-fn audio_mixer(name: &str) -> anyhow::Result<gst::Element> {
-    gst::ElementFactory::make("audiomixer")
+/// A live `audiomixer` for `pipeline` that starts at the present (`start_now`).
+fn audio_mixer(name: &str, pipeline: &gst::Pipeline) -> anyhow::Result<gst::Element> {
+    let mixer = gst::ElementFactory::make("audiomixer")
         .name(name)
         .property("force-live", true)
-        .property_from_str("start-time-selection", "now")
         .build()
-        .map_err(|_| anyhow!("the channel needs audiomixer"))
+        .map_err(|_| anyhow!("the channel needs audiomixer"))?;
+    start_now(mixer.downcast_ref().ok_or_else(|| anyhow!("audiomixer is no aggregator"))?, pipeline);
+    Ok(mixer)
 }
 
 /// One layer's audio sub-mix: its `audiomixer`, the post-fader `level`, and the channel mixer request pad.
@@ -394,7 +393,7 @@ impl Channel {
             .property("force-live", true)
             .build()
             .map_err(|_| anyhow!("the channel needs glvideomixer"))?;
-        start_now(&mix)?;
+        start_now(&inner_mixer(&mix).ok_or_else(|| anyhow!("glvideomixer has no mixer in it"))?, &pipeline);
         pipeline.add(&mix)?;
         elements.insert("mix".into(), mix.clone());
 
@@ -478,7 +477,7 @@ impl Channel {
         }
 
         // The channel audio mixer and its master chain.
-        let amix = audio_mixer("amix")?;
+        let amix = audio_mixer("amix", &pipeline)?;
         pipeline.add(&amix)?;
         elements.insert("amix".into(), amix.clone());
         let acaps = element("capsfilter", "acaps")?;
@@ -913,7 +912,7 @@ impl Channel {
         if self.buses.contains_key(&layer) {
             return Ok(());
         }
-        let amix = audio_mixer(&format!("amix_{layer}"))?;
+        let amix = audio_mixer(&format!("amix_{layer}"), &self.pipeline)?;
         let level = element("level", &format!("lv_{layer}"))?;
         set(&level, "post-messages", true)?;
         set(&level, "interval", METER_PERIOD.as_nanos() as u64)?;
@@ -1006,17 +1005,21 @@ impl Channel {
         Ok(())
     }
 
-    /// Detaches branches with one shared deadline: every pad is blocked first, then they are all waited for
+    /// Detaches branches with one shared deadline: what every pad still sends is dropped first, then they are all waited for
     /// at once. Waiting for them one after another could take `count × 1 s` on a stalled stream. A pad that is not idle by
     /// then waits for room in the mixer: its input is flushed, or the release would wait as long as the mixer stands still.
+    ///
+    /// The branches play until `remove_branch` stops them, and what finds no peer meanwhile is an error of the Channel, while what
+    /// a probe drops is none. Idle alone is not enough to unlink a pad: GStreamer means by it that nothing is inside the mixer. A
+    /// picture may still be in another probe of the pad (`hold_the_last_frame`), past every block and just before the mixer. The
+    /// probe that drops gets that one too, as GStreamer calls a probe added meanwhile before it goes on.
     fn detach_branches(&mut self, keys: &[(u32, Side)]) -> anyhow::Result<()> {
-        struct Blocked {
+        struct Leaving {
             pad: gst::Pad,
-            probe: gst::PadProbeId,
             idle: Receiver<()>,
             mixer: gst::Pad,
         }
-        let mut blocked = Vec::new();
+        let mut leaving = Vec::new();
         for &key in keys {
             let Some(branch) = self.branches.get(&key) else {
                 continue;
@@ -1029,36 +1032,23 @@ impl Channel {
                 pads.push((audio.src.clone(), audio.layer_pad.clone()));
             }
             for (pad, mixer) in pads {
-                let (tx, rx) = mpsc::sync_channel(1);
-                let fired = Arc::new(AtomicBool::new(false));
-                let probe = pad
-                    .add_probe(
-                        gst::PadProbeType::IDLE | gst::PadProbeType::BLOCK_DOWNSTREAM,
-                        move |pad, _| {
-                            if !fired.swap(true, Ordering::SeqCst) {
-                                if let Some(peer) = pad.peer() {
-                                    let _ = pad.unlink(&peer);
-                                }
-                                let _ = tx.try_send(());
-                            }
-                            gst::PadProbeReturn::Ok
-                        },
-                    )
-                    .ok_or_else(|| anyhow!("{}: cannot block the branch", pad.name()))?;
-                blocked.push(Blocked {
-                    pad,
-                    probe,
-                    idle: rx,
-                    mixer,
+                pad.add_probe(gst::PadProbeType::DATA_DOWNSTREAM, |_, _| gst::PadProbeReturn::Drop)
+                    .ok_or_else(|| anyhow!("{}: cannot stop the branch", pad.name()))?;
+                let (tx, idle) = mpsc::sync_channel(1);
+                // No id comes back when the pad is idle already: the probe has run and is gone.
+                pad.add_probe(gst::PadProbeType::IDLE, move |_, _| {
+                    let _ = tx.try_send(());
+                    gst::PadProbeReturn::Remove
                 });
+                leaving.push(Leaving { pad, idle, mixer });
             }
         }
-        let busy = |waits: Vec<&Blocked>| -> Vec<usize> {
+        let busy = |waits: Vec<&Leaving>| -> Vec<usize> {
             let deadline = Instant::now() + IDLE_TIMEOUT;
-            let late = |wait: &&Blocked| wait.idle.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err();
+            let late = |wait: &&Leaving| wait.idle.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err();
             waits.iter().enumerate().filter(|(_, wait)| late(wait)).map(|(i, _)| i).collect()
         };
-        let stuck: Vec<&Blocked> = busy(blocked.iter().collect()).into_iter().map(|i| &blocked[i]).collect();
+        let stuck: Vec<&Leaving> = busy(leaving.iter().collect()).into_iter().map(|i| &leaving[i]).collect();
         if !stuck.is_empty() {
             for wait in &stuck {
                 wait.mixer.send_event(gst::event::FlushStart::new());
@@ -1067,10 +1057,8 @@ impl Channel {
             let left = busy(stuck).len();
             tracing::warn!(channel = %self.spec.id, flushed = of, busy = left, "the mixer took no more of some layer branches; released them");
         }
-        // The pad stops before it is let go: a picture that comes now would find no peer, which is an error of the Channel.
-        for wait in blocked {
-            let _ = wait.pad.set_active(false);
-            wait.pad.remove_probe(wait.probe);
+        for wait in leaving {
+            let _ = wait.pad.unlink(&wait.mixer);
         }
         for &key in keys {
             self.remove_branch(key);
@@ -1128,6 +1116,17 @@ impl Drop for Channel {
 }
 
 fn remove_silence(silence: &Silence) {
+    // It plays until it is stopped below, and what it sends meanwhile would find no peer, which is an error of the Channel. So
+    // first nothing is on its way, and nothing more comes: a buffer or, of a silence made just now, its first events.
+    if let Some(src) = silence.src.static_pad("src") {
+        let (tx, idle) = mpsc::sync_channel(1);
+        src.add_probe(gst::PadProbeType::IDLE | gst::PadProbeType::BLOCK_DOWNSTREAM, move |_, _| {
+            let _ = tx.try_send(());
+            gst::PadProbeReturn::Ok
+        });
+        // A mixer that stands still keeps a buffer waiting, and lets go of it with the pad.
+        let _ = idle.recv_timeout(IDLE_TIMEOUT);
+    }
     if let Some(amix) = silence.layer_pad.parent_element() {
         amix.release_request_pad(&silence.layer_pad);
     }
@@ -1178,16 +1177,57 @@ fn set_pad(
 }
 
 /// The mixer inside the bin that `glvideomixer` is.
-fn inner_mixer(mix: &gst::Element) -> Option<gst::Element> {
+fn inner_mixer(mix: &gst::Element) -> Option<gst_base::Aggregator> {
     mix.downcast_ref::<gst::Bin>()
-        .and_then(|bin| bin.children().into_iter().find(|child| child.is::<gst_base::Aggregator>()))
+        .and_then(|bin| bin.children().into_iter().find_map(|child| child.downcast().ok()))
 }
 
-/// The picture starts at the present, as the sound does (`audio_mixer`). From running time 0 a Channel made later mixes every
-/// picture since the engine's start first, with its inputs full. The bin has no such choice, its mixer does.
-fn start_now(mix: &gst::Element) -> anyhow::Result<()> {
-    let mixer = inner_mixer(mix).ok_or_else(|| anyhow!("glvideomixer has no mixer in it"))?;
-    set_str(&mixer, "start-time-selection", "now")
+/// Makes `mixer` start at the present. The pipelines share the base time of the engine's start, and by default a mixer starts
+/// at running time 0: one made hours later first mixes all those hours, on a whole core, with its inputs full.
+///
+/// `start-time-selection=now` does it while the mixer's own thread is the first to look. When the first buffer of an input
+/// comes before that (a busy machine), GStreamer 1.28 asks for the time with the mixer's object lock held, which asking
+/// takes again: that thread waits for itself, and soon all of the engine waits for the lock. So the first buffer sets the
+/// start here, before the mixer has it, and the mixer has nothing left to choose. It cannot be set earlier: the mixer
+/// forgets its position when it goes to PAUSED.
+fn start_now(mixer: &gst_base::Aggregator, pipeline: &gst::Pipeline) {
+    mixer.set_property_from_str("start-time-selection", "now");
+    let (pipeline, once) = (pipeline.downgrade(), Arc::new(Once::new()));
+    mixer.connect_pad_added(move |mixer, pad| {
+        if pad.direction() != gst::PadDirection::Sink {
+            return;
+        }
+        let (mixer, pipeline, once) = (mixer.downgrade(), pipeline.clone(), once.clone());
+        // A gap is a buffer to the mixer too.
+        pad.add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST | gst::PadProbeType::EVENT_DOWNSTREAM,
+            move |_, info| {
+                if info.event().is_some_and(|event| event.type_() != gst::EventType::Gap) {
+                    return gst::PadProbeReturn::Ok;
+                }
+                if let (Some(mixer), Some(pipeline)) = (mixer.upgrade(), pipeline.upgrade()) {
+                    // The other inputs wait here for the one that sets it.
+                    once.call_once(|| set_start(&mixer, &pipeline));
+                }
+                gst::PadProbeReturn::Remove
+            },
+        );
+    });
+}
+
+/// Sets the start of `mixer` to the present, unless its own thread has chosen one. The time is of `pipeline`, not of the
+/// mixer, which has no clock before it plays.
+fn set_start(mixer: &gst_base::Aggregator, pipeline: &gst::Pipeline) {
+    let now = engine_context::clock_and_base_time().0.time();
+    let Some(start) = pipeline.base_time().and_then(|base| now.checked_sub(base)) else {
+        return;
+    };
+    let segment = mixer.src_pad().segment();
+    if segment.downcast_ref::<gst::ClockTime>().is_some_and(|segment| segment.position().is_none()) {
+        let mut segment = gst::FormattedSegment::<gst::ClockTime>::new();
+        segment.set_position(start);
+        mixer.update_segment(&segment);
+    }
 }
 
 /// The input queue behind `mixer_pad`: `glvideomixer` is a bin around the aggregator that has it.
@@ -1242,15 +1282,14 @@ fn hold_the_last_frame(src: &gst::Pad, queue: gst_base::AggregatorPad) {
     );
 }
 
-/// Takes the `NEVER` frame out of the mixer's queue. Frames that were due before it may still be ahead of it for a moment.
+/// Takes the `NEVER` frame out of the mixer's queue, where the mixer itself leaves it. What came before it may still be ahead of
+/// it on a busy machine: frames that were due, and its segment, for which `peek_buffer` gives nothing, as for an empty queue.
+/// So this waits for the mixer to get there, as a push into a full queue does, and like that ends when the pad is flushed or
+/// stopped. A `NEVER` frame left behind would keep every later frame of the clip waiting.
 fn release(queue: &gst_base::AggregatorPad) {
-    let deadline = Instant::now() + IDLE_TIMEOUT;
-    while let Some(head) = queue.peek_buffer() {
-        if head.pts() == Some(NEVER) {
+    while !queue.pad_flags().contains(gst::PadFlags::FLUSHING) {
+        if queue.peek_buffer().is_some_and(|head| head.pts() == Some(NEVER)) {
             queue.drop_buffer();
-            return;
-        }
-        if Instant::now() > deadline {
             return;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -1396,4 +1435,5 @@ fn neutral_broadcast_processor(processor: &gst::Element) {
 }
 
 #[cfg(test)]
+#[path = "tests/channel.rs"]
 mod tests;

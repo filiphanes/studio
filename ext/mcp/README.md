@@ -45,10 +45,10 @@ KV and run commands. Do not expose the hub's HTTP port to an untrusted network.
 | File | What it holds |
 | --- | --- |
 | `backend.js` | Activation: builds the tools and protocol, serves `ext/mcp/@http` |
-| `server/mcp.js` | JSON-RPC methods (`initialize`, `ping`, `tools/list`, `tools/call`), notifications, errors |
-| `server/http.js` | The Streamable HTTP framing (POST, batches, 202, parse errors) |
-| `server/tools.js` | The six tool definitions and their handlers |
-| `server/catalog.js` | The catalog snapshot: `catalog/<id>` records, `config/ext/<id>` state, index and detail shapes |
+| `mcp.js` | JSON-RPC methods (`initialize`, `ping`, `tools/list`, `tools/call`), notifications, errors |
+| `http.js` | The Streamable HTTP framing (POST, batches, 202, parse errors) |
+| `tools.js` | The six tool definitions and their handlers |
+| `catalog.js` | The catalog snapshot: `catalog/<id>` records, `config/ext/<id>` state, index and detail shapes |
 | `test/mcp.test.mjs` | Protocol, tools, catalog and the HTTP route, against a stand-in hub |
 
 ## Trying it

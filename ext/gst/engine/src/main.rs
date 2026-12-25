@@ -23,7 +23,7 @@
 //! The engine is one node of a show (docs/MESH.md "Several instances"): its keys are `gst/<node>/…` on the bus, with
 //! the node from STUDIO_GST_NODE, else `config.node`, else `main`. Inside the engine every key is node-relative
 //! (`gst/producer/<id>`); `kv::Bus` maps them at the edge. Run as an operating-system service, it is started with the
-//! local agent's endpoint and its node name (`ext/gst/service/`), and no agent adopts it.
+//! local agent's endpoint and its node name (`ext/gst/studio-gst.service`), and no agent adopts it.
 //!
 //! A screen output's window (`screen.rs`) is an AppKit window on macOS, and AppKit runs on the main thread, so
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
@@ -47,6 +47,7 @@ mod prefetch;
 mod mixer;
 mod owner;
 mod page;
+mod palette;
 mod probe;
 mod producer;
 mod props;
@@ -629,5 +630,5 @@ async fn engine_main() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "main/tests.rs"]
+#[path = "tests/main.rs"]
 mod tests;

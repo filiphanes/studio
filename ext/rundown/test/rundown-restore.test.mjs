@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +14,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { parseRundown, serializeRundown } from '../../../public/rundown-format.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../store.js';
 
@@ -45,7 +44,7 @@ async function startHub(t, name, { files = {}, state = {}, env = {} } = {}) {
   const stop = async () => {
     if (proc.exitCode != null) return;
     proc.kill('SIGINT'); // its backend would outlive a killed agent
-    await Promise.race([once(proc, 'exit'), wait(10_000)]);
+    await exited(proc);
     if (proc.exitCode == null) proc.kill('SIGKILL');
   };
   t.after(async () => {

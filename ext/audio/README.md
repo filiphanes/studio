@@ -121,7 +121,7 @@ The sound of a Playout channel is mixed in the GStreamer engine. Added as a desk
 - **The history is made in the panel** from the frames it gets anyway (`lib/spectrogram.js`): a row for a tenth of a second, with the loudest of each band in it. A row is drawn once, and the picture moves down by a copy within its own small canvas. It took the page's script from 0.3 % to 0.5 % of a core in the same measurement.
 - **A musician's set is another request**, `audio/<desk>/@alone` with a parameter and a value, which takes no link along. Everything else about it is as in any set.
 - **The analyser is opened like an effect unit**, as `rta/1`: `source` is what is set, `now` what the desk listens to in truth, where it says so. That is asked for once a second, because the desk's own screens move it.
-- **Playout is a driver, not a second mixer.** `drivers/playout/` keeps nothing: it reads Playout's keys and asks for changes with the same `set/playout/…` requests as Playout's panels, so Playout stays the one writer. Ranges and choices come from Playout's schemas in the catalog. It is the only driver that uses the bus, and Audio does not need Playout to be there.
+- **Playout is a driver, not a second mixer.** `drivers/playout.js` keeps nothing: it reads Playout's keys and asks for changes with the same `set/playout/…` requests as Playout's panels, so Playout stays the one writer. Ranges and choices come from Playout's schemas in the catalog. It is the only driver that uses the bus, and Audio does not need Playout to be there.
 - **A desk may change its strips.** The driver then gives a new `desk` and emits `'desk'`; the panels keep the strips that stayed, so a fader under a finger is still held. `numbers` in `about` lists strips that are not simply 1 to *n*.
 
 | File | |
@@ -129,12 +129,12 @@ The sound of a Playout channel is mixed in the GStreamer engine. Added as a desk
 | `lib/model.js` | strips, names, units, fader scale, meter and spectrum frames: what is the same for every desk, pure |
 | `drivers/index.js` | the list of drivers, and what a driver must do |
 | `drivers/table.js` | for desks with a fixed parameter list: reading, writing, asking again |
-| `drivers/wing/`, `drivers/osc/`, `drivers/sq/` | one protocol each; X32 and X-Air share `osc` |
-| `drivers/playout/` | a mix of Playout: which of its keys and fields are which parameters of a strip |
+| `drivers/wing*.js`, `drivers/osc*.js`, `drivers/sq.js` | one protocol each; X32 and X-Air share `osc` |
+| `drivers/playout.js` | a mix of Playout: which of its keys and fields are which parameters of a strip |
 | `backend.js` | the desks there are, discovery, commands, presets |
 | `desk.js` | one desk: mirror, sets, scenes, meters, spectrum, reconnecting |
-| `drivers/osc/effects.js` | the 61 effect models of the X32 family, and what their numbered values are |
-| `drivers/osc/reduction.js` | the gain reduction of twelve of them: which words, which scale |
+| `drivers/osc-effects.js` | the 61 effect models of the X32 family, and what their numbered values are |
+| `drivers/osc-reduction.js` | the gain reduction of twelve of them: which words, which scale |
 | `lib/unit.js` | one strip or effect unit opened: its definitions, values and forms |
 | `lib/geq.js` | the graphic equaliser |
 | `lib/spectrum.js` | the spectrum: its frames, the canvas, and what stands behind an equaliser |
@@ -169,19 +169,19 @@ From "WING Remote Protocols", V3.0.5-1, the native binary protocol. That documen
 
 From [Patrick-Gilles Maillot's pages](https://sites.google.com/site/patrickmaillot/x32): "Unofficial X32/M32 OSC Remote Protocol", and the X-Air parameter list 1.14 amended by Dave Meadowcroft. The layout of the X-Air's meters was checked against [DigiMixer](https://github.com/jskeet/DemoCode). Neither is the maker's own document.
 
-- **OSC over UDP.** The bare address asks, the address with a value sets. A float is a position from 0 to 1 on its parameter's scale; the scales are in `drivers/osc/layout.js`.
+- **OSC over UDP.** The bare address asks, the address with a value sets. A float is a position from 0 to 1 on its parameter's scale; the scales are in `drivers/osc-layout.js`.
 - **Reports:** `/xremote`, sent every 8 seconds, makes the desk report what others change. It does not report our own sets, so each is read back.
 - **Lost datagrams:** every question is asked again when no answer comes. A lost report of a change on the desk's surface is not noticed until the parameter is read again.
 - **Preamps:** gain and phantom power belong to the preamp a channel is patched to, so that is looked up first, and again when the patch changes.
 - **Effects:** `/fx/1/type` is the model's number, `/fx/1/par/01` to `64` its values, whose meaning depends on the model. Ranges and steps are the X-Air list's, choices the X32 document's; the two agree on all but a few lower limits. The X32's units 5 to 8 take only the models made for inserts and number them differently. What Stereo Pitch, Dual Pitch and the M/S compressor have differs between the documents, so each desk follows its own.
 - **Routing:** `/outputs/…` on the X32 and `/routing/…` on the X-Air take the number of a source in one long list. The X32 also moves signals in blocks of eight or four, `/config/routing/…`, or one by one, `/config/userrout/…`; a change there can put another preamp behind a channel, so the preamps are looked up again.
-- **Meters:** `/meters` with a table's number, renewed every 8 seconds. What an effect's dynamics take away is in ten words for each unit, in `/meters/14` (X32) and `/meters/3` (X-Air); `drivers/osc/reduction.js` has which and their scales.
+- **Meters:** `/meters` with a table's number, renewed every 8 seconds. What an effect's dynamics take away is in ten words for each unit, in `/meters/14` (X32) and `/meters/3` (X-Air); `drivers/osc-reduction.js` has which and their scales.
 - **Spectrum:** table 15 on the X32 and 4 on the X-Air, a hundred words of 1/256 dB, ten to the octave. The source is `/-prefs/rta/source` on the X32, where `/-stat/rtasource` says what it is in truth by another count, and `/-stat/rta/source` on the X-Air.
 - **Scenes:** `/-action/goscene` with 0 to 99 on the X32, `/-snap/load` with 1 to 64 on the X-Air.
 
 ### SQ
 
-From Allen & Heath's ["SQ MIDI Protocol", issue 5](https://www.allen-heath.com/content/uploads/2023/11/SQ-MIDI-Protocol-Issue5.pdf), for firmware 1.5. Its parameter tables are formulas in `drivers/sq/index.js`.
+From Allen & Heath's ["SQ MIDI Protocol", issue 5](https://www.allen-heath.com/content/uploads/2023/11/SQ-MIDI-Protocol-Issue5.pdf), for firmware 1.5. Its parameter tables are formulas in `drivers/sq.js`.
 
 - **MIDI over TCP:** a parameter is an NRPN number, a scene a bank and program change.
 - **Two settings of the desk change what the messages mean**, and neither can be asked for (Utility, General, MIDI). The MIDI channel is found by asking on all sixteen. The fader law is found from the levels: only the linear one uses the low bits. Until some level is up, no level is shown or set.

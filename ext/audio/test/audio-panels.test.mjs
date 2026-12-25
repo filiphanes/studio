@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
-import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
+import { CHROME, diagnose, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from './fake-wing.mjs';
 import { deskSeed } from './hub.mjs';
 
@@ -55,7 +55,7 @@ const noErrors = (page) => assert.deepEqual(page.errors(), [], 'console errors')
 const strip = (id) => `.wm-bank [data-strip="${id}"]`;
 
 test('mixer: faders, mutes and sends by touch, and what the desk does by itself', { timeout: 100_000, skip }, async (t) => {
-  const { page, desk, at, touch, tap, text, has, click, shows } = await open(t, pane('p1', 'audio/mixer'), { width: 1024, height: 700 });
+  const { hub, page, desk, at, touch, tap, text, has, click, shows } = await open(t, pane('p1', 'audio/mixer'), { width: 1024, height: 700 });
   const sel = (id, part) => JSON.stringify(`${strip(id)} ${part}`);
   await shows(`document.querySelectorAll('.wm-bank .wm-strip').length === 16 && document.querySelector(${sel('ch/1', 'b')}).textContent === 'Kick'`, 'the first bank');
   assert.equal(await text(`${strip('ch/1')} .wm-name small`), 'CH 1');
@@ -68,8 +68,7 @@ test('mixer: faders, mutes and sends by touch, and what the desk does by itself'
   desk.change('/ch/9/$solo', 1);
   for (let i = 0; i < 16; i++) for (const w of [0, 1]) desk.level(i * 8 + w, -40 + i * 2.6), desk.level(i * 8 + 2 + w, -44 + i * 2.6);
   await shows(`document.querySelector(${sel('ch/1', '.wg-db')}).textContent === '-5.0'`, 'a level changed on the desk');
-  assert.equal(await text(`${strip('ch/4')} .wg-mute`), 'Muted');
-  assert.equal(await text(`${strip('ch/7')} .wg-mute`), 'By group');
+  await shows(`document.querySelector(${sel('ch/4', '.wg-mute')}).textContent === 'Muted' && document.querySelector(${sel('ch/7', '.wg-mute')}).textContent === 'By group'`, 'the mutes');
   assert.equal(await text(`${strip('ch/1')} .wg-mute`), 'On');
   await shows(`document.querySelector(${sel('ch/10', '.wf-meter > i')}).style.transform !== 'scaleY(0)'`, 'the meters');
   await page.shot('mixer-tablet');
@@ -133,8 +132,13 @@ test('mixer: faders, mutes and sends by touch, and what the desk does by itself'
   for (let d = 0; d <= 40; d += 5) await touch('touchMove', [[1, sx, sy - d]]);
   await touch('touchEnd', []);
   await until(() => desk.get('/ch/3/send/3/lvl') > -14, { what: 'the send to follow' });
+  await wait(200); // as a hand does: a tap in the same instant as the end of a drag is not one everywhere
+  await page.eval(`(() => { window.__seen = []; for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) addEventListener(type, (e) => window.__seen.push(type + ' ' + e.target.className + (e.target.disabled ? ' disabled' : '')), true); })()`);
   await tap(`${strip('ch/3')} .wg-mute`);
-  await until(() => desk.get('/ch/3/send/3/on') === 1, { what: 'the send on' });
+  await until(() => desk.get('/ch/3/send/3/on') === 1, { what: 'the send on' }).catch(async (err) => {
+    await diagnose(page, { what: 'the send on', log: hub.logs(), seen: await page.eval('window.__seen'), sets: desk.sets.slice(sent), button: await page.eval(`document.querySelector(${sel('ch/3', '.wg-mute')}).outerHTML`) });
+    throw err;
+  });
   await shows(`document.querySelector(${sel('ch/3', '.wg-mute')}).textContent === 'Send on'`, 'its state');
   assert.equal(desk.get('/ch/3/fdr'), mains);
   assert.equal(desk.get('/ch/3/mute'), 0);
@@ -294,7 +298,10 @@ test('without a desk every panel asks for one, and the factory layout holds all 
   const layout = [...(await bus.kv.fetchAll('layout/*'))].find(([, v]) => v?.name === 'Audio');
   assert.ok(layout, 'the factory layout');
   await page.navigate(`${await page.eval('location.origin')}/${layout[0].slice('layout/'.length)}`);
-  await shows(`document.querySelectorAll('.wm-strip').length > 16 && document.querySelectorAll('.wc-sec').length > 8 && document.querySelectorAll('.wu-btn').length === 24`, 'the three panels');
+  await shows(`document.querySelectorAll('.wm-strip').length > 16 && document.querySelectorAll('.wc-sec').length > 8 && document.querySelectorAll('.wu-btn').length === 24`, 'the three panels').catch(async (err) => {
+    const seen = await page.eval(`JSON.stringify({ url: location.pathname, strips: document.querySelectorAll('.wm-strip').length, sections: document.querySelectorAll('.wc-sec').length, buttons: document.querySelectorAll('.wu-btn').length, panes: [...document.querySelectorAll('.pane')].map((p) => p.textContent.slice(0, 120)) })`);
+    throw new Error(`${err.message}: ${seen}, console: ${JSON.stringify(page.errors())}`);
+  });
   for (const [n, db] of [[1, -5], [2, -8], [3, -12]]) desk.change(`/ch/${n}/fdr`, db);
   await wait(500);
   await page.shot('layout-desktop');

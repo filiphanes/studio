@@ -1,9 +1,9 @@
-//! The macOS app and disk image: `Studio Hub.app` wraps a target's studio-agent executable with a menu bar launcher
-//! (core/release/macos/Launcher.swift, compiled here with swiftc), the icon and an Info.plist, ad-hoc signed; the
-//! .dmg holds the app, a link to /Applications and a short read-me. Needs a Mac (swiftc from Xcode or the Command
-//! Line Tools, codesign, hdiutil).
+//! The macOS app and disk image: `Studio Hub.app` wraps a target's studio-agent executable, and the Node.js beside it,
+//! with a menu bar launcher (core/release/macos/Launcher.swift, compiled here with swiftc), the icon and an Info.plist,
+//! ad-hoc signed; the .dmg holds the app, a link to /Applications and a short read-me. Needs a Mac (swiftc from Xcode or
+//! the Command Line Tools, codesign, hdiutil).
 
-use crate::Target;
+use crate::{LICENSE, NOTICES, Target};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -67,18 +67,22 @@ First start: the app is not notarized by Apple. If macOS says it cannot be opene
 System Settings → Privacy & Security, scroll down and click \"Open Anyway\" (or run once in Terminal:
   xattr -dr com.apple.quarantine \"/Applications/Studio Hub.app\").
 
-Extensions: the bundled extensions need Node.js 22 or newer (nodejs.org, or Homebrew: brew install node).
+Nothing else has to be installed: Node.js, which the bundled extensions run on, is in the app. Only the video engine
+(Extensions → gst, on Apple Silicon) needs GStreamer: brew install gstreamer
 
 Your data: layouts, settings and uploads are in ~/Library/Application Support/Studio Hub (menu bar → Show Working
 Folder); the log is in ~/Library/Logs/Studio Hub.
 
 From a terminal, with every option (studio-agent --help):
   \"/Applications/Studio Hub.app/Contents/MacOS/studio-agent\" --port 8090
+
+Licence: Studio Hub is free software under the GNU GPL, version 3. The licence and those of the parts it contains are in
+the app, under Contents/Resources (LICENSE.txt, THIRD_PARTY_NOTICES.txt).
 ";
 
-/// Builds `<out_dir>/<name>.dmg` (and its .sha256) from the target's executable; returns the dmg path. The app is
+/// Builds `<out_dir>/<name>.dmg` (and its .sha256) from the target's staged files; returns the dmg path. The app is
 /// left in `<out_dir>/<name>-app/` for the smoke test (the caller removes it).
-pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str, t: &Target) -> Result<(PathBuf, PathBuf)> {
+pub fn build(root: &Path, out_dir: &Path, name: &str, stage: &Path, version: &str, t: &Target) -> Result<(PathBuf, PathBuf)> {
     let src = root.join("core").join("release").join("macos");
     let folder = out_dir.join(format!("{name}-app"));
     let _ = fs::remove_dir_all(&folder);
@@ -90,7 +94,9 @@ pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str,
     fs::write(app.join("Contents").join("Info.plist"), info_plist(version))?;
     fs::write(app.join("Contents").join("PkgInfo"), "APPL????")?;
     fs::copy(src.join("AppIcon.icns"), resources.join("AppIcon.icns")).context("AppIcon.icns")?;
-    fs::copy(exe, macos.join("studio-agent")).with_context(|| format!("copy {}", exe.display()))?;
+    for (file, folder) in [(t.exe(), &macos), (t.node_exe(), &macos), (LICENSE, &resources), (NOTICES, &resources)] {
+        fs::copy(stage.join(file), folder.join(file)).with_context(|| format!("copy {file}"))?;
+    }
     run(Command::new("xcrun")
         .args(["--sdk", "macosx", "swiftc", "-swift-version", "5", "-O", "-target"])
         .arg(format!("{}-apple-macos{MIN_MACOS}", arch(t)))
@@ -99,7 +105,8 @@ pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str,
         .arg(src.join("Launcher.swift")))
     .context("compile the launcher (needs Xcode or the Command Line Tools)")?;
 
-    // Ad-hoc signatures: the inner executable first, then the bundle (which seals Info.plist and the resources).
+    // Ad-hoc signatures: the inner executable first, then the bundle (which seals Info.plist and the resources). Node.js
+    // keeps the signature of its own project, with the entitlements that V8 needs.
     run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(macos.join("studio-agent")))?;
     run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&app))?;
     run(Command::new("codesign").args(["--verify", "--strict", "--deep"]).arg(&app)).context("the signed app does not verify")?;
@@ -118,7 +125,7 @@ pub fn build(root: &Path, out_dir: &Path, name: &str, exe: &Path, version: &str,
     loop {
         tries += 1;
         let made = run(Command::new("hdiutil")
-            .args(["create", "-quiet", "-ov", "-fs", "HFS+", "-format", "UDZO", "-imagekey", "zlib-level=9", "-volname"])
+            .args(["create", "-quiet", "-ov", "-fs", "HFS+", "-format", "ULMO", "-volname"])
             .arg(format!("Studio Hub {version}"))
             .arg("-srcfolder")
             .arg(&content)

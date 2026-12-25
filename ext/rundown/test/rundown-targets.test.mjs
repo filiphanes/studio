@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk } from '../../audio/test/fake-osc.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { readRundown, split } from '../store.js';
 
 const cue = (id, title, ...actions) => ({ id, title, actions: actions.map(([key, value, op = 'set']) => ({ op, key, value })) });

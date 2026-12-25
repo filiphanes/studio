@@ -64,7 +64,7 @@ test('the verse lists follow the live verse until the operator scrolls', { timeo
       const same = now === last;
       last = now;
       return same && { top: now };
-    }, { what: 'the list to stand still' });
+    }, { interval: 100, what: 'the list to stand still' });
   };
 
   /** A turn of the wheel over the list, once a smooth scroll in progress has ended. */

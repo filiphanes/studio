@@ -10,7 +10,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { CHROME, ROOT, until } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { split } from '../store.js';
 
 const MEDIA = '/files/ograf/media/';
@@ -28,7 +28,7 @@ test('a slideshow fades on the output page; its pictures and clips have thumbnai
     ready: async (b, hub) => {
       const files = path.join(hub.home, 'files/ograf');
       await fsp.mkdir(path.join(files, 'media'), { recursive: true });
-      await fsp.cp(path.join(ROOT, 'files/ograf/graphics'), path.join(files, 'graphics'), { recursive: true });
+      await fsp.cp(path.join(ROOT, 'ograf/graphics'), path.join(files, 'graphics'), { recursive: true });
       for (const [name, fill] of [['a', '#c33'], ['b', '#33c']]) await fsp.writeFile(path.join(files, 'media', `${name}.svg`), svg(fill));
       const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-t', '3', '-c:v', 'libvpx', '-deadline', 'realtime', path.join(files, 'media/clip.webm')]);
       hasClip = made.status === 0;

@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
@@ -29,7 +29,7 @@ const seed = {
   'dmx/fixture/4': { name: 'Can 4', fixtureType: 2, universe: 1, address: 40, position: { x: 4, y: 0, z: 4 }, rotation: zero },
 };
 
-test('scenery, the ring, the rectangle, Align and Aim', { timeout: 60_000, skip }, async (t) => {
+test('scenery, the ring, the rectangle, Align and Aim', { timeout: 120_000, skip }, async (t) => {
   const { page, bus } = await startStation(t, {
     prefix: 'studio-stage-tools-',
     layout: 'stage',
@@ -90,6 +90,9 @@ test('scenery, the ring, the rectangle, Align and Aim', { timeout: 60_000, skip 
     const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: x - 3, y: y - 3, width: 6, height: 6, scale: 1 } });
     return page.eval(`(async () => { const c = new OffscreenCanvas(6, 6).getContext('2d'); c.drawImage(await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob()), 0, 0); const d = c.getImageData(0, 0, 6, 6).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += Math.max(d[i], d[i + 1], d[i + 2]); return s / 36; })()`);
   };
+
+  /** Once what was asked for so far is drawn: without a GPU a frame may take a second. */
+  const drawn = () => page.eval('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
 
   // Scenery is added while arranging, stands on the floor in the middle of the view, and is selected for the Inspector.
   assert.equal(await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].filter((b) => ['Scenery', 'Align'].includes(b.textContent.trim()) && b.offsetParent).length`), 0, 'its tools come with Arrange');
@@ -190,10 +193,13 @@ test('scenery, the ring, the rectangle, Align and Aim', { timeout: 60_000, skip 
   await page.key('Escape');
   for (const quality of ['Low', 'Medium', 'High']) {
     await choose('Quality', quality);
-    await wait(300);
-    const [lit, dark] = [await pixel(at(-2.2, -2.6, deck.size.z)), await pixel(at(-4.7, -4.7, deck.size.z))];
+    await drawn();
+    let seen;
+    await until(async () => {
+      seen = [await pixel(at(-4.7, -4.7, deck.size.z)), await pixel(at(-2.2, -2.6, deck.size.z))];
+      return seen[1] > seen[0] + 40;
+    }, { timeout: 10_000, what: 'the light on the platform' }).catch((err) => assert.fail(`${quality}: ${err.message}, ${seen.join(' → ')}`));
     await page.shot(`tools-on-deck-${quality.toLowerCase()}`);
-    assert.ok(lit > dark + 40, `${quality}: ${dark} → ${lit}`);
   }
   assert.deepEqual(page.errors(), []);
   assert.deepEqual(page.warnings().filter((w) => /webgl|shader|stage/i.test(w)), []);

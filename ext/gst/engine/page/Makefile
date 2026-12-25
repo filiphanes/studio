@@ -42,7 +42,7 @@ ifeq ($(GOOS),linux)
   SKIP += libcef.so
 endif
 
-.PHONY: install test clean FORCE
+.PHONY: install cef test clean FORCE
 install: $(DEST)/gst-page$(EXE)
 
 # Cargo knows whether there is anything to build, and leaves the program as it is when there is not.
@@ -59,7 +59,11 @@ $(DEST)/gst-page$(EXE): $(BUILT)
 	@cp $(BUILT) $(DEST)/next-gst-page$(EXE)
 	@said=$$($(DEST)/next-gst-page$(EXE) 2>&1); [ $$? -eq 2 ] || { echo "✖ gst-page does not start here: $$said"; echo "  $(HINT)"; exit 1; } >&2
 	@mv $(DEST)/next-gst-page$(EXE) $@
-	@echo "installed bin/page/$(HOST)/gst-page$(EXE)"
+	@echo "installed $(DEST)/gst-page$(EXE)"
+
+# Where the downloaded CEF is, for the package of the release tool (core/release/src/page.rs).
+cef:
+	@echo '$(CEF)'
 
 test:
 	$(CARGO) clippy --release --locked --all-targets -- -D warnings

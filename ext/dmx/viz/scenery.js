@@ -115,6 +115,7 @@ class Piece {
    * A ray from inside it (a fixture hung in a truss) does not hit.
    */
   hit(ox, oy, oz, dx, dy, dz) {
+    this.update(); // it may have come or moved since the last frame
     const m = this.inverse.elements;
     let near = 0;
     let far = Infinity;

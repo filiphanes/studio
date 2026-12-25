@@ -12,7 +12,7 @@ WASM_OUT="$(cd ../lib && pwd)/show.wasm"
 ZIG_GLOBAL_CACHE_DIR="${TMPDIR:-/tmp}/zigcache" \
 zig cc -O3 -target wasm32-wasi-musl -mexec-model=reactor \
   -ffunction-sections -fdata-sections \
-  -std=c99 -Isrc -Isrc/dag -Isrc/common \
+  -std=c99 -Isrc \
   -Wl,--gc-sections -Wl,--no-entry \
   -Wl,--strip-all \
   -Wl,--export=wasm_show_create \
@@ -63,7 +63,7 @@ zig cc -O3 -target wasm32-wasi-musl -mexec-model=reactor \
   -Wl,--export=wasm_programmer_clear \
   -Wl,--export=wasm_programmer_release \
   -o "$WASM_OUT.tmp" \
-  src/dag/show_wasm.c src/dmx_show.c src/dag/dmxe.c
+  src/show_wasm.c src/dmx_show.c src/dmxe.c
 
 mv "$WASM_OUT.tmp" "$WASM_OUT"
 echo "built $WASM_OUT ($(wc -c < "$WASM_OUT" | tr -d ' ') bytes)"

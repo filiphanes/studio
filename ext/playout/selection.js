@@ -1,6 +1,6 @@
 /**
  * The playout view of a panel's layout selection (`ctx.selection`), shared by Inputs, Channels, Outputs,
- * Layers and Audio and edited by the Inspector's playout editor (inspect/item.js).
+ * Layers and Audio and edited by the Inspector's playout editor (inspect-item.js).
  *
  * An item is an input (`playout.input`), a channel's record (`playout.channel`), a channel's output
  * (`playout.output`), one of its layers (`playout.layer`) or its master (`playout.master`). Panels see the old

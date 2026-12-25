@@ -953,4 +953,5 @@ impl Keeper {
 }
 
 #[cfg(test)]
+#[path = "tests/capture.rs"]
 mod tests;

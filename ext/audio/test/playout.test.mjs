@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after, before } from 'node:test';
 import { until, wait } from '../../../test/helpers/browser-harness.mjs';
-import driver, { describe } from '../drivers/playout/index.js';
+import driver, { describe } from '../drivers/playout.js';
 import { bandsOf, curve, positionToHz, shapeOf } from '../lib/eq.js';
 import { abilityOf, check, hasStrip, meterFrame, meterReader, mirrorOf, stripsOf, took } from '../lib/model.js';
 import { WAIT, near, startAudio } from './hub.mjs';

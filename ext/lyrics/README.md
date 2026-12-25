@@ -22,7 +22,7 @@ A change on disk is picked up by itself, also by the loaded song and the verse o
 
 ## Editing a song
 
-The editor opens the whole song as one text in the Inspector, at the verse it was opened from ([inspect/song.js](inspect/song.js)). `Ctrl/⌘+S` or **Save** writes it; nothing changes before that.
+The editor opens the whole song as one text in the Inspector, at the verse it was opened from ([inspect-song.js](inspect-song.js)). `Ctrl/⌘+S` or **Save** writes it; nothing changes before that.
 
 - **The title is a field:** Enter, or leaving it, renames the song at once. OpenLyrics, OpenSong and ProPresenter hold the title in the file, so it changes there and in the file's name: `Víno (N. N.).xml` titled “Nové víno” becomes `Nové víno (N. N.).xml`. Cues, setlists, the loaded song and unsaved text follow.
 - An empty line starts a new verse. Names are optional: `[Chorus]` names all verses below it, up to the next name (`[]`: none), and **alone it repeats all of them**, so a chorus is written once, also one on several slides. In Markdown a line with `#` starts a verse and names it, a heading with nothing under it repeats the last one of that name, and `[C]` chords stay in the file.

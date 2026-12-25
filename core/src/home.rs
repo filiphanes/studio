@@ -1,47 +1,5 @@
-//! Files shipped with the app, and the payload a release executable carries.
+//! The payload a release executable carries.
 use std::path::{Path, PathBuf};
-
-/// The folders of files/ that ship with the app (core/release packs the same ones). Everything else there is the show's:
-/// its songs, Bibles and media stay where they are.
-const BUNDLED: [&str; 2] = ["ograf/graphics", "ograf/paper-shaders"];
-
-/// Copies the files shipped with the app from src into the files folder dst without overwriting, once per build (a
-/// hidden marker records which). A no-op when src is dst (running from a checkout).
-pub fn seed_files(src: &Path, dst: &Path, id: &str) -> std::io::Result<usize> {
-    let (a, b) = (std::path::absolute(src)?, std::path::absolute(dst)?);
-    if a == b || !src.exists() {
-        return Ok(0);
-    }
-    let marker = dst.join(".seeded");
-    if std::fs::read_to_string(&marker).is_ok_and(|s| s.trim() == id) {
-        return Ok(0);
-    }
-    fn walk(from: &Path, to: &Path, n: &mut usize) -> std::io::Result<()> {
-        for e in std::fs::read_dir(from)?.flatten() {
-            let name = e.file_name();
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let (s, d) = (e.path(), to.join(&name));
-            let ft = e.file_type()?;
-            if ft.is_dir() {
-                walk(&s, &d, n)?;
-            } else if ft.is_file() && !d.exists() {
-                std::fs::create_dir_all(to)?;
-                std::fs::copy(&s, &d)?;
-                *n += 1;
-            }
-        }
-        Ok(())
-    }
-    let mut n = 0;
-    for dir in BUNDLED.iter().filter(|dir| src.join(dir).is_dir()) {
-        walk(&src.join(dir), &dst.join(dir), &mut n)?;
-    }
-    std::fs::create_dir_all(dst)?;
-    std::fs::write(marker, format!("{id}\n"))?;
-    Ok(n)
-}
 
 /// The embedded app.tar.gz (`--features payload`), or None when running from a checkout.
 #[cfg(feature = "payload")]

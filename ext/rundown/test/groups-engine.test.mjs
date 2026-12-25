@@ -305,11 +305,14 @@ test('groups: a restart just after a subcue came on, before the record of what r
       await hub.stop();
     });
     await until(() => bus.status === 'online', { what: 'bus' });
-    // Decided when its next one is due, or it is over.
-    await until(async () => (await bus.kv.fetch('rundown/groups')).every((g) => g.followAt > start), { what: 'the group to go on or end' });
-    const at = async () => [(await bus.kv.fetch('rundown/groups'))[0]?.cue ?? null, (await bus.kv.fetch('media/program/live')).file.slice(PIC.length)];
-    await until(async () => ((cue, file) => cue == null || file === `${cue}.png`)(...(await at())), { what: 'its picture' });
-    return at();
+    // It goes on from p2 to the next one and its picture, or it is over: neither while it is still at p2.
+    let seen;
+    await until(async () => {
+      const [group] = await bus.kv.fetch('rundown/groups');
+      seen = [group?.cue ?? null, (await bus.kv.fetch('media/program/live')).file.slice(PIC.length)];
+      return !group || (group.cue !== 'p2' && seen[1] === `${group.cue}.png`);
+    }, { what: 'the group to go on or end' }).catch((err) => assert.fail(`${err.message}: ${JSON.stringify(seen)}`));
+    return seen;
   };
   const [behind, half, empty, before, other] = await Promise.all([after(running('p1', 'p1'), 'p2'), after(running('p2', 'p1'), 'p2'), after([], 'p2'), after(running('p1', 'p1'), 'p1'), after(running('p2', 'p2'), 'other')]);
   assert.deepEqual(behind, ['p3', 'p3.png'], 'the record still has the one before it');

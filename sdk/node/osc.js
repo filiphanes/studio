@@ -1,6 +1,6 @@
 /**
  * Open Sound Control 1.0 (https://opensoundcontrol.stanford.edu/spec-1_0.html): messages and bundles to and from
- * bytes. Used by the OSC extension (ext/osc) and by the desks that speak OSC (ext/audio/drivers/osc). No sockets here.
+ * bytes. Used by the OSC extension (ext/osc) and by the desks that speak OSC (ext/audio/drivers/osc.js). No sockets here.
  *
  *   encode(address, [[type, value], …]) → Buffer      type: one of i f s b h d T F N I
  *   decode(bytes) → { address, args } | null          one message

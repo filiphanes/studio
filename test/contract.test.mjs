@@ -9,7 +9,6 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -17,7 +16,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { BusClient } from '../public/bus-client.js';
 import { CODES } from '../public/codes.js';
-import { BIN, ROOT, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { BIN, ROOT, exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const NAMESPACE = 'show-contract';
 
@@ -74,7 +73,7 @@ async function startAgent(t) {
     bus.close();
     if (proc.exitCode == null) {
       proc.kill('SIGINT');
-      await Promise.race([once(proc, 'exit'), wait(10_000)]);
+      await exited(proc);
       if (proc.exitCode == null) proc.kill('SIGKILL');
     }
     await fsp.rm(home, { recursive: true, force: true });
@@ -95,7 +94,7 @@ async function startEngine(t, agent, id, extra = {}) {
   t.after(async () => {
     if (proc.exitCode == null) {
       proc.kill('SIGTERM');
-      await Promise.race([once(proc, 'exit'), wait(5000)]);
+      await exited(proc, 5000);
       if (proc.exitCode == null) proc.kill('SIGKILL');
     }
   });

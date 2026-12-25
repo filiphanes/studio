@@ -2,9 +2,11 @@
 #
 #   push / pull request   test, build every target, smoke-test each native one; built folders kept as artifacts
 #                         (the macOS job also makes Studio Hub.app in a .dmg per target and smoke-tests its own)
-#   tag v*                pack the downloaded folders and publish the archives and .dmgs with their .sha256 files
+#   tag v*                pack the downloaded folders and publish the archives and .dmgs with their .sha256 files, and the
+#                         packages of the browser source, which gst-page.yml makes, and of the graphics
 #
-# Tests and builds run side by side; a release needs both. The Rust caches are saved by main only (pull requests
+# The core's tests, the Node tests (four runners, each a quarter of the files, with the hub that the job `hub` built) and
+# the builds run side by side; a release needs them all. The Rust caches are saved by main only (pull requests
 # restore them, so they never push main's out of the 10 GB limit), and also when a job fails, so a red run still
 # leaves the dependencies compiled for the next one. A job lists only the workspaces it builds: their Cargo files make
 # the cache's key, and when that changes the action drops whatever in the old cache is older than a week.
@@ -12,8 +14,9 @@
 # The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
 # macOS builds both Mac targets, and wraps each in an ad-hoc signed Studio Hub.app (a menu bar launcher compiled
 # with swiftc, core/release/macos) inside a .dmg: made there, since the release job runs on Linux (no hdiutil).
-# Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner. Every runner smoke-tests the executable for its own machine (with Node.js
-# installed, since the bundled extensions are JavaScript).
+# Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner.
+# Every runner smoke-tests the executable for its own machine, on the Node.js that the release carries: the official
+# build, downloaded against core/release/node.sha256.
 #
 # The macOS payloads also carry the native engines, built by each extension's engine/Makefile: gst-host (Apple Silicon,
 # against Homebrew's GStreamer, which a show machine installs with `brew install gstreamer`) and dmx-host (both
@@ -54,29 +57,75 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: '26.13.1'
+          node-version-file: .node-version
 
       - name: Test (core and release tool)
         run: cargo test --release --manifest-path core/Cargo.toml --workspace --locked
 
-      # dmx-host (zenoh-pico and the C engine; clang, make and cmake are on the runner), so the DMX tests against a
-      # real hub run here, among them the hub crash test (ext/dmx/test/dmx-survive.test.mjs); then the engine core and
-      # its sACN sender under AddressSanitizer (ext/dmx/engine/src/test_core.c).
-      - name: Build dmx-host
-        run: |
-          make -C ext/dmx/engine
-          make -C ext/dmx/engine test
+      # The DMX engine core and its sACN sender under AddressSanitizer (ext/dmx/engine/src/test_core.c).
+      - name: Test (DMX engine)
+        run: make -C ext/dmx/engine test
 
-      # The extensions, the SDK and the UI modules against a real hub: a release build, whose dependencies the
-      # Rust test step already compiled. Tests that need a Chromium browser (CHROME_BIN), the gst engine binary (GStreamer) or
-      # hardware skip themselves here; the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and are
-      # run by hand.
+  # What the Node tests run against: a release build of the hub, and dmx-host (zenoh-pico and the C engine; clang, make
+  # and cmake are on the runner).
+  hub:
+    name: Hub for the Node tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the hub and dmx-host
+        run: |
+          cargo build --release --manifest-path core/Cargo.toml --workspace --locked
+          make -C ext/dmx/engine
+
+      # A tar keeps the files executable. The release job takes only studio-agent-*, so this is never published.
+      - name: Pack
+        run: tar -cf node-tests.tar core/target/release/studio-agent ext/dmx/bin
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-tests
+          path: node-tests.tar
+          retention-days: 1
+
+  # The extensions, the SDK and the UI modules against a real hub, among them the hub crash test
+  # (ext/dmx/test/dmx-survive.test.mjs). Tests that need a Chromium browser (CHROME_BIN), the gst engine binary
+  # (GStreamer) or hardware skip themselves here; the gst engine's own Rust tests (ext/gst/engine) need GStreamer too and
+  # are run by hand.
+  node:
+    name: Test (Node ${{ matrix.shard }}/4)
+    needs: hub
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: node-tests
+
       - name: Test (Node)
         env:
           HUB_BIN: core/target/release/studio-agent
         run: |
-          cargo build --release --manifest-path core/Cargo.toml --workspace --locked
-          node --test test ext/*/test
+          tar -xf node-tests.tar
+          node --test --test-timeout=300000 --test-force-exit --test-shard=${{ matrix.shard }}/4 test ext/*/test
 
   build:
     name: ${{ matrix.targets }}
@@ -114,7 +163,13 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: '26.13.1' # latest stable LTS (27 is still alpha)
+          node-version-file: .node-version
+
+      - name: Node.js for the releases
+        uses: actions/cache@v6
+        with:
+          path: core/release/.deps
+          key: node-${{ matrix.artifact }}-${{ hashFiles('core/release/node.sha256') }}
 
       - name: Build ${{ matrix.targets }} + smoke test
         shell: bash
@@ -126,10 +181,18 @@ jobs:
           path: dist/release/
           if-no-files-found: error
 
+  # The browser source, a download of its own.
+  page:
+    name: gst-page
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/gst-page.yml
+    with:
+      package: true
+
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build]
+    needs: [test, node, build, page]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -148,10 +211,20 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: release
+          pattern: studio-agent-*
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          pattern: gst-page-*
           merge-multiple: true
 
       - name: Pack the downloaded builds
         run: core/target/tool/release pack release
+
+      - name: Package the graphics
+        run: core/target/tool/release graphics --out release
 
       - name: Publish
         env:

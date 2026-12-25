@@ -19,7 +19,7 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
@@ -57,25 +57,29 @@ pub fn register() -> Result<(), glib::BoolError> {
     gst::Element::register(None, "pagesrc", gst::Rank::NONE, PageSrc::static_type())
 }
 
-/// The program, when it is installed (ext/gst/engine/page/Makefile): `../page/<platform>/gst-page` from the engine's own
-/// folder. `STUDIO_GST_PAGE` names another.
+/// The program, when it is installed: the one built here (ext/gst/engine/page/Makefile), `../page/<platform>/gst-page`
+/// from the engine's own folder, or else that of the extension `gst-page`, when it is on and fits the hub
+/// (`STUDIO_EXTENSION_DIRS`). `STUDIO_GST_PAGE` names another.
 pub fn program() -> Option<PathBuf> {
-    let path = match std::env::var_os("STUDIO_GST_PAGE") {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let exe = std::env::current_exe().ok()?;
-            // Past a link to the engine. Not on Windows, whose answer (`\\?\C:\…`) Chromium would take for its folder.
-            #[cfg(unix)]
-            let exe = exe.canonicalize().ok()?;
-            let folder = exe.parent()?;
-            folder
-                .parent()?
-                .join("page")
-                .join(folder.file_name()?)
-                .join(format!("gst-page{}", std::env::consts::EXE_SUFFIX))
-        }
-    };
-    path.is_file().then_some(path)
+    if let Some(path) = std::env::var_os("STUDIO_GST_PAGE") {
+        return Some(PathBuf::from(path)).filter(|path| path.is_file());
+    }
+    let exe = std::env::current_exe().ok()?;
+    // Past a link to the engine. Not on Windows, whose answer (`\\?\C:\…`) Chromium would take for its folder.
+    #[cfg(unix)]
+    let exe = exe.canonicalize().ok()?;
+    let dirs = std::env::var("STUDIO_EXTENSION_DIRS").unwrap_or_default();
+    candidates(&exe, &dirs)?.into_iter().find(|path| path.is_file())
+}
+
+fn candidates(exe: &Path, extension_dirs: &str) -> Option<Vec<PathBuf>> {
+    let folder = exe.parent()?;
+    let platform = folder.file_name()?;
+    let name = format!("gst-page{}", std::env::consts::EXE_SUFFIX);
+    let built = folder.parent()?.join("page").join(platform).join(&name);
+    let dirs: serde_json::Value = serde_json::from_str(extension_dirs).unwrap_or_default();
+    let installed = dirs["gst-page"].as_str().map(|dir| Path::new(dir).join("bin").join(platform).join(&name));
+    Some([Some(built), installed].into_iter().flatten().collect())
 }
 
 glib::wrapper! {
@@ -512,7 +516,7 @@ mod imp {
     impl PageSrc {
         fn open(&self) -> Result<(), gst::StateChangeError> {
             let Some(program) = program() else {
-                gst::element_imp_error!(self, gst::ResourceError::NotFound, ["The browser source is not installed (make -C ext/gst/engine/page)"]);
+                gst::element_imp_error!(self, gst::ResourceError::NotFound, ["The browser source is not installed (ext/gst/README.md \"Web pages\")"]);
                 return Err(gst::StateChangeError);
             };
             let settings = lock(&self.settings).clone();
@@ -579,4 +583,5 @@ mod imp {
 }
 
 #[cfg(test)]
+#[path = "tests/page.rs"]
 mod tests;

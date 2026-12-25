@@ -1,0 +1,13 @@
+{
+  "id": "gst-page",
+  "name": "Browser source",
+  "version": "0.0.0",
+  "description": "Chromium for the video engine: web pages and graphics as sources in the picture. The engine finds it here when it starts.",
+  "i18n": {
+    "sk": {
+      "name": "Zdroj prehliadača",
+      "description": "Chromium pre video engine: webové stránky a grafika ako zdroje v obraze. Engine ho tu nájde pri štarte."
+    }
+  },
+  "author": "Studio"
+}

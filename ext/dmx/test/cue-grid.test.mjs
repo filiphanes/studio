@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const skip = CHROME ? undefined : 'no Chromium-based browser found (set CHROME_BIN)';
@@ -195,12 +195,13 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   assert.equal(await page.eval(`getComputedStyle(${list2(' .sc-tile-label')}[0]).fontSize`), '12px', 'titles in the size of everything else');
   await page.shot('cue-lists');
 
-  // Docked tabs name the panel, so its pane has no bar of its own.
+  // Docked tabs name the panel, so its pane has no bar of its own. The layout keeps the selected cuelist, a moment later.
+  await until(async () => JSON.stringify((await bus.kv.fetch('layout/desk')).tree).includes('"cuelist":2'), { what: 'the selected cuelist in the layout' });
   await page.eval(`localStorage.setItem('studio.mode', 'tabs'); window.leaving = true`);
   await page.reload();
   await sees(`!window.leaving && ${list2()}.length === 3 && !!document.querySelector('.pane-tabs')`, 'the panel in a tab', 20_000);
   assert.equal(await page.eval(`document.querySelector('.dmx-cues').closest('.pane').querySelector('.pane-header').offsetHeight`), 0);
-  assert.equal(await page.eval(`${head(2)}.classList.contains('is-sel')`), true, 'the selected cuelist after a reload');
+  await sees(`${head(2)}.classList.contains('is-sel')`, 'the selected cuelist after a reload');
   await page.shot('cue-lists-tabs');
 
   // The arrow folds the cues away; the header goes on working, and the layout keeps it.

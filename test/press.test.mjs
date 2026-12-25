@@ -9,7 +9,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { CHROME, cdp, freePort, startHub, until, wait } from './helpers/browser-harness.mjs';
+import { CHROME, ROOT, cdp, freePort, startHub, until, wait } from './helpers/browser-harness.mjs';
 
 const pane = (id, ...panels) => ({ type: 'pane', id, tabs: panels.map((panel, i) => ({ id: `${id}-t${i}`, panel, state: {} })), activePanel: `${id}-t0` });
 const split = (id, ratio, a, b) => ({ type: 'split', id, direction: 'horizontal', ratio, a, b });
@@ -18,7 +18,11 @@ const tree = () => split('s1', 0.4, pane('p1', 'shell/extensions', 'shell/clock'
 
 test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const seed = { 'layout/one': layout(tree()), 'config/ext/playout': { enabled: true }, 'config/ext/dmx': { enabled: true } };
-  const hub = await startHub({ seed, env: { STUDIO_WATCH_MS: '0' } });
+  const hub = await startHub({
+    seed,
+    env: { STUDIO_WATCH_MS: '0' },
+    setup: (home) => fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true }),
+  });
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-press-chrome-'));
   const port = await freePort();
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });

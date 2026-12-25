@@ -1,5 +1,5 @@
 /**
- * The media graphics go from one file to the next by `fileTransition` (files/ograf/graphics/_media.mjs, _transition.mjs),
+ * The media graphics go from one file to the next by `fileTransition` (ograf/graphics/_media.mjs, _transition.mjs),
  * measured on the pixels headless Chromium draws: both pictures add up to a steady one, the new one is loaded before the old
  * one leaves, a take in the middle starts from what is there, and without a transition it is a cut.
  * No hub: a static server gives the page the graphics and the browser modules they import.
@@ -32,7 +32,7 @@ async function serve(clip) {
           ? ['image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#${color}"/></svg>`]
           : url === '/clip.webm'
             ? ['video/webm', await fsp.readFile(clip)]
-            : [/\.m?js$/.test(url) ? 'text/javascript' : 'application/octet-stream', await fsp.readFile(path.join(ROOT, url.startsWith('/files/') ? '' : 'public', url))];
+            : [/\.m?js$/.test(url) ? 'text/javascript' : 'application/octet-stream', await fsp.readFile(path.join(ROOT, url.startsWith('/files/') ? url.slice('/files/'.length) : `public${url}`))];
       res.writeHead(200, { 'content-type': type }).end(body);
     } catch {
       res.writeHead(404).end();

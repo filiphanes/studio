@@ -2,7 +2,7 @@
 // b06d0a99bfad93d633a8fe6e653d124cb55a1209, backend/src/gst/shaders/glsl/master_*.glsl.
 //
 // Copyright (c) 2025 Eyevinn Technology. Licensed MIT OR Apache-2.0; the license texts and the
-// source map are in ext/gst/THIRD_PARTY.md and ext/gst/third_party/strom/.
+// source map are in ext/gst/THIRD_PARTY.md and ext/gst/third_party/.
 //
 // One fragment for every effect: `u_fx` picks the body, so a take changes uniforms instead of
 // recompiling a shader. The timing envelope is Strom's: `fx_linear_p()` is the take's progress,

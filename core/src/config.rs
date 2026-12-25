@@ -15,6 +15,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub ext_dir: PathBuf,
+    /// The user's own extensions, `ext/` in the working folder: beside those of `ext_dir`, and in place of one with the
+    /// same id. An update replaces the app and never touches it. None where the two are one folder (a checkout).
+    pub own_ext_dir: Option<PathBuf>,
     /// Running from the payload embedded in a release executable.
     pub packaged: bool,
 

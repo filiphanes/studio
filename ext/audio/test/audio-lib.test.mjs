@@ -11,15 +11,15 @@ import { panelQuery, readPanelQuery } from '../../../public/panel-url.js';
 import { qrMatrix } from '../lib/qr.js';
 import { broadcastAddresses, parseAddress } from '../backend.js';
 import { bandsOf, curve, hzToPosition, shapeOf } from '../lib/eq.js';
-import { ENGINE, METERS, createUnstuffer, defineRequest, encodeValue, meterPayload, meterRenewal, meterRequest, parseDiscovery, parseTokens, readRequest, stuff } from '../drivers/wing/codec.js';
-import { DESK, METER_SPEC, fromDesk, nodeOf, paramOf, readEffectMeters, readMeters, schemaOf, toDesk } from '../drivers/wing/tree.js';
+import { ENGINE, METERS, createUnstuffer, defineRequest, encodeValue, meterPayload, meterRenewal, meterRequest, parseDiscovery, parseTokens, readRequest, stuff } from '../drivers/wing-codec.js';
+import { DESK, METER_SPEC, fromDesk, nodeOf, paramOf, readEffectMeters, readMeters, schemaOf, toDesk } from '../drivers/wing-tree.js';
 import { partOf } from '../lib/parts.js';
 import { createHistory } from '../lib/spectrogram.js';
 import { LEVEL, check, dbToPosition, effectOf, formatDb, bandHz, deskKey, meterFrame, meterReader, mirrorOf, ofDesk, positionToDb, sendOf, spectrumFrame, stripOf, stripsOf, took } from '../lib/model.js';
 import { createTap, inTempo } from '../lib/tap.js';
-import { MODELS } from '../drivers/osc/effects.js';
-import { LAYOUTS } from '../drivers/osc/layout.js';
-import { createReductions } from '../drivers/osc/reduction.js';
+import { MODELS } from '../drivers/osc-effects.js';
+import { LAYOUTS } from '../drivers/osc-layout.js';
+import { createReductions } from '../drivers/osc-reduction.js';
 
 const hex = (s) => Buffer.from(s.replace(/\s/g, ''), 'hex');
 const tokensOf = (s) => parseTokens(hex(s)).tokens;
@@ -310,7 +310,7 @@ test('QR codes stay what an independent reader has read', () => {
 });
 
 test('an effect of the X32 family: no name twice, and every value on its scale', async () => {
-  const { LAYOUTS } = await import('../drivers/osc/layout.js');
+  const { LAYOUTS } = await import('../drivers/osc-layout.js');
   for (const type of ['x32', 'xair']) {
     const { specs, effects } = LAYOUTS[type]();
     for (const model of specs.get('rack/1/model').codec.schema.enum) {

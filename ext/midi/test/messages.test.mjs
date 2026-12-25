@@ -62,6 +62,6 @@ test('midi: a port is known by its name', () => {
 
 test('midi: every platform that is released has its library', () => {
   const dir = new URL('../vendor/julusian-midi-3.9.0/', import.meta.url);
-  for (const platform of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64']) assert.ok(fs.statSync(new URL(`prebuilds/midi-${platform}/node-napi-v7.node`, dir)).size > 100_000, platform);
+  for (const platform of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64']) assert.ok(fs.statSync(new URL(`midi-${platform}.node`, dir)).size > 100_000, platform);
   for (const licence of ['LICENSE', 'LICENSE-RtMidi']) assert.match(fs.readFileSync(new URL(licence, dir), 'utf8'), /Permission is hereby granted/);
 });

@@ -79,7 +79,7 @@
  * 16-bit fine channels are supported; 24-bit is not, yet.
  */
 
-#include "dag/dmxe.h"
+#include "dmxe.h"
 
 #ifdef __cplusplus
 extern "C" {

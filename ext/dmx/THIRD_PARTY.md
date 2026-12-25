@@ -1,7 +1,7 @@
 # Third-party code in `ext/dmx`
 
 What the 3D view of the Stage panel (`panels/stage.js`) and of the stage pictures in the cue grid
-(`lib/stage-pictures.js`) brings in: one library, and one port, which load only when one of them shows. Then the pictures of the show objects: symbols and gobos. zenoh-pico and yyjson, which the engine uses, are described in [README.md](README.md) ("Code map").
+(`lib/stage-pictures.js`) brings in: one library, and one port, which load only when one of them shows. Then the pictures of the show objects: symbols and gobos. zenoh-pico and yyjson, which the engine uses, are described in [README.md](README.md) ("Code map"). The licences of all parts are also in [REUSE.toml](../../REUSE.toml), from which a release makes its notices.
 
 ## three.js
 
@@ -25,11 +25,9 @@ None of its addons are used: they import the bare name `three`, which would need
 | Copyright | Timé Kadel and contributors |
 | Ported as | the files in `viz/`, except `arrange.js`, `orbit.js`, `scenery.js` and `three.js`, which are ours. Each ported file names its source, the date and what changed |
 
-**What the licence asks.** `viz/` is a derivative of GPL-3.0 code. Running it, also on a show network, asks for
-nothing. Giving somebody a build that contains it (a release archive, the Homebrew formula) means giving it under
-GPL-3.0 terms: with the licence text, the notices and the source. Whether that reaches the rest of the program it is
-shipped with is a question for whoever distributes it. To ship without it, leave out `viz/`, `panels/stage.js` and
-`vendor/`, and the `dmx/stage` tab of `layouts/lighting.json`; nothing else uses them.
+**What the licence asks.** `viz/` is a derivative of GPL-3.0 code, and all of Studio Hub is under the same licence. Running
+it, also on a show network, asks for nothing. Giving somebody a build means giving them the licence text, the notices and
+the source as well: a release carries the first two, and names the tag its source is in.
 
 **Not taken:** Vue, axios, lodash, mitt and stats.js; three's OrbitControls, TransformControls and loaders; Draco;
 the bundled moving-head model and floor photo (the bodies and the floor are generated); GDTF meshes; the grid helper.

@@ -447,4 +447,5 @@ fn parse_error(err: &gst::glib::Error) -> String {
 }
 
 #[cfg(test)]
+#[path = "tests/consumer.rs"]
 mod tests;

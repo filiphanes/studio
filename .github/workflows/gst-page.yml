@@ -13,6 +13,12 @@ on:
   pull_request:
     paths: *paths
   workflow_dispatch:
+  # A release (build.yml) also makes the packages.
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +31,7 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -56,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: '26.13.1'
+          node-version-file: .node-version
 
       # What the Makefile names for Linux.
       - name: Chromium's libraries
@@ -77,3 +83,15 @@ jobs:
 
       - name: Drive a page
         run: node --test --test-name-pattern=gst-page ext/gst/test/gst-page.test.mjs
+
+      - name: Package
+        if: inputs.package
+        shell: bash
+        run: cargo run --manifest-path core/Cargo.toml -p studio-release --profile tool --locked -- page
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.package
+        with:
+          name: gst-page-${{ matrix.os }}
+          path: dist/release/gst-page-*
+          if-no-files-found: error

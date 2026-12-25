@@ -3,17 +3,15 @@
 // file on disk; the show's active rundown never changes.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { parseRundown } from '../../../public/rundown-format.js';
-import { cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown } from '../../rundown/store.js';
 
@@ -55,7 +53,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
     bus?.close();
     if (hub.exitCode == null) {
       hub.kill('SIGINT');
-      await Promise.race([once(hub, 'exit'), wait(10_000)]);
+      await exited(hub);
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     await wait(200);

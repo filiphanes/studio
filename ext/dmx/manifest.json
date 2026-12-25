@@ -1959,7 +1959,7 @@
           "dmx.interface",
           "dmx.scenery"
         ],
-        "module": "inspect/object.js"
+        "module": "inspect-object.js"
       }
     },
     "rundown.cue": {

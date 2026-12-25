@@ -11,7 +11,6 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -19,7 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
-import { freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXT = fileURLToPath(new URL('..', import.meta.url));
@@ -69,7 +68,7 @@ async function startAgent(t, name, env = {}) {
       bus.close();
       if (proc.exitCode == null) {
         proc.kill('SIGINT');
-        await Promise.race([once(proc, 'exit'), wait(10_000)]);
+        await exited(proc);
         if (proc.exitCode == null) proc.kill('SIGKILL');
       }
     },

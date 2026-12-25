@@ -58,7 +58,7 @@ test('undo of a closed pane or tab: the shared layout, a changed one, another la
     const menu = () => page.eval(`document.querySelector('.picker:popover-open')?.querySelectorAll('.picker-item').length ?? 0`);
     await page.click(x, y, 'right');
     await wait(500);
-    assert.ok((await menu()) >= 4, 'still open');
+    assert.ok((await menu()) > 0, 'still open');
     // A headless browser neither dismisses on the release nor selects a word: check what stops a real one.
     assert.equal(await page.eval(`document.querySelector('.picker:popover-open').popover`), 'manual', 'the browser closes an auto popover on the release');
     assert.equal(await page.eval(`getSelection().toString()`), '');

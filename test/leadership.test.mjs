@@ -7,14 +7,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { freePort, until, wait } from './helpers/browser-harness.mjs';
+import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -50,7 +49,7 @@ async function startHub(t, name, env) {
     async stop() {
       if (proc.exitCode == null) {
         proc.kill('SIGINT');
-        await Promise.race([once(proc, 'exit'), wait(10_000)]);
+        await exited(proc);
         if (proc.exitCode == null) proc.kill('SIGKILL');
       }
     },

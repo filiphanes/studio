@@ -30,7 +30,7 @@
 #include <zenoh-pico.h>
 
 #include "tree_priv.h"
-#include "deps/yyjson.h"
+#include "yyjson.h"
 
 /* ── the KV cache: every dmx/ key this process knows ───────────────── */
 typedef struct entry {

@@ -195,4 +195,5 @@ pub fn apply(element: &gst::Element, values: &Map<String, Json>, elapsed_s: f32)
 }
 
 #[cfg(test)]
+#[path = "../tests/mixer_master_fx.rs"]
 mod tests;

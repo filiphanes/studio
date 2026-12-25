@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CHROME, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { startStation } from '../../playout/test/helpers/browser-harness.mjs';
+import { startStation } from '../../../test/helpers/station.mjs';
 
 test('songs: the folder path leads back up, and its top level is an icon', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
   const { page } = await startStation(t, {
@@ -102,6 +102,28 @@ test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, 
   await page.eval(`${field}.blur()`);
   await shows(['Choir', 'three', 'two', 'Uno']);
   await until(async () => (await bus.request('lyrics/@folder', 'Choir')).length === 1, { what: 'the folder renamed' });
+
+  // The list is drawn again while a row's menu is open: Rename is still of that song, and of none that is gone.
+  const open = async (name) => {
+    await page.eval(`${row(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 60 }))`);
+    await until(() => page.eval(`!!document.querySelector('.picker:popover-open .picker-item')`), { what: 'the menu' });
+  };
+  const pressRename = () => page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((x) => x.textContent.trim() === 'Rename').click()`);
+  await open('two');
+  await bus.request('lyrics/@upload', { folder: '', name: 'four.txt', text: 'First line' });
+  await shows(['Choir', 'four', 'three', 'two', 'Uno']);
+  await pressRename();
+  await until(() => page.eval(`document.activeElement === ${field}`), { what: 'the field in the new row' });
+  await page.key('Escape');
+  await open('four');
+  await bus.request('lyrics/@delete', { path: 'four.txt' });
+  await shows(['Choir', 'three', 'two', 'Uno']);
+  await pressRename();
+  assert.equal(await page.eval(`!!${field}`), false);
+  await bus.request('lyrics/@upload', { folder: '', name: 'five.txt', text: 'First line' });
+  await shows(['Choir', 'five', 'three', 'two', 'Uno']); // it still follows
+  await bus.request('lyrics/@delete', { path: 'five.txt' });
+  await shows(['Choir', 'three', 'two', 'Uno']);
 
   // A name that is taken: the old one comes back, and a toast says why.
   await rename('two');

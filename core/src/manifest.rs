@@ -7,6 +7,7 @@
 //!   events     { "<name>": { data?, key? } }                                    what it announces / streams
 //!   contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
 //!   backend, http, config, i18n, enabled (absent = on), files { managed }
+//!   hub  "1.2"   the versions of the hub it runs on, as Cargo writes them
 //!
 //! The resolved manifest (`resolved`, what the catalog carries) adds what the folder holds: `panels` (the panels/
 //! scan), `locales` (the locales/*.json languages) and `layouts` (the layouts/*.json ids: the extension's factory
@@ -55,6 +56,8 @@ pub struct Manifest {
     pub ui_set: HashSet<String>,
     pub backend_entry: String,
     pub managed: Option<Vec<String>>,
+    /// Why it does not run on this hub ("hub"): it stays off, whatever the show's settings say.
+    pub unfit: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,7 +76,8 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-pub fn read_manifest(dir_path: &Path, dir_name: &str) -> anyhow::Result<Read> {
+/// `version` is the hub's.
+pub fn read_manifest(dir_path: &Path, dir_name: &str, version: &str) -> anyhow::Result<Read> {
     // The folder name is the extension's identity (its default id, the watcher's key, its files/<id> namespace):
     // it becomes a key chunk (ext/<id>, config/ext/<id>), so a name that cannot be one is rejected here.
     if !is_key_chunk(dir_name) || dir_name.contains('.') {
@@ -96,6 +100,7 @@ pub fn read_manifest(dir_path: &Path, dir_name: &str) -> anyhow::Result<Read> {
     m.ui_set = m.compute_ui_files(dir_path);
     m.backend_entry = backend_entry(get(&m.doc, "backend"));
     m.managed = get(&m.doc, "files").get("managed").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+    m.unfit = m.unfit_for(version);
     Ok(Read { id, dir_name: dir_name.to_string(), dir_path: dir_path.to_path_buf(), manifest: m })
 }
 
@@ -121,6 +126,23 @@ impl Manifest {
             Value::String(s) => !s.is_empty(),
             _ => true,
         }
+    }
+
+    /// The versions of the hub it runs on: `"1.2"` is 1.2 and later before 2, `"=1.2.0"` that one only.
+    fn hub_versions(&self) -> Option<Result<semver::VersionReq, String>> {
+        match self.field("hub") {
+            Value::Null => None,
+            Value::String(s) => Some(semver::VersionReq::parse(s).map_err(|e| e.to_string())),
+            _ => Some(Err("not a string".into())),
+        }
+    }
+
+    fn unfit_for(&self, version: &str) -> Option<String> {
+        let wanted = self.hub_versions()?.ok()?;
+        let hub = semver::Version::parse(version).ok()?;
+        // A pre-release counts as the version it leads to.
+        let release = semver::Version::new(hub.major, hub.minor, hub.patch);
+        (!wanted.matches(&hub) && !wanted.matches(&release)).then(|| format!("needs Studio Hub {wanted}, and this one is {version}"))
     }
 
     /// The default enable state: an absent "enabled" means true; a non-boolean is ignored as true.
@@ -204,6 +226,9 @@ impl Manifest {
             if !v.is_boolean() {
                 issues.push(r#""enabled" ignored: it must be true or false"#.to_string());
             }
+        }
+        if let Some(Err(e)) = self.hub_versions() {
+            issues.push(format!(r#""hub" ignored: it must be versions like "1.2" or ">=1.2, <3" ({e})"#));
         }
         let mut objects = |field: &str| -> Map<String, Value> {
             match self.field(field) {
@@ -445,6 +470,25 @@ mod tests {
 
     fn manifest(v: Value) -> Manifest {
         Manifest { doc: v.as_object().unwrap().clone(), ..Default::default() }
+    }
+
+    #[test]
+    fn an_extension_fits_the_versions_of_the_hub_that_it_names() {
+        let unfit = |hub: Value, version: &str| manifest(json!({ "hub": hub })).unfit_for(version);
+        for (hub, version) in [("1.2", "1.2.0"), ("1.2", "1.9.3"), (">=1.2, <3", "2.4.0"), ("=1.2.0", "1.2.0"), ("1.2", "1.2.0-rc.1"), ("=1.2.0-rc.1", "1.2.0-rc.1")] {
+            assert_eq!(unfit(json!(hub), version), None, "{hub} on {version}");
+        }
+        for (hub, version) in [("1.2", "1.1.9"), ("1.2", "2.0.0"), ("=1.2.0", "1.2.1")] {
+            assert!(unfit(json!(hub), version).is_some(), "{hub} on {version}");
+        }
+        assert_eq!(unfit(json!("1.2"), "1.0.0").unwrap(), "needs Studio Hub ^1.2, and this one is 1.0.0");
+        // What cannot be read is reported and keeps nothing from running; so does a hub without a version of that form.
+        for hub in [json!("new"), json!(2)] {
+            assert_eq!(unfit(hub.clone(), "1.0.0"), None);
+            assert!(manifest(json!({ "hub": hub })).declaration_issues("x")[0].starts_with(r#""hub" ignored"#));
+        }
+        assert_eq!(unfit(json!("1.2"), "dev"), None);
+        assert_eq!(manifest(json!({})).unfit_for("1.0.0"), None);
     }
 
     #[test]
