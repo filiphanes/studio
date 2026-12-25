@@ -25,7 +25,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 ## Channels
 
-**Media channel** `channel/media/*`: one record per channel; the `*` is the channel's id.
+**Media channel** `channel/media/*`: one record per channel; the `*` is the channel's id. Its edits can be undone.
 
 | Field | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |

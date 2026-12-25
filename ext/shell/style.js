@@ -129,9 +129,6 @@ export const CSS = String.raw`
   align-items: center;
   gap: 6px;
 }
-.hx-err {
-  color: var(--err-text);
-}
 .bi-clock {
   display: flex;
   flex-direction: column;

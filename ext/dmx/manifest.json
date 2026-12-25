@@ -108,6 +108,7 @@
   "properties": {
     "dmx/family/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.family",
       "properties": {
         "name": {
@@ -133,6 +134,7 @@
     },
     "dmx/channel-type/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.channelType",
       "properties": {
         "name": {
@@ -175,6 +177,7 @@
     },
     "dmx/fixture-type/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.fixtureType",
       "properties": {
         "name": {
@@ -315,6 +318,7 @@
     },
     "dmx/fixture/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.fixture",
       "properties": {
         "name": {
@@ -433,6 +437,7 @@
     },
     "dmx/scenery/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.scenery",
       "properties": {
         "name": {
@@ -590,6 +595,7 @@
     },
     "dmx/group/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.group",
       "properties": {
         "name": {
@@ -717,6 +723,7 @@
     },
     "dmx/preset/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.preset",
       "properties": {
         "name": {
@@ -778,6 +785,7 @@
     },
     "dmx/cuelist/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.cuelist",
       "properties": {
         "name": {
@@ -914,6 +922,7 @@
     },
     "dmx/cue/*/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.cue",
       "properties": {
         "name": {
@@ -1024,6 +1033,7 @@
     },
     "dmx/effect/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.effect",
       "properties": {
         "name": {
@@ -1653,6 +1663,7 @@
     },
     "dmx/interface/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.interface",
       "properties": {
         "name": {
@@ -1943,6 +1954,11 @@
     "error": {}
   },
   "contributes": {
+    "shell.inUse": {
+      "records": {
+        "module": "in-use.js"
+      }
+    },
     "shell.inspector": {
       "object": {
         "kinds": [

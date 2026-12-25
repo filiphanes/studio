@@ -76,6 +76,7 @@
     },
     "config/osc/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.device",
       "descriptionKey": "schemas.device.description",
       "properties": {

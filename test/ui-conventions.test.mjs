@@ -159,6 +159,24 @@ test('text that cannot be selected says so to Safari too', () => {
   assert.deepEqual(problems, []);
 });
 
+test('what can be undone is a record that a page may write and that is kept', () => {
+  const problems = [];
+  let count = 0;
+  for (const id of extensions) {
+    const manifest = readJson(path.join(EXT, id, 'manifest.json'));
+    for (const [key, schema] of Object.entries(manifest.properties ?? {})) {
+      if (!('undo' in schema)) continue;
+      count++;
+      if (schema.undo !== true) problems.push(`${id}: ${key}: "undo" is true or left out`);
+      const def = schema.$ref ? manifest.$defs[schema.$ref.split('/').pop()] : {};
+      const own = { ...def, ...schema };
+      if (own.readOnly || own.persist === false) problems.push(`${id}: ${key} is ${own.readOnly ? 'read-only' : 'not persisted'}`);
+    }
+  }
+  assert.ok(count > 20);
+  assert.deepEqual(problems, []);
+});
+
 test('no two extensions ship a factory layout with the same id', () => {
   // The shell seeds one layout per id, the first extension's: the second would never be seen.
   const owner = new Map();

@@ -13,7 +13,8 @@
  *                                           one write per key in flight, only the newest waiting value follows
  *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]
  *   kv.fetchAll(pattern) → Map key → value   read from the hub (fetchAll: one query for every match)
- *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache
+ *   kv.fetchEntries(pattern) → Map key → { value, revision }
+ *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache; kv.watched(key): whether it follows that key now
  *   kv.write(key, value, { at }) → { ok, revision }   kv.remove(key, { at }) → { ok }   the owner's own writes
  *                                           (below); `at`: the show-clock ms to stamp instead of now
  *
@@ -28,6 +29,10 @@
  *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `write` and `remove`.
  * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins, and
  *   `merge` and `create` do not apply.
+ *
+ * kv.observer is the undo history of a page (undo.js): it is given every put and delete, to look at what is there before it
+ * is sent. A write with `undo: false` is no edit of the operator's; `along` names the other keys an owner
+ * deletes with this one, when it is created too.
  *
  * A revision is the write's Zenoh timestamp (NTP64, with a per-client tie-breaker in the sub-millisecond
  * bits) as a decimal string; `updated` is the same timestamp in ms. A direct write stamps itself, so it knows its
@@ -103,6 +108,13 @@ export class Kv {
     this._hub = null; // the hub process last attached to (its router's zid)
     this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
+    this.observer = null; // (key, value | undefined, opts, send) → send(), its promise
+  }
+
+  /** Whether a watch follows this key, so that the cache holds what it has now. A key nobody watches any more may be stale there. */
+  watched(key) {
+    for (const w of this._watches.values()) if (w.ready && matchKey(w.pattern, key)) return true;
+    return false;
   }
 
   /** Connected: (re)start every watch on this session. `hub` names the hub process behind it. */
@@ -189,7 +201,11 @@ export class Kv {
    */
   put(key, value, opts) {
     if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
-    return this._track(ownerOf(key) == null ? this._write(key, value) : this._set(key, value, opts));
+    return this._observed(key, value, opts, () => this._track(ownerOf(key) == null ? this._write(key, value) : this._set(key, value, opts)));
+  }
+
+  _observed(key, value, opts, send) {
+    return this.observer && opts?.undo !== false ? this.observer(key, value, opts ?? {}, send) : send();
   }
 
   /** Latest-wins write: while a put of this key is in flight, newer values replace each other and only the last is written. */
@@ -219,7 +235,7 @@ export class Kv {
 
   /** Remove a key: a set/<key>?delete request to its owner, or a direct delete of a document. */
   delete(key, opts) {
-    return this._track(ownerOf(key) == null ? this._remove(key) : this._set(key, undefined, opts));
+    return this._observed(key, undefined, opts, () => this._track(ownerOf(key) == null ? this._remove(key) : this._set(key, undefined, opts)));
   }
 
   /** The owner's own write (and a document's): a put stamped by this writer. Never for another node's key. */
@@ -315,13 +331,18 @@ export class Kv {
    * The same query `keys` runs, so a reader of many keys pays one round-trip instead of one per key.
    */
   async fetchAll(pattern = '**') {
+    return new Map([...(await this.fetchEntries(pattern))].map(([key, e]) => [key, e.value]));
+  }
+
+  /** The same with revisions: Map key → { value, revision }. */
+  async fetchEntries(pattern = '**') {
     const best = new Map();
     for (const { key, sample } of await this._read(pattern)) {
       const cur = best.get(key);
       if (!cur || newerRevision(revisionOf(sample.timestamp()), revisionOf(cur.timestamp()))) best.set(key, sample);
     }
     const out = new Map();
-    for (const [key, s] of best) out.set(key, decode(s.payload().toBytes(), s.encoding()));
+    for (const [key, s] of best) out.set(key, { value: decode(s.payload().toBytes(), s.encoding()), revision: revisionOf(s.timestamp()) });
     return out;
   }
 

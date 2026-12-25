@@ -18,18 +18,18 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 | `audio/*/about` | object |  | read-only output; not persisted | **What the desk has** Fields: `colors`: array of string; `effects`: object {`count`: integer; `names`: map of string; `takes`: map of array of string}; `groups`: map of object; `mix`: string; `patches`: array of string; `rta`: object {`bands`: integer; `from`: number; `has`: array of string; `kinds`: array of string; `to`: number}; `scenes`: object {`max`: integer; `min`: integer; `names`: boolean}; `strips`: map of object; `type`: string |
 | `audio/*/balance` | object |  | read-only output | **The levels under the VCAs** Fields: `at`: map of number; `base`: map of number; `desk`: string; `held`: array of string; `levels`: map of number; `muted`: array of integer |
 | `audio/*/def/*/*` | object |  | read-only output; not persisted | **Parameters of an open strip** |
-| `audio/*/layer/*` | object |  |  | **Mixer layer** Fields: `name`: string (required; at most 40 chars); `order`: number (default `0`); `strips`: array of string; `to`: string |
+| `audio/*/layer/*` | object |  | can be undone | **Mixer layer** Fields: `name`: string (required; at most 40 chars); `order`: number (default `0`); `strips`: array of string; `to`: string |
 | `audio/*/scenes` | object |  | read-only output; not persisted | **Scenes** Fields: `active`: string; `index`: integer; `list`: array of object {`index`: integer; `name`: string}; `show`: string |
 | `audio/*/status` | object |  | read-only output; not persisted | **Desk state** Fields: `address`: string; `error`: string; `firmware`: string; `locked`: boolean; `model`: string; `name`: string; `serial`: string; `state`: string (`connecting`, `syncing`, `online`, `offline`); `type`: string |
-| `audio/*/vca/*/link` | boolean | default `false` |  | **Faders linked.** A member moved from Studio takes the others along. |
-| `audio/*/vca/*/linkSends` | boolean | default `false` |  | **Sends linked.** A member’s send level moved from Studio takes the same send of the others along. |
-| `audio/*/vca/*/name` | string | at most 32 chars |  | **Name of the VCA** |
-| `audio/*/vca/*/strips` | array of string |  |  | **Strips of the VCA** |
-| `config/audio/presets/*` | object |  |  | **Desk preset** Fields: `desk`: string; `name`: string (required; at most 40 chars); `values`: object (required) |
+| `audio/*/vca/*/link` | boolean | default `false` | can be undone | **Faders linked.** A member moved from Studio takes the others along. |
+| `audio/*/vca/*/linkSends` | boolean | default `false` | can be undone | **Sends linked.** A member’s send level moved from Studio takes the same send of the others along. |
+| `audio/*/vca/*/name` | string | at most 32 chars | can be undone | **Name of the VCA** |
+| `audio/*/vca/*/strips` | array of string |  | can be undone | **Strips of the VCA** |
+| `config/audio/presets/*` | object |  | can be undone | **Desk preset** Fields: `desk`: string; `name`: string (required; at most 40 chars); `values`: object (required) |
 
 ## Channels
 
-**Mixing desk** `channel/audio/*`: one record per channel; the `*` is the channel's id.
+**Mixing desk** `channel/audio/*`: one record per channel; the `*` is the channel's id. Its edits can be undone.
 
 | Field | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |

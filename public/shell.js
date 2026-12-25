@@ -6,10 +6,10 @@ import van from 'vanjs-core';
 import { bus } from '@studio/bus';
 import * as uiKit from '@studio/ui-kit';
 import { cx } from '@studio/ui-kit';
-import { LayoutEngine, emptyPane, reopen } from '@studio/layout-engine';
+import { LayoutEngine, emptyPane, reopen, sameArrangement } from '@studio/layout-engine';
 import * as i18n from '@studio/i18n';
 import * as commands from '@studio/commands';
-import { createExtendContext, describeMissing, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace } from './panel-ctx.js';
+import { createExtendContext, describeMissing, extensionsReady, getPanelDef, getPanels, loadPanelModule, loadShellCatalogs, mountWorkspace, undo, undoTitle } from './panel-ctx.js';
 import { onEvents } from '@studio/events';
 import { idFrom } from '@studio/keyexpr';
 import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
@@ -105,10 +105,10 @@ setLocked(locked.val);
 
 let saveTimer = null;
 let savePending = null;
-const sentJson = [];
+const sent = []; // `updated` of the last saves: their echoes are no news
 const storedJson = new Map(); // layout id → JSON of the tree last seen in / sent to KV (unchanged trees aren't re-sent)
 
-function saveLayout(tree) {
+function saveLayout(tree, opts) {
   const id = presetId.val;
   const layout = layoutMap.get(id);
   if (!layout) return;
@@ -119,14 +119,18 @@ function saveLayout(tree) {
     const json = JSON.stringify(tree);
     if (json === storedJson.get(id)) return; // e.g. panels re-setting the same state on mount
     storedJson.set(id, json);
-    sentJson.push(json);
-    if (sentJson.length > 20) sentJson.shift();
-    bus.kv.put(`layout/${id}`, { ...layout, tree, updated: Date.now() }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+    const updated = Date.now();
+    sent.push(updated);
+    if (sent.length > 20) sent.shift();
+    bus.kv.put(`layout/${id}`, { ...layout, tree, updated }, opts).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
   };
   saveTimer = setTimeout(savePending, 250);
 }
 
-/** A closed pane or tab is gone for every station: Undo puts it back into the layout it was closed in. */
+/**
+ * A closed pane or tab is gone for every station: Undo puts it back into the layout it was closed in. That is no edit of its own
+ * (`undo: false`): the page's undo then finds the closing taken back already.
+ */
 function offerReopen(closed) {
   const id = presetId.val;
   const names = (closed.tab ? [closed.tab] : closed.pane.tabs).filter((tab) => tab.panel).map((tab) => getPanelDef(tab.panel)?.title ?? tab.panel);
@@ -139,17 +143,19 @@ function offerReopen(closed) {
         if (locked.val) return toast(t('layouts.lockedHint'), 'info');
         if (id === presetId.val) {
           engine.setTree(reopen(engine.getTree(), closed));
-          saveLayout(engine.getTree());
+          saveLayout(engine.getTree(), { undo: false });
           return;
         }
         const back = { ...layout, tree: reopen(structuredClone(layout.tree), closed), updated: Date.now() };
-        bus.kv.put(`layout/${id}`, back).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
+        bus.kv.put(`layout/${id}`, back, { undo: false }).catch((err) => toast(t('layouts.notSaved', { error: err.message }), 'error'));
       },
     },
   });
 }
 
 const flushSave = () => savePending?.();
+undo.flush(flushSave);
+undo.hold((key) => locked.val && key.startsWith('layout/')); // a locked station changes no layout, also not back
 // A panel's channel and other state live in the layout's tab records; flush the debounced save when the page
 // goes away (a refresh right after selecting a channel must not lose it).
 window.addEventListener('pagehide', flushSave);
@@ -259,7 +265,7 @@ async function deleteLayout(layout) {
         const back = { ...record, updated: Date.now() };
         try {
           layoutMap.set(back.id, back); // known before the watch echoes it, so the switch below finds it
-          await bus.kv.put(`layout/${back.id}`, back);
+          await bus.kv.put(`layout/${back.id}`, back, { undo: false });
           applyPreset(back.id);
         } catch (err) {
           toast(t('layouts.saveFailed', { error: err.message }), 'error');
@@ -298,14 +304,14 @@ async function factoryLayout({ id, ext, url }) {
   return { ...rec, id, builtIn: true };
 }
 
-/** Put factory layouts into KV for every station; how many were put. */
-async function putFactoryLayouts(list) {
+/** Put factory layouts into KV for every station; how many were put. `opts` are kv.put's: a seeded one is nobody's edit. */
+async function putFactoryLayouts(list, opts) {
   let n = 0;
   for (const b of list) {
     const rec = await factoryLayout(b);
     layoutMap.set(b.id, rec); // known before the watch echoes it
     storedJson.set(b.id, JSON.stringify(rec.tree));
-    await bus.kv.put(`layout/${b.id}`, rec);
+    await bus.kv.put(`layout/${b.id}`, rec, opts);
     n++;
   }
   if (n) layouts.val = sortLayouts();
@@ -326,7 +332,7 @@ function seedLayouts() {
         for (const b of builtIns()) {
           if (seeded.has(b.id)) continue;
           try {
-            if (!layoutMap.has(b.id)) await putFactoryLayouts([b]);
+            if (!layoutMap.has(b.id)) await putFactoryLayouts([b], { undo: false });
             fresh.push(b.id);
           } catch (err) {
             console.warn(`[shell] factory layout ${b.ext}/${b.id}:`, err); // tried again at the next change
@@ -789,6 +795,20 @@ const ModeToggle = () =>
         : uiKit.icon('tiles', { size: 15 }),
   );
 
+/** Undo and redo of what was edited on this page. The tooltip names what the button acts on. */
+const undoSteps = van.state(0);
+undo.onChange(() => undoSteps.val++);
+commands.onChange(() => undoSteps.val++); // the tooltip has the key
+const UndoButton = (back) => {
+  const id = back ? 'shell.undo' : 'shell.redo';
+  const what = van.derive(() => (undoSteps.val, locked.val, locale.val, undoTitle(back)));
+  const title = () => {
+    const label = t(back ? 'common.undo' : 'common.redo');
+    return commands.titleFor(what.val ? `${label}: ${what.val}` : label, id);
+  };
+  return button({ class: 'sb-btn undo-btn', disabled: () => !what.val, title, 'aria-label': title, 'data-command': id, onclick: () => commands.run(id) }, uiKit.icon(back ? 'undo' : 'redo', { size: 15 }));
+};
+
 const LockToggle = () =>
   button(
     {
@@ -846,7 +866,7 @@ van.add(
   document.getElementById('sysbar'),
   div({ class: 'brand', title: () => t('brand.title') }, span({ class: 'brand-dot' }), 'STUDIO'),
   LayoutTabs(),
-  div({ class: 'sb-right' }, WhoStrip(), ModeToggle(), LockToggle(), LangToggle(), problemsBtn, BusIcon()),
+  div({ class: 'sb-right' }, WhoStrip(), UndoButton(true), UndoButton(false), ModeToggle(), LockToggle(), LangToggle(), problemsBtn, BusIcon()),
 );
 {
   // A mouse wheel has no sideways axis: it scrolls the bar across on a phone, and the layout tabs on a wide screen.
@@ -878,11 +898,12 @@ refreshExtensions();
 let presetRetry = null;
 const layoutWatch = bus.kv.watch('layout/*', (key, value) => {
   const id = key.slice('layout/'.length);
+  const before = storedJson.get(id);
   if (value === undefined) {
     layoutMap.delete(id);
     storedJson.delete(id);
   } else {
-    layoutMap.set(id, value);
+    layoutMap.set(id, { ...value }); // the shell changes its records ahead of their echo, the cache keeps what is stored
     storedJson.set(id, JSON.stringify(value.tree));
   }
   const next = sortLayouts();
@@ -895,8 +916,15 @@ const layoutWatch = bus.kv.watch('layout/*', (key, value) => {
     return;
   }
   if (id !== presetId.val) return;
-  const json = storedJson.get(id);
-  if (savePending || sentJson.includes(json)) return; // our own echo, or local edits win
+  if (sent.includes(value.updated)) return; // our own echo
+  if (savePending) {
+    // Local edits win. How a panel is looked at (it saves its channel when it mounts) is none, and gives way to an area that was
+    // closed or opened meanwhile, by another station or by undo.
+    const was = before && JSON.parse(before);
+    if (!was || sameArrangement(was, value.tree) || !sameArrangement(was, engine.getTree())) return;
+    clearTimeout(saveTimer);
+    saveTimer = savePending = null;
+  }
   engine.setTree(value.tree);
 });
 

@@ -9,7 +9,7 @@
  */
 import { commandText, contributions, extensionTitle, onExtensionsChange } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
-import { isObj } from '@studio/util';
+import { isObj, patchOf, same } from '@studio/util';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
 import { formatDuration as formatTime, formatLength, formatRunningTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
@@ -17,7 +17,7 @@ import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
 import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, takesTransition, targetsOfAction } from './cues.js';
 import { isGroup } from './groups.js';
-import { arrange, assemble, cueKey, cueOf, cueValue, LIST, listKey, listOf, patchOf, placeIn, same, split } from './store.js';
+import { arrange, assemble, cueKey, cueOf, cuePrefix, cueValue, LIST, listKey, listOf, placeIn, split } from './store.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
 export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, takesTransition, targetsOfAction };
@@ -365,7 +365,9 @@ export function rundown(ctx) {
   const failed = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
   let queue = Promise.resolve();
   const queued = (fn) => (queue = queue.then(fn).catch(failed));
-  const write = (key, value, opts) => (value === undefined ? ctx.kv.delete(key) : ctx.kv.put(key, value, opts)).catch(failed);
+  const write = (key, value, opts) => (value === undefined ? ctx.kv.delete(key, opts) : ctx.kv.put(key, value, opts)).catch(failed);
+  /** The keys that go with a cue when it is deleted, for the undo (public/undo.js `along`). */
+  const subcuesOf = (list, id) => [{ keys: `${cuePrefix(list)}*`, where: { parent: id } }];
   const cues = {
     /** Merge `patch` into one cue (a field set to null is removed). */
     patch: (list, id, patch) => write(cueKey(list, id), patch, { merge: true }),
@@ -381,7 +383,8 @@ export function rundown(ctx) {
         const patch = after && patchOf(before, after);
         if (patch) await ctx.kv.put(key, patch, { merge: true });
       }),
-    remove: (list, id) => write(cueKey(list, id), undefined),
+    /** Delete a cue, and a group with its subcues: the owner deletes them. */
+    remove: (list, id) => write(cueKey(list, id), undefined, { along: subcuesOf(list, id) }),
     /**
      * Insert `cue` (with its id) at index `at` of `items` (the list's cues in order, without it; −1 appends). When no
      * `order` fits between its neighbours any more, they are numbered again first. The cue goes into `items` at once, so a
@@ -389,7 +392,7 @@ export function rundown(ctx) {
      */
     insert: (list, items, cue, at = -1) => {
       const i = at < 0 ? items.length : Math.min(at, items.length);
-      const done = place(list, items.slice(), cue, i, { create: true });
+      const done = place(list, items.slice(), cue, i, { create: true, along: subcuesOf(list, cue.id) });
       items.splice(i, 0, cue);
       items.splice(0, items.length, ...arrange(items));
       return done;

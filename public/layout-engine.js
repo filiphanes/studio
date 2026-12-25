@@ -27,6 +27,7 @@ import van from 'vanjs-core';
 import { t } from '@studio/i18n';
 import { closeMenu, confirmable, contextMenu, cx, iconEl, keepMenu, openMenu, pickerMenuOpen, wheelAcross } from '@studio/ui-kit';
 import { markUsed } from '@studio/commands';
+import { same } from '@studio/util';
 import * as commands from '@studio/commands';
 
 const { div, button, select, option, span, pre, details, summary, input } = van.tags;
@@ -95,6 +96,46 @@ export function reopen(tree, closed) {
   if (!parent) return next;
   parent[parent.a === beside ? 'a' : 'b'] = next;
   return tree;
+}
+
+/** The arrangement alone: areas, sizes and which panels they hold, without how each is looked at (its state, the active tab). */
+const arrangement = (node) =>
+  node?.type === 'split'
+    ? { ...node, a: arrangement(node.a), b: arrangement(node.b) }
+    : node && { ...node, activePanel: null, tabs: node.tabs?.map(({ state, ...tab }) => tab) };
+
+/** Whether two trees are the same arrangement. A tree is also saved when a tab is switched or a panel shows another channel. */
+export const sameArrangement = (a, b) => same(arrangement(a), arrangement(b));
+
+/**
+ * The tree `to` for an undo of `to` → `from`, while the layout is `now`: a panel or an area that was looked at differently since
+ * the edit (another channel, another tab) stays that way.
+ */
+export function arrangeBack(to, now, from) {
+  const index = (tree) => {
+    const tabs = new Map();
+    const panes = new Map();
+    const walk = (n) => {
+      if (n?.type === 'split') return void (walk(n.a), walk(n.b));
+      if (n) panes.set(n.id, n);
+      for (const tab of n?.tabs ?? []) tabs.set(tab.id, tab);
+    };
+    walk(tree);
+    return { tabs, panes };
+  };
+  const [is, was] = [index(now), index(from)];
+  const back = (n) => {
+    if (n?.type === 'split') return { ...n, a: back(n.a), b: back(n.b) };
+    if (!n) return n;
+    const tabs = (n.tabs ?? []).map((tab) => {
+      const [i, w] = [is.tabs.get(tab.id), was.tabs.get(tab.id)];
+      return i && i.panel === tab.panel && !(w?.panel === i.panel && same(w.state, i.state)) ? { ...tab, state: i.state } : tab;
+    });
+    const active = is.panes.get(n.id)?.activePanel;
+    const looked = active !== was.panes.get(n.id)?.activePanel && tabs.some((tab) => tab.id === active);
+    return { ...n, tabs, activePanel: looked ? active : n.activePanel };
+  };
+  return back(to);
 }
 
 export class LayoutEngine {

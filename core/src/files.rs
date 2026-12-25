@@ -9,6 +9,10 @@
 //! directory listing holds every agent's entries (`remote_lists`): one only another agent has carries its `agent`. A
 //! delete or rename of a file is sent to every agent (`forward`, `bus_change`), so the copies of that version follow,
 //! and the folders `config/files` names in `pull` are kept copied from the other agents (`follow_pulls`).
+//!
+//! A deleted file or folder is moved to `<ns>/.trash/<id>/<path>`, which nothing lists or serves, and the reply names the
+//! id: PATCH {"restore": id} on the same path puts it back, on every agent that has it there. It is kept for `TRASH_KEEP`,
+//! or until its space is needed (`empty_trash`).
 use crate::events::{self, Event};
 use crate::ext::Manager;
 use crate::warn;
@@ -108,6 +112,7 @@ fn hash_of(hashes: &Hashes, key: &str, abs: &Path, size: u64, mtime: u64) -> Opt
 /// The largest range one `@files/<agent>` query returns.
 pub const BUS_CHUNK_MAX: u64 = 4 * 1024 * 1024;
 
+#[derive(Debug)]
 struct FileError(u16, String);
 
 fn ferr(status: u16, msg: impl Into<String>) -> FileError {
@@ -224,6 +229,75 @@ fn free_space(path: &Path) -> Option<u64> {
 #[cfg(not(unix))]
 fn free_space(_path: &Path) -> Option<u64> {
     None
+}
+
+const TRASH: &str = ".trash";
+const TRASH_KEEP: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+const TRASH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+static TRASH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([0-9]{10,16})-[0-9a-f]{8}$").unwrap());
+
+/// An id for one deletion, the same on every agent: when it was made (show time, ms), and a random part.
+fn trash_id() -> String {
+    let ms = crate::clock::show_time().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    format!("{ms:013}-{:08x}", rand::random::<u32>())
+}
+
+/// Moves a file or folder to the trash. False: it could not be moved there (a folder mounted from another disk), and is deleted.
+fn trash_in(root: &Path, ns: &str, clean: &str, id: &str) -> std::io::Result<bool> {
+    let abs = root.join(ns).join(clean);
+    let held = root.join(ns).join(TRASH).join(id);
+    let to = held.join(clean);
+    let moved = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::rename(&abs, &to));
+    if moved.is_ok() {
+        return Ok(true);
+    }
+    let _ = std::fs::remove_dir_all(&held);
+    if std::fs::symlink_metadata(&abs)?.is_dir() { std::fs::remove_dir_all(&abs)? } else { std::fs::remove_file(&abs)? }
+    Ok(false)
+}
+
+/// Puts what a deletion moved to the trash back in its place. False: this agent does not have it there. Never over something else.
+fn restore_in(root: &Path, ns: &str, clean: &str, id: &str) -> Result<bool, FileError> {
+    if !TRASH_RE.is_match(id) {
+        return Err(ferr(400, "not a trash id"));
+    }
+    let held = root.join(ns).join(TRASH).join(id);
+    let from = held.join(clean);
+    if std::fs::symlink_metadata(&from).is_err() {
+        return Ok(false);
+    }
+    let abs = root.join(ns).join(clean);
+    if std::fs::symlink_metadata(&abs).is_ok() {
+        return Err(ferr(409, "a file or folder has that name"));
+    }
+    if let Some(dir) = abs.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::rename(&from, &abs)?;
+    let _ = std::fs::remove_dir_all(&held);
+    Ok(true)
+}
+
+/// Deletes for good what has been in the trash for `TRASH_KEEP`, and the oldest of the rest while the disk has less free than
+/// the reserve and `need` more bytes.
+fn empty_trash(root: &Path, now_ms: u64, need: u64) {
+    let Ok(spaces) = std::fs::read_dir(root) else { return };
+    let mut held: Vec<(u64, PathBuf)> = spaces
+        .flatten()
+        .filter_map(|ns| std::fs::read_dir(ns.path().join(TRASH)).ok())
+        .flat_map(|dir| dir.flatten())
+        .filter_map(|e| Some((TRASH_RE.captures(&e.file_name().to_string_lossy())?[1].parse().ok()?, e.path())))
+        .collect();
+    held.sort();
+    for (ms, path) in held {
+        let expired = now_ms.saturating_sub(ms) >= TRASH_KEEP.as_millis() as u64;
+        if !expired && free_space(&path).is_none_or(|free| free >= need.saturating_add(pull_reserve())) {
+            return;
+        }
+        if let Err(e) = std::fs::remove_dir_all(&path) {
+            warn!("trash: {}: {e}", path.display());
+        }
+    }
 }
 
 /// What one pass of a pulled folder left out for want of space: files and their bytes.
@@ -351,12 +425,18 @@ async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::
 }
 
 /// A change another agent forwards on `@files/<agent>` (`serve_bus`): `{ op: "delete" | "rename", path, size, mtime,
-/// name? }`. It applies only to the same version of the file (size and time), a copy of the one that agent changed: a
+/// name?, trash? }`, or `{ op: "restore", path, trash }` for what a delete with that `trash` moved away here. A delete or
+/// rename applies only to the same version of the file (size and time), a copy of the one that agent changed: a
 /// file of another version here is left alone. Returns the reply `{ done }` and the event to announce.
 fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<(String, Value)>), FileError> {
     let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { op, path, size, mtime }"))?;
     let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    if req["op"] == "restore" {
+        let done = !clean.is_empty() && matches!(restore_in(root, ns, &clean, req["trash"].as_str().unwrap_or_default()), Ok(true));
+        let size = std::fs::metadata(&abs).map(|md| md.len()).unwrap_or(0);
+        return Ok((json!({ "done": done }), done.then(|| (ns.to_string(), json!({ "op": "put", "path": clean, "size": size })))));
+    }
     let (Some(size), Some(mtime)) = (req["size"].as_u64(), req["mtime"].as_u64()) else { return Err(ferr(400, "expected { op, path, size, mtime }")) };
     if clean.is_empty() {
         return Err(ferr(400, "a file path is required"));
@@ -368,7 +448,10 @@ fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<
     }
     match req["op"].as_str() {
         Some("delete") => {
-            std::fs::remove_file(&abs)?;
+            match req["trash"].as_str().filter(|id| TRASH_RE.is_match(id)) {
+                Some(id) => drop(trash_in(root, ns, &clean, id)?),
+                None => std::fs::remove_file(&abs)?,
+            }
             Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "delete", "path": clean })))))
         }
         Some("rename") => {
@@ -530,25 +613,48 @@ impl FileStore {
         remote_lists(&self.session, me, &path).await
     }
 
-    async fn write(&self, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
+    async fn write(&self, ns: &str, rel: &str, len: u64, body: Body) -> Result<Value, FileError> {
+        self.make_room(len).await;
         write_in(&self.root, &self.ext, &self.hashes, &self.session, self.max_bytes, ns, rel, body).await
     }
 
-    async fn remove(&self, ns: &str, rel: &str) -> Result<Value, FileError> {
+    /// The trash gives way to what is about to be written.
+    async fn make_room(&self, need: u64) {
+        let root = self.root.clone();
+        let now = crate::clock::show_time().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let _ = tokio::task::spawn_blocking(move || empty_trash(&root, now, need)).await;
+    }
+
+    /// Empties the trash as it gets old or in the way, for the life of the agent.
+    pub async fn follow_trash(&self) {
+        let mut tick = tokio::time::interval(TRASH_EVERY);
+        loop {
+            tick.tick().await;
+            self.make_room(0).await;
+        }
+    }
+
+    /// `trash` in the reply: the id that `restore` takes. `version`: an ETag; a file that is another one by now stays (412).
+    async fn remove(&self, ns: &str, rel: &str, version: Option<&str>) -> Result<Value, FileError> {
         let (abs, clean) = self.resolve(ns, rel)?;
         if clean.is_empty() {
             return Err(ferr(400, "refusing to delete the whole namespace"));
         }
         let path = format!("{ns}/{clean}");
+        let id = trash_id();
+        let mut kept = true;
         let version = match tokio::fs::metadata(&abs).await {
             Ok(md) if md.is_dir() => {
                 // A folder goes here only: other agents' folders may hold files of their own.
-                tokio::fs::remove_dir_all(&abs).await?;
+                kept = trash_in(&self.root, ns, &clean, &id)?;
                 self.announce(ns, json!({ "op": "delete", "path": clean }));
-                return Ok(json!({ "path": clean, "deleted": true, "agents": [] }));
+                return Ok(json!({ "path": clean, "deleted": true, "agents": [], "trash": kept.then_some(id) }));
             }
             Ok(md) => {
-                tokio::fs::remove_file(&abs).await?;
+                if version.is_some_and(|v| v != crate::http::etag_of(&md)) {
+                    return Err(ferr(412, "the file is another one by now"));
+                }
+                kept = trash_in(&self.root, ns, &clean, &id)?;
                 self.announce(ns, json!({ "op": "delete", "path": clean }));
                 Some((md.len(), mtime_ms(&md)))
             }
@@ -561,11 +667,30 @@ impl FileStore {
             None => newest_remote(&self.session, &path).await.map(|(_, size, mtime)| (size, mtime)),
         };
         let Some((size, mtime)) = version else { return Err(ferr(404, "not found")) };
-        let agents = self.forward(json!({ "op": "delete", "path": path, "size": size, "mtime": mtime })).await;
+        let agents = self.forward(json!({ "op": "delete", "path": path, "size": size, "mtime": mtime, "trash": id })).await;
         if !here && agents.is_empty() {
             return Err(ferr(404, "not found"));
         }
-        Ok(json!({ "path": clean, "deleted": true, "agents": agents }))
+        Ok(json!({ "path": clean, "deleted": true, "agents": agents, "trash": kept.then_some(id) }))
+    }
+
+    /// Puts a deleted file or folder back, here and on every agent that moved it to its trash.
+    async fn restore(&self, ns: &str, rel: &str, id: &str) -> Result<Value, FileError> {
+        let (abs, clean) = self.resolve(ns, rel)?;
+        if clean.is_empty() {
+            return Err(ferr(400, "a path is required"));
+        }
+        let here = restore_in(&self.root, ns, &clean, id)?;
+        let md = std::fs::metadata(&abs).ok().filter(|_| here);
+        if let Some(md) = &md {
+            self.announce(ns, json!({ "op": "put", "path": clean, "size": md.len() }));
+        }
+        let agents = self.forward(json!({ "op": "restore", "path": format!("{ns}/{clean}"), "trash": id })).await;
+        if !here && agents.is_empty() {
+            return Err(ferr(404, "no longer in the trash"));
+        }
+        let etag = md.filter(|md| md.is_file()).map(|md| crate::http::etag_of(&md));
+        Ok(json!({ "path": clean, "restored": true, "url": file_url(ns, &clean), "agents": agents, "etag": etag }))
     }
 
     /// Keeps the folders `config/files` names in `pull` copied from the other agents, for the life of the agent: on
@@ -697,6 +822,7 @@ impl FileStore {
                 continue; // still being written (a recording): a later pass takes it
             }
             // The copy is written beside the file before it replaces it, so it needs its whole size.
+            self.make_room(size).await;
             if free_space(&self.root).is_some_and(|free| size.saturating_add(pull_reserve()) > free) {
                 short.files += 1;
                 short.bytes += size;
@@ -965,7 +1091,7 @@ impl FileStore {
                 if len > self.max_bytes {
                     return fail(ferr(413, format!("file larger than {} bytes", self.max_bytes)));
                 }
-                return match self.write(&ns, &rel, req.into_body()).await {
+                return match self.write(&ns, &rel, len, req.into_body()).await {
                     Ok(m) => send(201, m),
                     Err(e) => fail(e),
                 };
@@ -974,19 +1100,25 @@ impl FileStore {
                 if let Err(e) = check(self) {
                     return fail(e);
                 }
-                return match self.remove(&ns, &rel).await {
+                let version = req.headers().get(header::IF_MATCH).and_then(|v| v.to_str().ok());
+                return match self.remove(&ns, &rel, version).await {
                     Ok(m) => send(200, m),
                     Err(e) => fail(e),
                 };
             }
             Method::PATCH => {
                 let body = axum::body::to_bytes(req.into_body(), 4096).await.ok();
-                let name = body.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.get("name").and_then(Value::as_str).map(String::from));
-                let Some(name) = name else { return fail(ferr(400, r#"expected {"name": "<new name>"}"#)) };
+                let body = body.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
+                let (name, trash) = (body["name"].as_str(), body["restore"].as_str());
                 if let Err(e) = check(self) {
                     return fail(e);
                 }
-                return match self.rename(&ns, &rel, &name).await {
+                let done = match (name, trash) {
+                    (_, Some(id)) => self.restore(&ns, &rel, id).await,
+                    (Some(name), None) => self.rename(&ns, &rel, name).await,
+                    _ => Err(ferr(400, r#"expected {"name": "<new name>"} or {"restore": "<trash id>"}"#)),
+                };
+                return match done {
                     Ok(m) => send(200, m),
                     Err(e) => fail(e),
                 };
@@ -1119,6 +1251,34 @@ mod tests {
         // Another time: hashed again.
         assert_ne!(hash_of(&hashes, "shared/a.bin", &file, 3, 2).as_deref(), Some(abc));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_trash_gives_back_and_is_emptied() {
+        let root = std::env::temp_dir().join(format!("studio-trash-{}", std::process::id()));
+        let clip = root.join("shared/media/a.mp4");
+        std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
+        std::fs::write(&clip, b"one").unwrap();
+        let id = |ms: u64| format!("{ms:013}-0000000a");
+        let day = TRASH_KEEP.as_millis() as u64;
+        let (old, new) = (id(1_000), id(1_000 + day));
+        assert!(trash_in(&root, "shared", "media/a.mp4", &old).unwrap() && !clip.exists());
+        std::fs::write(&clip, b"two").unwrap();
+        assert!(matches!(restore_in(&root, "shared", "media/a.mp4", &old), Err(FileError(409, _))), "never over another file");
+        assert!(trash_in(&root, "shared", "media", &new).unwrap(), "a folder");
+        // Only what has been there for a day goes, and other hidden folders are nobody's trash.
+        std::fs::create_dir_all(root.join("shared/.trash/notes")).unwrap();
+        empty_trash(&root, 1_000 + day, 0);
+        assert!(!restore_in(&root, "shared", "media/a.mp4", &old).unwrap());
+        assert!(root.join("shared/.trash/notes").exists());
+        assert!(restore_in(&root, "shared", "media", &new).unwrap());
+        assert_eq!(std::fs::read(&clip).unwrap(), b"two");
+        assert!(restore_in(&root, "shared", "media", "../../x").is_err());
+        // No disk has this much free: the oldest go until it fits, here all of them.
+        assert!(trash_in(&root, "shared", "media", &new).unwrap());
+        empty_trash(&root, 1_000 + day, u64::MAX);
+        assert!(!restore_in(&root, "shared", "media", &new).unwrap());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

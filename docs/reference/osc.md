@@ -11,7 +11,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
-| `config/osc/*` | object |  |  | **Device.** Where messages are sent: a device or program, reached from one machine. Fields: `host`: string (at most 253 chars); `machine`: string (required; at most 64 chars); `name`: string (required; at most 60 chars); `numbers`: string (`auto`, `float`; default `"auto"`); `port`: integer (1–65535) |
+| `config/osc/*` | object |  | can be undone | **Device.** Where messages are sent: a device or program, reached from one machine. Fields: `host`: string (at most 253 chars); `machine`: string (required; at most 64 chars); `name`: string (required; at most 60 chars); `numbers`: string (`auto`, `float`; default `"auto"`); `port`: integer (1–65535) |
 | `osc/*/status` | object |  | read-only output; not persisted | **Listening.** Whether a machine receives messages, and on which UDP port. Fields: `error`: string; `port`: integer (required); `state`: string (required; `listening`, `error`) |
 
 ## Commands

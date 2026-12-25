@@ -145,6 +145,11 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         let (hub, kv, cfg) = (hub.clone(), kv.clone(), cfg.clone());
         async move { hub.files.follow_pulls(kv, cfg).await }
     });
+    // What was deleted is kept for a day, or until its space is needed.
+    tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.files.follow_trash().await }
+    });
     // Last, since it may wait for the backends of a run that crashed.
     ext.start(found).await?;
 

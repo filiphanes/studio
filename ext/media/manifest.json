@@ -37,6 +37,7 @@
   "properties": {
     "channel/media/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.channel",
       "required": [
         "name"

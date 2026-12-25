@@ -15,6 +15,43 @@ export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 /** Deep copy of a JSON value (undefined stays undefined). */
 export const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
+/** Whether two JSON values are equal, whatever the order of their objects' keys (a field that is undefined is not there). */
+export function same(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
+  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => same(a[k], b[k]));
+}
+
+/**
+ * `patch` merged into `target` (JSON Merge Patch, RFC 7386): an object's fields merge into the target's, a null
+ * field removes one, and anything else replaces the target. What a `?merge` set request applies.
+ */
+export function mergePatch(target, patch) {
+  if (!isObj(patch)) return patch;
+  const out = isObj(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete out[key];
+    else out[key] = mergePatch(out[key], value);
+  }
+  return out;
+}
+
+/**
+ * The merge patch (RFC 7386) that turns the record `before` into `after`: the fields that differ, inside objects too, a
+ * removed one null; null when they are the same. A patch cannot set a field to null: compare what it gives where that matters.
+ */
+export function patchOf(before, after) {
+  const patch = {};
+  for (const k of new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])) {
+    const [was, is] = [before?.[k], after?.[k]];
+    if (!same(was, is)) patch[k] = is === undefined ? null : isObj(was) && isObj(is) ? patchOf(was, is) : is;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
 /** A file name or URL without its `?query#hash` tail. */
 export const pathOf = (name) => String(name ?? '').split(/[?#]/)[0];
 

@@ -309,18 +309,6 @@ export function xmlTextCopy(r, cap = 64) {
   return value.length > cap - 2 ? null : value;
 }
 
-/** Skip to the matching END of the current START (nested same-name tags count). */
-export function xmlSkipElement(r) {
-  let depth = 0;
-  for (;;) {
-    const ev = xmlNext(r);
-    if (ev === 'eof' || ev === 'error') return;
-    if (ev !== 'start' && ev !== 'end') continue;
-    depth += ev === 'start' ? 1 : -1;
-    if (depth <= 0) return;
-  }
-}
-
 /** ASCII-only lower-casing (the C locale's tolower). */
 export function asciiLower(s) {
   return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));

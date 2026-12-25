@@ -18,6 +18,7 @@
   "properties": {
     "logic/rule/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.rule",
       "descriptionKey": "schemas.rule.description",
       "required": [

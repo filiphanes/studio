@@ -7,6 +7,7 @@
  *   createExtendContext({ shell, layoutScope })  the ctx factory the layout engine runs panels with; `layoutScope()` names
  *                                     the layout whose selection the panels share (public/selection.js)
  *   wireCommands()                    shortcut persistence + the declared commands of online backends
+ *   undo, undoTitle(back)             what was edited on this page (public/undo.js), and what undo or redo would act on
  *
  * Panels and commands come from the extensions' manifests and status records (public/extensions.js), never from
  * KV records of their own: what a disabled or crashed extension offered simply disappears. There is no built-in
@@ -19,18 +20,21 @@ import * as i18n from '@studio/i18n';
 import * as presenter from '@studio/presenter';
 import * as uiKit from '@studio/ui-kit';
 import van from 'vanjs-core';
-import { commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionStatus, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange, panelOrigin, setExtensionEnabled } from './extensions.js';
+import { commandText, commandTitle, contributions, extensionCommands, extensionInfo, extensionOnline, extensionStatus, extensionPanel, extensionPanels, extensionsReady, onExtensionsChange, panelOrigin, setExtensionEnabled } from './extensions.js';
 import { DEFAULT_PALETTE, setPaletteStore } from './color-picker.js';
+import { arrangeBack, sameArrangement } from './layout-engine.js';
+import { schemaFor, schemaList, schemaT } from './schemas.js';
 import { scopedSelection, selectionFor } from './selection.js';
 import { stationId, stationName } from './station.js';
 import { toast } from './toast.js';
-import { commandKey } from './keyexpr.js';
+import { commandKey, matchKey } from './keyexpr.js';
+import { createUndo } from './undo.js';
 
 const { t } = i18n;
 
 // "Add to the rundown" with no Rundown panel in this page (ui-kit addCue): the extension that declares
 // `"contributes": { "shell.cueTarget": { "<id>": { "request": "<key>" } } }` builds and appends the cue on its
-// backend (the Rundown: `rundown/@add`) and answers { title, rundown }. A failure is a toast, not a lost click.
+// backend (the Rundown: `rundown/@add`) and answers { title, rundown, key }. A failure is a toast, not a lost click.
 const cueTarget = () => contributions('shell.cueTarget').find((e) => typeof e.request === 'string' && e.request) ?? null;
 uiKit.setCueService({
   available: () => !!cueTarget(),
@@ -38,7 +42,9 @@ uiKit.setCueService({
     const target = cueTarget();
     if (!target) return null;
     try {
-      return await bus.request(target.request, payload);
+      const added = await bus.request(target.request, payload);
+      if (added?.key) undo.created(added.key).catch(() => {});
+      return added;
     } catch (err) {
       toast(err.message, 'error');
       return null;
@@ -97,6 +103,7 @@ export async function mountWorkspace({
   van.derive(() => (workspace.dataset.offlineText = t('bus.offlineBanner')));
   bus.on('status', (s) => document.body.classList.toggle('bus-offline', s !== 'online'));
   wireCommands({ keys });
+  wireUndo();
   uiKit.endPressOnContextMenu();
   bus.connect();
   let registryTimer = null;
@@ -178,9 +185,9 @@ export function createExtendContext({ shell, layoutScope }) {
     // A panel write is best-effort UI: a failure is toasted instead of left as an unhandled rejection, and the
     // promise resolves with the owner's reply, or null when it failed (`.then((ok) => ok && …)`). `latest`
     // coalesces a fast control (a fader); `merge` sends only the fields to change (an owned key); an undefined
-    // value deletes the key.
-    const write = (key, value, { latest = false, merge, create, message } = {}) => {
-      const done = value === undefined ? scope.kv.delete(key) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { merge, create });
+    // value deletes the key. `along` names the others that its owner deletes with it, for the undo (public/undo.js).
+    const write = (key, value, { latest = false, merge, create, along, message } = {}) => {
+      const done = value === undefined ? scope.kv.delete(key, { along }) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { merge, create, along });
       return done.then(
         (reply) => reply,
         (err) => (toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'), null),
@@ -237,6 +244,12 @@ export function createExtendContext({ shell, layoutScope }) {
       backendRecord = extensionStatus(def.extension) ?? null;
       backendChanged();
     });
+    const { request } = scope;
+    scope.request = (...args) => {
+      const reply = request(...args);
+      waiting.add(reply);
+      return reply.then(asked).finally(() => waiting.delete(reply));
+    };
     Object.assign(ctx, {
       bus: scope,
       kv: { ...scope.kv, write },
@@ -246,7 +259,7 @@ export function createExtendContext({ shell, layoutScope }) {
       t: (key, params) => t(key, params, def.extension),
       presenter,
       // File storage of the panel's extension (/files/<id>/…).
-      files: createFiles(def.extension, { bus: scope }),
+      files: createFiles(def.extension, { bus: scope, onEdit: undo.did }),
       // The browser profile's identity, shared by its tabs (public/station.js): per-station state that follows the operator.
       station: {
         get id() {
@@ -414,6 +427,139 @@ export function createExtendContext({ shell, layoutScope }) {
   }
 
   return extend;
+}
+
+// ───────────────────────── undo wiring ─────────────────────────
+
+const PLAIN = {};
+const LAYOUT = {
+  // A panel's channel and the active tab are saved with the layout, but they are how it is looked at, not an edit of it.
+  fields: { tree: { same: sameArrangement, back: arrangeBack }, updated: null },
+  stamp: (layout) => ({ ...layout, updated: Date.now() }),
+};
+/** The records of the shell itself: [pattern, how it is compared, title]. Those of the extensions say `"undo": true` in their manifests. */
+const DOCUMENTS = [
+  ['layout/*', LAYOUT, 'undo.layout'],
+  ['keymap/*', PLAIN, 'undo.keys'],
+  ['palette/*', PLAIN, 'undo.palette'],
+];
+const documentOf = (key) => DOCUMENTS.find(([pattern]) => matchKey(pattern, key));
+const isKept = (schema) => schema.readOnly !== true && schema.persist !== false;
+
+let gestures = 0;
+let held = false;
+
+export const undo = createUndo({
+  kv: bus.kv,
+  about: (key) => documentOf(key)?.[1] ?? (schemaFor(key)?.schema.undo === true ? PLAIN : null),
+  /** `<key>/…`, and what a channel holds under `<ext>/<id>/…`, where the manifest declares anything there. */
+  parts(key) {
+    const [root, ext, id] = key.split('/');
+    const bases = [key, ...(root === 'channel' && id ? [`${ext}/${id}`] : [])];
+    const below = (base) => {
+      const n = base.split('/').length;
+      return schemaList().some((e) => e.kind === 'kv' && isKept(e.schema) && e.pattern.split('/').length > n && matchKey(e.pattern.split('/').slice(0, n).join('/'), base));
+    };
+    return bases.filter(below).map((base) => `${base}/**`);
+  },
+  restorable: (key) => isKept(schemaFor(key)?.schema ?? { readOnly: true }),
+  users: async (key) => (await Promise.all(contributions('shell.inUse').map(async (e) => (await usersModule(e)).usedBy(key, bus.kv)))).flat(),
+  gesture: () => ({ id: gestures, held }),
+});
+
+/** The module of a `shell.inUse` contribution. One that does not load refuses the undo: nobody knows who uses the record. */
+const usersModule = ({ extension, module }) => {
+  const info = extensionInfo(extension);
+  const url = new URL(module, new URL(info.baseUrl, location.href)).href;
+  return import(`${url}?rev=${info.rev ?? 0}`).catch((err) => {
+    throw Object.assign(new Error(`${extension}: ${err.message}`), { code: 'failed' });
+  });
+};
+
+/** The requests of the page's panels that have no reply yet. */
+const waiting = new Set();
+/**
+ * A reply that says how to take back what the request did: `undo: { request, data, title }`. The reply to that request says in the
+ * same way how to do it again.
+ */
+const actionOf = (reply) => {
+  const { request, data, title } = reply?.undo ?? {};
+  return typeof request === 'string' ? { title: title || request, send: async () => actionOf(await bus.request(request, data)) } : null;
+};
+function asked(reply) {
+  const action = actionOf(reply);
+  if (action) undo.did(action);
+  return reply;
+}
+/** Leaves the field that has the focus. What it saves by a request counts as done before the undo, once it is answered. */
+async function leaveField() {
+  const before = new Set(waiting);
+  document.activeElement.blur();
+  await new Promise((r) => setTimeout(r));
+  const saves = [...waiting].filter((p) => !before.has(p));
+  if (saves.length) await Promise.race([Promise.allSettled(saves), new Promise((r) => setTimeout(r, 2000))]);
+}
+
+/** What an edited record is called: "Cue Walk-in", "Fixture 12 Front", "Layout Director". An id is told only when it is a number. */
+function titleOf({ key, value, title }) {
+  if (title) return title;
+  const id = key.split('/').pop();
+  const doc = documentOf(key);
+  if (key.startsWith('keymap/')) return `${t(doc[2])}: ${commandText(id) ?? id}`;
+  const e = doc ? null : schemaFor(key);
+  const type = doc ? t(doc[2]) : e?.schema.titleKey ? schemaT(e.extId)(e.schema.titleKey) : (e?.schema.title ?? key);
+  const name = value && typeof value === 'object' ? (i18n.localized(value, 'name') ?? value.title) : null;
+  return [type, /^\d+(\.\d+)?$/.test(id) ? id : null, typeof name === 'string' ? name.trim() : null].filter(Boolean).join(' ');
+}
+
+/** A step in words: its record nearest the root (the list, not one of its cues), and how many more there are. */
+function stepTitle(changes) {
+  const depth = (c) => c.key.split('/').length;
+  const [first] = [...changes].sort((a, b) => depth(a) - depth(b));
+  return changes.length > 1 ? t('undo.more', { what: titleOf(first), n: changes.length - 1 }) : titleOf(first);
+}
+
+/** What undo (`back`) or redo would act on now, in words; null when there is nothing. */
+export const undoTitle = (back) => {
+  const changes = undo.next(back);
+  return changes && stepTitle(changes);
+};
+
+function wireUndo() {
+  bus.kv.observer = undo.observe;
+  // One gesture is one step (public/undo.js). A click is one of its own: the press before it leaves a field, which may save it.
+  let wheeled = 0;
+  const on = (type, fn) => window.addEventListener(type, fn, { capture: true, passive: true });
+  on('pointerdown', () => (gestures++, (held = true)));
+  for (const type of ['pointerup', 'pointercancel']) on(type, () => (held = false));
+  on('click', () => gestures++);
+  on('keydown', (e) => !e.repeat && gestures++);
+  on('wheel', () => {
+    if (performance.now() - wheeled > 1000) gestures++;
+    wheeled = performance.now();
+  });
+
+  let close = null;
+  const say = (text, kind = 'info', ms = 3000) => {
+    close?.(); // the last one only: a key pressed five times leaves one message
+    close = toast(text, kind, ms);
+  };
+  const run = (back) => async (e) => {
+    if (bus.status !== 'online') return; // the page says so already
+    // A field that has the focus shows what is typed in it, not what the undo writes.
+    if (e && commands.isTextField(document.activeElement)) await leaveField();
+    const res = await (back ? undo.undo() : undo.redo());
+    if (!res) return;
+    const what = stepTitle(res.changes);
+    if (res.error) say(t('undo.failed', { what, error: res.error.message }), 'error');
+    else if (res.clash) say(t('undo.clash', { what }), 'warn', 6000);
+    else say(t(back ? 'undo.undone' : 'undo.redone', { what }));
+  };
+  const keys = (...list) => (commands.isMac ? ['meta', 'ctrl'] : ['ctrl', 'meta']).flatMap((mod) => list.map((key) => `${mod}+${key}`));
+  commands.define({ id: 'shell.undo', title: 'Undo', titleKey: 'common.undo', group: 'Shell', keys: keys('z'), scope: 'global', yields: true });
+  commands.define({ id: 'shell.redo', title: 'Redo', titleKey: 'common.redo', group: 'Shell', keys: keys('shift+z', 'y'), scope: 'global', yields: true });
+  commands.handle('shell.undo', run(true));
+  commands.handle('shell.redo', run(false));
 }
 
 // ───────────────────────── commands wiring ─────────────────────────

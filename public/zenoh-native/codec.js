@@ -304,18 +304,9 @@ export class Reader {
 
 // ── Extensions ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function extUnit(w, id, more, mandatory = false) {
-  w.u8((id & 0x0f) | ENC_UNIT | (mandatory ? EXT_MANDATORY : 0) | (more ? FLAG_Z : 0));
-}
-
 export function extZ64(w, id, value, more, mandatory = false) {
   w.u8((id & 0x0f) | ENC_Z64 | (mandatory ? EXT_MANDATORY : 0) | (more ? FLAG_Z : 0));
   w.z(value);
-}
-
-export function extZbuf(w, id, bytes, more, mandatory = false) {
-  w.u8((id & 0x0f) | ENC_ZBUF | (mandatory ? EXT_MANDATORY : 0) | (more ? FLAG_Z : 0));
-  w.bytes(bytes);
 }
 
 /**
@@ -464,8 +455,6 @@ export function writeClose(w, reason = 0) {
   w.u8(reason);
 }
 
-export const writeKeepAlive = (w) => w.u8(T.KEEP_ALIVE);
-
 /** Frame |Z|X|R|FRAME| sn — network messages follow up to the end of the batch. */
 export function writeFrameHeader(w, sn, reliable = true) {
   w.u8(T.FRAME | (reliable ? F5 : 0));
@@ -477,9 +466,6 @@ export function writeFragmentHeader(w, sn, more, reliable = true) {
   w.u8(T.FRAGMENT | (reliable ? F5 : 0) | (more ? F6 : 0));
   w.z(sn);
 }
-
-export const isReliable = (h) => (h & F5) !== 0;
-export const hasMore = (h) => (h & F6) !== 0;
 
 // ── Network messages (outgoing) ───────────────────────────────────────────────────────────────────────────────────
 
@@ -498,21 +484,17 @@ function writeDataBodyFast(w, del, payload, encId, encSchema, ntp64, tsId) {
   else w.bytes(payload);
 }
 
-/** Zero-allocation fast Push writer supporting sender-mapped ExprIds (`kid > 0`) and direct string payloads. */
+/**
+ * Push |Z|M|N|PUSH| key [QoS] then the body:
+ *   Put |Z|E|T|PUT| [timestamp] [encoding] payload      Del |Z|X|T|DEL| [timestamp]
+ * Allocates nothing; takes sender-mapped ExprIds (`kid > 0`) and string payloads as they are.
+ */
 export function writePushFast(w, kid, key, del, payload, encId, encSchema, ntp64, tsId, qos) {
   const hasQos = qos !== 5;
   w.u8(N.PUSH | (kid > 0 ? F6 : F5) | (hasQos ? FLAG_Z : 0));
   writeScopedKey(w, kid, key);
   if (hasQos) extZ64(w, 0x1, qos, false);
   writeDataBodyFast(w, del, payload, encId, encSchema, ntp64, tsId);
-}
-
-/**
- * Push |Z|M|N|PUSH| key [QoS] then the body:
- *   Put |Z|E|T|PUT| [timestamp] [encoding] payload      Del |Z|X|T|DEL| [timestamp]
- */
-export function writePush(w, key, { del = false, payload, encId = 0, encSchema, ntp64, tsId, qos = 5 }) {
-  writePushFast(w, 0, key, del, payload, encId, encSchema, ntp64, tsId, qos);
 }
 
 /** Zero-allocation Request writer supporting sender-mapped ExprIds (`kid > 0`). */
@@ -555,7 +537,10 @@ export function writeRequest(w, rid, key, { target = 0, timeoutMs, consolidation
   writeRequestFast(w, rid, 0, key, target, timeoutMs, consolidation, parameters, payload, encId, encSchema, qos);
 }
 
-/** Zero-allocation Response writer supporting sender-mapped ExprIds (`kid > 0`). */
+/**
+ * Response |Z|M|N|RESPONSE| request_id key then Reply |Z|X|C|REPLY| + Put/Del, or Err |Z|E|X|ERR| [encoding] payload.
+ * Allocates nothing; takes sender-mapped ExprIds (`kid > 0`).
+ */
 export function writeResponseFast(w, rid, kid, key, err, payload, encId, encSchema, ntp64, tsId) {
   w.u8(N.RESPONSE | (kid > 0 ? F6 : F5));
   w.z(rid);
@@ -570,11 +555,6 @@ export function writeResponseFast(w, rid, kid, key, err, payload, encId, encSche
   }
   w.u8(Z.REPLY);
   writeDataBodyFast(w, false, payload, encId, encSchema, ntp64, tsId);
-}
-
-/** Response |Z|M|N|RESPONSE| request_id key then Reply |Z|X|C|REPLY| + Put/Del, or Err |Z|E|X|ERR| [encoding] payload. */
-export function writeResponse(w, rid, key, { err = false, payload, encId = 0, encSchema, ntp64, tsId }) {
-  writeResponseFast(w, rid, 0, key, err, payload, encId, encSchema, ntp64, tsId);
 }
 
 export function writeResponseFinal(w, rid) {

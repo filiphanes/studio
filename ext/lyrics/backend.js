@@ -1,12 +1,13 @@
 /**
  * Lyrics backend over the show's song library, files/lyrics/songs, and setlists, files/lyrics/lists.
- * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, open, save, rename, delete. Parameters:
+ * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, open, save, rename, delete, restore. Parameters:
  * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: lyrics/@command/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
  * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }, event/lyrics/changed
  * { path? } (a song's words, or without a path anything in the folder).
  * A song whose file changes (the editor, an upload, any program on this machine) changes where it is shown: the loaded
  * song, and the verse on air at once (refresh(), follow.js).
+ * The reply to a change of a song file has `undo`, the request that takes it back (docs/extensions.md "Undo").
  * Library layout and parameters: ext/lyrics/README.md.
  */
 import { createHash } from 'node:crypto';
@@ -368,11 +369,14 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
     if (!SONG_RE.test(name)) throw fail('invalid', 'a song is a .txt, .md, .xml or .json file');
     if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`); // no '', '.', '..' or hidden
-    const song = await writeSong(folder ? `${folder}/${name}` : name, songText(d?.text));
+    const text = songText(d?.text);
+    const rel = folder ? `${folder}/${name}` : name;
+    const was = await readRaw(safePath(rel));
+    const song = await writeSong(rel, text);
     await refresh(song.path);
     events.emit('changed', { data: { path: song.path } });
     log(`uploaded ${song.path} (${song.verses} verses)`);
-    return song;
+    return { ...song, undo: undoWrite(rel, was, text) };
   }
 
   // ── the song editor (inspect-song.js) ──
@@ -383,6 +387,12 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     });
   /** What a save was made from: it is refused when the file is another one by then. Null: no file. */
   const versionOf = (raw) => (raw == null ? null : createHash('sha256').update(raw).digest('hex').slice(0, 16));
+  /** What takes back that a song's file holds `raw` now: the text it had (`was`), or for a new song its deletion. */
+  const undoWrite = (rel, was, raw) => {
+    const base = versionOf(raw);
+    const title = path.basename(rel).replace(SONG_RE, '');
+    return was == null ? { request: 'lyrics/@delete', data: { path: rel, base }, title } : { request: 'lyrics/@restore', data: { path: rel, raw: was, base }, title };
+  };
   /** The path of a song that is there or may be made: every part of it is a name, the last a song file's. */
   function songPath(value) {
     const { rel, abs } = libraryPath(value);
@@ -430,7 +440,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     await refresh(rel);
     events.emit('changed', { data: { path: rel } });
     log(`saved ${rel} (${verses} verses)`);
-    return { ...(await open({ path: rel })), verses };
+    return { ...(await open({ path: rel })), verses, undo: undoWrite(rel, raw, file) };
   }
   // One change to a song file at a time: the check of `base` and the write are one step, and a rename waits for a save.
   let writing = Promise.resolve();
@@ -460,30 +470,41 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
    * A new name in place: `{ path, name }` for a song's file (the extension stays) or a folder → { path, from }.
    * `{ path, title }` for a song (the editor): a file that holds the title gets it too (write.js retitleSong) → the song
    * as `open` gives it, with `from` and `was`, the `base` it had before. `create`: a song with no file yet, whose path is
-   * only checked.
+   * only checked. `{ path, name, raw, base }` takes such a retitle back: the file holds `raw` again, unless it is not the
+   * one of `base` any more.
    */
   async function rename(d) {
     const { rel: from, abs } = libraryPath(d?.path);
     const st = await fsp.lstat(abs).catch(() => null);
     const retitled = d?.title != null && SONG_RE.test(from) && (st ? st.isFile() : !!d.create);
-    if (!retitled && (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(from))))) throw new Error(`no song or folder ${from}`);
+    if (!retitled && (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(from))))) throw fail('not-found', `no song or folder ${from}`);
     const isDir = !!st?.isDirectory();
     const ext = isDir ? '' : from.match(SONG_RE)[0];
     let name = String((retitled ? d.title : d?.name) ?? '').trim();
     if (ext && name.toLowerCase().endsWith(ext.toLowerCase())) name = name.slice(0, -ext.length).trim();
-    const raw = retitled ? await readRaw(abs) : null;
+    const restored = !retitled && !isDir && typeof d?.raw === 'string';
+    const raw = retitled || restored ? await readRaw(abs) : null;
     let file = raw;
-    if (raw != null && name) ({ raw: file, stem: name } = retitleSong(raw, name, { stem: path.basename(from).slice(0, -ext.length), filename: from }));
+    if (restored) {
+      if (versionOf(raw) !== d.base) throw fail('exists', `${from} was changed meanwhile`);
+      file = d.raw;
+    } else if (raw != null && name) ({ raw: file, stem: name } = retitleSong(raw, name, { stem: path.basename(from).slice(0, -ext.length), filename: from }));
     if (!name || name === '.' || name === '..' || name.startsWith('.') || BAD_NAME.test(name) || name.length > 200) throw new Error(`not a name: ${name || '(empty)'}`);
     name += ext;
     const to = parentOf(from) ? `${parentOf(from)}/${name}` : name;
-    const renamed = async () => (retitled ? { ...(await open({ path: to, create: !st })), from, was: versionOf(raw) } : { path: to, from });
-    if (to === from && file === raw) return renamed();
+    const undo = {
+      request: 'lyrics/@rename',
+      data: { path: to, name: path.basename(from), ...(file === raw ? {} : { raw, base: versionOf(file) }) },
+      title: path.basename(to).replace(SONG_RE, ''),
+    };
+    const reply = async () => (retitled ? { ...(await open({ path: to, create: !st })), from, was: versionOf(raw) } : { path: to, from });
+    const renamed = async () => ({ ...(await reply()), undo });
+    if (to === from && file === raw) return reply();
     const dst = safePath(to);
     const there = await fsp.lstat(dst).catch(() => null);
     // Never replaces another song or folder; a change of letter case renames the same entry.
-    if (there && !(there.ino === st?.ino && there.dev === st?.dev)) throw new Error(`"${name}" is already there`);
-    if (!st) return renamed();
+    if (there && !(there.ino === st?.ino && there.dev === st?.dev)) throw fail('exists', `"${name}" is already there`);
+    if (!st) return reply();
     if (file !== raw) await replaceFile(abs, file);
     if (to === from) {
       await refresh(from);
@@ -515,19 +536,68 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return renamed();
   }
 
-  /** Delete a song file, or a folder and the songs in it → { path }. */
+  /** Which file, or which files of a folder, are there: `base` of a deletion that takes something back. */
+  async function versionAt(abs, isDir) {
+    if (!isDir) return versionOf(await readRaw(abs));
+    const files = await fsp.readdir(abs, { recursive: true, withFileTypes: true });
+    const lines = files.filter((e) => e.isFile() && !e.name.startsWith('.')).map(async (e) => {
+      const at = path.join(e.parentPath, e.name);
+      const { size, mtimeMs } = await fsp.stat(at);
+      return `${path.relative(abs, at)} ${size} ${mtimeMs}`;
+    });
+    return versionOf((await Promise.all(lines)).sort().join('\n'));
+  }
+
+  /**
+   * Delete a song file, or a folder and the songs in it → { path }. The hub keeps it for a day (`restore`). With `base`, which
+   * says what was there, it takes back an upload, a new song or a restore: refused when that changed since (`exists`), or is
+   * loaded or on air (`busy`).
+   */
   async function remove(d) {
     const { rel, abs } = libraryPath(d?.path);
     const st = await fsp.lstat(abs).catch(() => null);
-    if (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(rel)))) throw new Error(`no song or folder ${rel}`);
+    if (!st || !(st.isDirectory() || (st.isFile() && SONG_RE.test(rel)))) throw fail('not-found', `no song or folder ${rel}`);
     const isDir = st.isDirectory();
-    await fsp.rm(abs, { recursive: isDir });
+    if (d.base != null) {
+      if ((await versionAt(abs, isDir)) !== d.base) throw fail('exists', `${rel} was changed meanwhile`);
+      if ([current?.path, p.live.path].some((song) => song != null && under(song, rel, isDir))) throw fail('busy', `${rel} is loaded`);
+    }
+    const { trash } = await files.remove(`songs/${rel}`);
     library = library.filter((s) => !under(s.path, rel, isDir));
     reindexed();
     for (const p of [...fullText.keys()]) if (under(p, rel, isDir)) fullText.delete(p);
     events.emit('deleted', { data: { path: rel, folder: isDir } });
     log(`deleted ${rel}`);
-    return { path: rel };
+    return { path: rel, ...(trash && { undo: { request: 'lyrics/@restore', data: { path: rel, trash }, title: path.basename(rel).replace(SONG_RE, '') } }) };
+  }
+
+  /**
+   * Take back a deletion, `{ path, trash }`, or a save, `{ path, raw, base }`: the file holds `raw` again, unless it is not the one
+   * of `base` any more (`exists`, `not-found`) → { path }.
+   */
+  async function restore(d) {
+    const { rel, abs } = libraryPath(d?.path);
+    let undo;
+    if (d.trash != null) {
+      await files.restore(`songs/${rel}`, String(d.trash)).catch((err) => {
+        throw fail(err.status === 404 ? 'not-found' : err.status === 409 ? 'exists' : 'failed', err.message);
+      });
+      const isDir = (await fsp.lstat(abs)).isDirectory();
+      undo = { request: 'lyrics/@delete', data: { path: rel, base: await versionAt(abs, isDir) }, title: path.basename(rel).replace(SONG_RE, '') };
+      await buildIndex();
+    } else {
+      songPath(rel);
+      if (typeof d.raw !== 'string' || Buffer.byteLength(d.raw) > MAX_SONG_BYTES) throw fail('invalid', 'not the text of a song');
+      const raw = await readRaw(abs);
+      if (raw == null) throw fail('not-found', `no song ${rel}`);
+      if (versionOf(raw) !== d.base) throw fail('exists', `${rel} was changed meanwhile`);
+      await writeSong(rel, d.raw);
+      await refresh(rel);
+      undo = undoWrite(rel, raw, d.raw);
+    }
+    events.emit('changed', { data: d.trash != null ? {} : { path: rel } });
+    log(`restored ${rel}`);
+    return { path: rel, undo };
   }
 
   // Reads over the library: Zenoh endpoints of this backend's service.
@@ -543,11 +613,12 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     setlists: async () => (await readLists()).map((l) => ({ id: l.id, name: l.name, cues: l.songs.map((s) => ({ item: 'lyrics.song', value: s.path, title: s.title || s.path })) })),
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
-    upload: (d) => upload(d),
+    upload: inTurn(upload),
     open: (d) => open(d),
     save: inTurn(saveSong),
     rename: inTurn(rename),
     delete: inTurn(remove),
+    restore: inTurn(restore),
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/@${op}`, fn);
 

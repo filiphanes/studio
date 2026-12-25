@@ -912,7 +912,7 @@ test('every result code, kind and manifest title is translated in both catalogs'
   };
   walk(manifest);
   for (const id of Object.keys(manifest.commands ?? {})) keys.add(`commands.${id}`);
-  for (const [point, entries] of Object.entries(manifest.contributes ?? {})) for (const id of Object.keys(entries)) keys.add(`contributes.${point}.${id}`);
+  for (const [point, entries] of Object.entries(manifest.contributes ?? {})) if (point !== 'shell.inUse') for (const id of Object.keys(entries)) keys.add(`contributes.${point}.${id}`);
   for (const f of fs.readdirSync(path.join(DIR, 'panels'))) if (f.endsWith('.js')) keys.add(`panels.${f.slice(0, -3)}`);
   const missing = [...keys].filter((k) => !(k in en) || !(k in sk));
   assert.deepEqual(missing, []);

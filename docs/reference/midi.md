@@ -11,7 +11,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
-| `config/midi/*` | object |  |  | **Device.** A MIDI device and the machine it is plugged into. Fields: `input`: string (at most 200 chars); `machine`: string (required; at most 64 chars); `name`: string (required; at most 60 chars); `output`: string (at most 200 chars); `timecode`: boolean (default `false`) |
+| `config/midi/*` | object |  | can be undone | **Device.** A MIDI device and the machine it is plugged into. Fields: `input`: string (at most 200 chars); `machine`: string (required; at most 64 chars); `name`: string (required; at most 60 chars); `output`: string (at most 200 chars); `timecode`: boolean (default `false`) |
 | `midi/*/status` | object |  | read-only output; not persisted | **MIDI.** The MIDI ports of a machine, and how its devices are. Fields: `devices`: map of map of string (required); `error`: string; `inputs`: array of string (required); `outputs`: array of string (required); `state`: string (required; `ready`, `error`) |
 
 ## Commands

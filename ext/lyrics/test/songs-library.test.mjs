@@ -103,7 +103,11 @@ test('songs library: rename and delete stay inside the songs folder, cues and th
   await until(async () => (await bus.kv.fetch('lyrics/current'))?.path === 'Worship/Amazing.txt', { what: 'the song loaded' });
 
   // A song's new title: the file keeps its .txt and its folder; the cue, its title and the loaded song follow.
-  assert.deepEqual(await bus.request('lyrics/@rename', { path: 'Worship/Amazing.txt', name: 'Amazing Grace' }), { path: 'Worship/Amazing Grace.txt', from: 'Worship/Amazing.txt' });
+  assert.deepEqual(await bus.request('lyrics/@rename', { path: 'Worship/Amazing.txt', name: 'Amazing Grace' }), {
+    path: 'Worship/Amazing Grace.txt',
+    from: 'Worship/Amazing.txt',
+    undo: { request: 'lyrics/@rename', data: { path: 'Worship/Amazing Grace.txt', name: 'Amazing.txt' }, title: 'Amazing Grace' },
+  });
   assert.ok(exists('Worship/Amazing Grace.txt') && !exists('Worship/Amazing.txt'));
   assert.deepEqual((await bus.request('lyrics/@folder', 'Worship')).map((s) => s.title).sort(), ['Amazing Grace', 'Two']);
   assert.equal(await bus.kv.fetch('lyrics/song'), 'Worship/Amazing Grace.txt', 'the loaded song parameter follows');

@@ -11,7 +11,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 | Key | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |
-| `logic/rule/*` | object |  |  | **Logic rule.** Values that follow others, or actions when conditions become true. Fields: `enabled`: boolean (required; default `false`); `in`: object; `link`: object {`source`: string; `target`: string}; `name`: string (required; 1–80 chars); `once`: boolean; `then`: array of object {`else`: any; `formula`: string (at most 2000 chars); `from`: string; `scale`: object; `table`: array; `text`: string (at most 2000 chars); `to`: string; `value`: any}; `when`: object {`all`: array of object; `any`: array of object} |
+| `logic/rule/*` | object |  | can be undone | **Logic rule.** Values that follow others, or actions when conditions become true. Fields: `enabled`: boolean (required; default `false`); `in`: object; `link`: object {`source`: string; `target`: string}; `name`: string (required; 1–80 chars); `once`: boolean; `then`: array of object {`else`: any; `formula`: string (at most 2000 chars); `from`: string; `scale`: object; `table`: array; `text`: string (at most 2000 chars); `to`: string; `value`: any}; `when`: object {`all`: array of object; `any`: array of object} |
 
 ## Commands
 

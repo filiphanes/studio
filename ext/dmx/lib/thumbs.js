@@ -7,7 +7,7 @@
  */
 import { takesColor } from './effects.js';
 import { PALETTE, WIRE_BG, colorIndex, colorRule } from './render.js';
-import { channelsOf, cuesOf, list } from './model.js';
+import { channelsOf, list } from './model.js';
 import { posesOf } from './pose.js';
 
 const colorRgb = (name) => colorRule(name)?.rgb ?? null;
@@ -174,15 +174,6 @@ export function cueThumb(show, cue) {
   if (bands) return { kind: 'colors', bands };
   const spec = barsSpec(cue?.values ?? [], ctNames(show));
   return spec.cells.length ? spec : null;
-}
-
-/** A cuelist: its first non-empty cue. */
-export function cuelistThumb(show, clId) {
-  for (const cue of cuesOf(show, clId)) {
-    const spec = cueThumb(show, cue);
-    if (spec) return spec;
-  }
-  return null;
 }
 
 /** The symbol of a fixture type without a picture of its own, from its channel names: a moving head > strobe > blinder > haze > LED > dimmer. */

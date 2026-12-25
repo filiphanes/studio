@@ -98,6 +98,7 @@
     },
     "config/midi/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.device",
       "descriptionKey": "schemas.device.description",
       "properties": {

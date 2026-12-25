@@ -7,9 +7,8 @@
  * relay. A Sampler id is `px=<extension>=<entry>=<id>`. `=` is the separator; ids never contain it.
  */
 
-/** The ChannelSpec's mixer and audio mixer element names (channel.rs). */
+/** The ChannelSpec's mixer element name (channel.rs). */
 export const MIXER = 'mix';
-export const AUDIO_MIXER = 'amix';
 
 /** A shared input's Producer id. */
 export const inputProducerId = (input) => `in=${input}`;

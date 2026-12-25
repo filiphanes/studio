@@ -48,14 +48,14 @@ Plain ES2024 with [VanJS](https://vanjs.org), no build step. [importmap.json](..
 | `panel-ctx.js`, `panel-page.js` (`panel.html`) | the `ctx` each panel receives; one panel as a page |
 | `bus-client.js`, `kv.js`, `services.js`, `keyexpr.js`, `codes.js`, `revision.js`, `payload.js`, `qos.js` | the bus and KV client, shared with the Node SDK |
 | `zenoh-native/` | our Zenoh client: the wire protocol in plain JavaScript |
-| `extensions.js`, `commands.js`, `i18n.js`, `schemas.js` | the catalog of what extensions offer; the command registry and keys; translations |
+| `extensions.js`, `commands.js`, `undo.js`, `i18n.js`, `schemas.js` | the catalog of what extensions offer; the command registry and keys; what a page can undo; translations |
 | `ui-kit.js`, `table.js`, `schema-form.js`, `color-picker.js`, `icons.js`, `styles.css` | controls, tables and forms built from schemas |
 | `presenter.js`, `media-*.js`, `sequence.js`, `m3u.js`, `rundown-format.js`, `param-links.js`, `link.js` | pieces that extensions share |
 
 ## How extensions connect
 
 - **Through state.** Any client can watch any key and ask its owner to change it. The Rundown replays parameters and commands of every extension, so a new parameter can be used in a cue as soon as it exists.
-- **Contribution points** are declared in manifests, never registered at runtime: `rundown.cue` (items in the cue editor's Add menu), `rundown.import` (whole lists), `rundown.check` (what to check before a show), `shell.inspector` (editors for kinds of selection).
+- **Contribution points** are declared in manifests, never registered at runtime: `rundown.cue` (items in the cue editor's Add menu), `rundown.import` (whole lists), `rundown.check` (what to check before a show), `shell.inspector` (editors for kinds of selection), `shell.inUse` (who uses a record).
 - **Links.** A field of an OGraf source can follow any KV key (`"media/program/live#file"`), so whoever owns a value never needs to know about OGraf. Any other parameter follows a value through a Logic rule.
 - **Host panels.** The Inspector edits the current selection, with a contributed editor or a form built from the schema. All Channels lists every channel of every extension.
 - **Shared kits.** Lyrics and Bible are presenters: they share `sdk/node/presenter.js` and `public/presenter.js`.

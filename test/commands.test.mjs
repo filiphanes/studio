@@ -219,3 +219,48 @@ test('commands: a panel-scoped key goes to the panel used last, or to nobody; a 
     Object.assign(globalThis, previous);
   }
 });
+
+test('commands: a letter is the one printed on the key; without a Latin letter there, and for digits, the place on the keyboard counts', () => {
+  const combo = (key, code, mods = {}) => browser.comboFromEvent({ key, code, ...mods });
+  assert.equal(combo('z', 'KeyZ', { ctrlKey: true }), 'ctrl+z');
+  assert.equal(combo('z', 'KeyY', { ctrlKey: true }), 'ctrl+z', 'QWERTZ');
+  assert.equal(combo('Z', 'KeyY', { metaKey: true, shiftKey: true }), 'meta+shift+z');
+  assert.equal(combo('я', 'KeyZ', { ctrlKey: true }), 'ctrl+z', 'Cyrillic');
+  assert.equal(combo('Ω', 'KeyZ', { altKey: true }), 'alt+z', 'Option on a Mac');
+  assert.equal(combo('ľ', 'Digit2'), '2', 'the digit row of a Slovak keyboard');
+  assert.equal(combo('Shift', 'ShiftLeft', { shiftKey: true }), null);
+});
+
+test('commands: a key that yields is left to a text field that was typed in since it got the focus', () => {
+  const field = (more = {}) => ({ tagName: 'INPUT', type: 'text', dataset: {}, closest: () => null, ...more });
+  const previous = { Element: globalThis.Element, document: globalThis.document };
+  globalThis.Element = class {};
+  const calls = [];
+  const release = browser.handle('test.yields', () => calls.push('undo'));
+  browser.define({ id: 'test.yields', keys: ['ctrl+z'], scope: 'global', yields: true });
+  install();
+  const press = (target) => {
+    let taken = false;
+    globalThis.document = { activeElement: target };
+    listeners.get('keydown')({ key: 'z', code: 'KeyZ', ctrlKey: true, target, preventDefault: () => (taken = true), stopPropagation() {} });
+    return taken;
+  };
+  const [text, slider] = [field(), field({ type: 'range' })];
+  try {
+    assert.equal(press(text), true, 'nothing typed yet');
+    listeners.get('input')({ isTrusted: false, target: text });
+    assert.equal(press(text), true, 'filled in by the page');
+    listeners.get('input')({ isTrusted: true, target: text });
+    assert.equal(press(text), false);
+    assert.equal(press(slider), true, 'another control');
+    listeners.get('focusout')({ target: text });
+    assert.equal(press(text), true, 'left since');
+    listeners.get('input')({ isTrusted: true, target: slider });
+    assert.equal(press(slider), true, 'no text in it');
+    assert.equal(calls.length, 5);
+  } finally {
+    release();
+    browser.undefine('test.yields');
+    Object.assign(globalThis, previous);
+  }
+});

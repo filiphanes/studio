@@ -94,6 +94,7 @@
   "properties": {
     "channel/audio/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.desk",
       "properties": {
         "name": {
@@ -142,6 +143,7 @@
     },
     "config/audio/presets/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.preset",
       "properties": {
         "name": {
@@ -461,11 +463,13 @@
     },
     "audio/*/vca/*/name": {
       "type": "string",
+      "undo": true,
       "maxLength": 32,
       "titleKey": "schemas.vca.name"
     },
     "audio/*/vca/*/strips": {
       "type": "array",
+      "undo": true,
       "items": {
         "type": "string"
       },
@@ -473,18 +477,21 @@
     },
     "audio/*/vca/*/link": {
       "type": "boolean",
+      "undo": true,
       "default": false,
       "titleKey": "schemas.vca.link",
       "descriptionKey": "schemas.vca.link.description"
     },
     "audio/*/vca/*/linkSends": {
       "type": "boolean",
+      "undo": true,
       "default": false,
       "titleKey": "schemas.vca.linkSends",
       "descriptionKey": "schemas.vca.linkSends.description"
     },
     "audio/*/layer/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.layer",
       "properties": {
         "name": {

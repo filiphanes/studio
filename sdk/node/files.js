@@ -4,7 +4,8 @@
  *   path(p)             where the file is on disk (read it directly, e.g. to scan a folder)
  *   url(p)              /files/<id>/<p>, for browsers and output pages
  *   put(p, body, opts)  write through the hub's /files API (string, ArrayBuffer or JSON-able object)
- *   remove(p)
+ *   remove(p)           to the trash; the reply's `trash` is the id for
+ *   restore(p, trash)   putting it back, for a day
  *   rename(p, name)     a new name in the same folder (the hub refuses a move or an existing name)
  *   onChange(fn({ op, path }))   every change in this namespace (the event event/<id>/file)
  *
@@ -17,7 +18,8 @@ import path from 'node:path';
 import { createFiles } from '../../public/files.js';
 import { pathOf } from '../../public/util.js';
 
-export function backendFiles(namespace, { root, hub, bus, token = process.env.STUDIO_FILES_TOKEN }) {  const http = createFiles(namespace, { bus, base: hub, headers: token ? { 'x-studio-files-token': token } : {} });
+export function backendFiles(namespace, { root, hub, bus, token = process.env.STUDIO_FILES_TOKEN }) {
+  const http = createFiles(namespace, { bus, base: hub, headers: token ? { 'x-studio-files-token': token } : {} });
   const dir = path.join(root, namespace);
   const segments = (rel = '') => {
     const segs = String(rel).replaceAll('\\', '/').split('/').filter((s) => s && s !== '.');
@@ -29,6 +31,7 @@ export function backendFiles(namespace, { root, hub, bus, token = process.env.ST
     url: (rel = '') => `/files/${namespace}/${segments(rel).map(encodeURIComponent).join('/')}`,
     put: (rel, body, opts) => http.put(rel, body, opts),
     remove: (rel) => http.remove(rel),
+    restore: (rel, trash) => http.restore(rel, trash),
     rename: (rel, name) => http.rename(rel, name),
     onChange: (fn) => http.onChange(fn),
   });

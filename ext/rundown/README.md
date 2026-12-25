@@ -159,7 +159,7 @@ start at their first verse (`lyrics/song`, `lyrics/index` = 1).
 
 | Request | Does |
 | --- | --- |
-| `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` in `list`, into the group `parent`. Replies `{ id, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
+| `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` in `list`, into the group `parent`. Replies `{ id, key, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
 | `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Media panel makes its playlists this way |
 | `rundown/@delete { id }` | removes a list, its cues and its file; the active rundown is refused (`busy`) |
 | `rundown/@lists { media? }` | `{ items: [{ id, name, url, cues, loop }] }`, the rundowns with their files; `media: true`: only playlists, whose every enabled cue shows an image or video. `event/rundown/lists` says they changed |

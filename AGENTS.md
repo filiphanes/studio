@@ -58,6 +58,7 @@ Studio can run a whole live venue by itself: sound, screens, stream and light, f
 - **The manifest schema is the declaration.** Requests are checked against it, and forms, the Inspector and the cue editor are built from it. Never hard-code a record's shape in a panel when the extension can declare it.
 - **Nothing declared is copied into KV.** Panels, commands, outputs and contributions come from the manifest, and what runs comes from liveliness tokens, so a crash or a disable leaves nothing stale.
 - **The hub persists; extensions write no state files.** Every key of an extension is saved unless its schema says `"persist": false`. Never persist high-rate data: faders use `kv.set` (the latest wins), meters are streams.
+- **An edit can be undone, operating cannot.** A property that people prepare (a cue, a fixture, a rule) has `"undo": true` in the manifest, and panels do nothing else for it; a request that edits a file replies with its `undo`; what goes on air never has either ([docs/extensions.md](docs/extensions.md#undo)).
 - **Revisions are strings:** compare them with `newerRevision`, never with `<`.
 - **Bus messages and KV changes have no order between them:** await your own write before a reply that depends on it.
 - **Times are show time** (`bus.now()`), never a machine's own clock.

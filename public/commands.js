@@ -24,9 +24,12 @@
  *              A panel that uses the arrow keys itself (it turns a view, it nudges a shape) has `data-arrows` on its
  *              .panel-root: there they are not the shortcuts of panel-scoped commands, and a held one repeats.
  *
- *              One press is one run: a held key repeats only while typing.
+ *              One press is one run: a held key repeats only while typing. A command with `yields: true` (undo) leaves its key to
+ *              a text field that was typed in since it got the focus: there the browser takes back the typing.
  *
- * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1".
+ * Combos are lowercase, modifiers first: "h", "shift+arrowright", "ctrl+space", "alt+1". A letter is the one on the key:
+ * Ctrl+Z is the key marked Z on a QWERTZ keyboard too. Where the key gives no Latin letter (Alt, Cyrillic), it is its place on
+ * a US keyboard, and so is a digit.
  */
 const commands = new Map(); // id → { meta, handlers: Set<{ fn, element }> }
 let overrides = {};
@@ -121,17 +124,17 @@ export function conflicts(id, combo) {
 const MOD_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 const KEY_NAMES = { ' ': 'space', Spacebar: 'space', Esc: 'escape' };
 
-/** "ctrl+shift+k" from a KeyboardEvent, or null for a lone modifier. Uses e.code for letters/digits so layouts and Alt don't change it. */
+/** "ctrl+shift+k" from a KeyboardEvent, or null for a lone modifier. */
 export function comboFromEvent(e) {
   if (MOD_KEYS.has(e.key)) return null;
   let key = KEY_NAMES[e.key] ?? e.key.toLowerCase();
-  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3).toLowerCase();
+  if (/^Key[A-Z]$/.test(e.code)) key = /^[a-z]$/.test(key) ? key : e.code.slice(3).toLowerCase();
   else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
   const mods = [e.ctrlKey && 'ctrl', e.metaKey && 'meta', e.altKey && 'alt', e.shiftKey && 'shift'].filter(Boolean);
   return [...mods, key].join('+');
 }
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PRETTY = { arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→', space: 'Space', escape: 'Esc', enter: 'Enter', pageup: 'PgUp', pagedown: 'PgDn', backspace: '⌫', delete: 'Del', tab: 'Tab' };
 const MODS = isMac ? { ctrl: '⌃', meta: '⌘', alt: '⌥', shift: '⇧' } : { ctrl: 'Ctrl+', meta: 'Win+', alt: 'Alt+', shift: 'Shift+' };
 
@@ -162,6 +165,10 @@ const KEEPS_FOCUS = /^(SELECT|SC-FADER|SC-KNOB)$/;
 /** A level reached with the keyboard keeps the keys that move it. One that was dragged with the pointer leaves them to the shortcuts (NEXT). */
 const levelKey = (el, key) => /^SC-(FADER|KNOB)$/.test(el?.tagName) && !('pointer' in el.dataset) && /^(Arrow|Page|Home$|End$)/.test(key);
 const typingTarget = (el) => el && ((/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !restingSelect(el)) || el.isContentEditable);
+
+/** A field with a caret, where the browser itself can take back what was typed. */
+export const isTextField = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|url|tel|email|password|number)$/.test(el.type)) || el.isContentEditable === true);
+let typedIn = null; // the text field somebody typed in since it got the focus
 
 const panelOf = (el) => el?.closest?.('.panel-root') ?? null;
 /** An arrow key in a panel that uses them itself (`data-arrows`), also while the focus is on shell chrome. */
@@ -249,6 +256,8 @@ export function install() {
     true,
   );
   window.addEventListener('focusout', (e) => KEEPS_FOCUS.test(e.target?.tagName) && delete e.target.dataset.pointer, true);
+  window.addEventListener('focusout', (e) => e.target === typedIn && (typedIn = null), true);
+  window.addEventListener('input', (e) => e.isTrusted && isTextField(e.target) && (typedIn = e.target), true);
   // Tabbing into a panel makes it the current one too (keyboard-only operation).
   window.addEventListener('focusin', (e) => markUsed(panelOf(e.target)), true);
   window.addEventListener(
@@ -272,7 +281,7 @@ export function install() {
       let bestRank = -1;
       const own = ownArrow(e);
       for (const a of commands.values()) {
-        if (!keysFor(a.meta.id).includes(combo) || (own && a.meta.scope === 'panel')) continue;
+        if (!keysFor(a.meta.id).includes(combo) || (own && a.meta.scope === 'panel') || (a.meta.yields && t && t === typedIn)) continue;
         const h = pickHandler(a, a.meta.scope);
         if (!h) continue;
         const rank = handlerRank(h);

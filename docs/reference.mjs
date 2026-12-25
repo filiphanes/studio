@@ -224,6 +224,7 @@ function parametersSection(manifest, catalog, manifestDefs) {
     const notes = [];
     if (eff.readOnly === true) notes.push('read-only output');
     if (eff.persist === false) notes.push('not persisted');
+    if (eff.undo === true) notes.push('can be undone');
     return [
       code(key),
       typeName(eff, scope),
@@ -259,7 +260,7 @@ function channelsSection(manifest, catalog, manifestDefs) {
       return [code(name), typeName(p, scope), constraintParts(p, scope).join('; '), notes.join('; '), describeValue(p, scope, catalog)];
     });
     const { title, description } = labelsOf(record, catalog);
-    const intro = `${code(pattern)}: one record per channel; the \`*\` is the channel's id.`;
+    const intro = `${code(pattern)}: one record per channel; the \`*\` is the channel's id.${record.undo === true ? ' Its edits can be undone.' : ''}`;
     const body = rows.length ? table(['Field', 'Type', 'Values', 'Notes', 'Description'], rows) : 'No fields are declared.';
     return [[titled(title, description), intro].filter(Boolean).join(' '), '', body].join('\n');
   });

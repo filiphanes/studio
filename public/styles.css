@@ -373,9 +373,6 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
 .sc-tbl .sc-tbl-body > .sc-tbl-row.is-warn {
   box-shadow: inset 3px 0 0 var(--warn);
 }
-.sc-tbl .sc-tbl-body > .sc-tbl-row.is-hover {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
-}
 /* Dense tiles (pools of show objects, pads): square buttons on a 1px gap, at least --sc-tile-min wide. The
    number sits top right, the label in the middle (two lines), a sub value bottom right, a thumbnail behind.
    Same vocabulary as rows: blue = selection, red bar + tint = on air, green bar = next up, amber (the sub value) =
@@ -490,13 +487,6 @@ body.kiosk .panel-card button:not(.sc-btn-primary) {
 }
 svg.sc-tile-thumb {
   opacity: 0.22;
-}
-/* The same live vocabulary for tiles and cards (pads, thumbnails): an inset frame instead of a bar. */
-.is-live-frame {
-  box-shadow: inset 0 0 0 2px var(--tally);
-}
-.is-next-frame {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ok) 70%, transparent);
 }
 
 .sc-btn {
@@ -1349,6 +1339,11 @@ code {
 }
 .sb-btn:hover {
   background: var(--border);
+}
+.sb-btn:disabled {
+  background: var(--header-2);
+  color: var(--text-faint);
+  cursor: default;
 }
 .lang-btn {
   padding: 0 8px;

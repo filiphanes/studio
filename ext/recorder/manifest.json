@@ -23,6 +23,7 @@
   "properties": {
     "recorder/patterns": {
       "type": "array",
+      "undo": true,
       "titleKey": "schemas.patterns",
       "descriptionKey": "schemas.patterns.description",
       "minItems": 1,

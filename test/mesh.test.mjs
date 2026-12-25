@@ -296,6 +296,54 @@ test('the library is one: pulled folders are copied once settled, and a delete o
   assert.equal((await fetch(`${b.base}/files/shared/notes/x.txt`, { method: 'DELETE' })).status, 404);
 });
 
+test('a deleted file comes back from the trash, on every agent that had it', { timeout: 60_000 }, async (t) => {
+  const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'a' } });
+  const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+  const at = (hub, rel) => path.join(hub.home, 'files', 'shared', rel);
+  const when = new Date(Math.floor(Date.now() / 1000 - 60) * 1000);
+  const put = async (hub, rel, bytes) => {
+    await fsp.mkdir(path.dirname(at(hub, rel)), { recursive: true });
+    await fsp.writeFile(at(hub, rel), bytes);
+    await fsp.utimes(at(hub, rel), when, when);
+  };
+  const send = async (rel, method, body, headers = {}) => {
+    const r = await fetch(`${b.base}/files/shared/${rel}`, { method, headers: { 'content-type': 'application/json', ...headers }, ...(body && { body: JSON.stringify(body) }) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  for (const hub of [a, b]) await put(hub, 'clips/one.txt', 'one');
+  await put(a, 'clips/only-a.txt', 'a');
+  await until(async () => (await (await fetch(`${b.base}/files/shared/clips/`)).json()).entries.length === 2, { what: 'b lists a', timeout: 15_000 });
+
+  const gone = await send('clips/one.txt', 'DELETE');
+  assert.deepEqual([gone.agents, fs.existsSync(at(a, 'clips/one.txt')), fs.existsSync(at(b, 'clips/one.txt'))], [['a'], false, false]);
+  assert.equal((await (await fetch(`${b.base}/files/shared/`)).json()).entries.some((e) => e.name === '.trash'), false);
+  assert.notEqual((await fetch(`${b.base}/files/shared/.trash/${gone.trash}/clips/one.txt`)).status, 200);
+  await put(b, 'clips/one.txt', 'another');
+  assert.equal((await send('clips/one.txt', 'PATCH', { restore: gone.trash })).status, 409, 'never over another file');
+  await send('clips/one.txt', 'DELETE');
+  const back = await send('clips/one.txt', 'PATCH', { restore: gone.trash });
+  assert.deepEqual([back.status, back.agents], [200, ['a']]);
+  for (const hub of [a, b]) assert.deepEqual([await fsp.readFile(at(hub, 'clips/one.txt'), 'utf8'), (await fsp.stat(at(hub, 'clips/one.txt'))).mtimeMs], ['one', when.getTime()]);
+  assert.equal((await send('clips/one.txt', 'PATCH', { restore: '../..' })).status, 400);
+
+  // Only the version that was meant; the ETag of the reply is the file's.
+  assert.equal((await send('clips/one.txt', 'DELETE', null, { 'if-match': 'W/"1-1"' })).status, 412);
+  const again = await send('clips/one.txt', 'DELETE', null, { 'if-match': back.etag });
+  assert.equal(again.status, 200);
+  assert.equal((await send('clips/one.txt', 'PATCH', { restore: gone.trash })).status, 404, 'that one was given back already');
+
+  // One that only another agent has, and a folder with what is in it.
+  const theirs = await send('clips/only-a.txt', 'DELETE');
+  assert.deepEqual([theirs.agents, fs.existsSync(at(a, 'clips/only-a.txt'))], [['a'], false]);
+  assert.deepEqual((await send('clips/only-a.txt', 'PATCH', { restore: theirs.trash })).agents, ['a']);
+  assert.equal(await fsp.readFile(at(a, 'clips/only-a.txt'), 'utf8'), 'a');
+  await put(b, 'set/deep/x.txt', 'x');
+  const folder = await send('set', 'DELETE');
+  assert.ok(!fs.existsSync(at(b, 'set')));
+  assert.equal((await send('set', 'PATCH', { restore: folder.trash })).status, 200);
+  assert.equal(await fsp.readFile(at(b, 'set/deep/x.txt'), 'utf8'), 'x');
+});
+
 test('a pull keeps the reserve free: what does not fit is left out and said once', { timeout: 60_000 }, async (t) => {
   const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-pull-space', STUDIO_NAME: 'a' } });
   // b keeps more free than any disk has: nothing fits.

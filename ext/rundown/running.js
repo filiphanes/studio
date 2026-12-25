@@ -10,7 +10,7 @@
 import { splitLink, resolveLink } from '#link';
 import { isMediaTransport, mediaElapsed, mediaEnded, mediaItemKind, mediaLimit } from '../../public/media-channel.js';
 import { onAirOf } from './cues.js';
-import { same } from './store.js';
+import { same } from '../../public/util.js';
 
 /** After the last action has been answered, how long the owner's records may still change to the cue's own content (ms). */
 const SETTLE = 300;

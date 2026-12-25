@@ -133,3 +133,51 @@ test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, 
   await shows(['Choir', 'three', 'two', 'Uno']);
   assert.deepEqual(page.errors(), []);
 });
+
+test('songs: Ctrl+Z gives a deleted song back, and takes a rename back', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
+  const { page, bus } = await startStation(t, {
+    prefix: 'studio-songs-undo-',
+    layout: 'panel.html?panel=lyrics/songs',
+    width: 500,
+    height: 400,
+    ready: async (b) => {
+      await until(async () => (await b.kv.fetch(`ext/lyrics/${b.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'lyrics running' });
+      for (const name of ['one.txt', 'two.txt']) await b.request('lyrics/@upload', { folder: '', name, text: 'First line' });
+    },
+  });
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const names = () => page.eval(`[...document.querySelectorAll('.lyr-t')].map((e) => e.textContent).join()`);
+  const shows = (want) => until(async () => (await names()) === want, { timeout: 6000, what: want }).catch(async (err) => assert.equal(await names(), want, err.message));
+  const row = (name) => `[...document.querySelectorAll('.lyr-song')].find((r) => r.querySelector('.lyr-t').textContent === ${JSON.stringify(name)})`;
+  const press = async (key, modifiers) => {
+    const event = { key, code: 'KeyZ', modifiers, windowsVirtualKeyCode: 90 };
+    await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+  };
+  const menu = (name, label) => page.eval(`(async () => {
+    ${row(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 60 }));
+    await new Promise((r) => setTimeout(r, 200));
+    return [...document.querySelectorAll('.picker-item')].some((x) => x.offsetHeight && x.textContent.trim() === ${JSON.stringify(label)});
+  })()`);
+  await shows('one,two');
+  assert.ok(await menu('one', 'Delete song…') || (await menu('one', 'Delete song')) || (await menu('one', 'Delete')), await page.eval(`document.querySelector('.picker')?.textContent ?? 'no menu'`));
+  await page.confirm(`[...document.querySelectorAll('.picker-item')].find((x) => x.offsetHeight && x.textContent.trim().startsWith('Delete'))`);
+  await shows('two');
+  await press('z', 2);
+  await shows('one,two');
+  await press('Z', 10);
+  await shows('two');
+  await press('z', 2);
+  await shows('one,two');
+
+  await menu('two', 'Rename');
+  await page.eval(`[...document.querySelectorAll('.picker-item')].find((x) => x.offsetHeight && x.textContent.trim() === 'Rename').click()`);
+  await until(() => page.eval(`!!document.querySelector('.lyr-songs .inline-edit')`), { what: 'the field' });
+  await page.send('Input.insertText', { text: 'zwei' });
+  await page.key('Enter');
+  await shows('one,zwei');
+  await wait(300);
+  await press('z', 2);
+  await shows('one,two');
+  assert.deepEqual(page.errors(), []);
+});

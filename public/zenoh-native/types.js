@@ -6,7 +6,6 @@
 
 export const Priority = Object.freeze({ REAL_TIME: 1, INTERACTIVE_HIGH: 2, INTERACTIVE_LOW: 3, DATA_HIGH: 4, DATA: 5, DATA_LOW: 6, BACKGROUND: 7, DEFAULT: 5 });
 export const CongestionControl = Object.freeze({ DROP: 0, BLOCK: 1, DEFAULT_PUSH: 0, DEFAULT_REQUEST: 1, DEFAULT_RESPONSE: 1 });
-export const Reliability = Object.freeze({ BEST_EFFORT: 0, RELIABLE: 1, DEFAULT: 1 });
 export const Locality = Object.freeze({ SESSION_LOCAL: 0, REMOTE: 1, ANY: 2, DEFAULT: 2 });
 export const SampleKind = Object.freeze({ PUT: 0, DELETE: 1 });
 export const QueryTarget = Object.freeze({ BEST_MATCHING: 0, ALL: 1, ALL_COMPLETE: 2, DEFAULT: 0 });

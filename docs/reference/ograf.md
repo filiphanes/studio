@@ -27,7 +27,7 @@ KV keys this extension owns. A `*` in a key stands for an id chosen in that plac
 
 ## Channels
 
-**Renderer.** One output channel with its own output page; add, rename or remove it by writing this record. `channel/ograf/*`: one record per channel; the `*` is the channel's id.
+**Renderer.** One output channel with its own output page; add, rename or remove it by writing this record. `channel/ograf/*`: one record per channel; the `*` is the channel's id. Its edits can be undone.
 
 | Field | Type | Values | Notes | Description |
 | --- | --- | --- | --- | --- |

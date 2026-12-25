@@ -47,7 +47,7 @@ entries that cannot work, without refusing the extension.
 | `enabled` | Default enable state (absent = `true`); `false` keeps the extension off until an operator enables it in `config/ext/<id>` (the shell is always enabled) |
 | `config` | Defaults passed to the backend (`ctx.config`); a machine's launch list can set others |
 | `instances` | `"agent"`: one active instance of the backend on every agent instead of one leader per show |
-| `properties` | Its KV keys with JSON Schemas: parameters, read-only properties (`readOnly`), keys kept out of `data/state/` (`"persist": false`) |
+| `properties` | Its KV keys with JSON Schemas: parameters, read-only properties (`readOnly`), keys kept out of `data/state/` (`"persist": false`), records whose edits can be undone (`"undo": true`) |
 | `commands` | What an operator can run: `{ "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } }` (see [Commands](#commands-and-keyboard-shortcuts)) |
 | `events` | What it announces: `{ "<name>": { data? } }`, or a stream `{ "key": "<id>/…" }` |
 | `contributes` | What it offers another extension: `{ "<owner>.<point>": { "<id>": { … } } }` (see [Contributions](#contributions)) |
@@ -259,7 +259,8 @@ renders forms from it instead of raw JSON:
 
 **The supported schema subset** is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`,
 `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or
-inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state/`).
+inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state/`) and `undo`
+(`true`: see [Undo](#undo)).
 
 - **Titles:** `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party
   GDD graphics). A property that leaves them out gets `schemas.<base>.<property>` (the base is the address without the extension
@@ -302,6 +303,38 @@ The same schemas serve the Inspector, the Rundown's cue editor and the tables. T
 the `"<key>#<path>"` link of a field, from its context menu. The form itself is described at the top of
 `public/schema-form.js`.
 
+### Undo
+
+Each page keeps a history of what was edited on it, for Ctrl/Cmd+Z and the buttons in the system bar
+([public/undo.js](../public/undo.js)). `"undo": true` on a property puts its keys into it:
+
+```json
+"my-ext/cue/*": { "type": "object", "undo": true, "properties": { … } }
+```
+
+- **Mark what people prepare** (cues, fixtures, inputs, rules, channels), never what operates the show: taking back a take, a
+  fader or BLANK would be another take. Such a property is writable and saved.
+- **A panel does nothing for it.** Every `kv.put`, `kv.set`, `kv.delete` and `ctx.kv.write` of the page is seen. What one gesture writes is
+  one step, and so are a drag and typing in one field.
+- **Only the changed fields go back,** and of those only the ones nobody changed since. An undo is an ordinary set request: the
+  owner checks it, and may refuse it.
+- **Deleting takes more along.** The keys below a deleted one, and `<ext>/<id>/…` of a deleted `channel/<ext>/<id>`, come back
+  with it, in the order in which they were written before. Where the owner deletes others too, the panel names them in `along`, both
+  when it creates the record and when it deletes it: `['my-ext/cue/3/*']`, or `[{ keys: 'my-ext/cue/*', where: { parent: '3' } }]` for
+  those with these fields.
+- **What is in use is not deleted.** Undoing the creation of a record leaves it when any of those keys was written since: a channel
+  that plays, a list with somebody else's cues. Nor does it go when another record names it since, which only the extensions that hold
+  such records know: `shell.inUse` ([Contributions](#contributions)).
+- **`{ undo: false }`** in the options of a write keeps it out of the history: one that takes something back itself, or that nobody
+  asked for.
+- **What a backend does** is not seen (a request that changes ten records, an import), unless its reply says how to take it back:
+  `undo: { request, data, title }`, a request key, its payload and what to call it. A panel's `ctx.bus.request` puts that into the history. The
+  reply to that request has the `undo` that does it again. It refuses with `exists`, `not-found` or `busy` when things are no longer as they were
+  left, so `data` says how that was (the song library sends a hash of the file). The cue that a `shell.cueTarget` request adds is seen by the
+  `key` in the reply.
+- **Files:** `ctx.files.remove` and `rename` are steps too; `put` and `upload` are not.
+- **A record is named** in the tooltip and the message by the title of its schema, its id when that is a number, and its `name` or `title`.
+
 ### Files
 
 Every extension has a folder, `files/<extension id>/` (next to `data/`), served over HTTP at `/files/<extension id>/…`, for media
@@ -315,13 +348,14 @@ in [Control and HTTP](#control-and-http).
   const { url } = await ctx.files.upload(fileInput.files[0], 'backgrounds');   // → /files/my-ext/backgrounds/sunset.jpg
   await ctx.files.put('settings.json', { theme: 'dark' });                      // string, Blob/File, ArrayBuffer or JSON-able object
   const items = await ctx.files.list('backgrounds');                            // [{ name, path, type, size, mtime, url }]
-  await ctx.files.remove('backgrounds/old.jpg');                                // files or whole folders
+  const { trash } = await ctx.files.remove('backgrounds/old.jpg');              // files or whole folders
+  await ctx.files.restore('backgrounds/old.jpg', trash);                        // back in its place, within a day
   await ctx.files.rename('backgrounds/sunset.jpg', 'dusk.jpg');                // a new name in the same folder
   ctx.files.onChange(({ op, path }) => refresh());                              // any client or backend; released on unmount
   ctx.files.in('shared').url('logo.png');                                       // another namespace
   ```
 - **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `put(p, body)`,
-  `remove(p)`, `rename(p, name)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API,
+  `remove(p)`, `restore(p, trash)`, `rename(p, name)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API,
   so its rules hold for them too.
 - **Managed folders.** With `"files": { "managed": ["media"] }` in the manifest, clients may rename and delete only inside those
   folders of the namespace (403 elsewhere; nowhere with `[]`, as for the song library and the Bibles), while the backend may change
@@ -527,8 +561,12 @@ files?, match?, order? }`:
   `export function mount(el, ctx)`) while the layout's selection is one of those kinds. Without an editor, an item with an `address`
   (and a `path`, for a field inside the value) gets the form of its schema, or its raw JSON or bytes: that is how the Tree panel edits any value.
 - **`shell.cueTarget`**: `{ request }`. A panel's "add to the rundown" (`ctx.ui.addCue(payload)`, the payload it drags) goes to a
-  mounted Rundown panel when the page has one, else the shell requests `<request>` with the payload. The Rundown declares
+  mounted Rundown panel when the page has one, else the shell requests `<request>` with the payload; the `key` of the new cue in the
+  reply lets the page undo it. The Rundown declares
   `rundown/@add`, so songs, verses, graphics and media are added with no Rundown panel open.
+- **`shell.inUse`**: `{ module }`. Who uses a record that an undo is about to delete: `export async function usedBy(key, kv)` in `module`
+  returns `[{ key, revision }]`, the records of this extension that name it (`kv.fetchEntries(pattern)` has both). One written after the record was
+  made keeps it. Playout tells the layers that play an input, DMX what names a fixture or a group, the Rundown the cues that use anything.
 - **`shell.notice`**: `{ key, seen }`. Messages from people to people: the shell pops up every record of `key`
   (`{ text, author?, station, time, to?, level?, seen? }`; `to` is a role of public/station.js, without one it is for everyone) that
   another station wrote in the last ten minutes, over whatever panel is open, until the operator presses Seen; it then requests
@@ -610,7 +648,7 @@ requests are its "Rule 1". What a client and a backend add to it:
   liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. A panel whose
   backend works only while somebody looks (meters, waveforms) holds one while it is visible: `ctx.ui.holdToken(ctx, () => key)`, with
   `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, startAt })`, `kv.set` and
-  `kv.delete` send set requests; `kv.watch(pattern)` replays and follows a domain, one call for each record, so a list renders
+  `kv.delete` send set requests (`undo` and `along` in their options: [Undo](#undo)); `kv.watch(pattern)` replays and follows a domain, one call for each record, so a list renders
   through `ctx.ui.rafThrottle(render)`, or it is built once per record. A rejection carries the reply's `message` and `code`.
 - **The show clock:** every client samples `clock/time` on connect (a burst of 4) and every 15 s and keeps the lowest-round-trip
   estimate, so `bus.now()` is the same instant on every machine to about a millisecond on a LAN. Every time origin stored in KV (a
@@ -652,8 +690,10 @@ of everything it changes lives in KV, so a station that connects later sees the 
   several panels handle the same command, the focused one wins, then the most recently clicked one. When two different commands share a
   combo, the more specific binding wins: the focused panel's, then the last-used panel's while focus is on shell chrome, then a global
   one. Running a command from the Commands panel ignores scope.
-- **Combos** are lowercase with modifiers first (`h`, `shift+k`, `ctrl+space`, `alt+1`). Letters and digits come from the physical key
-  (`KeyboardEvent.code`), so they work on Slovak/QWERTZ layouts and with Alt held.
+- **Combos** are lowercase with modifiers first (`h`, `shift+k`, `ctrl+space`, `alt+1`). A letter is the one printed on the
+  key, so Ctrl+Z is where a QWERTZ keyboard has its Z. Digits, and letters on a layout without Latin ones or with Alt held on a Mac,
+  come from the physical key (`KeyboardEvent.code`): the digit row works on a Slovak layout without Shift.
+- **`yields: true`** leaves the key to a text field that was typed in since it got the focus (Ctrl+Z there takes back the typing).
 - **One press, one run.** A held key does not repeat its command, nor the press of a focused button or row (Enter).
 - **A panel that uses the arrow keys itself** (it turns a view, it nudges a shape) sets `ctx.container.dataset.arrows = ''`. The registry
   sees every key first, so without it an arrow that is a shortcut of the extension's own command never reaches the panel.
@@ -669,7 +709,7 @@ all of it:
 | `run(id, arg?)` → `boolean` | perform it now, whatever its scope; false when nothing can handle it |
 | `request(id, arg, { timeout, startAt })` | run a backend command and get its reply, past any panel handler; `startAt` (show ms) schedules it (`ctx.commands` only) |
 | `context(fn)` | the argument a panel-scoped backend command gets from this panel |
-| `define({ id, keys?, scope?, title? })` | declare a panel-only command (in a panel its extension is filled in, for the title and group) |
+| `define({ id, keys?, scope?, title?, yields? })` | declare a panel-only command (in a panel its extension is filled in, for the title and group) |
 | `handle(id, (event, combo, arg) => …)` → `off` | attach behaviour; a panel's handler is scoped to it and wins over the backend while the panel is focused or last used |
 | `keysFor(id)`, `format(combo)` | the effective keys; a display string (`⌥1`, `⌃Space`) |
 | `titleFor(label, id)` | the label plus the command's first effective key (`Next (→)`), for button tooltips; refresh it on `onChange` |
@@ -706,8 +746,8 @@ HTTP is for what a browser needs before it reaches Zenoh, and for what has to be
 | GET | `/files/<ns>/<path>` | a stored file (ETag, Range); one only another agent has is streamed from it (`x-studio-file-agent`) |
 | GET | `/files/<ns>/<dir>/` | JSON listing `{ path, entries }` of every agent's entries (an entry only another agent has carries `agent`); empty if no agent has the folder |
 | PUT | `/files/<ns>/<path>` | raw file body → `{ path, size, sha256, url }` |
-| DELETE | `/files/<ns>/<path>` | file or folder → `{ path, deleted, agents }`: a file's copies of the same version on other agents go too (`agents`), and a file only they have is deleted there; a folder is deleted here only |
-| PATCH | `/files/<ns>/<path>` | `{ "name": "<new name>" }` renames a file or folder in place → `{ path, from, url }`: the name may not contain `/`, `\`, control characters or start with a dot (400), and an existing name is never replaced (409); a file's copies of the same version on other agents are renamed too (`agents` in the reply) |
+| DELETE | `/files/<ns>/<path>` | file or folder, moved to the trash → `{ path, deleted, agents, trash }` (`trash`: the id that restores it; null when it could not be kept). With `If-Match` a file that has another ETag stays (412): a file's copies of the same version on other agents go too (`agents`), and a file only they have is deleted there; a folder is deleted here only |
+| PATCH | `/files/<ns>/<path>` | `{ "name": "<new name>" }` renames a file or folder in place → `{ path, from, url }`: the name may not contain `/`, `\`, control characters or start with a dot (400), and an existing name is never replaced (409); a file's copies of the same version on other agents are renamed too (`agents` in the reply). `{ "restore": "<trash>" }` puts back what a DELETE moved to the trash, on every agent that has it there → `{ path, restored, url, agents, etag }`: 409 when something has that path, 404 when it is no longer in the trash |
 
 ## Languages (i18n)
 

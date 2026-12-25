@@ -11,6 +11,8 @@ A change on disk is picked up by itself, also by the loaded song and the verse o
 
 **Files dropped on the Songs panel** go into the open folder: .txt, .md, .xml or .json, where a file of the same name is replaced, a file that reads as no verses or is larger than 512 KB is refused, and text that is not UTF-8 is read as Windows-1250. A rename keeps the file's format and folder, and a name is never reused. Cues that load a renamed song, or a song in a renamed folder, follow it, and so does the loaded song.
 
+**Undo** (Ctrl/Cmd+Z) takes back a save, an upload, a new song, a rename and a deletion made in this browser tab, unless the file was changed since. A song that is loaded or on air is not taken away.
+
 ## Behaviour worth knowing
 
 - **Loading another song selects its empty slide** before the first verse: the previous song leaves the screen, and NEXT takes the first verse.
@@ -39,4 +41,4 @@ Every key and command is in [docs/reference/lyrics.md](../../docs/reference/lyri
 - `lyrics/@suggest` is the search behind the Rundown's song field (its `x-ui.suggest`).
 - `lyrics/@open { path, create? }` → `{ path, title, folder, format, text, base }`.
 - `lyrics/@save { path, text, base, force? }` → the same and `verses`. A save whose `base` is not the file's any more is refused (`exists`, `not-found`).
-- `lyrics/@rename { path, title }` is the editor's rename → the song as `@open` gives it; `{ path, name }` renames only the file, or a folder → `{ path, from }`. `lyrics/@delete { path }` deletes a song, or a folder with its songs. Both refuse a path outside the songs folder.
+- `lyrics/@rename { path, title }` is the editor's rename → the song as `@open` gives it; `{ path, name }` renames only the file, or a folder → `{ path, from }`. `lyrics/@delete { path }` deletes a song, or a folder with its songs, and `lyrics/@restore { path, trash }` puts it back; `{ path, raw, base }` gives a file the text it had. Every change replies with the `undo` that takes it back ([docs/extensions.md](../../docs/extensions.md#undo)). All refuse a path outside the songs folder.

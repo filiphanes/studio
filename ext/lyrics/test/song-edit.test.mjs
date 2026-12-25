@@ -160,3 +160,88 @@ test('songs are edited in their format, and the verse on air follows', { timeout
   assert.equal((await bus.request('lyrics/@search', { q: 'fresh' })).results[0]?.path, 'Set/New.txt');
   assert.doesNotMatch(hub.logs?.() ?? '', /lyrics.*(TypeError|ReferenceError)/);
 });
+
+test('every change of a song file says how it is taken back, and refuses when the file is another one by then', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub({
+    prefix: 'studio-song-undo-',
+    setup: async (home) => {
+      const dir = path.join(home, 'files', 'lyrics', 'songs', 'Set');
+      await fsp.mkdir(path.join(dir, 'Deep'), { recursive: true });
+      await fsp.writeFile(path.join(dir, 'Grace.txt'), 'Amazing grace\r\n\r\nHow sweet\r\n');
+      await fsp.writeFile(path.join(dir, 'Deep', 'Low.txt'), 'low\n');
+      await fsp.writeFile(path.join(dir, 'Vino.xml'), XML);
+    },
+  });
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  const songs = path.join(hub.home, 'files', 'lyrics', 'songs');
+  const file = (name) => fsp.readFile(path.join(songs, name), 'utf8').catch(() => null);
+  const ask = (op, data) => bus.request(`lyrics/@${op}`, data);
+  /** Sends what a reply says takes it back; its reply says how to do it again. */
+  const turn = ({ undo }) => bus.request(undo.request, undo.data);
+  const refused = (promise, code) => assert.rejects(promise, (err) => (assert.equal(err.code, code, err.message), true));
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch(`ext/lyrics/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'lyrics' });
+  const listed = async () => (await ask('folder', 'Set')).map((s) => s.title).sort().join();
+  await until(async () => (await listed()) === 'Grace,Vino', { what: 'the library' });
+
+  // A save: the file as it was, to the byte.
+  const raw = await file('Set/Grace.txt');
+  const opened = await ask('open', { path: 'Set/Grace.txt' });
+  const saved = await ask('save', { path: 'Set/Grace.txt', text: 'New words', base: opened.base });
+  const back = await turn(saved);
+  assert.equal(await file('Set/Grace.txt'), raw);
+  const again = await turn(back);
+  assert.equal(await file('Set/Grace.txt'), 'New words');
+  await ask('save', { path: 'Set/Grace.txt', text: 'Theirs', force: true });
+  await refused(turn(again), 'exists');
+  assert.equal(await file('Set/Grace.txt'), 'Theirs');
+
+  // A new song goes, and comes back; not while it is loaded, nor when somebody has written into it.
+  const added = await ask('upload', { folder: 'Set', name: 'Added.txt', text: 'added' });
+  const gone = await turn(added);
+  assert.deepEqual([await file('Set/Added.txt'), await listed()], [null, 'Grace,Vino']);
+  const here = await turn(gone);
+  assert.deepEqual([await file('Set/Added.txt'), await listed()], ['added', 'Added,Grace,Vino']);
+  await bus.kv.put('lyrics/song', 'Set/Added.txt');
+  await refused(turn(here), 'busy');
+  await bus.kv.put('lyrics/song', 'Set/Vino.xml');
+  await bus.kv.put('lyrics/index', 0);
+  await ask('upload', { folder: 'Set', name: 'Added.txt', text: 'more' });
+  await refused(turn(here), 'exists');
+  await ask('upload', { folder: 'Set', name: 'Other.txt', text: 'other' }).then(turn);
+
+  // An upload over a song gives the old one back.
+  await ask('upload', { folder: 'Set', name: 'Added.txt', text: 'over' }).then(turn);
+  assert.equal(await file('Set/Added.txt'), 'more');
+
+  // A title that is in the file too, and a plain rename; the loaded song follows.
+  const retitled = await ask('rename', { path: 'Set/Vino.xml', title: 'Chlieb' });
+  assert.match(await file('Set/Chlieb.xml'), /Chlieb/);
+  const named = await turn(retitled);
+  assert.deepEqual([await file('Set/Vino.xml'), await file('Set/Chlieb.xml')], [XML, null]);
+  assert.equal(await bus.kv.fetch('lyrics/song'), 'Set/Vino.xml');
+  await turn(named);
+  assert.match(await file('Set/Chlieb.xml'), /Chlieb/);
+  const folder = await ask('rename', { path: 'Set/Deep', name: 'Deeper' });
+  await turn(folder);
+  assert.equal(await file('Set/Deep/Low.txt'), 'low\n');
+
+  // Deleted: a song, and a folder with its songs, which stays when something was added to it since.
+  const deleted = await ask('delete', { path: 'Set/Grace.txt' });
+  await ask('save', { path: 'Set/Grace.txt', text: 'another', base: null });
+  await refused(turn(deleted), 'exists');
+  await ask('delete', { path: 'Set/Grace.txt' });
+  await turn(deleted);
+  assert.equal(await file('Set/Grace.txt'), 'Theirs');
+  await refused(turn(deleted), 'not-found');
+  const set = await turn(await ask('delete', { path: 'Set/Deep' }));
+  assert.equal(await file('Set/Deep/Low.txt'), 'low\n');
+  assert.equal((await ask('folder', 'Set/Deep')).length, 1);
+  await ask('upload', { folder: 'Set/Deep', name: 'b.txt', text: 'b' });
+  await refused(turn(set), 'exists');
+  await refused(ask('restore', { path: '../x.txt', raw: 'x', base: null }), 'failed');
+});

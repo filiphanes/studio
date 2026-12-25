@@ -138,25 +138,6 @@ export function placeIn(items, cue, at) {
   return { order: orderAt(numbered, i), moved: numbered.filter((x, n) => x.order !== others[n].order).map(({ id, order }) => ({ id, order })) };
 }
 
-/** Whether two JSON values are equal, whatever the order of their objects' keys. */
-export function same(a, b) {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
-  const ka = Object.keys(a).filter((k) => a[k] !== undefined);
-  const kb = Object.keys(b).filter((k) => b[k] !== undefined);
-  return ka.length === kb.length && ka.every((k) => same(a[k], b[k]));
-}
-
-/** The merge patch (RFC 7386) that turns `before` into `after`, field by field (a removed field is null); null when they are the same. */
-export function patchOf(before = {}, after = {}) {
-  const patch = {};
-  for (const k of new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])) {
-    if (!same(before?.[k], after?.[k])) patch[k] = after?.[k] === undefined ? null : after[k];
-  }
-  return Object.keys(patch).length ? patch : null;
-}
-
 /** A whole list read from KV once (a test, a tool): its record with its cues in order, or undefined. */
 export async function readRundown(kv, id) {
   const list = await kv.fetch(listKey(id));

@@ -104,6 +104,7 @@
   "properties": {
     "channel/ograf/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.renderer",
       "descriptionKey": "schemas.renderer.description.help",
       "required": [

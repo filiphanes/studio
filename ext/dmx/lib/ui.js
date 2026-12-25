@@ -316,10 +316,16 @@ export function programmerWriter(ctx) {
   };
 }
 
+/** The keys that the engine deletes with a record: a cuelist's cues, for the undo (public/undo.js `along`). */
+function goesWith(key) {
+  const k = parseKey(key);
+  return k?.type === 'record' && k.kind === 'cuelist' ? [`dmx/cue/${k.id}/*`] : undefined;
+}
+
 /** Write a whole record; a record this client has not seen yet is created (refused if it appeared meanwhile). */
 export function putRecord(ctx, key, value) {
   const create = !ctx.kv.entry(key);
-  return ctx.kv.write(key, value, { create, message: (err) => ctx.t('write.failed', { key, error: err.message }) });
+  return ctx.kv.write(key, value, { create, along: goesWith(key), message: (err) => ctx.t('write.failed', { key, error: err.message }) });
 }
 
 /** Merge fields into a record: the engine applies the patch to its current value. */
@@ -330,8 +336,8 @@ export function patchRecord(ctx, key, patch) {
 
 /** Delete a record, and with an effect the links of its fields: they would drive the next effect with its number. */
 export async function removeRecord(ctx, key) {
-  const gone = await ctx.kv.write(key, undefined);
   const k = parseKey(key);
+  const gone = await ctx.kv.write(key, undefined, { along: goesWith(key) });
   if (gone === null || k?.type !== 'record' || k.kind !== 'effect') return gone;
   const rules = await ctx.kv.fetchAll(`${RULE_PREFIX}*`).catch(() => new Map());
   for (const [rule, r] of rules) if (linksEffect(r, k.id)) ctx.kv.write(rule, undefined);

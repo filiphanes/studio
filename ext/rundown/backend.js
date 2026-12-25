@@ -63,7 +63,7 @@
  * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
  *           become the active one. The Media panel makes its playlists this way.
- *           rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? } → { id, list, rundown, title } — append
+ *           rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? } → { id, key, list, rundown, title } — append
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
@@ -92,9 +92,9 @@ import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as
 import { groupOf, isGroup, isOn, lengthIn, nextIndex, seek, subcueFrom, subcuesOf } from './groups.js';
 import { isPlannedTime, nextPlanned } from './planned.js';
 import { createRunning } from './running.js';
-import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, same, split } from './store.js';
+import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
-import { fold, formatTimeOfDay, isObj } from '../../public/util.js';
+import { fold, formatTimeOfDay, isObj, same } from '../../public/util.js';
 import { resolveLink, splitLink } from '#link';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
@@ -845,8 +845,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       const cue = { id: newCueId(rec.items), ...built, ...extrasOf(payload), ...(group ? { parent: group.id } : {}) };
       const room = group ? subcuesOf(rec.items, group).length : rec.items.length;
       const at = (group ? rec.items.indexOf(group) + 1 : 0) + (Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, room) : room);
-      await params.set(cueKey(listId, cue.id), { ...cueValue(cue), order: await placeAt(listId, rec.items, cue, at) });
-      return { id: cue.id, list: listId, rundown: rec.name ?? listId, title: built.title ?? '' };
+      const key = cueKey(listId, cue.id);
+      await params.set(key, { ...cueValue(cue), order: await placeAt(listId, rec.items, cue, at) });
+      return { id: cue.id, key, list: listId, rundown: rec.name ?? listId, title: built.title ?? '' };
     };
     return queued(add);
   });

@@ -7,6 +7,7 @@
  *   await files.put('notes.txt', 'hello')     → { path, size, sha256, url }   (string, Blob/File, ArrayBuffer, or JSON-able object)
  *   await files.upload(fileInput.files[0], 'backgrounds')   → same, named after the File
  *   await files.remove('notes.txt')           (files or whole folders)
+ *   await files.restore('notes.txt', trash)   a deleted one, back in its place: `trash` is in the reply of `remove`, for a day
  *   await files.rename('a/old.jpg', 'new.jpg') → { path, from, url }   a new name in the same folder (never moves it,
  *                                             never replaces an existing name)
  *   files.onChange(({ op, path, size }) => …) → unsubscribe; fires for writes from any client or backend
@@ -47,9 +48,25 @@ async function check(res) {
   throw Object.assign(new Error(msg), { status: res.status });
 }
 
-export function createFiles(namespace, { bus = null, base = '', headers = {} } = {}) {
+/**
+ * `onEdit({ title, send })` is told of every rename and deletion, and how to take it back (public/undo.js `did`).
+ */
+export function createFiles(namespace, { bus = null, base = '', headers = {}, onEdit = null } = {}) {
   const url = (p = '') => `${base}/files/${namespace}/${encodePath(p)}`;
   // `headers` go with the changes (a backend's files token, sdk/node/files.js): never to another namespace (`in`).
+  const change = async (method, p, body, more) => (await check(await fetch(url(p), { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }), ...more }, ...(body && { body: JSON.stringify(body) }) }))).json();
+  const remove = (p, version) => change('DELETE', p, null, version && { 'if-match': version });
+  const rename = (p, name) => change('PATCH', p, { name });
+  const restore = (p, trash) => change('PATCH', p, { restore: trash });
+  // Each names what takes it back, whose own reverse is the other one again.
+  const nameOf = (p) => p.split('/').filter(Boolean).pop();
+  const removed = (p, { trash }) => trash && { title: nameOf(p), send: async () => restored(p, await restore(p, trash)) };
+  const restored = (p, { etag }) => ({ title: nameOf(p), send: async () => removed(p, await remove(p, etag)) });
+  const renamed = ({ path, from }) => path !== from && { title: nameOf(path), send: async () => renamed(await rename(path, nameOf(from))) };
+  const edited = (reply, action) => {
+    if (action) onEdit?.(action);
+    return reply;
+  };
   const api = {
     namespace,
     url,
@@ -64,11 +81,18 @@ export function createFiles(namespace, { bus = null, base = '', headers = {} } =
       return (await check(await fetch(url(p), { method: 'PUT', body: payload, headers: { ...headers, 'content-type': contentType } }))).json();
     },
     upload: (file, dir = '') => api.put(dir ? `${dir.replace(/\/+$/, '')}/${file.name}` : file.name, file),
-    remove: async (p) => (await check(await fetch(url(p), { method: 'DELETE', headers }))).json(),
-    rename: async (p, name) => (await check(await fetch(url(p), { method: 'PATCH', body: JSON.stringify({ name }), headers: { ...headers, 'content-type': 'application/json' } }))).json(),
+    remove: async (p) => {
+      const reply = await remove(p);
+      return edited(reply, removed(p, reply));
+    },
+    rename: async (p, name) => {
+      const reply = await rename(p, name);
+      return edited(reply, renamed(reply));
+    },
+    restore,
     /** fn({ op, path }) for every change in this namespace (the hub's event.<ns>.file event). */
     onChange: (fn) => (bus ? bus.subscribe(`event/${namespace}/file`, (e) => fn(e?.data ?? {})) : () => {}),
-    in: (ns) => createFiles(ns, { bus, base }),
+    in: (ns) => createFiles(ns, { bus, base, onEdit }),
   };
   return Object.freeze(api);
 }

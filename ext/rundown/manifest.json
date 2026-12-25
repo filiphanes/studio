@@ -165,6 +165,7 @@
     },
     "rundown/list/*": {
       "type": "object",
+      "undo": true,
       "titleKey": "schemas.list",
       "properties": {
         "name": {
@@ -227,6 +228,7 @@
     },
     "rundown/list/*/cues/*": {
       "type": "object",
+      "undo": true,
       "properties": {
         "order": {
           "type": "number",
@@ -467,6 +469,11 @@
     "error": {}
   },
   "contributes": {
+    "shell.inUse": {
+      "records": {
+        "module": "in-use.js"
+      }
+    },
     "media.playlists": {
       "rundown": {
         "list": "rundown/@lists",

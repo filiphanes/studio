@@ -12,6 +12,8 @@
 import { coerce, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
 import { CODES, fail } from '../../public/codes.js';
 
+export { mergePatch } from '../../public/util.js';
+
 // The manifest is static for a backend's life, so a key's resolved schema is frozen after its first use.
 const RESOLVED_MAX = 10_000;
 
@@ -23,22 +25,6 @@ export const failure = fail;
  * code when it is one of the bus's (codes.js), and is `invalid` otherwise, with the handler's message.
  */
 export const refusal = (err) => (typeof err?.code === 'string' && Object.hasOwn(CODES, err.code) ? err : fail('invalid', err?.message ?? String(err)));
-
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-/**
- * `patch` merged into `target` (JSON Merge Patch, RFC 7386): an object's fields merge into the target's, a null
- * field removes one, and anything else replaces the target. What a `?merge` set request applies.
- */
-export function mergePatch(target, patch) {
-  if (!isObject(patch)) return patch;
-  const out = isObject(target) ? { ...target } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete out[key];
-    else out[key] = mergePatch(out[key], value);
-  }
-  return out;
-}
 
 export function createValues({ id, kv, events, properties = {}, warn = console.warn }) {
   const entries = schemaEntries([{ id, properties }]);
