@@ -60,7 +60,7 @@ test(
 
     const open = async (id, panes) => {
       await page.navigate(`http://127.0.0.1:${hub.port}/${id}`);
-      await until(() => page.eval(`document.querySelectorAll('.workspace .pane').length === ${panes}`), { what: `${id} panes` });
+      await until(() => page.eval(`document.querySelectorAll('.workspace .pane').length === ${panes} && !!globalThis.studio`), { what: `${id} panes and the end of the boot` });
       await wait(300);
     };
     const boxes = (...ids) =>

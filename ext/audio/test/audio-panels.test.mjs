@@ -225,7 +225,8 @@ test('channel: the selected strip in detail, its curve, and phantom power behind
 
   // Phantom: one tap only asks, a second one switches it.
   await tap('[data-phantom]', 60);
-  await wait(300);
+  await shows(`document.querySelector('[data-phantom]').matches('.confirming')`, 'the question');
+  await wait(350); // counted from the question: a tap within 300 ms of it is a double tap, and no answer
   assert.equal(desk.get('/ch/10/in/set/$vph'), 0);
   await tap('[data-phantom]', 60);
   await until(() => desk.get('/ch/10/in/set/$vph') === 1, { what: 'phantom power' });

@@ -68,7 +68,7 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   t.after(() => page.close());
   await page.navigate(`http://127.0.0.1:${PORT}/shell-test`);
   await until(() => page.eval(`!!document.querySelector('.bi-clock')`), { what: 'the clock panel' });
-  await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.status === 'online')()`), { what: 'page bus online' });
+  await until(() => page.eval(`(async () => (await import('/bus-client.js')).bus.status === 'online' && !!globalThis.studio)()`), { what: 'page bus online and the end of the boot' });
 
   // An empty pane is a tab with no panel: the engine renders the panel picker, and picking one mounts it.
   await page.eval(`studio.engine.setTree({ type: 'pane', id: 'p-empty', tabs: [{ id: 't-empty', panel: null }], activePanel: 't-empty' })`);
