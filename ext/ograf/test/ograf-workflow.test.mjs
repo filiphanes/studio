@@ -917,7 +917,9 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
   const saved = await request('ograf/@presetSave', { name: 'Welcome', renderer: 'main', graphicInstanceId: loaded.graphicInstanceId });
   assert.ok(saved.key);
   assert.equal(saved.preset.factory, false);
-  const record = await bus.kv.fetch(`ograf/presets/${saved.key}`);
+  // The storage takes a write and a read from two queues, so a read right after the reply may still give the record before it.
+  const stored = (ok, what) => until(async () => ok(await bus.kv.fetch(`ograf/presets/${saved.key}`)), { timeout: 5000, what });
+  const record = await stored((p) => p, 'the record');
   assert.equal(record.name, 'Welcome');
   assert.equal(record.graphic, 'text');
   assert.equal(record.data.color, '#123456');
@@ -948,14 +950,13 @@ test('graphic presets: factory v_presets and KV user presets', { timeout: 60_000
 
   // Thumbnail, rename and delete are backend writes to the same KV record.
   await request('ograf/@presetSave', { presetKey: saved.key, thumbnail: '/files/ograf/presets/welcome.png' });
-  assert.equal((await bus.kv.fetch(`ograf/presets/${saved.key}`)).thumbnail, '/files/ograf/presets/welcome.png');
+  await stored((p) => p.thumbnail === '/files/ograf/presets/welcome.png', 'the thumbnail in the record');
   assert.equal((await request('ograf/@presets')).find((p) => p.key === saved.key).thumbnailUrl, '/files/ograf/presets/welcome.png');
   await request('ograf/@presetSave', { presetKey: saved.key, thumbnail: null });
-  assert.equal((await bus.kv.fetch(`ograf/presets/${saved.key}`)).thumbnail, null);
+  await stored((p) => p.thumbnail === null, 'no thumbnail in the record');
   await request('ograf/@presetSave', { presetKey: saved.key, name: 'Welcome back' });
-  assert.equal((await bus.kv.fetch(`ograf/presets/${saved.key}`)).name, 'Welcome back');
-  assert.equal((await bus.kv.fetch(`ograf/presets/${saved.key}`)).graphic, 'text');
+  await stored((p) => p.name === 'Welcome back' && p.graphic === 'text', 'the new name in the record');
   await request('ograf/@presetDelete', { presetKey: saved.key });
-  assert.equal(await bus.kv.fetch(`ograf/presets/${saved.key}`), undefined);
+  await stored((p) => p === undefined, 'the record gone');
   assert.equal((await request('ograf/@presets')).some((p) => p.key === saved.key), false);
 });

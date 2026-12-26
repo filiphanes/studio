@@ -535,6 +535,7 @@ test('rundown/@check: what each cue would run into is found before GO, and nothi
   await bus.kv.put('rundown/active', 'show');
   /** Everything the cues' owners hold. */
   const shown = async () => Object.fromEntries((await Promise.all(['lyrics', 'media', 'rundown', 'nobody'].map((d) => bus.kv.fetchAll(`${d}/**`)))).flatMap((m) => [...m]));
+  await until(() => bus.kv.fetch('rundown/running'), { what: 'what runs, which the engine writes once after its start' });
   const before = await shown();
 
   const res = await bus.request('rundown/@check', null, { timeout: 20_000 });

@@ -70,6 +70,7 @@ test('X32: the panel, and the spectrum behind the channel’s equaliser', { time
   assert.equal(await page.eval(painted('.wc-eq canvas')), 0);
   await choose('.ws-bar select', 'bus/1');
   await until(() => desk.get('/-prefs/rta/source') === 50, { what: 'another source' });
+  await shows(`import('/bus-client.js').then(({ bus }) => ['source', 'now'].every((leaf) => bus.kv.get('audio/desk/rta/1/' + leaf) === 'bus/1'))`, 'the page knows it'); // else a press has nothing to ask for
   await click('[data-section=eq] [data-spectrum]');
   await until(() => desk.get('/-prefs/rta/source') === 2, { what: 'the channel as the source' });
   await shows(`${painted('.wc-eq canvas')} > 0.2 && ${q('[data-section=eq] [data-spectrum]')}.classList.contains('on')`, 'the spectrum behind the curve');

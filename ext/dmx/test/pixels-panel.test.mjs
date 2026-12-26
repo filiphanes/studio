@@ -191,6 +191,7 @@ test('the Inspector edits every area of a map, and ＋ takes fixtures and groups
   const add = () => button(`document.querySelector('.dmx-insp .sf-rep-table').closest('.sf-block').querySelector('.sf-add')`);
 
   // one fixture is enough for a map; the menu of the Inspector is the panel's
+  await shows(`document.querySelectorAll('.sc-tile[data-id]').length >= 3`, 'the fixtures'); // a menu has what the page knew when it was opened
   await header('Add fixtures');
   await shows(`[...document.querySelectorAll('.picker-item')].filter((b) => !b.disabled).length === 5`, 'a new map, the group and three fixtures');
   await menu('1 · Par 1');

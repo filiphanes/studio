@@ -99,8 +99,8 @@ test('a palette is made for the selected fixtures, spread in the Inspector and s
   // the strip in the picture: the first half of it is the first tone
   const at = (x, up) => page.eval(`(() => { const c = document.querySelector('.dmx-px canvas'); const w = Math.min(c.clientWidth, c.clientHeight * 16 / 9), h = w * 9 / 16; const k = devicePixelRatio || 1; return [...c.getContext('2d').getImageData(Math.round(((c.clientWidth - w) / 2 + ${x} * w) * k), Math.round(((c.clientHeight + h) / 2 - ${up}) * k), 1, 1).data].slice(0, 3); })()`);
   for (const [i, x] of [0.25, 0.6, 0.8, 0.95].entries()) {
-    const rgb = await at(x, 8);
-    assert.ok(TONES[i].every((v, c) => Math.abs(v - rgb[c]) < 6), `each as wide as its share: at ${x} it is ${rgb}`); // the canvas has a color space of its own
+    let rgb = null; // the page draws a frame in its own time, not when the lights have it; the canvas has a color space of its own
+    await until(async () => (send(shares), (rgb = await at(x, 8)), TONES[i].every((v, c) => Math.abs(v - rgb[c]) < 6)), { timeout: 5000, interval: 40, what: 'the strip' }).catch((err) => assert.fail(`${err.message}: each as wide as its share: at ${x} it is ${rgb}`));
   }
 
   await set('steps', 'share');
