@@ -2,7 +2,7 @@
 
 ## The translations
 
-Each folder in `files/bible/` is a translation, named by its id (`seb`, `kjv`). They are part of the show, and not in git or in a release, since most are licensed: copy `files/` with the show. With more than one machine, `config/files` `{ "pull": [{ "folder": "bible" }] }` keeps them the same on all of them (docs/MESH.md "Files").
+Each folder in `files/bible/` is a translation, named by its id (`seb`, `kjv`). They are part of the show, and not in git or in a release, since most are licensed: copy `files/` with the show. With more than one machine, each keeps a copy of them (docs/MESH.md "Files").
 
 - `index.json`: `{ "name", "copyright", "books": [{ "id": "jn", "abb": "Jn", "name": "Ján", "aliases": [] }] }`, the books in the order of the Bible. Use the same book ids in every translation: a cue and the parallel translation find a passage by them.
 - `<book id>.json`: `{ "1": ["verse 1", "verse 2"], "2": [] }`, the verses of each chapter.

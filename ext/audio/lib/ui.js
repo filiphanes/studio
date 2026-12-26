@@ -344,7 +344,7 @@ export function createWriter(ctx, desk, onSettled, { alone = false } = {}) {
  * musician's choice there would turn another's faders into a different mix. `desk`: one of its own for each desk.
  */
 export function remembered(ctx, name, desk = null) {
-  const key = ['audio', name, ctx.instanceId, ...(desk ? [desk.id] : [])].join('.');
+  const key = ['studio.audio', name, ctx.instanceId, ...(desk ? [desk.id] : [])].join('.');
   let value = null;
   try {
     value = localStorage.getItem(key);

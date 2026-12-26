@@ -21,21 +21,18 @@ import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { NativeSession } from '../../../sdk/node/zenoh.js';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { HOST_BIN, copyExtension } from './dmx-host-bin.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXT = path.join(ROOT, 'ext', 'dmx');
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
-const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
-const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
-const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
 
 
 async function startHub() {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-'));
   const extDir = path.join(home, 'ext');
   await fsp.mkdir(extDir);
-  // A copy without the engine sources (the hub does not follow a symlinked extension folder).
-  await fsp.cp(EXT, path.join(extDir, 'dmx'), { recursive: true, filter: (src) => !src.startsWith(path.join(EXT, 'engine')) });
+  await copyExtension(extDir);
   const [port, zenohPort] = [await freePort(), await freePort()];
   let log = '';
   const hub = spawn(BIN, [], {
@@ -429,7 +426,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     await bus.kv.put('dmx/effect/6', { rows: [{ ...row, wings: 2 }] }, { merge: true });
     await wait(300);
     await shows(51, 'after a compile');
-    const answers = bus.serve(key('size'), () => 0.6);
+    const answers = bus.serve(key('size'), () => 0.6, { reads: true });
     await answers.ready;
     await bus.request('hub/ext/restart', 'dmx');
     await shows(153, 'after a restart, as only the answer says');

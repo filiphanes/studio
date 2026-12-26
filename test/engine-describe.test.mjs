@@ -21,6 +21,7 @@ import { BIN, ROOT, exited, freePort, until } from './helpers/browser-harness.mj
 const NAMESPACE = 'show-describe';
 
 function engineBinary(id) {
+  if (id === 'dmx' && process.env.DMX_HOST_BIN) return path.resolve(process.env.DMX_HOST_BIN); // a build not installed yet
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'ext', id, 'manifest.json'), 'utf8'));
   const goos = { win32: 'windows' }[process.platform] ?? process.platform;
   const goarch = { x64: 'amd64' }[process.arch] ?? process.arch;

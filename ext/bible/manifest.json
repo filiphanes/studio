@@ -28,7 +28,7 @@
       }
     }
   },
-  "files": { "managed": [] },
+  "files": { "managed": [], "library": ["/"] },
   "backend": "backend.js",
   "outputs": [
     {

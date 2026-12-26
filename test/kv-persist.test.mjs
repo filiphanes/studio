@@ -50,12 +50,12 @@ test('the core domains are saved in core.cbor, the color palette included', { ti
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-persist-'));
   t.after(() => fsp.rm(home, { recursive: true, force: true }));
   const env = { STUDIO_KV_REPLICATE: '0' };
-  const docs = { 'palette/colors': ['#ff0000', '#00ff00'], 'config/agent/video-a': { launch: ['gst'] }, 'config/domain/keep': { hosts: ['a'] }, 'config/hub/dev': { enabled: false } };
+  const docs = { 'palette/colors': ['#ff0000', '#00ff00'], 'config/agent/video-a': { launch: ['gst'] }, 'config/files': { pull: [{ folder: 'shared/a' }] }, 'config/hub/dev': { enabled: false } };
   await withHub(home, env, async (bus) => {
     for (const [key, value] of Object.entries(docs)) await bus.kv.put(key, value);
   });
   const files = (await fsp.readdir(path.join(home, 'data', 'state'))).filter((n) => n.endsWith('.cbor'));
-  for (const name of ['palette', 'agent', 'domain', 'hub', 'catalog']) assert.ok(!files.includes(`${name}.cbor`), `no ${name}.cbor: ${files}`);
+  for (const name of ['palette', 'agent', 'files', 'hub', 'catalog']) assert.ok(!files.includes(`${name}.cbor`), `no ${name}.cbor: ${files}`);
   const state = await readState(home);
   for (const [key, value] of Object.entries(docs)) assert.deepEqual(state[key], value, key);
   await withHub(home, env, async (bus) => {

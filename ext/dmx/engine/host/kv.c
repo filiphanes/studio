@@ -1,6 +1,6 @@
 /* kv.c — the KV cache, own writes, the hub clock, events and requests
- * (see host.h). Main thread only, except the hub clock and
- * hub_token and live_token, which the hub watcher thread (main.c) uses too. */
+ * (see host.h). Main thread only, except the hub clock, which the hub
+ * watcher thread (main.c) uses too. */
 #include "host.h"
 
 #include <math.h>
@@ -238,43 +238,6 @@ uint64_t kv_delete_own(const char *key)
     if (z_delete(z_loan(H.session), z_loan(ke), &opts) < 0) LOG("delete %s failed", key);
     return ts.time;
 }
-
-/* The first liveliness token matching key (without the namespace), copied to
-   out; 0 when none answers within timeout_ms. */
-int live_token(const char *key, char *out, size_t cap, int timeout_ms)
-{
-    char k[160];
-    ns_key(k, sizeof k, key);
-    z_view_keyexpr_t ke;
-    if (z_view_keyexpr_from_str(&ke, k) < 0) return 0;
-    z_owned_closure_reply_t closure;
-    z_owned_fifo_handler_reply_t handler;
-    z_fifo_channel_reply_new(&closure, &handler, 4);
-    z_liveliness_get_options_t opts;
-    z_liveliness_get_options_default(&opts);
-    opts.timeout_ms = (uint64_t)timeout_ms;
-    if (z_liveliness_get(z_loan(H.session), z_loan(ke), z_move(closure), &opts) < 0) {
-        z_drop(z_move(handler));
-        return 0;
-    }
-    int found = 0;
-    z_owned_reply_t reply;
-    while (z_recv(z_loan(handler), &reply) == Z_OK) {
-        if (!found && z_reply_is_ok(z_loan(reply))) {
-            z_view_string_t v;
-            z_keyexpr_as_view_string(z_sample_keyexpr(z_reply_ok(z_loan(reply))), &v);
-            snprintf(out, cap, "%.*s", (int)z_string_len(z_loan(v)), z_string_data(z_loan(v)));
-            found = 1;
-        }
-        z_drop(z_move(reply));
-    }
-    z_drop(z_move(handler));
-    return found;
-}
-
-/* The hub's service token svc/studio-agent/<zid> (a new zid: a new hub process,
-   declared once its storage is up), copied to out; 0 when no hub answers. */
-int hub_token(char *out, size_t cap) { return live_token("svc/studio-agent/*", out, cap, 500); }
 
 /* ── requests ───────────────────────────────────────────────────────── */
 int bus_request(const char *key, const char *json, int timeout_ms,

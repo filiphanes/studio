@@ -9,20 +9,14 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { BIN, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { alive, crashableHub } from '../../../test/helpers/crash-hub.mjs';
+import { SKIP, copyExtension } from './dmx-host-bin.mjs';
 
-const EXT = fileURLToPath(new URL('..', import.meta.url));
-const GOOS = { darwin: 'darwin', linux: 'linux' }[process.platform];
-const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
-const HOST_BIN = path.join(EXT, 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
-const SKIP = !fs.existsSync(BIN) ? `${BIN} not found; run cargo dist` : !fs.existsSync(HOST_BIN) ? `${HOST_BIN} not found; run make -C ext/dmx/engine` : undefined;
 
 // One dimmer at slot 1; cue 1 puts it at half, cue 2 at full, both without a fade.
 const cue = (name, value) => ({ name, fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [{ fixtureId: 1, subId: 0, channelType: 1, value }] });
@@ -39,8 +33,7 @@ const RIG = {
 test('dmx: a cue fired 200 ms before a hub crash stays on stage; a stored key it no longer holds goes', { timeout: 120_000, skip: SKIP }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-survive-'));
   const extDir = path.join(home, 'ext');
-  // A copy without the engine sources (the hub does not follow a symlinked extension folder).
-  await fsp.cp(EXT, path.join(extDir, 'dmx'), { recursive: true, filter: (src) => !src.startsWith(path.join(EXT, 'engine')) && !src.startsWith(path.join(EXT, 'test')) });
+  await copyExtension(extDir);
   const hub = await crashableHub({ home, extDir });
   const artnet = dgram.createSocket('udp4');
   let bus = null;

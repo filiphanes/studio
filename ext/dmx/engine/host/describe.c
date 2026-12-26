@@ -3,7 +3,7 @@
  * are the extension folder's, served by the agents that have it, so the binary stays small (an ESP32's flash).
  *
  * The answers are constant, so they are given in the Zenoh callback, not through the main thread's queue: an
- * agent can list this engine while it replays its keys, and even while it stays inert. */
+ * agent can list this engine while it replays its keys, and even while it stands by. */
 #include "host.h"
 #include "description.h"
 

@@ -113,7 +113,7 @@ const ctxBus = {
   now: () => bus.now(),
   publish: (key, data, opts) => bus.publish(key, data, opts),
   subscribe: (key, fn) => bus.subscribe(key, fn),
-  serve: (key, fn) => bus.serve(key, fn),
+  serve: (key, fn, opts) => bus.serve(key, fn, opts),
   request: (key, data, opts) => bus.request(key, data, opts),
   alive: (pattern, fn) => bus.alive(pattern, fn),
 };

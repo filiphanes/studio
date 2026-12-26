@@ -26,7 +26,7 @@ impl Hub {
             "version": self.cfg.version, "runtime": "rust", "packaged": self.cfg.packaged,
             "host": format!("{}.local", self.cfg.mdns_name), "port": self.cfg.port, "mdns": self.mdns,
             "addresses": crate::mdns::lan_addresses(), "time": crate::events::now_ms() as u64,
-            "name": self.cfg.name, "site": self.cfg.site,
+            "name": self.cfg.name, "site": self.cfg.site, "rank": self.cfg.rank,
             "zenoh": {
                 "version": "1.10.2",
                 "zid": self.session.zid().to_string(),
@@ -100,13 +100,20 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     }
     // The show clock first: backends and stations sample it as soon as they connect.
     // An agent at a remote site takes no part in the clock election (docs/MESH.md "Sites").
-    let _clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };
+    let clock = if cfg.remote() { None } else { Some(crate::clock::start(session.clone(), cfg.rank).await?) };
     let _follow = crate::clock::follow(session.clone());
     let control = crate::control::add_control_service(ext.clone(), catalog.clone()).await?;
     crate::show::add(&control, kv.clone(), pers.clone(), cfg.clone()).await?;
-    let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone(), bus: Default::default(), hashes: Default::default(), agent: Default::default() };
-    let mdns_daemon = crate::mdns::start(&cfg);
-    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), catalog: catalog.clone(), files, mdns: mdns_daemon.is_some() });
+    let files = FileStore { root: cfg.files_dir.clone(), max_bytes: cfg.files_max_bytes, session: session.clone(), ext: ext.clone(), bus: Default::default(), hashes: Default::default(), agent: Default::default(), gone: Arc::new(crate::gone::Gone::open(cfg.data_dir.join("files-deleted.json"), cfg.namespace.clone())) };
+    let name = crate::mdns::start(cfg.clone(), clock.as_ref().map(|c| c.leads.clone()));
+    let hub = Arc::new(Hub { cfg: cfg.clone(), session: session.clone(), ext: ext.clone(), catalog: catalog.clone(), files, mdns: name.is_some() });
+    // How a page that loses its hub finds the others (public/other-hubs.js).
+    control
+        .serve_read(&format!("hub/agent/{}", session.zid()), {
+            let hub = hub.clone();
+            move |_| std::future::ready(Ok(hub.info()))
+        })
+        .await?;
 
     http.set_nonblocking(true)?;
     let listener = tokio::net::TcpListener::from_std(http)?;
@@ -140,11 +147,6 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     control.name("studio-agent").await?;
     // The files folder on the bus, for the output nodes that mirror media from it.
     hub.files.serve_bus(&cfg.name).await?;
-    // The folders `config/files` has every agent keep copied (docs/MESH.md "Files").
-    tokio::spawn({
-        let (hub, kv, cfg) = (hub.clone(), kv.clone(), cfg.clone());
-        async move { hub.files.follow_pulls(kv, cfg).await }
-    });
     // What was deleted is kept for a day, or until its space is needed.
     tokio::spawn({
         let hub = hub.clone();
@@ -152,6 +154,12 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     });
     // Last, since it may wait for the backends of a run that crashed.
     ext.start(found).await?;
+    // The library, and the folders `config/files` names, copied from the other agents (docs/MESH.md "Files"): after the
+    // extensions, which say what the library is.
+    tokio::spawn({
+        let (hub, kv, cfg) = (hub.clone(), kv.clone(), cfg.clone());
+        async move { hub.files.follow_pulls(kv, cfg).await }
+    });
 
     let mut urls = vec![format!("http://localhost:{}", cfg.port)];
     for a in crate::mdns::lan_addresses() {
@@ -189,8 +197,8 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
         ext.clean_exit();
     }
     pers.flush().await;
-    if let Some(d) = mdns_daemon {
-        let _ = d.shutdown();
+    if let Some(name) = name {
+        name.stop();
     }
     let _ = stop_tx.send(());
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), server).await;

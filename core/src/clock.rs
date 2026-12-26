@@ -87,6 +87,8 @@ pub struct Clock {
     _token: zenoh::liveliness::LivelinessToken,
     _sub: Box<dyn std::any::Any + Send>,
     _worker: tokio::task::JoinHandle<()>,
+    /// Whether this hub is the master.
+    pub leads: tokio::sync::watch::Receiver<bool>,
 }
 
 pub async fn start(session: zenoh::Session, rank: u32) -> Result<Clock> {
@@ -95,6 +97,7 @@ pub async fn start(session: zenoh::Session, rank: u32) -> Result<Clock> {
     let token = session.liveliness().declare_token(format!("clock/{rank}/{zid}")).await.map_err(|e| anyhow!("{e}"))?;
     let tokens = Arc::new(Mutex::new(BTreeSet::from([me.clone()])));
     let (tx, mut rx) = tokio::sync::watch::channel(());
+    let (leading, leads_rx) = tokio::sync::watch::channel(true);
     let t = tokens.clone();
     let sub = session
         .liveliness()
@@ -112,6 +115,7 @@ pub async fn start(session: zenoh::Session, rank: u32) -> Result<Clock> {
         let mut serving: Option<zenoh::query::Queryable<()>> = None;
         loop {
             let leads = master(&tokens.lock().unwrap()) == Some(&me);
+            leading.send_if_modified(|l| std::mem::replace(l, leads) != leads);
             if leads && serving.is_none() {
                 let by = zid.clone();
                 match session
@@ -141,7 +145,7 @@ pub async fn start(session: zenoh::Session, rank: u32) -> Result<Clock> {
             }
         }
     });
-    Ok(Clock { _token: token, _sub: Box::new(sub), _worker: worker })
+    Ok(Clock { _token: token, _sub: Box::new(sub), _worker: worker, leads: leads_rx })
 }
 
 #[cfg(test)]

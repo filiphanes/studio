@@ -9,7 +9,7 @@
 //!
 //! Files: `<ext>.cbor` holds `<ext>/…`, `config/<ext>/…` and `channel/<ext>/…`; `core.cbor` holds every other key
 //! of a core domain: `layout/…`, `keymap/…`, `timer/…`, `palette/…`, `catalog/…` and the core's `config/…`
-//! (`config/ext/…`, `config/agent/…`, `config/domain/…`, `config/hub/…`, `config/files`; see `owner`). Each is a CBOR sequence (see cbor.rs): a snapshot of
+//! (`config/ext/…`, `config/agent/…`, `config/hub/…`, `config/files`; see `owner`). Each is a CBOR sequence (see cbor.rs): a snapshot of
 //! the owner's entries, then a log of changes appended at most once per `save_every` (the latest value of each
 //! key that changed, so a fader moved a hundred times costs one entry). A file whose log outgrows its live data
 //! is rewritten (compacted) atomically, and so is one whose stale log is over a quarter of its live data on a clean
@@ -838,7 +838,6 @@ mod tests {
         assert_eq!(owner("config/.x/y"), "core");
         // The core's own names are never an extension's file.
         assert_eq!(owner("config/agent/video-a"), "core");
-        assert_eq!(owner("config/domain/media"), "core");
         assert_eq!(owner("config/hub/dev"), "core");
         assert_eq!(owner("catalog/lyrics"), "core");
         assert_eq!(owner("palette/colors"), "core");

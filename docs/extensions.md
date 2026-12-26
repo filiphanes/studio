@@ -53,13 +53,13 @@ entries that cannot work, without refusing the extension.
 | `contributes` | What it offers another extension: `{ "<owner>.<point>": { "<id>": { … } } }` (see [Contributions](#contributions)) |
 | `outputs` | Browser-source pages: `[{ "id", "url", "icon"? }]` (see [Output pages](#output-pages)) |
 | `panels` | Only for a panel module outside `panels/` or to override an icon: `[{ "id", "module", "icon" }]` |
-| `files` | `{ "managed": ["<folder>"] }`: the only folders where clients may rename and delete (see [Files](#files)) |
+| `files` | `{ "managed": ["<folder>"], "library": ["<folder>"] }`: the only folders where clients may rename and delete; the folders every machine keeps a copy of (see [Files](#files)) |
 | `http` | Path prefixes the hub forwards to the backend, only for external HTTP standards (see [HTTP endpoints](#http-endpoints)) |
 
 - **Id.** It is the manifest's `id`, else the folder's name, and every key of the extension starts with it (`<id>/…`,
   `event/<id>/…`, `files/<id>`). It must be one key chunk without dots (letters, digits, `-`, `_`); a folder that is not is
   skipped with a log message, since its keys could never exist. The core's namespaces are reserved: `agent`, `bus`,
-  `catalog`, `channel`, `clock`, `command`, `config`, `core`, `domain`, `event`, `ext`, `files`, `hub`, `keymap`, `kv`,
+  `catalog`, `channel`, `clock`, `command`, `config`, `core`, `event`, `ext`, `files`, `hub`, `keymap`, `kv`,
   `layout`, `lead`, `node`, `palette`, `panel`, `presence`, `run`, `set`, `shared`, `studio`, `svc`, `timer`.
 - **The reference** (`docs/reference/<id>.md`) is generated from `properties`, `commands` and `events` by
   `node docs/reference.mjs`. Run it after changing them: `test/docs-reference.test.mjs` fails until the files are regenerated.
@@ -360,6 +360,11 @@ in [Control and HTTP](#control-and-http).
 - **Managed folders.** With `"files": { "managed": ["media"] }` in the manifest, clients may rename and delete only inside those
   folders of the namespace (403 elsewhere; nowhere with `[]`, as for the song library and the Bibles), while the backend may change
   any of its files. Uploading (PUT) is not limited.
+- **The library.** `"files": { "library": ["songs", "media", "!media/takes"] }` names the folders that every machine running the
+  extension, or standing by for it, keeps a copy of (`"/"` is the whole namespace, `!` leaves a folder out), so a backend that
+  takes over finds its files on its own disk. Write, rename and delete them through `ctx.files`, never with `node:fs`: that is
+  what tells the other machines, and a file renamed behind the hub's back comes back under its old name
+  ([MESH.md](MESH.md) "Files").
 - **Change events:** every write or delete publishes `event/<namespace>/file` with
   `data: { op: 'put' | 'delete' | 'rename', path, size?, from? }`; `ctx.files.onChange(fn)` receives the `data`.
 - **Limits:** writes are atomic (a temporary file, then a rename), and folders are created as needed. Hidden names (`.x`) and `..`
@@ -382,6 +387,9 @@ const res = await ctx.bus.request('lyrics/@search', { q: 'grace', limit: 20 });
 
 - `bus.serve(key, async (data, key) => result)` adds an endpoint to the client's service; `stop.ready` resolves once it is
   registered. It is the same API in backends and in the browser.
+- **A wildcard query runs only endpoints that read.** Anyone can ask for everything (`GET /**` on the REST port,
+  `bus.requestAll('*/@command/*')`), so an endpoint leaves a query on a key with a `*` unanswered. One that changes nothing and should
+  answer it says so: `bus.serve(key, fn, { reads: true })`. Never set it on an endpoint that acts.
 - **To fail, throw:** `Object.assign(new Error('…'), { code: 'not-found' })` sets the code (one of
   [public/codes.js](../public/codes.js); any other is `failed`), and the requester's promise rejects with that message and
   `.code`. A request nobody answers (the backend is down) fails at once with `offline`, one unanswered in time with `timeout`; while
@@ -644,7 +652,7 @@ whole protocol.
 The bus contract (requests, error codes, the kinds of keys, KV, revisions, payloads) is [MESH.md](MESH.md) "Node contract", and set
 requests are its "Rule 1". What a client and a backend add to it:
 
-- **The client API:** `bus.request(key, data)`, `bus.requestAll(pattern)` (every answer, a Map), `bus.serve(key, fn)`, `bus.publish(key, data, { qos })`; `bus.token(key)` holds a
+- **The client API:** `bus.request(key, data)`, `bus.requestAll(pattern)` (every answer, a Map), `bus.serve(key, fn, { reads })`, `bus.publish(key, data, { qos })`; `bus.token(key)` holds a
   liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. A panel whose
   backend works only while somebody looks (meters, waveforms) holds one while it is visible: `ctx.ui.holdToken(ctx, () => key)`, with
   `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, startAt })`, `kv.set` and

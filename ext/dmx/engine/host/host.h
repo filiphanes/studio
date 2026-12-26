@@ -17,6 +17,7 @@
  *   main.c      env, session, declarations, the event queue, the loop, outputs
  *   kv.c        the KV cache, own writes (timestamped puts/deletes), the hub
  *               clock, events, requests
+ *   lead.c      which of the show's engines runs: the liveliness tokens and the election
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
  *   commands.c  set/dmx/<key>, dmx/@program and dmx/@command/<id>
@@ -77,9 +78,25 @@ void     bus_publish(const char *key, const char *json);
    NTP-style from clock/time (the elected hub, docs/MESH.md "Clock"). */
 double   hub_now_ms(void);
 void     hub_clock_sample(int burst, int timeout_ms);
-int      hub_token(char *out, size_t cap);
-int      live_token(const char *key, char *out, size_t cap, int timeout_ms);
 int64_t  mono_us(void);
+
+/* ── lead.c ─────────────────────────────────────────────────────────── */
+/* What the liveliness tokens say now. */
+typedef struct {
+    int      settled;          /* nothing has changed for a moment: a decision may rest on the rest */
+    int      linked;           /* the router knows this engine: without it, the others' tokens are unknown */
+    int      hub;              /* a hub with its storages up is there */
+    int      leads;            /* linked, and this engine is the elected one */
+    int      others;           /* the other engines of the show, running or standing by */
+    char     best[96];         /* the elected engine's token */
+    char     running[64];      /* another engine that runs (its service token), "" when there is none */
+    unsigned drops;            /* grows when the link to the hub is lost */
+    unsigned news;             /* grows when a hub appears or another engine that ran stops: time to write the keys again */
+} lead_t;
+/* Follows the tokens and declares this engine's own one. */
+int      lead_start(z_owned_liveliness_token_t *token);
+void     lead_view(lead_t *v);
+int      lead_link_open(void);  /* 0: the hub has closed the link, which `linked` says up to 10 s later */
 
 /* ── schema.c ───────────────────────────────────────────────────────── */
 typedef struct {
@@ -142,6 +159,7 @@ int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (
 /* Compose a key in the session namespace ("<ns>/<key>", or key when there is none). zenoh-pico has no namespace
    setting, so this client applies it to every key it sends, and strips it from what arrives. */
 void ns_key(char *out, size_t cap, const char *key);
+const char *local_key(const char *key);
 
 typedef struct {
     z_owned_session_t session;

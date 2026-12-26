@@ -201,6 +201,21 @@ impl Manager {
         st.manifest.managed.clone()
     }
 
+    /// The `files.library` of each extension whose backend this agent runs, or stands by for: `(id, folders)`.
+    pub fn libraries(&self) -> Vec<(String, Vec<String>)> {
+        let exts: Vec<Arc<Ext>> = self.exts.lock().unwrap().values().cloned().collect();
+        let mut out: Vec<(String, Vec<String>)> = exts
+            .iter()
+            .filter(|ext| self.runs_here(&ext.id))
+            .filter_map(|ext| {
+                let st = ext.st.lock().unwrap();
+                (st.applied && st.enabled && !st.manifest.library.is_empty()).then(|| (ext.id.clone(), st.manifest.library.clone()))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     pub fn has_extension(&self, id: &str) -> bool {
         self.exts.lock().unwrap().contains_key(id)
     }

@@ -162,7 +162,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
           return to == null ? line : (n++, line.replace(line.trim(), () => to));
         });
         if (!n) continue;
-        await replaceFile(path.join(listsDir, f), next);
+        await files.put(`lists/${f}`, next);
         log(`setlist ${f}: ${n} line(s) follow the rename`);
       } catch (err) {
         warn(`setlist ${f} does not follow the rename: ${err.message}`);
@@ -327,16 +327,9 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return text;
   }
 
-  async function replaceFile(abs, text) {
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.${process.pid}.upload`);
-    await fsp.writeFile(tmp, text, 'utf8');
-    await fsp.rename(tmp, abs);
-  }
-
   /**
-   * Write one song file through a temporary file and index it at once (the folder watcher reindexes later as well). A
-   * text that reads as no verse is refused, so a wrong file never joins the library as an empty song.
+   * Write one song file through the hub, which tells the show's other hubs (they keep a copy), and index it at once (the
+   * folder watcher reindexes later as well). A text that reads as no verse is refused, so a wrong file never joins the library as an empty song.
    * → { path, title, folder, verses }
    */
   async function writeSong(rel, text) {
@@ -347,7 +340,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       throw fail('invalid', `cannot read the song (${err.message})`);
     }
     if (!sections.length) throw fail('invalid', 'no verses found');
-    await replaceFile(safePath(rel), text);
+    await files.put(`songs/${rel}`, text);
 
     const title = path.basename(rel).replace(SONG_RE, '');
     const folder = parentOf(rel);
@@ -505,13 +498,13 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     // Never replaces another song or folder; a change of letter case renames the same entry.
     if (there && !(there.ino === st?.ino && there.dev === st?.dev)) throw fail('exists', `"${name}" is already there`);
     if (!st) return reply();
-    if (file !== raw) await replaceFile(abs, file);
+    if (file !== raw) await files.put(`songs/${from}`, file);
     if (to === from) {
       await refresh(from);
       events.emit('changed', { data: { path: from } });
       return renamed();
     }
-    await fsp.rename(abs, dst);
+    await files.rename(`songs/${from}`, name);
 
     const moved = (p) => (under(p, from, isDir) ? to + p.slice(from.length) : null);
     library = library.map((s) => {

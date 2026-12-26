@@ -7,6 +7,10 @@
 //!
 //! Replies are JSON; a failure is a Zenoh error reply whose payload is { message, code } (code: one of the words in
 //! public/codes.js; only the HTTP gateway turns it into a status). Every queryable serves broadcast-style: all matching endpoints receive a request, the first reply wins.
+//!
+//! A query on a wildcard key (GET /** on the REST port, hub/ext/*) is a read of whatever is there, so it runs only the
+//! endpoints that say they only read (`serve_read`). The others (`serve`) leave it unanswered: they run for a key
+//! without wildcards.
 use crate::payload;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -134,8 +138,25 @@ impl Service {
         Ok(())
     }
 
-    /// Adds an endpoint: `handler` answers every query on `key`.
+    /// Adds an endpoint: `handler` answers the queries on `key`, but no wildcard query, since it may act.
     pub async fn serve<F, Fut>(self: &Arc<Self>, key: &str, handler: F) -> Result<()>
+    where
+        F: Fn(Request) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Reply> + Send + 'static,
+    {
+        self.declare(key, handler, false).await
+    }
+
+    /// Adds an endpoint that only reads: it answers wildcard queries too.
+    pub async fn serve_read<F, Fut>(self: &Arc<Self>, key: &str, handler: F) -> Result<()>
+    where
+        F: Fn(Request) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Reply> + Send + 'static,
+    {
+        self.declare(key, handler, true).await
+    }
+
+    async fn declare<F, Fut>(self: &Arc<Self>, key: &str, handler: F, reads: bool) -> Result<()>
     where
         F: Fn(Request) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Reply> + Send + 'static,
@@ -146,6 +167,9 @@ impl Service {
             .session
             .declare_queryable(key)
             .callback(move |query| {
+                if !reads && query.key_expr().as_str().contains('*') {
+                    return; // dropped unanswered: the query's final reply says so
+                }
                 let handler = handler.clone();
                 let own = own.clone();
                 tokio::spawn(async move { handle(query, handler, own).await });

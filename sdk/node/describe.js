@@ -191,8 +191,8 @@ export function describe(dir, manifest, { id, backendEntry = '' } = {}) {
 export function serveDescription(bus, id, self) {
   const notFound = (what) => Object.assign(new Error(`${what} not found`), { code: 'not-found' });
   const stops = [
-    bus.serve(`${id}/@info`, () => self.info()),
-    bus.serve(`${id}/@manifest`, () => self.manifest()),
+    bus.serve(`${id}/@info`, () => self.info(), { reads: true }),
+    bus.serve(`${id}/@manifest`, () => self.manifest(), { reads: true }),
     bus.serve(`${id}/@ui/**`, (_data, key) => {
       const rel = key.slice(`${id}/@ui/`.length);
       const bytes = self.file(rel);

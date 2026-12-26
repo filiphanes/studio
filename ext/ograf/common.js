@@ -18,7 +18,7 @@ export const sourcesOf = (state) => state?.layers ?? [];
 // one persisted bit), never the layout's selection, so an automatic fix-up cannot take the Inspector away.
 // It is not panel state: nothing is kept at module scope, every panel reads the browser's value and follows
 // the same event when another panel changes it.
-const RENDERER_PREF_KEY = 'ograf.renderer';
+const RENDERER_PREF_KEY = 'studio.ograf.renderer';
 const RENDERER_PREF_EVENT = 'ograf:renderer-pref';
 
 function readRendererPref() {

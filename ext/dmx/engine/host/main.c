@@ -11,13 +11,12 @@
  * when a new agent is up it writes every key it holds again and deletes the
  * stored ones it no longer holds (hub_watch lists them, EV_HUB decides).
  *
- * One engine per show: every agent with dmx enabled starts one, and the
- * first holds lead/dmx/<rank>/<zid> (STUDIO_RANK, its agent's rank). One
- * that finds the token taken stays inert (no output, no keys, no
- * queryables) until it is stopped, instead of sending the same universes
- * twice. (Unlike gst, it does not look again once it holds its own token:
- * zenoh-pico 1.10.2 keeps every token a liveliness get returns under id 0,
- * and a later get that returns another key closes the session.) */
+ * One engine runs per show: every agent with dmx enabled starts one, and
+ * the elected one runs (lead.c). The others stand by (no output, no keys, no
+ * queryables) and take over from their hub's copy of the keys when it goes. One that
+ * runs and sees a better one (the two sides of a network split meeting again)
+ * exits with 3, and its agent starts it again as a standby. One that loses its
+ * hub while another engine stands by stops sending, since that one takes over. */
 #include "host.h"
 #include "description.h"
 #include "artnet.h"
@@ -132,7 +131,7 @@ void ns_key(char *out, size_t cap, const char *key)
 }
 
 /* The local part of a wire key: "<ns>/<key>" → "<key>" (unchanged without a namespace). */
-static const char *local_key(const char *key)
+const char *local_key(const char *key)
 {
     size_t nl = strlen(H.ns);
     return (nl && !strncmp(key, H.ns, nl) && key[nl] == '/') ? key + nl + 1 : key;
@@ -222,6 +221,7 @@ static char *stored_keys(size_t *len)
     z_get_options_t opts;
     z_get_options_default(&opts);
     opts.timeout_ms = 5000;
+    opts.target = Z_QUERY_TARGET_ALL; /* every hub's: after a split they differ */
     opts.consolidation = z_query_consolidation_none();
     z_owned_closure_reply_t closure;
     z_owned_fifo_handler_reply_t handler;
@@ -275,11 +275,15 @@ static void ask_followed(void)
 }
 
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
-   second, which hub is up (a new one gets the outputs again, EV_HUB; after a while without one, what
-   fields follow may have changed); every
+   second, whether the storages need the keys again (lead_t.news, EV_HUB) and whether a hub is back (after a while
+   without one, what fields follow may have changed); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
 /* catalog/<id> says admitted (on_catalog): set from the Zenoh thread, read by hub_watch. */
 static volatile int g_admitted;
+
+static volatile int g_rivals;   /* other engines of the show, when it last knew (still_ours) */
+static volatile int g_cut;      /* the hub has closed the link (hub_watch) */
+static unsigned g_drops;        /* lead_t.drops, when it last knew */
 
 static void on_catalog(z_loaned_sample_t *s, void *arg)
 {
@@ -298,23 +302,23 @@ static void on_catalog(z_loaned_sample_t *s, void *arg)
 
 static void *hub_watch(void *arg)
 {
-    (void)arg;
-    char seen[160] = "", now[160];
+    unsigned news = *(unsigned *)arg;
     int admitted = 0, up = 0;
     int64_t clock_at = mono_us() + 15 * 1000000LL;
     while (!H.stop) {
+        lead_t v;
+        lead_view(&v);
         int was_up = up;
-        up = hub_token(now, sizeof now);
+        up = v.linked && v.hub;
         if (up && !was_up) ask_followed();
-        if (up) {
-            if (seen[0] && strcmp(seen, now)) {
-                hub_clock_sample(3, 500);
-                ev_t *e = calloc(1, sizeof *e);
-                e->type = EV_HUB;
-                e->payload = stored_keys(&e->len); /* what the storages hold: the main thread drops what it does not */
-                push(e);
-            }
-            snprintf(seen, sizeof seen, "%s", now);
+        /* Not while another engine still runs: what it wrote last would be the newer one. */
+        if (v.settled && up && v.leads && !v.running[0] && v.news != news) {
+            news = v.news;
+            hub_clock_sample(3, 500);
+            ev_t *e = calloc(1, sizeof *e);
+            e->type = EV_HUB;
+            e->payload = stored_keys(&e->len); /* what the storages hold: the main thread drops what it does not */
+            push(e);
         }
         /* Admitted while running (docs/MESH.md "Self-description"): what it wrote before any agent stored the
            dmx domain was lost, so it writes every key again, the way it does for a new hub. */
@@ -330,7 +334,10 @@ static void *hub_watch(void *arg)
             hub_clock_sample(1, 500);
             clock_at = mono_us() + 15 * 1000000LL;
         }
-        for (int i = 0; i < 10 && !H.stop; i++) z_sleep_ms(100);
+        for (int i = 0; i < 10 && !H.stop; i++) {
+            g_cut = g_rivals && !lead_link_open(); /* only where another engine takes over */
+            z_sleep_ms(100);
+        }
     }
     return NULL;
 }
@@ -354,7 +361,7 @@ static int g_nsubs;
 static z_owned_queryable_t g_qables[MAX_DECL];
 static int g_nqables;
 static z_owned_liveliness_token_t g_token, g_engine, g_run;
-static int g_have_token, g_have_engine, g_have_run;
+static int g_have_token, g_have_run;
 
 static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 {
@@ -471,6 +478,7 @@ static int replay(void)
 static artnet_node_t *g_art;
 static int g_sacn_up;           /* 1 up, -1 failed */
 static uint8_t g_seq[CAP_IFACES];
+static int g_muted;             /* no output: another engine takes over (still_ours) */
 
 /* One frame per enabled interface, built and sent one at a time (one 512-byte
    buffer, whatever the number of interfaces). */
@@ -479,7 +487,7 @@ static void outputs(void)
     dmx_show_engine_t *se = tree_engine(H.tree);
     dmx_show_t *S = tree_show(H.tree);
     uint8_t frame[512];
-    for (int i = 0; se && i < S->n_ifaces; i++) {
+    for (int i = 0; se && !g_muted && i < S->n_ifaces; i++) {
         iface_t *f = &S->interfaces[i];
         if (!f->enabled) continue;
         int art = H.artnet_on && (!strcmp(f->protocol, "artnet") || !strcmp(f->protocol, "both"));
@@ -571,6 +579,59 @@ static int scheduled(ev_t *e)
     return 1;
 }
 
+/* ── the election (lead.c) ──────────────────────────────────────────── */
+
+/* Waits until this engine is the one to run, with a hub's storages to read the show from. 0: stopped before. */
+static int stand_by(void)
+{
+    char said[200] = "", say[200];
+    while (!H.stop) {
+        lead_t v;
+        lead_view(&v);
+        if (v.settled && v.linked) {
+            if (v.leads && v.hub && !v.running[0]) {
+                if (said[0]) LOG("no other engine runs: taking over");
+                g_rivals = v.others;
+                g_drops = v.drops;
+                return 1;
+            }
+            if (!v.leads) snprintf(say, sizeof say, "standing by: %s leads", v.best);
+            else if (v.running[0]) snprintf(say, sizeof say, "elected: waiting until %s has stopped", v.running);
+            else snprintf(say, sizeof say, "elected: waiting for a hub's storages");
+            if (strcmp(say, said)) LOG("%s", say);
+            snprintf(said, sizeof said, "%s", say);
+        }
+        ev_t *e = pop_until(mono_us() + 50000);
+        if (e) ev_free(e);
+    }
+    return 0;
+}
+
+/* Whether this engine goes on running. */
+static int still_ours(void)
+{
+    lead_t v;
+    lead_view(&v);
+    if (v.linked && !v.leads) {             /* a better token is there: no need to wait until the others settle */
+        LOG("%s leads: stepping down", v.best);
+        return 0;
+    }
+    if (g_rivals && v.linked && v.hub && v.drops != g_drops) {
+        /* the other engine has run meanwhile: what this one holds may be older than what that one wrote */
+        LOG("the hub is back: starting over from the show as it is now");
+        return 0;
+    }
+    int muted = g_rivals && (!v.linked || g_cut);
+    if (muted && !g_muted) LOG("the hub is gone and another engine stands by: no output from here on");
+    if (!muted && g_muted) LOG("the hub is there: output again");
+    g_muted = muted;
+    if (v.settled && v.linked && !g_cut) {
+        g_rivals = v.others;
+        g_drops = v.drops;
+    }
+    return 1;
+}
+
 /* ── main ───────────────────────────────────────────────────────────── */
 /* dmx/effect/<id>/@follow/<field>[/<group>/<channel type>] has a new value: the engine shows it from the next frame
    on. Nothing is compiled, stored or answered. */
@@ -627,6 +688,21 @@ static void handle(ev_t *e)
         break;
     }
     default: break;
+    }
+}
+
+/* Answers what is still queued, so no caller waits for a timeout. */
+static void drain(void)
+{
+    while (g_sched) {
+        ev_t *s = g_sched;
+        g_sched = s->next;
+        z_drop(z_move(s->q));
+        ev_free(s);
+    }
+    for (ev_t *e; (e = pop_until(0));) {
+        if (e->type == EV_QUERY) z_drop(z_move(e->q));
+        ev_free(e);
     }
 }
 
@@ -691,31 +767,18 @@ int main(void)
     /* What it is, at once (describe.c): an agent without the folder installed can list it. */
     describe_serve();
 
-    /* One engine per show: another engine's lead/dmx/<rank>/<zid> means this
-       one stays inert until it is stopped (a put naming it, a signal). */
-    {
-        const char *rv = getenv("STUDIO_RANK");
-        unsigned long rank = rv && *rv && strspn(rv, "0123456789") == strlen(rv) ? strtoul(rv, NULL, 10) : 100;
-        char other[160], ek[96], nek[160];
-        int inert = live_token("lead/dmx/*/*", other, sizeof other, 2000);
-        if (!inert) {
-            snprintf(ek, sizeof ek, "lead/dmx/%lu/%s", rank, H.svc_id);
-            ns_key(nek, sizeof nek, ek);
-            z_view_keyexpr_t eke;
-            z_view_keyexpr_from_str(&eke, nek);
-            if (z_liveliness_declare_token(z_loan(H.session), &g_engine, z_loan(eke), NULL) == 0) g_have_engine = 1;
-        }
-        if (inert) {
-            LOG("another dmx engine runs the show (%s): this one stays inert until it is stopped", other);
-            subscribe("ext/dmx/@shutdown", on_shutdown);
-            while (!H.stop) { ev_t *e = pop_until(mono_us() + 1000000); if (e) ev_free(e); }
-            if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
-            describe_stop();
-            for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
-            z_drop(z_move(H.session));
-            return 0;
-        }
+    subscribe("ext/dmx/@shutdown", on_shutdown);
+    if (lead_start(&g_engine) < 0) { LOG("cannot take part in the election"); return 1; }
+    if (!stand_by()) {
+        z_liveliness_undeclare_token(z_move(g_engine));
+        if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
+        describe_stop();
+        z_undeclare_subscriber(z_move(g_subs[0]));
+        z_drop(z_move(H.session));
+        return 0;
     }
+    lead_t was;                 /* before the keys are read: a hub that comes up meanwhile gets them again */
+    lead_view(&was);
 
     H.tree = tree_create();
     tree_set_compile_policy(H.tree, H.compile_ms >= 0 ? H.compile_ms : 50);
@@ -728,7 +791,6 @@ int main(void)
     tree_compile(H.tree);
     H.ready = 1;
 
-    subscribe("ext/dmx/@shutdown", on_shutdown);
     subscribe("dmx/timecode/@qf", on_qf);
     subscribe("dmx/effect/*/@rgb", on_frame);
     subscribe(FOLLOWED, on_follow);
@@ -747,7 +809,7 @@ int main(void)
     serve("set/dmx/**");
 
     z_owned_task_t hub_th;
-    z_task_init(&hub_th, NULL, hub_watch, NULL);
+    z_task_init(&hub_th, NULL, hub_watch, &was.news);
 
     /* The service token svc/dmx/<session zid>: a name for this session's queryables (which it lists at
        svc/dmx/<zid>/@endpoints) and the ready signal the hub waits for, so it is declared once everything is
@@ -764,8 +826,13 @@ int main(void)
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 
     int64_t period = (int64_t)(1e6 / H.tick_hz);
-    int64_t next = mono_us(), last = next;
+    int64_t next = mono_us(), last = next, look = next;
+    int stepped_down = 0;
     while (!H.stop) {
+        if (mono_us() >= look) {
+            if (!still_ours()) { stepped_down = 1; H.stop = 1; break; }
+            look = mono_us() + 100000;
+        }
         ev_t *e = pop_until(g_sched && g_sched->due < next ? g_sched->due : next);
         if (e) {
             if (!scheduled(e)) { handle(e); ev_free(e); }
@@ -790,29 +857,22 @@ int main(void)
     }
 
     LOG("stopping");
-    z_task_join(z_move(hub_th)); /* its requests use the session dropped below */
-    /* answer what is still queued, so no caller waits for a timeout */
-    while (g_sched) {
-        ev_t *s = g_sched;
-        g_sched = s->next;
-        z_drop(z_move(s->q));
-        ev_free(s);
-    }
-    for (ev_t *e; (e = pop_until(0));) {
-        if (e->type == EV_QUERY) z_drop(z_move(e->q));
-        ev_free(e);
-    }
+    drain();
+    /* The next engine waits for these tokens to go: before the join, which may wait for a request that is under way. */
     if (g_have_token) z_liveliness_undeclare_token(z_move(g_token));
-    if (g_have_engine) z_liveliness_undeclare_token(z_move(g_engine));
+    z_liveliness_undeclare_token(z_move(g_engine));
+    z_task_join(z_move(hub_th)); /* its requests use the session dropped below */
     if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
     describe_stop();
     for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
     for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
     if (g_art) artnet_destroy(g_art);
-    if (g_sacn_up > 0) sacn_output_deinit();
+    drain();
+    /* The end of an sACN stream tells its receivers to let go of the light: not when another engine carries it on. */
+    if (g_sacn_up > 0 && !stepped_down && !g_rivals) sacn_output_deinit();
     z_drop(z_move(H.session));
     tree_destroy(H.tree);
     z_condvar_drop(z_move(g_cv));
     z_mutex_drop(z_move(g_mu));
-    return 0;
+    return stepped_down ? 3 : 0;    /* an exit its agent did not ask for: it starts this engine again */
 }

@@ -7,6 +7,7 @@
 //!   hub/ext/admit      node id → its catalog record: a discovered node becomes loadable (catalog.rs)
 //!   hub/ext/forget     node id: its catalog record goes (a pending node refused, an admitted one retired)
 //!   hub/show/export, hub/show/import   the show file (show.rs)
+//!   hub/agent/<zid>    what /api/info says of this hub (hub.rs)
 //!
 //! The hub writes nothing on a client's behalf: an owned key is changed with a request to its owner
 //! (`set/<key>`, docs/MESH.md "Rule 1") and a document is put directly by the client.

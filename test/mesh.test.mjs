@@ -296,6 +296,73 @@ test('the library is one: pulled folders are copied once settled, and a delete o
   assert.equal((await fetch(`${b.base}/files/shared/notes/x.txt`, { method: 'DELETE' })).status, 404);
 });
 
+test('the library is on every hub unasked, and a hub that was away learns what was deleted and renamed', { timeout: 120_000 }, async (t) => {
+  // `songs` keeps `lib` on every agent, without `lib/takes`.
+  const withSongs = async () => {
+    const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
+    await fsp.mkdir(path.join(home, 'ext', 'songs'), { recursive: true });
+    await fsp.writeFile(path.join(home, 'ext', 'songs', 'manifest.json'), JSON.stringify({ id: 'songs', name: 'Songs', files: { library: ['lib', '!lib/takes'] } }));
+    return home;
+  };
+  const at = (home, rel) => path.join(home, 'files', 'songs', 'lib', rel);
+  const when = new Date(Math.floor(Date.now() / 1000 - 3600) * 1000);
+  const put = async (home, rel, text) => {
+    await fsp.mkdir(path.dirname(at(home, rel)), { recursive: true });
+    await fsp.writeFile(at(home, rel), text);
+    await fsp.utimes(at(home, rel), when, when);
+  };
+  const names = async (home) => (await fsp.readdir(path.join(home, 'files', 'songs', 'lib'), { recursive: true, withFileTypes: true })).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => path.relative(at(home, ''), path.join(e.parentPath, e.name))).sort();
+  const send = async (hub, rel, method, body) => (await fetch(`${hub.base}/files/songs/lib/${rel}`, { method, ...(body && { body: JSON.stringify(body) }) })).json();
+  const [homeA, homeB] = [await withSongs(), await withSongs()];
+  for (const rel of ['one.txt', 'set/two.txt', 'set/three.txt', 'gone.txt', 'old.txt', 'album/four.txt', 'takes/loud.wav']) await put(homeA, rel, `a's ${rel}`);
+  await put(homeB, 'mine.txt', "b's mine.txt");
+  const env = { STUDIO_NAMESPACE: 'show-library' };
+  const a = await startHub(t, { home: homeA, env: { ...env, STUDIO_NAME: 'a' } });
+  const startB = () => startHub(t, { home: homeB, env: { ...env, STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });
+  let b = await startB();
+  const nudge = (hub) => hub.bus.kv.put('config/files', { at: Date.now() }); // a pass now, not at the next minute
+
+  const all = ['album/four.txt', 'gone.txt', 'mine.txt', 'old.txt', 'one.txt', 'set/three.txt', 'set/two.txt'];
+  await nudge(b);
+  await until(async () => (await names(homeB)).join() === all.join(), { what: `b has the library\n${b.log()}`, timeout: 20_000 });
+  await until(async () => (await names(homeA)).join() === [...all, 'takes/loud.wav'].join(), { what: `a has b's file\n${a.log()}`, timeout: 20_000 });
+
+  // A saved file is on the other hub within seconds, and the version it replaces there is in the trash.
+  await send(a, 'one.txt', 'PUT', 'new words');
+  await until(async () => (await fsp.readFile(at(homeB, 'one.txt'), 'utf8')) === '"new words"', { what: 'the new version', timeout: 8_000 });
+  const trash = path.join(homeB, 'files', 'songs', '.trash');
+  assert.equal(await fsp.readFile(path.join(trash, (await fsp.readdir(trash))[0], 'lib', 'one.txt'), 'utf8'), "a's one.txt");
+
+  // A folder is deleted, given back and renamed on both.
+  const del = await send(a, 'set', 'DELETE');
+  assert.deepEqual([del.agents, fs.existsSync(at(homeB, 'set'))], [['b'], false]);
+  assert.deepEqual((await send(b, 'set', 'PATCH', { restore: del.trash })).agents, ['a']);
+  assert.deepEqual((await send(a, 'set', 'PATCH', { name: 'sunday' })).agents, ['b']);
+  for (const home of [homeA, homeB]) assert.deepEqual([fs.existsSync(at(home, 'set')), await fsp.readFile(at(home, 'sunday/two.txt'), 'utf8')], [false, "a's set/two.txt"]);
+
+  // While b is away: a file and a folder deleted, one renamed. b does as much when it is back, and gives nothing back to a.
+  await b.stop();
+  await send(a, 'gone.txt', 'DELETE');
+  await send(a, 'album', 'DELETE');
+  await send(a, 'old.txt', 'PATCH', { name: 'renamed.txt' });
+  const left = ['mine.txt', 'one.txt', 'renamed.txt', 'sunday/three.txt', 'sunday/two.txt'];
+  b = await startB();
+  await nudge(b);
+  await until(async () => (await names(homeB)).join() === left.join(), { what: `b learned it: ${await names(homeB)}\n${b.log()}`, timeout: 20_000 });
+  assert.ok(!fs.existsSync(at(homeB, 'album')), 'the empty folder went too');
+  await nudge(a);
+  await wait(2_000);
+  assert.deepEqual(await names(homeA), [...left, 'takes/loud.wav']);
+
+  // Put back by hand as it was, a deleted file is a file again, on both.
+  await put(homeA, 'gone.txt', "a's gone.txt");
+  await nudge(a);
+  await wait(1_500);
+  await nudge(b);
+  await until(() => fs.existsSync(at(homeB, 'gone.txt')), { what: `b has it again\n${b.log()}`, timeout: 10_000 });
+  assert.ok(fs.existsSync(at(homeA, 'gone.txt')));
+});
+
 test('a deleted file comes back from the trash, on every agent that had it', { timeout: 60_000 }, async (t) => {
   const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'a' } });
   const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });

@@ -24,8 +24,8 @@ The only part that is built, besides the two native engines.
 | `persist.rs`, `cbor.rs`, `show.rs` | state saved to `data/state/` and restored; the show file |
 | `ext.rs`, `manifest.rs`, `runtime.rs`, `supervisor.rs`, `launch.rs`, `watch.rs` | extensions: discovery, how a backend starts, restart with backoff, this machine's launch list, hot reload in dev mode |
 | `catalog.rs`, `ui.rs` | the manifests and UI that stations load, from this hub or any other (`/n/<id>/…`) |
-| `http.rs`, `files.rs`, `home.rs` | the web server; file storage at `/files` and between hubs; the app a release executable carries |
-| `clock.rs`, `mdns.rs` | the show clock; `<name>.local` |
+| `http.rs`, `files.rs`, `gone.rs`, `home.rs` | the web server; file storage at `/files` and between hubs; what was deleted from it; the app a release executable carries |
+| `clock.rs`, `mdns.rs` | the show clock; `<name>.local`, on the hub that serves it |
 | `services.rs`, `control.rs`, `events.rs`, `log.rs` | the hub's own services (`hub/…`), events, log |
 
 `core/dev` holds the developer's commands (`cargo doctor`, `cargo engines`, `cargo ci`), and `core/release` is the release tool (`cargo rel`), which also gathers what a release is made of (Node.js in `node.rs`, the third-party notices in `licenses.rs`).
@@ -47,6 +47,7 @@ Plain ES2024 with [VanJS](https://vanjs.org), no build step. [importmap.json](..
 | `shell.js`, `layout-engine.js`, `problems.js`, `presence.js` | system bar, layouts and their URLs; tiling and docking on a split tree; the ⚠ list; who is connected |
 | `panel-ctx.js`, `panel-page.js` (`panel.html`) | the `ctx` each panel receives; one panel as a page |
 | `bus-client.js`, `kv.js`, `services.js`, `keyexpr.js`, `codes.js`, `revision.js`, `payload.js`, `qos.js` | the bus and KV client, shared with the Node SDK |
+| `other-hubs.js` | a page whose hub is gone opens on another one |
 | `zenoh-native/` | our Zenoh client: the wire protocol in plain JavaScript |
 | `extensions.js`, `commands.js`, `undo.js`, `i18n.js`, `schemas.js` | the catalog of what extensions offer; the command registry and keys; what a page can undo; translations |
 | `ui-kit.js`, `table.js`, `schema-form.js`, `color-picker.js`, `icons.js`, `styles.css` | controls, tables and forms built from schemas |

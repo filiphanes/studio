@@ -24,6 +24,11 @@
       "shows",
       "gdtf",
       "media"
+    ],
+    "library": [
+      "shows",
+      "gdtf",
+      "media"
     ]
   },
   "config": {

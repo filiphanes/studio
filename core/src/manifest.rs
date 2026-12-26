@@ -6,7 +6,7 @@
 //!   commands   { "<id>": { input?, output?, keys?, scope?, safe?, idempotent? } } what an operator can run
 //!   events     { "<name>": { data?, key? } }                                    what it announces / streams
 //!   contributes { "<ext>.<point>": { "<id>": { … } } }                         what it offers another extension
-//!   backend, http, config, i18n, enabled (absent = on), files { managed }
+//!   backend, http, config, i18n, enabled (absent = on), files { managed, library }
 //!   hub  "1.2"   the versions of the hub it runs on, as Cargo writes them
 //!
 //! The resolved manifest (`resolved`, what the catalog carries) adds what the folder holds: `panels` (the panels/
@@ -26,8 +26,8 @@ use std::sync::LazyLock;
 /// domain's storage, files/<id>, event/<id>/…, config/<id>/…, data/state/<id>.cbor), so it may not be a core domain
 /// or a reserved namespace (docs/MESH.md "Rule 2") or one of these: `agent` names the launch lists
 /// (`config/agent/<name>`), `core` the core's state file.
-const RESERVED: [&str; 27] = [
-    "agent", "bus", "catalog", "channel", "clock", "command", "config", "core", "domain", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node",
+const RESERVED: [&str; 26] = [
+    "agent", "bus", "catalog", "channel", "clock", "command", "config", "core", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node",
     "palette", "panel", "presence", "run", "set", "shared", "studio", "svc", "timer",
 ];
 
@@ -56,6 +56,8 @@ pub struct Manifest {
     pub ui_set: HashSet<String>,
     pub backend_entry: String,
     pub managed: Option<Vec<String>>,
+    /// `files.library`: the folders every agent that runs the extension keeps a copy of; one with a `!` is left out.
+    pub library: Vec<String>,
     /// Why it does not run on this hub ("hub"): it stays off, whatever the show's settings say.
     pub unfit: Option<String>,
 }
@@ -99,7 +101,8 @@ pub fn read_manifest(dir_path: &Path, dir_name: &str, version: &str) -> anyhow::
     m.http_paths = m.parse_http_prefixes();
     m.ui_set = m.compute_ui_files(dir_path);
     m.backend_entry = backend_entry(get(&m.doc, "backend"));
-    m.managed = get(&m.doc, "files").get("managed").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect());
+    let folders = |k: &str| get(&m.doc, "files").get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>());
+    (m.managed, m.library) = (folders("managed"), folders("library").unwrap_or_default());
     m.unfit = m.unfit_for(version);
     Ok(Read { id, dir_name: dir_name.to_string(), dir_path: dir_path.to_path_buf(), manifest: m })
 }

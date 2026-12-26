@@ -25,11 +25,13 @@
  *
  * This file is the connection: discovery (hub-info.js), connect and reconnect, status, clock, pub/sub and
  * request. KV and services are their own modules, attached while connected. A lost link ends the session, and
- * this client opens a new one and declares everything again.
+ * this client opens a new one and declares everything again. A page whose hub stays away goes to another hub of the
+ * show (other-hubs.js).
  *
  * Browsers use the router's own WebSocket listener (zenoh-native/websocket.js), Node backends a TCP link
  * (openSession, sdk/node/zenoh). Both carry the native protocol: nothing translates.
  */
+import { followHubs } from './other-hubs.js'; // first: it stores what a page brought from another hub
 import { ConsolidationMode, QueryTarget, SampleKind } from './zenoh.js';
 import { openWebSocket } from './zenoh-native/websocket.js';
 import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
@@ -108,6 +110,7 @@ export class BusClient {
     this._manualClose = false;
     this._opening = false;
     this._stopWaiting = null; // ends the wait of `_stateBack`
+    if (!url && !openSession && this.hub === pageOrigin()) followHubs(this);
   }
 
   // ── events ──
@@ -567,9 +570,12 @@ export class BusClient {
     this._services.announce();
   }
 
-  /** Answer requests as a queryable of this client's service; returns stop() (stop.ready: declared). */
-  serve(key, fn) {
-    return this._services.serve(key, fn);
+  /**
+   * Answer requests as a queryable of this client's service; returns stop() (stop.ready: declared). `reads: true` says
+   * that `fn` changes nothing: only then does a wildcard query (requestAll) run it.
+   */
+  serve(key, fn, opts) {
+    return this._services.serve(key, fn, opts);
   }
 
   /** Every service in the studio: [{ name, id, endpoints: [{ key }] }] (liveliness svc/** + the router's admin space). */

@@ -108,7 +108,8 @@ Hubs with the same `--namespace` are one show. They find and link each other, re
 - **Linking:** scouting needs multicast; where a network filters it, `--connect tcp/<other-hub>:7447` links them. A hub without a namespace links only where it is told to.
 - **Which machine leads:** the lowest `--rank` runs each controller and serves the clock; the others stand by and take over.
 - **Which backends a machine runs** is its launch list, the document `config/agent/<name>` (`--name`): `{ "launch": ["gst"] }` runs only those, `{ "skip": ["gst"] }` all but those, and no record runs every enabled one. Its `config` sets an extension's configuration on that machine: `{ "config": { "gst": { "node": "video-b" } } }` makes the engine there a node of its own, so two video machines are two engines. The **This machine** switch in the Extensions panel edits the list of the hub the station is connected to; an extension left out says `elsewhere` there.
-- **Where state is kept:** `config/domain/<id>` = `{ "hosts": ["lighting", "foh"] }` or `{ "avoid": ["tablet-*"] }` keeps a large domain off machines that should not hold it.
+- **Files:** every machine keeps a copy of the songs, setlists, Bibles, graphics, media and lighting shows of the extensions it runs or stands by for. An upload is on the others within seconds, a file copied in by hand within about a minute; a deletion also reaches a machine that was off. The document `config/files` = `{ "pull": [{ "folder": "ograf/media", "avoid": ["tablet-*"] }] }` keeps a folder off some machines, or adds one, such as `shared/recordings`. A machine with a library of its own that joins adds it to the show's; of a file both have, the newer one stays.
+- **When the leading machine is lost,** another one leads: at once after its hub was stopped, after about 10 s without power. Open pages, outputs included, move to a running hub by themselves, 5 to 20 s after the loss. Use `http://studio.local:8080` in bookmarks, OBS and vMix: that name is always the hub that leads. The lights hold their last look for that long, and then the other machine runs them, if DMX Lighting is on there too and it reaches the same Art-Net or sACN network. The video outputs of the lost machine do not move.
 - **An operator at home** runs a hub with `--site <name>`: it serves the UI and reads the venue's state, but runs no backends and stores no extension's domain.
 
 ## Control from outside
@@ -124,7 +125,7 @@ z_sub -k 'event/**'                                          # everything that h
 ```
 
 - **State of your own:** a device or script that keeps state gets a domain with `--domain <id>`. Anything else it puts is a message, not stored.
-- **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `studio.local` (`STUDIO_MDNS_NAME`).
+- **Devices:** zenoh-pico clients join over TCP. Zenoh clients find the hub by multicast scouting; the UI is advertised over mDNS as `studio.local` (`STUDIO_MDNS_NAME`), by the hub that leads.
 - **Router tuning:** `--zenoh-config file.json5` merges Zenoh settings (compression, timeouts, access control) over the generated config. The hub's ports, plugins and KV are kept.
 
 ## Flags
@@ -139,7 +140,7 @@ z_sub -k 'event/**'                                          # everything that h
 | `--connect` / `ZENOH_CONNECT` | link to another hub's router, e.g. `tcp/10.0.0.5:7447` (repeatable) |
 | `--zenoh-config` / `ZENOH_CONFIG` | JSON5 Zenoh settings merged over the generated config |
 | `--namespace` / `STUDIO_NAMESPACE` | the show: hubs with the same one share their state (default none) |
-| `--name` / `STUDIO_NAME` | this agent's name, for the catalog, placement and launch list (default: the host name) |
+| `--name` / `STUDIO_NAME` | this agent's name, for the catalog, its launch list and `config/files` (default: the host name) |
 | `--rank <n>` / `STUDIO_RANK` | this hub's place in the show's elections (default 100; the lowest leads) |
 | `--site <site>` / `STUDIO_SITE` | this hub's site (default `venue`); a hub at another site serves operators only |
 | `--no-replicate` / `STUDIO_KV_REPLICATE=0` | do not align the KV with other hubs in the same namespace (on by default) |
@@ -155,7 +156,7 @@ z_sub -k 'event/**'                                          # everything that h
 | `STUDIO_ROOT`, `STUDIO_CACHE` | where the app's own files are, and where a release executable unpacks them |
 | `STUDIO_SAVE_MS`, `STUDIO_WATCH_MS`, `STUDIO_FILES_MAX_MB` | state save delay (20), dev-mode poll interval (2000), upload limit (2048) |
 | `STUDIO_DEPARTED_MS` | how long an agent is gone before the others delete its status records (60000) |
-| `STUDIO_FILES_RESERVE_MB` | free space a pulled folder (`config/files`) leaves on the files disk (1024) |
+| `STUDIO_FILES_RESERVE_MB` | free space that copies from other machines leave on the files disk (1024) |
 
 ## Performance
 

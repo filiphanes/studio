@@ -7,7 +7,7 @@ The song library is part of the show. It is not in git or in a release: copy `fi
 - `files/lyrics/songs/` holds the songs: text, Markdown, OpenLyrics, OpenSong or ProPresenter JSON, in any folders ([format.js](format.js) reads them).
 - `files/lyrics/lists/*.txt` holds setlists, one song path per line. The Rundown's header imports one as song cues, once: later edits of the list do not change the rundown.
 
-A change on disk is picked up by itself, also by the loaded song and the verse on air. With more than one machine, `config/files` `{ "pull": [{ "folder": "lyrics" }] }` keeps the library the same on all of them (docs/MESH.md "Files").
+A change on disk is picked up by itself, also by the loaded song and the verse on air. With more than one machine, each keeps a copy of both folders (docs/MESH.md "Files").
 
 **Files dropped on the Songs panel** go into the open folder: .txt, .md, .xml or .json, where a file of the same name is replaced, a file that reads as no verses or is larger than 512 KB is refused, and text that is not UTF-8 is read as Windows-1250. A rename keeps the file's format and folder, and a name is never reused. Cues that load a renamed song, or a song in a renamed folder, follow it, and so does the loaded song.
 

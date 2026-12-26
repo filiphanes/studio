@@ -74,8 +74,10 @@ Hubs (agents) with the same `--namespace` are one show, and every domain is repl
 - **A message for one process names it,** since every machine hears every put.
 - **A status record is one agent's word,** and counts only while that agent is up: read them merged, with `extensionStatus` or `public/agent-records.js`.
 - **Where a backend runs is the machine's launch list** (`config/agent/<name>`), never a check in the extension.
+- **A file the next leader needs is in `files.library`** (the manifest), and is written, renamed and deleted through `ctx.files`, never with `node:fs`: the other machines hear of it only that way.
+- **A browser storage key starts with `studio.`:** those go along when a page moves to another hub.
 - **A remote site (`--site`) holds operators only:** no clock, no backends, no extension domains.
-- After touching the router, persistence, the clock, the catalog or the host's lifecycle, run the two-hub tests: `test/mesh.test.mjs`, `leadership`, `clock-election`.
+- After touching the router, persistence, the clock, the catalog or the host's lifecycle, run the two-hub tests: `test/mesh.test.mjs`, `leadership`, `takeover`, `clock-election`.
 
 ## Extensions
 

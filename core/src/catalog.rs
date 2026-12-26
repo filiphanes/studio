@@ -13,8 +13,7 @@
 //! and recorded. A panel runs in the shell's origin with the full bus, so nothing of a pending node reaches a
 //! station: the gateway (`/n/<id>/…`, ui.rs) serves an admitted node's UI files only, from the agent's cache
 //! (`data/catalog/<id>/<hash>/`), fetching each on first use with `get <id>/@ui/<path>`. An admitted node also gets
-//! a storage for its domain and its state is saved, like an installed extension's, where placement allows it
-//! (`config/domain/<id>`, see `hosts_here`).
+//! a storage for its domain and its state is saved, like an installed extension's.
 //!
 //! Every agent serves `<id>/@ui/**` for the extensions it installed, so another agent's gateway can load an
 //! extension that no node describes (a panel-only one, a disabled one) from wherever it is installed.
@@ -152,7 +151,7 @@ impl Catalog {
             .await
             .map_err(|e| anyhow!("{e}"))?;
         self._subs.lock().unwrap().push(Box::new(sub));
-        // A node admitted on another agent: this agent stores its domain too (placement allowing).
+        // A node admitted on another agent: this agent stores its domain too.
         let me = Arc::downgrade(self);
         let sub = self
             .kv
@@ -287,7 +286,7 @@ impl Catalog {
         self.admitted.lock().unwrap().contains(id)
     }
 
-    /// Stores an admitted node's domain and restores its saved keys, once, where placement allows it.
+    /// Stores an admitted node's domain and restores its saved keys, once.
     async fn host(&self, id: &str, rec: &Value) {
         self.admitted.lock().unwrap().insert(id.to_string());
         if self.hosted.lock().unwrap().contains(id) {
@@ -295,10 +294,6 @@ impl Catalog {
         }
         if self.cfg.remote() {
             return; // an agent at a remote site stores no node's domain (docs/MESH.md "Sites")
-        }
-        let placement = self.kv.get(&format!("config/domain/{id}")).await;
-        if !hosts_here(placement.as_ref(), &self.cfg.name) {
-            return info!("node {id}: its domain is placed elsewhere (config/domain/{id}); not stored here");
         }
         if !self.hosted.lock().unwrap().insert(id.to_string()) {
             return;
@@ -338,41 +333,9 @@ impl Catalog {
     }
 }
 
-/// Placement (docs/MESH.md "Placement"): whether this agent stores a node's domain. No record: every agent does.
-/// `hosts` names the agents that do; otherwise any agent whose name matches no `avoid` pattern (`*` is a wildcard)
-/// does. An installed extension's domain is always stored by its own agent, whatever the record says.
-pub fn hosts_here(placement: Option<&Value>, name: &str) -> bool {
-    let Some(p) = placement else { return true };
-    let names = |k: &str| p.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
-    let hosts = names("hosts");
-    if !hosts.is_empty() {
-        return hosts.contains(&name);
-    }
-    !names("avoid").iter().any(|pat| glob(pat, name))
-}
-
-fn glob(pat: &str, s: &str) -> bool {
-    match pat.split_once('*') {
-        None => pat == s,
-        Some((head, rest)) => s.strip_prefix(head).is_some_and(|tail| (0..=tail.len()).filter(|&i| tail.is_char_boundary(i)).any(|i| glob(rest, &tail[i..]))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn placement() {
-        assert!(hosts_here(None, "foh"));
-        let p = json!({ "hosts": ["lighting", "foh"], "avoid": ["foh"] });
-        assert!(hosts_here(Some(&p), "foh"), "hosts wins over avoid");
-        assert!(!hosts_here(Some(&p), "video"));
-        let p = json!({ "avoid": ["tablet-*", "*-spare"] });
-        assert!(!hosts_here(Some(&p), "tablet-3") && !hosts_here(Some(&p), "foh-spare"));
-        assert!(hosts_here(Some(&p), "lighting"));
-        assert!(glob("*", "") && glob("a*b*c", "aXbYc") && !glob("a*b", "ab-"));
-    }
 
     #[test]
     fn ui_paths_stay_inside() {

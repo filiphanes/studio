@@ -11,6 +11,7 @@ mod control;
 mod events;
 mod ext;
 mod files;
+mod gone;
 mod home;
 mod http;
 mod hub;

@@ -56,7 +56,7 @@ pub fn import_keys(doc: &Value) -> Result<Vec<(String, Value)>, String> {
 
 pub async fn add(svc: &Arc<Service>, kv: Kv, pers: Persist, cfg: Arc<Config>) -> anyhow::Result<()> {
     let (k, p, c) = (kv.clone(), pers.clone(), cfg.clone());
-    svc.serve("hub/show/export", move |_r| {
+    svc.serve_read("hub/show/export", move |_r| {
         let (k, p, c) = (k.clone(), p.clone(), c.clone());
         async move { Ok(export(&k, &p, &c).await) }
     })

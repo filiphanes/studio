@@ -9,8 +9,10 @@
  *
  *   const services = new Services({ name })
  *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
- *   const stop = services.serve(key, fn)             fn(data, key, { parameters }) → result; throw to fail (err.code =
- *                                                    code). data is null without a payload
+ *   const stop = services.serve(key, fn, { reads })  fn(data, key, { parameters }) → result; throw to fail (err.code =
+ *                                                    code). data is null without a payload. A query on a wildcard key
+ *                                                    runs fn only with `reads: true` (fn changes nothing); any other
+ *                                                    endpoint leaves it unanswered
  *   await stop.ready                                 the queryable is declared at the hub
  *   await listServices(session)                      [{ name, id, endpoints: [{ key }] }]
  *   replyError(replyError)                           the Error an error reply carries
@@ -111,7 +113,7 @@ export class Services {
     this._deferred = deferred; // no token before announce()
     this._held = false; // announce() was called: the token stays, served endpoints or not
     this.id = randomId();
-    this._endpoints = new Set(); // { key, fn, queryable, ready, resolveReady, gen }
+    this._endpoints = new Set(); // { key, fn, reads, queryable, ready, resolveReady, gen }
     this._session = null;
     this._token = null; // svc/<name>/<id>, held while something is served
   }
@@ -143,9 +145,9 @@ export class Services {
     }
   }
 
-  serve(key, fn) {
+  serve(key, fn, { reads = false } = {}) {
     if (!isValidKey(key, true)) throw new TypeError(`invalid key "${key}"`);
-    const ep = { key, fn, gen: 0, queryable: null };
+    const ep = { key, fn, reads, gen: 0, queryable: null };
     ep.ready = new Promise((r) => (ep.resolveReady = r));
     this._endpoints.add(ep);
     if (this._session) this._declare(ep);
@@ -202,9 +204,10 @@ export class Services {
 
   /** Runs the endpoint and answers with its result or its error ({ message, code }), then finalizes the query. */
   _handle(ep, query) {
+    const key = query.keyExpr().toString();
+    if (key.includes('*') && !ep.reads) return void query.finalize().catch(() => {});
     const payload = query.payload();
     const data = payload ? decode(payload.toBytes(), query.encoding()) : null;
-    const key = query.keyExpr().toString();
     const replyKey = ep.key.includes('*') ? key : ep.key;
     Promise.resolve()
       .then(() => ep.fn(data, key, { parameters: query.parameters?.() ?? '' }))

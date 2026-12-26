@@ -48,7 +48,7 @@ pub struct Config {
     /// default; --no-replicate (STUDIO_KV_REPLICATE=0) turns it off.
     pub kv_replicate: bool,
     /// This agent's name (--name, STUDIO_NAME; default: the host name as one key chunk): what it signs in the
-    /// catalog records of the extensions it installed, and how placement names it.
+    /// catalog records of the extensions it installed, and how its launch list and `config/files` name it.
     pub name: String,
     /// This agent's site (--site, STUDIO_SITE; default `venue`, docs/MESH.md "Sites"). An agent at another site holds
     /// operators only: no clock, no backends, no storage of an extension's or a node's domain.

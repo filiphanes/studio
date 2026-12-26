@@ -76,8 +76,9 @@ Playout drives the node named in `config/playout/node`.
 Two machines run two engines under two names: each machine's launch list names its engine (`config/agent/video-b` =
 `{ "launch": ["gst"], "config": { "gst": { "node": "video-b" } } }`, over the manifest's `config`; the agent restarts the
 engine when it changes). An engine holds its name with the liveliness token `lead/gst/<node>/<rank>/<zid>` (`STUDIO_RANK`,
-its agent's rank, 100 when unset): one that finds the name held stays inert until it is stopped, and of two that start
-together, the lower rank, then the lower zid, runs.
+its agent's rank, 100 when unset): one that finds the name held stays inert until it is stopped, also when the
+first one goes (why: docs/MESH.md "Controller leadership"), and of two that start together, the lower rank, then the lower
+zid, runs.
 
 `gst/status` says what a node can do: its capabilities, GPU, clock, and `httpUrl`, its agent's address on this machine
 (`STUDIO_HTTP_URL`), which a controller resolves relative page URLs against. `gst/devices` lists its capture devices.

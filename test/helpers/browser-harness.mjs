@@ -192,13 +192,13 @@ export function cdp(wsUrl, { width = 1720, height = 980 } = {}) {
  * Start the hub executable on a scratch home seeded with `seed` as its saved state (`data/state/`), retrying a
  * couple of times (a port can be taken between `freePort` and the listen). `setup(home)` prepares anything else
  * the test needs before the hub starts; `env` overrides environment variables (or is a function of the home
- * folder); `home` reuses an existing folder. `stop({ keep })` is safe to call more than once.
+ * folder); `home` reuses an existing folder, `port` that port. `stop({ keep })` is safe to call more than once.
  */
-export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, setup, home: reuse, attempts = 3 } = {}, attempt = 0) {
+export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, setup, home: reuse, port: wanted, attempts = 3 } = {}, attempt = 0) {
   const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), prefix)));
   if (seed && Object.keys(seed).length) await writeState(home, seed);
   if (setup) await setup(home);
-  const port = await freePort();
+  const port = wanted ?? (await freePort());
   let log = '';
   let hub = null;
   try {
@@ -228,12 +228,13 @@ export async function startHub({ seed = {}, prefix = 'studio-test-', env = {}, s
       if (hub.exitCode == null) hub.kill('SIGKILL');
     }
     if (!reuse) await fsp.rm(home, { recursive: true, force: true });
-    if (attempt + 1 < attempts) return startHub({ seed, prefix, env, setup, home: reuse, attempts }, attempt + 1);
+    if (attempt + 1 < attempts) return startHub({ seed, prefix, env, setup, home: reuse, port: wanted, attempts }, attempt + 1);
     throw new Error(`${err.message}\n${log}`);
   }
   return {
     home,
     port,
+    pid: hub.pid,
     logs: () => log,
     async stop({ keep = false } = {}) {
       if (hub.exitCode == null) {

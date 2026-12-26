@@ -7,14 +7,16 @@
 //! specs name from whichever agent has the newest copy (docs/MESH.md "Files"). A GET or HEAD of a file this agent
 //! does not have is answered from that agent too (`serve_remote`): streamed range by range, nothing kept here. A
 //! directory listing holds every agent's entries (`remote_lists`): one only another agent has carries its `agent`. A
-//! delete or rename of a file is sent to every agent (`forward`, `bus_change`), so the copies of that version follow,
-//! and the folders `config/files` names in `pull` are kept copied from the other agents (`follow_pulls`).
+//! delete or rename is sent to every agent (`forward`, `bus_change`), so the copies of that version follow. The library
+//! (`files.library` in a manifest) and the folders `config/files` names in `pull` are kept copied from the other agents
+//! (`follow_pulls`), and what was deleted while an agent was away goes there when it is back (gone.rs).
 //!
 //! A deleted file or folder is moved to `<ns>/.trash/<id>/<path>`, which nothing lists or serves, and the reply names the
 //! id: PATCH {"restore": id} on the same path puts it back, on every agent that has it there. It is kept for `TRASH_KEEP`,
 //! or until its space is needed (`empty_trash`).
 use crate::events::{self, Event};
 use crate::ext::Manager;
+use crate::gone::{Entry, Gone, Log};
 use crate::warn;
 use crate::http::{mime_of, not_modified, parse_range, send_json, serve_file, set_cors};
 use axum::body::Body;
@@ -26,6 +28,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use tokio::io::AsyncWriteExt;
+use zenoh::qos::Priority;
+use zenoh::sample::Locality;
 
 static NS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
 static RENAME_BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[/\\\x00-\x1f\x7f]").unwrap());
@@ -45,6 +49,8 @@ pub struct FileStore {
     pub hashes: Hashes,
     /// This agent's name, once `serve_bus` runs: its own `@files` answer is not another agent's listing.
     pub agent: std::sync::OnceLock<String>,
+    /// What was deleted (gone.rs).
+    pub gone: Arc<Gone>,
 }
 
 /// `<ns>/<path>` → (size, mtime ms, SHA-256 hex; empty while it is being computed). An entry counts only while the
@@ -191,10 +197,10 @@ async fn newest_remote(session: &zenoh::Session, path: &str) -> Option<(String, 
     best
 }
 
-/// `length` bytes of `path` at `offset` from `agent`.
-async fn remote_range(session: &zenoh::Session, agent: &str, path: &str, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+/// `length` bytes of `path` at `offset` from `agent`. The reply travels at the query's `priority`.
+async fn remote_range(session: &zenoh::Session, agent: &str, path: &str, offset: u64, length: u64, priority: Priority) -> Result<Vec<u8>, String> {
     let request = json!({ "path": path, "offset": offset, "length": length }).to_string();
-    let replies = session.get(format!("@files/{agent}")).payload(request).timeout(RANGE_TIMEOUT).await.map_err(|e| e.to_string())?;
+    let replies = session.get(format!("@files/{agent}")).payload(request).priority(priority).timeout(RANGE_TIMEOUT).await.map_err(|e| e.to_string())?;
     let reply = replies.recv_async().await.map_err(|_| format!("{agent} did not answer"))?;
     match reply.result() {
         Ok(sample) => Ok(sample.payload().to_bytes().into_owned()),
@@ -205,8 +211,8 @@ async fn remote_range(session: &zenoh::Session, agent: &str, path: &str, offset:
 /// How often pulled folders are listed again, and how long a file must stay unchanged before it is pulled.
 const PULL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 const STABLE: std::time::Duration = std::time::Duration::from_secs(10);
-/// Folders below a pulled one that are pulled too.
-const PULL_DEPTH: usize = 8;
+/// Folders below a pulled, deleted or renamed one that count.
+const WALK_DEPTH: usize = 8;
 /// Free space a pull keeps on the files folder's disk, unless `STUDIO_FILES_RESERVE_MB` says otherwise (the gst
 /// engine keeps the same for its copies).
 const RESERVE_MB: u64 = 1024;
@@ -236,10 +242,66 @@ const TRASH_KEEP: std::time::Duration = std::time::Duration::from_secs(24 * 3600
 const TRASH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 static TRASH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([0-9]{10,16})-[0-9a-f]{8}$").unwrap());
 
+/// The show clock's time in ms.
+fn show_ms() -> u64 {
+    crate::clock::show_time().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
 /// An id for one deletion, the same on every agent: when it was made (show time, ms), and a random part.
-fn trash_id() -> String {
-    let ms = crate::clock::show_time().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+fn trash_id(ms: u64) -> String {
     format!("{ms:013}-{:08x}", rand::random::<u32>())
+}
+
+/// One file of a folder: its path below that folder, its size and its time (ms).
+type Found = (String, u64, u64);
+
+/// The files at `abs` and below, without hidden ones; for a file, the file itself, with an empty path.
+fn walk(abs: &Path) -> Vec<Found> {
+    let mut out = Vec::new();
+    let mut at = vec![(abs.to_path_buf(), String::new(), 0)];
+    while let Some((path, rel, depth)) = at.pop() {
+        let Ok(md) = std::fs::metadata(&path) else { continue };
+        if md.is_file() {
+            out.push((rel, md.len(), mtime_ms(&md)));
+        } else if md.is_dir() && depth <= WALK_DEPTH {
+            for e in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !name.starts_with('.') {
+                    at.push((e.path(), if rel.is_empty() { name } else { format!("{rel}/{name}") }, depth + 1));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `path`, or the file `rel` below it.
+fn below(path: &str, rel: &str) -> String {
+    if rel.is_empty() { path.to_string() } else { format!("{path}/{rel}") }
+}
+
+/// A change's `files` (`walk`) as JSON.
+fn files_json(files: &[Found]) -> Value {
+    files.iter().map(|(rel, size, mtime)| json!([rel, size, mtime])).collect()
+}
+
+fn files_of(v: &Value) -> Vec<Found> {
+    v.as_array().into_iter().flatten().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_u64()?, f[2].as_u64()?))).collect()
+}
+
+/// Logs that `files` of `path` went at `at`.
+fn log_gone(log: &mut Log, path: &str, files: &[Found], at: u64) {
+    for (rel, _, mtime) in files {
+        log.add(&below(path, rel), Entry { at, mtime: *mtime });
+    }
+}
+
+/// Logs that `files` are at `path` (again).
+fn log_back(log: &mut Log, path: &str, files: &[Found], at: u64) {
+    for (rel, ..) in files {
+        log.back(&below(path, rel), at);
+    }
 }
 
 /// Moves a file or folder to the trash. False: it could not be moved there (a folder mounted from another disk), and is deleted.
@@ -254,6 +316,18 @@ fn trash_in(root: &Path, ns: &str, clean: &str, id: &str) -> std::io::Result<boo
     let _ = std::fs::remove_dir_all(&held);
     if std::fs::symlink_metadata(&abs)?.is_dir() { std::fs::remove_dir_all(&abs)? } else { std::fs::remove_file(&abs)? }
     Ok(false)
+}
+
+/// Keeps the version of a file that a pulled one is about to replace, as a second name of it in the trash (a copy where
+/// the disk has no such names), so the file is never missing meanwhile.
+fn keep_old(root: &Path, ns: &str, clean: &str, abs: &Path) {
+    let id = trash_id(show_ms());
+    let to = root.join(ns).join(TRASH).join(&id).join(clean);
+    let made = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::hard_link(abs, &to).or_else(|_| std::fs::copy(abs, &to).map(|_| ())));
+    match made {
+        Ok(()) => crate::info!("{ns}/{clean}: a newer version replaces this one, kept for a day in {ns}/{TRASH}/{id}"),
+        Err(e) => warn!("{ns}/{clean}: the version a newer one replaces cannot be kept: {e}"),
+    }
 }
 
 /// Puts what a deletion moved to the trash back in its place. False: this agent does not have it there. Never over something else.
@@ -307,15 +381,73 @@ struct Short {
     bytes: u64,
 }
 
-/// The folders `config/files` has this agent pull (`pull: [{ folder, hosts?, avoid? }]`, placed like a domain).
-fn pulled_folders(config: Option<&Value>, name: &str) -> Vec<String> {
-    let Some(list) = config.and_then(|c| c.get("pull")).and_then(Value::as_array) else { return Vec::new() };
-    list.iter()
-        .filter(|e| crate::catalog::hosts_here(Some(e), name))
-        .filter_map(|e| e.get("folder").and_then(Value::as_str))
-        .map(|f| f.trim_matches('/').to_string())
-        .filter(|f| clean_path(f).is_ok_and(|c| c == *f && !f.is_empty()))
-        .collect()
+/// A folder this agent keeps copied from the others: `<ns>`, or `<ns>/<path>`, without the folders in `except`.
+#[derive(Clone, Debug, PartialEq)]
+struct Pulled {
+    folder: String,
+    except: Vec<String>,
+}
+
+impl Pulled {
+    /// Whether the file `path` (`<ns>/…`) is one of this folder.
+    fn has(&self, path: &str) -> bool {
+        let inside = |folder: &str| path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+        inside(&self.folder) && !self.except.iter().any(|e| inside(e))
+    }
+}
+
+/// The folders this agent keeps copied: the library of the extensions it runs (`Manager::libraries`) and those
+/// `config/files` adds (`pull: [{ folder, hosts?, avoid? }]`). An entry for a library folder says which agents keep it.
+fn pulled_folders(libraries: &[(String, Vec<String>)], config: Option<&Value>, name: &str) -> Vec<Pulled> {
+    let path = |f: &str| Some(f.trim_matches('/').to_string()).filter(|f| !f.is_empty() && clean_path(f).is_ok_and(|c| c == *f));
+    let placed: Vec<(String, bool)> = config
+        .and_then(|c| c.get("pull"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((path(e.get("folder")?.as_str()?)?, pulls_here(e, name))))
+        .collect();
+    let mut out: Vec<Pulled> = Vec::new();
+    for (ns, entries) in libraries {
+        let folder = |e: &str| path(&format!("{ns}/{}", e.trim_matches('/')));
+        let except: Vec<String> = entries.iter().filter_map(|e| folder(e.strip_prefix('!')?)).collect();
+        for f in entries.iter().filter(|e| !e.starts_with('!')).filter_map(|e| folder(e)) {
+            if placed.iter().find(|(p, _)| *p == f).is_none_or(|(_, here)| *here) {
+                out.push(Pulled { folder: f, except: except.clone() });
+            }
+        }
+    }
+    for (folder, here) in placed {
+        if here && !out.iter().any(|p| p.folder == folder) {
+            out.push(Pulled { folder, except: Vec::new() });
+        }
+    }
+    out
+}
+
+/// Whether an entry of `config/files` is for the agent `name`: `hosts` names the agents; without it, every agent whose
+/// name matches no `avoid` pattern (`*` is a wildcard).
+fn pulls_here(entry: &Value, name: &str) -> bool {
+    let names = |k: &str| entry[k].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
+    let hosts = names("hosts");
+    if !hosts.is_empty() {
+        return hosts.contains(&name);
+    }
+    !names("avoid").iter().any(|pat| glob(pat, name))
+}
+
+fn glob(pat: &str, s: &str) -> bool {
+    match pat.split_once('*') {
+        None => pat == s,
+        Some((head, rest)) => s.strip_prefix(head).is_some_and(|tail| (0..=tail.len()).filter(|&i| tail.is_char_boundary(i)).any(|i| glob(rest, &tail[i..]))),
+    }
+}
+
+/// What another agent has in a folder: its files, and what it knows was deleted there, as `<ns>/<path>`.
+struct Theirs {
+    agent: String,
+    files: Vec<Found>,
+    gone: Vec<(String, Entry)>,
 }
 
 /// `@files/<agent>`'s `{ size, mtime, sha256?, zid }` of a file.
@@ -424,33 +556,50 @@ async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::
     Ok(json!({ "path": clean, "size": n, "sha256": sha, "url": file_url(ns, &clean) }))
 }
 
-/// A change another agent forwards on `@files/<agent>` (`serve_bus`): `{ op: "delete" | "rename", path, size, mtime,
-/// name?, trash? }`, or `{ op: "restore", path, trash }` for what a delete with that `trash` moved away here. A delete or
-/// rename applies only to the same version of the file (size and time), a copy of the one that agent changed: a
-/// file of another version here is left alone. Returns the reply `{ done }` and the event to announce.
-fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<(String, Value)>), FileError> {
-    let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { op, path, size, mtime }"))?;
+/// A change another agent forwards on `@files/<agent>` (`serve_bus`): `{ op: "delete" | "rename", path, files, at, name?,
+/// trash? }`, or `{ op: "restore", path, trash, at }` for what a delete with that `trash` moved away here. `files` is what
+/// was changed there (`walk`: the file, or the files of a folder). It is applied when this agent has the same versions of
+/// them at `path` and no others; anything else is left alone here (in a pulled folder, `take_deletions` sees to it).
+/// Returns the reply `{ done }` and the event to announce.
+fn bus_change(root: &Path, ext: &Manager, gone: &Gone, req: &Value) -> Result<(Value, Option<(String, Value)>), FileError> {
+    let bad = || ferr(400, "expected { op, path, files, at }");
+    let path = req.get("path").and_then(Value::as_str).ok_or_else(bad)?;
+    let at = req["at"].as_u64().ok_or_else(bad)?;
     let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    if clean.is_empty() {
+        return Err(ferr(400, "a path is required"));
+    }
+    let path = format!("{ns}/{clean}");
     if req["op"] == "restore" {
-        let done = !clean.is_empty() && matches!(restore_in(root, ns, &clean, req["trash"].as_str().unwrap_or_default()), Ok(true));
+        let done = gone.with(|log| {
+            let done = matches!(restore_in(root, ns, &clean, req["trash"].as_str().unwrap_or_default()), Ok(true));
+            if done {
+                log_back(log, &path, &walk(&abs), at);
+            }
+            done
+        });
         let size = std::fs::metadata(&abs).map(|md| md.len()).unwrap_or(0);
         return Ok((json!({ "done": done }), done.then(|| (ns.to_string(), json!({ "op": "put", "path": clean, "size": size })))));
     }
-    let (Some(size), Some(mtime)) = (req["size"].as_u64(), req["mtime"].as_u64()) else { return Err(ferr(400, "expected { op, path, size, mtime }")) };
-    if clean.is_empty() {
-        return Err(ferr(400, "a file path is required"));
-    }
+    let files = files_of(&req["files"]);
     let not_done = Ok((json!({ "done": false }), None));
-    let Ok(md) = std::fs::metadata(&abs) else { return not_done };
-    if !md.is_file() || md.len() != size || mtime_ms(&md) != mtime {
+    if files.is_empty() {
         return not_done;
     }
     match req["op"].as_str() {
         Some("delete") => {
-            match req["trash"].as_str().filter(|id| TRASH_RE.is_match(id)) {
-                Some(id) => drop(trash_in(root, ns, &clean, id)?),
-                None => std::fs::remove_file(&abs)?,
+            let id = req["trash"].as_str().filter(|id| TRASH_RE.is_match(id)).ok_or_else(bad)?;
+            let done = gone.with(|log| {
+                if walk(&abs) != files {
+                    return Ok(false);
+                }
+                trash_in(root, ns, &clean, id)?;
+                log_gone(log, &path, &files, at);
+                Ok::<_, FileError>(true)
+            })?;
+            if !done {
+                return not_done;
             }
             Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "delete", "path": clean })))))
         }
@@ -460,14 +609,24 @@ fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<
                 return Err(ferr(400, "invalid name"));
             }
             let dst = abs.parent().unwrap_or(root).join(name);
-            if std::fs::symlink_metadata(&dst).is_ok() {
+            let dir = clean.rfind('/').map(|i| &clean[..=i]).unwrap_or("");
+            let to = format!("{dir}{name}");
+            let done = gone.with(|log| {
+                let taken = |src: std::fs::Metadata| std::fs::symlink_metadata(&dst).is_ok_and(|there| !same_file(&src, &there));
+                if walk(&abs) != files || std::fs::symlink_metadata(&abs).is_ok_and(taken) {
+                    return Ok(false);
+                }
+                std::fs::rename(&abs, &dst)?;
+                log_gone(log, &path, &files, at);
+                log_back(log, &format!("{ns}/{to}"), &files, at);
+                Ok::<_, FileError>(true)
+            })?;
+            if !done {
                 return not_done;
             }
-            std::fs::rename(&abs, &dst)?;
-            let dir = clean.rfind('/').map(|i| &clean[..=i]).unwrap_or("");
-            Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "rename", "path": format!("{dir}{name}"), "from": clean })))))
+            Ok((json!({ "done": true }), Some((ns.to_string(), json!({ "op": "rename", "path": to, "from": clean })))))
         }
-        _ => Err(ferr(400, "op is delete or rename")),
+        _ => Err(ferr(400, "op is delete, rename or restore")),
     }
 }
 
@@ -475,14 +634,21 @@ fn bus_change(root: &Path, ext: &Manager, req: &Value) -> Result<(Value, Option<
 /// ms since the epoch, on the show clock for an upload; the hash once it is known; `zid`, this agent's session, so a
 /// client tells its own agent's answer from the others'); with `offset` (and `length`, at most
 /// `BUS_CHUNK_MAX`) it asks for those bytes; with `"list": true` it asks for the folder's listing (an array of the
-/// HTTP listing's entries; empty when this agent has no such folder).
-fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, zid: &str, req: &Value) -> Result<(Vec<u8>, bool), FileError> {
+/// HTTP listing's entries; empty when this agent has no such folder); with `"walk": true` for every file below it and
+/// what was deleted there, `{ files: [[path, size, mtime]], gone: [[path, at, mtime]] }`, all paths as `<ns>/<rel>`.
+fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, zid: &str, req: &Value) -> Result<(Vec<u8>, bool), FileError> {
     let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { path }"))?;
     let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
     if req.get("list") == Some(&Value::Bool(true)) {
         return Ok((Value::Array(list_in(root, ext, ns, rel)?).to_string().into_bytes(), true));
     }
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
+    if req.get("walk") == Some(&Value::Bool(true)) {
+        let folder = if clean.is_empty() { ns.to_string() } else { format!("{ns}/{clean}") };
+        let files: Vec<Found> = walk(&abs).into_iter().map(|(rel, size, mtime)| (below(&folder, &rel), size, mtime)).collect();
+        let gone: Vec<Value> = gone.with(|log| log.under(&folder)).into_iter().map(|(p, e)| json!([p, e.at, e.mtime])).collect();
+        return Ok((json!({ "files": files_json(&files), "gone": gone }).to_string().into_bytes(), true));
+    }
     if clean.is_empty() {
         return Err(ferr(400, "a file path is required"));
     }
@@ -621,8 +787,7 @@ impl FileStore {
     /// The trash gives way to what is about to be written.
     async fn make_room(&self, need: u64) {
         let root = self.root.clone();
-        let now = crate::clock::show_time().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        let _ = tokio::task::spawn_blocking(move || empty_trash(&root, now, need)).await;
+        let _ = tokio::task::spawn_blocking(move || empty_trash(&root, show_ms(), need)).await;
     }
 
     /// Empties the trash as it gets old or in the way, for the life of the agent.
@@ -641,34 +806,35 @@ impl FileStore {
             return Err(ferr(400, "refusing to delete the whole namespace"));
         }
         let path = format!("{ns}/{clean}");
-        let id = trash_id();
+        let at = show_ms();
+        let id = trash_id(at);
         let mut kept = true;
-        let version = match tokio::fs::metadata(&abs).await {
-            Ok(md) if md.is_dir() => {
-                // A folder goes here only: other agents' folders may hold files of their own.
-                kept = trash_in(&self.root, ns, &clean, &id)?;
-                self.announce(ns, json!({ "op": "delete", "path": clean }));
-                return Ok(json!({ "path": clean, "deleted": true, "agents": [], "trash": kept.then_some(id) }));
-            }
+        let here = match tokio::fs::metadata(&abs).await {
             Ok(md) => {
-                if version.is_some_and(|v| v != crate::http::etag_of(&md)) {
+                if md.is_file() && version.is_some_and(|v| v != crate::http::etag_of(&md)) {
                     return Err(ferr(412, "the file is another one by now"));
                 }
-                kept = trash_in(&self.root, ns, &clean, &id)?;
+                let files = self.gone.with(|log| {
+                    let files = walk(&abs);
+                    kept = trash_in(&self.root, ns, &clean, &id)?;
+                    log_gone(log, &path, &files, at);
+                    Ok::<_, FileError>(files)
+                })?;
                 self.announce(ns, json!({ "op": "delete", "path": clean }));
-                Some((md.len(), mtime_ms(&md)))
+                Some(files)
             }
             Err(_) => None,
         };
-        // The same version on the other agents goes too (a file only they have: the newest one).
-        let here = version.is_some();
-        let version = match version {
-            Some(v) => Some(v),
-            None => newest_remote(&self.session, &path).await.map(|(_, size, mtime)| (size, mtime)),
+        // The same versions on the other agents go too (a file only they have: the newest one).
+        let files = match &here {
+            Some(files) => files.clone(),
+            None => newest_remote(&self.session, &path).await.map(|(_, size, mtime)| (String::new(), size, mtime)).into_iter().collect(),
         };
-        let Some((size, mtime)) = version else { return Err(ferr(404, "not found")) };
-        let agents = self.forward(json!({ "op": "delete", "path": path, "size": size, "mtime": mtime, "trash": id })).await;
-        if !here && agents.is_empty() {
+        if here.is_none() && files.is_empty() {
+            return Err(ferr(404, "not found"));
+        }
+        let agents = self.forward(json!({ "op": "delete", "path": path, "files": files_json(&files), "at": at, "trash": id })).await;
+        if here.is_none() && agents.is_empty() {
             return Err(ferr(404, "not found"));
         }
         Ok(json!({ "path": clean, "deleted": true, "agents": agents, "trash": kept.then_some(id) }))
@@ -680,12 +846,20 @@ impl FileStore {
         if clean.is_empty() {
             return Err(ferr(400, "a path is required"));
         }
-        let here = restore_in(&self.root, ns, &clean, id)?;
+        let path = format!("{ns}/{clean}");
+        let at = show_ms();
+        let here = self.gone.with(|log| {
+            let here = restore_in(&self.root, ns, &clean, id)?;
+            if here {
+                log_back(log, &path, &walk(&abs), at);
+            }
+            Ok::<_, FileError>(here)
+        })?;
         let md = std::fs::metadata(&abs).ok().filter(|_| here);
         if let Some(md) = &md {
             self.announce(ns, json!({ "op": "put", "path": clean, "size": md.len() }));
         }
-        let agents = self.forward(json!({ "op": "restore", "path": format!("{ns}/{clean}"), "trash": id })).await;
+        let agents = self.forward(json!({ "op": "restore", "path": path, "trash": id, "at": at })).await;
         if !here && agents.is_empty() {
             return Err(ferr(404, "no longer in the trash"));
         }
@@ -693,10 +867,9 @@ impl FileStore {
         Ok(json!({ "path": clean, "restored": true, "url": file_url(ns, &clean), "agents": agents, "etag": etag }))
     }
 
-    /// Keeps the folders `config/files` names in `pull` copied from the other agents, for the life of the agent: on
-    /// a change to the record, on an agent's `event/<ns>/file` in one of them, and once a minute (a recording grows
-    /// with no event). Each entry is `{ folder: "<ns>/<path>", hosts?, avoid? }`; `hosts`/`avoid` place it like a
-    /// domain (`catalog::hosts_here`). An agent at a remote site pulls nothing.
+    /// Keeps folders copied from the other agents (`pulled_folders`), for the life of the agent: on a change to
+    /// `config/files`, on an agent's `event/<ns>/file` in one of them, and once a minute (a recording, or a file copied in
+    /// by hand, comes with no event). An agent at a remote site pulls nothing.
     pub async fn follow_pulls(&self, kv: crate::kv::Kv, cfg: Arc<crate::config::Config>) {
         if cfg.remote() {
             return;
@@ -722,18 +895,19 @@ impl FileStore {
             .await;
         drop(tx);
         let mut tick = tokio::time::interval(PULL_EVERY);
-        let mut pulling: Vec<String> = Vec::new();
+        let mut pulling: Vec<Pulled> = Vec::new();
         // What each folder's last pass left out for want of space: said once, and again when it changes.
         let mut short: std::collections::HashMap<String, Short> = std::collections::HashMap::new();
         loop {
-            let mut changed: Option<Vec<String>> = Some(Vec::new()); // None: every folder
+            // `every`: the whole of every folder; `changed`: only the folders with one of these paths.
+            let (mut every, mut changed) = (false, Vec::<String>::new());
             tokio::select! {
                 m = rx.recv() => match m {
                     None => return,
-                    Some(None) => changed = None,
-                    Some(Some(rel)) => changed.get_or_insert_with(Vec::new).push(rel),
+                    Some(None) => every = true,
+                    Some(Some(path)) => changed.push(path),
                 },
-                _ = tick.tick() => changed = None,
+                _ = tick.tick() => every = true,
             }
             // A burst (many uploads, our own pulls' events) settles into one pass.
             let settle = tokio::time::sleep(std::time::Duration::from_millis(500));
@@ -743,26 +917,30 @@ impl FileStore {
                     _ = &mut settle => break,
                     m = rx.recv() => match m {
                         None => return,
-                        Some(None) => changed = None,
-                        Some(Some(rel)) => if let Some(list) = changed.as_mut() { list.push(rel) },
+                        Some(None) => every = true,
+                        Some(Some(path)) => changed.push(path),
                     },
                 }
             }
             let config = kv.get("config/files").await;
-            let folders = pulled_folders(config.as_ref(), &cfg.name);
+            let folders = pulled_folders(&self.ext.libraries(), config.as_ref(), &cfg.name);
             if folders != pulling {
-                crate::info!("files: pulling {}", if folders.is_empty() { "nothing".to_string() } else { folders.join(", ") });
+                let names: Vec<&str> = folders.iter().map(|f| f.folder.as_str()).collect();
+                crate::info!("files: keeping copies of {}", if names.is_empty() { "nothing".to_string() } else { names.join(", ") });
                 pulling = folders.clone();
             }
-            for folder in folders {
-                let wanted = changed.as_ref().is_none_or(|rels| rels.iter().any(|r| r == &folder || r.starts_with(&format!("{folder}/"))));
-                if wanted {
-                    let now = self.pull_folder(&folder).await;
-                    let before = short.get(&folder).copied().unwrap_or_default();
-                    if now != before {
-                        self.report_short(&folder, &cfg.name, now);
-                        short.insert(folder, now);
-                    }
+            for pulled in folders {
+                if !every && !changed.iter().any(|path| *path == pulled.folder || pulled.has(path)) {
+                    continue;
+                }
+                let (now, waits) = self.pull_folder(&pulled, &changed).await;
+                if waits {
+                    tick.reset_after(STABLE + std::time::Duration::from_secs(1));
+                }
+                let before = short.get(&pulled.folder).copied().unwrap_or_default();
+                if now != before {
+                    self.report_short(&pulled.folder, &cfg.name, now);
+                    short.insert(pulled.folder, now);
                 }
             }
         }
@@ -784,42 +962,100 @@ impl FileStore {
         events::publish(&self.session, ns, "pull", Event { level: "warn", code: "no-space".into(), message, address: format!("files/{folder}"), data: Some(data) });
     }
 
-    /// One pass over a pulled folder: every file another agent has in a newer version than this one (or that this one
-    /// lacks) is copied here, unless it changed in the last `STABLE` (still being written) or it would leave less than
-    /// the reserve free on this disk. Nothing is deleted. Returns what did not fit.
-    async fn pull_folder(&self, folder: &str) -> Short {
-        let mut short = Short::default();
-        let (ns, dir) = folder.split_once('/').unwrap_or((folder, ""));
-        let mut newest: std::collections::BTreeMap<String, (String, u64, u64)> = std::collections::BTreeMap::new();
-        let mut dirs = vec![(dir.to_string(), 0usize)];
-        while let Some((d, depth)) = dirs.pop() {
-            for (agent, entries) in self.remote_lists(ns, &d).await {
-                for e in entries {
-                    let Some(path) = e["path"].as_str() else { continue };
-                    match e["type"].as_str() {
-                        Some("dir") if depth < PULL_DEPTH => dirs.push((path.to_string(), depth + 1)),
-                        Some("file") => {
-                            let (size, mtime) = (e["size"].as_u64().unwrap_or(0), e["mtime"].as_u64().unwrap_or(0));
-                            if newest.get(path).is_none_or(|b| mtime > b.2) {
-                                newest.insert(path.to_string(), (agent.clone(), size, mtime));
-                            }
-                        }
-                        _ => {}
+    /// What the other agents have in `folder`, and what they know was deleted there.
+    async fn theirs(&self, folder: &str) -> Vec<Theirs> {
+        let request = json!({ "path": folder, "walk": true }).to_string();
+        let Ok(replies) = self.session.get("@files/*").payload(request).allowed_destination(Locality::Remote).timeout(META_TIMEOUT).await else { return Vec::new() };
+        let mut out = Vec::new();
+        while let Ok(reply) = replies.recv_async().await {
+            let Ok(sample) = reply.result() else { continue };
+            let agent = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
+            let Ok(v) = serde_json::from_slice::<Value>(&sample.payload().to_bytes()) else { continue };
+            let gone = files_of(&v["gone"]).into_iter().map(|(path, at, mtime)| (path, Entry { at, mtime })).collect();
+            out.push(Theirs { agent, files: files_of(&v["files"]), gone });
+        }
+        out
+    }
+
+    /// Brings a pulled folder up to date with what was deleted: a file another agent deleted while this one was away
+    /// goes to the trash here as well, and one that was deleted and is here again as it was (put back by hand) counts as
+    /// a file again, everywhere.
+    fn take_deletions(&self, pulled: &Pulled, theirs: &[Theirs]) {
+        let at = show_ms();
+        let mut deleted = Vec::new();
+        self.gone.with(|log| {
+            let here = |path: &str| {
+                let (ns, rel) = path.split_once('/')?;
+                let (abs, clean) = self.resolve(ns, rel).ok()?;
+                let md = std::fs::metadata(&abs).ok().filter(|md| md.is_file())?;
+                Some((ns.to_string(), clean, abs, mtime_ms(&md)))
+            };
+            for (path, entry) in theirs.iter().flat_map(|t| &t.gone) {
+                if !pulled.has(path) || log.get(path).is_some_and(|mine| mine.at >= entry.at) {
+                    continue;
+                }
+                if let Some((ns, clean, abs, mtime)) = here(path)
+                    && mtime <= entry.mtime
+                {
+                    if let Err(e) = trash_in(&self.root, &ns, &clean, &trash_id(at)) {
+                        warn!("{path} was deleted on another agent and cannot be deleted here: {e}");
+                        continue;
                     }
+                    // A folder that is empty now goes with its last file.
+                    let top = self.root.join(&pulled.folder);
+                    for dir in abs.ancestors().skip(1).take_while(|d| *d != top && d.starts_with(&top)) {
+                        if std::fs::remove_dir(dir).is_err() {
+                            break;
+                        }
+                    }
+                    crate::info!("{path} was deleted while this agent was away: moved to the trash");
+                    deleted.push((ns, clean));
+                }
+                log.add(path, *entry);
+            }
+            for (path, entry) in log.under(&pulled.folder) {
+                if entry.mtime > 0 && here(&path).is_some_and(|(.., mtime)| mtime <= entry.mtime) {
+                    log.back(&path, at);
+                }
+            }
+        });
+        for (ns, clean) in deleted {
+            self.announce(&ns, json!({ "op": "delete", "path": clean }));
+        }
+    }
+
+    /// One pass over a pulled folder: what was deleted elsewhere goes, then every file another agent has in a newer
+    /// version than this one (or that this one lacks) is copied here, unless it would leave less than the reserve free on
+    /// this disk. A file changed in the last `STABLE` may still be written and waits for a later pass, unless `announced`
+    /// names it: an upload is announced once it is whole. Returns what did not fit, and whether a file waits.
+    async fn pull_folder(&self, pulled: &Pulled, announced: &[String]) -> (Short, bool) {
+        let (mut short, mut waits) = (Short::default(), false);
+        let folder = &pulled.folder;
+        let theirs = self.theirs(folder).await;
+        self.take_deletions(pulled, &theirs);
+        let mut newest: std::collections::BTreeMap<String, (String, u64, u64)> = std::collections::BTreeMap::new();
+        for t in theirs {
+            for (path, size, mtime) in t.files {
+                if pulled.has(&path) && newest.get(&path).is_none_or(|b| mtime > b.2) {
+                    newest.insert(path, (t.agent.clone(), size, mtime));
                 }
             }
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        for (rel, (agent, size, mtime)) in newest {
-            let Ok((abs, clean)) = self.resolve(ns, &rel) else {
+        for (path, (agent, size, mtime)) in newest {
+            let (ns, rel) = path.split_once('/').unwrap_or((&path, ""));
+            let Ok((abs, clean)) = self.resolve(ns, rel) else {
                 warn!("pull {folder}: this agent has no file namespace {ns:?}");
-                return short;
+                return (short, waits);
             };
-            if std::fs::metadata(&abs).is_ok_and(|md| md.is_dir() || mtime_ms(&md) >= mtime) {
+            // Copied before, onto a disk that keeps times less exactly (exFAT): `pull_file` noted the source's.
+            let copied = |md: &std::fs::Metadata| md.len() == size && self.hashes.lock().unwrap().get(&path).is_some_and(|(s, m, _)| (*s, *m) == (size, mtime));
+            if std::fs::metadata(&abs).is_ok_and(|md| md.is_dir() || mtime_ms(&md) >= mtime || copied(&md)) || self.gone.with(|log| log.covers(&path, mtime)) {
                 continue;
             }
-            if now.saturating_sub(mtime) < STABLE.as_millis() as u64 {
-                continue; // still being written (a recording): a later pass takes it
+            if now.saturating_sub(mtime) < STABLE.as_millis() as u64 && !announced.contains(&path) {
+                waits = true;
+                continue;
             }
             // The copy is written beside the file before it replaces it, so it needs its whole size.
             self.make_room(size).await;
@@ -829,15 +1065,16 @@ impl FileStore {
                 continue;
             }
             match self.pull_file(&agent, ns, &clean, &abs, size, mtime).await {
-                Ok(()) => crate::info!("pulled {ns}/{clean} from {agent} ({size} bytes)"),
-                Err(e) => warn!("pull {ns}/{clean} from {agent}: {e}"),
+                Ok(()) => crate::info!("pulled {path} from {agent} ({size} bytes)"),
+                Err(e) => warn!("pull {path} from {agent}: {e}"),
             }
         }
-        short
+        (short, waits)
     }
 
     /// Copies one file from `agent` by ranges into a hidden file beside its place, checks it against the SHA-256 the
-    /// agent reports, gives it the source's time and renames it into place.
+    /// agent reports, gives it the source's time and renames it into place. An older version here goes to the trash: two
+    /// agents may have changed the file while they were apart.
     async fn pull_file(&self, agent: &str, ns: &str, clean: &str, abs: &Path, size: u64, mtime: u64) -> Result<(), String> {
         let path = format!("{ns}/{clean}");
         let meta = remote_meta(&self.session, agent, &path).await.ok_or("no answer")?;
@@ -853,7 +1090,7 @@ impl FileStore {
             let mut hasher = Sha256::new();
             let mut offset = 0;
             while offset < size {
-                let bytes = remote_range(&self.session, agent, &path, offset, BUS_CHUNK_MAX.min(size - offset)).await?;
+                let bytes = remote_range(&self.session, agent, &path, offset, BUS_CHUNK_MAX.min(size - offset), Priority::Background).await?;
                 if bytes.is_empty() {
                     return Err(format!("{agent} sent nothing at {offset}"));
                 }
@@ -875,7 +1112,15 @@ impl FileStore {
             if now.as_ref().is_none_or(|m| m["size"].as_u64() != Some(size) || m["mtime"].as_u64() != Some(mtime)) {
                 return Err("it changed while it was copied; the next pass takes it".into());
             }
-            tokio::fs::rename(&tmp, abs).await.map_err(|e| e.to_string())?;
+            self.gone.with(|log| {
+                if log.covers(&path, mtime) {
+                    return Err("it was deleted while it was copied".to_string());
+                }
+                if abs.exists() {
+                    keep_old(&self.root, ns, clean, abs);
+                }
+                std::fs::rename(&tmp, abs).map_err(|e| e.to_string())
+            })?;
             self.hashes.lock().unwrap().insert(path.clone(), (size, mtime, sha));
             Ok(())
         }
@@ -918,10 +1163,11 @@ impl FileStore {
         let dir = clean.rfind('/').map(|i| &clean[..=i]).unwrap_or("");
         let to = format!("{dir}{name}");
         let path = format!("{ns}/{clean}");
+        let at = show_ms();
         let Ok(src) = std::fs::symlink_metadata(&abs) else {
             // Only on other agents: renamed there.
             let Some((_, size, mtime)) = newest_remote(&self.session, &path).await else { return Err(ferr(404, "not found")) };
-            let agents = self.forward(json!({ "op": "rename", "path": path, "name": name, "size": size, "mtime": mtime })).await;
+            let agents = self.forward(json!({ "op": "rename", "path": path, "name": name, "files": [["", size, mtime]], "at": at })).await;
             if agents.is_empty() {
                 return Err(ferr(409, "not renamed: another agent has a file or folder of that name, or a newer version"));
             }
@@ -936,21 +1182,23 @@ impl FileStore {
                 return Err(ferr(409, "a file or folder has that name"));
             }
         }
-        tokio::fs::rename(&abs, &dst).await?;
+        let files = self.gone.with(|log| {
+            let files = walk(&abs);
+            std::fs::rename(&abs, &dst)?;
+            log_gone(log, &path, &files, at);
+            log_back(log, &format!("{ns}/{to}"), &files, at);
+            Ok::<_, FileError>(files)
+        })?;
         self.announce(ns, json!({ "op": "rename", "path": to, "from": clean }));
-        // Copies of the same version on the other agents follow (a folder is renamed here only).
-        let agents = if src.is_file() {
-            self.forward(json!({ "op": "rename", "path": path, "name": name, "size": src.len(), "mtime": mtime_ms(&src) })).await
-        } else {
-            Vec::new()
-        };
+        // Copies of the same versions on the other agents follow.
+        let agents = self.forward(json!({ "op": "rename", "path": path, "name": name, "files": files_json(&files), "at": at })).await;
         Ok(json!({ "path": to, "from": clean, "url": file_url(ns, &to), "agents": agents }))
     }
 
     /// Answers `@files/<agent>` (`bus_answer`) for the rest of the agent's life.
     pub async fn serve_bus(&self, agent: &str) -> anyhow::Result<()> {
         let _ = self.agent.set(agent.to_string());
-        let (root, ext, hashes, key) = (self.root.clone(), self.ext.clone(), self.hashes.clone(), format!("@files/{agent}"));
+        let (root, ext, hashes, gone, key) = (self.root.clone(), self.ext.clone(), self.hashes.clone(), self.gone.clone(), format!("@files/{agent}"));
         let zid = self.session.zid().to_string();
         let session = self.session.clone();
         let own = key.clone();
@@ -958,11 +1206,11 @@ impl FileStore {
             .session
             .declare_queryable(&key)
             .callback(move |query| {
-                let (root, ext, hashes, own, zid, session) = (root.clone(), ext.clone(), hashes.clone(), own.clone(), zid.clone(), session.clone());
+                let (root, ext, hashes, gone, own, zid, session) = (root.clone(), ext.clone(), hashes.clone(), gone.clone(), own.clone(), zid.clone(), session.clone());
                 tokio::spawn(async move {
                     let req = query.payload().and_then(|p| serde_json::from_slice::<Value>(&p.to_bytes()).ok()).unwrap_or(Value::Null);
                     if req.get("op").is_some() {
-                        let answer = tokio::task::spawn_blocking(move || bus_change(&root, &ext, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
+                        let answer = tokio::task::spawn_blocking(move || bus_change(&root, &ext, &gone, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
                         let _ = match answer {
                             Ok((reply, event)) => {
                                 if let Some((ns, data)) = event {
@@ -974,7 +1222,7 @@ impl FileStore {
                         };
                         return;
                     }
-                    let answer = tokio::task::spawn_blocking(move || bus_answer(&root, &ext, &hashes, &zid, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
+                    let answer = tokio::task::spawn_blocking(move || bus_answer(&root, &ext, &hashes, &gone, &zid, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
                     let _ = match answer {
                         Ok((bytes, true)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                         Ok((bytes, false)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM).await,
@@ -1041,7 +1289,7 @@ impl FileStore {
                     return None;
                 }
                 let want = (end + 1 - pos).min(BUS_CHUNK_MAX);
-                match remote_range(&session, &agent, &path, pos, want).await {
+                match remote_range(&session, &agent, &path, pos, want, Priority::Data).await {
                     Ok(bytes) if !bytes.is_empty() && bytes.len() as u64 <= want => {
                         let next = pos + bytes.len() as u64;
                         Some((Ok(axum::body::Bytes::from(bytes)), Some(next)))
@@ -1223,17 +1471,43 @@ mod tests {
     }
 
     #[test]
-    fn pulled_folders_are_placed_like_domains() {
+    fn the_library_is_pulled_and_config_adds_and_places() {
+        let libraries = vec![
+            ("lyrics".to_string(), vec!["songs".to_string(), "lists/".to_string()]),
+            ("ograf".to_string(), vec!["media".to_string(), "!media/recordings".to_string()]),
+            ("bible".to_string(), vec!["/".to_string(), "../x".to_string()]),
+        ];
+        let names = |config: Option<&Value>, agent: &str| pulled_folders(&libraries, config, agent).into_iter().map(|p| p.folder).collect::<Vec<_>>();
+        assert_eq!(names(None, "foh"), vec!["lyrics/songs", "lyrics/lists", "ograf/media", "bible"]);
         let config = json!({ "pull": [
             { "folder": "shared/recordings/" },
             { "folder": "ograf/media", "hosts": ["foh"] },
-            { "folder": "shared/big", "avoid": ["tablet-*"] },
+            { "folder": "bible", "avoid": ["tablet-*"] },
             { "folder": "../x" }, { "folder": "shared/.hidden" }, { "folder": "" }, { "nofolder": 1 },
         ] });
-        assert_eq!(pulled_folders(Some(&config), "foh"), vec!["shared/recordings", "ograf/media", "shared/big"]);
-        assert_eq!(pulled_folders(Some(&config), "tablet-2"), vec!["shared/recordings"]);
-        assert!(pulled_folders(None, "foh").is_empty());
-        assert!(pulled_folders(Some(&json!({ "pull": "shared" })), "foh").is_empty());
+        assert_eq!(names(Some(&config), "foh"), vec!["lyrics/songs", "lyrics/lists", "ograf/media", "bible", "shared/recordings"]);
+        assert_eq!(names(Some(&config), "tablet-2"), vec!["lyrics/songs", "lyrics/lists", "shared/recordings"]);
+        assert_eq!(names(Some(&json!({ "pull": "shared" })), "foh").len(), 4);
+        let media = &pulled_folders(&libraries, None, "foh")[2];
+        assert!(media.has("ograf/media/a.mp4") && media.has("ograf/media/recordings.txt"));
+        assert!(!media.has("ograf/media/recordings/2026/a.wav") && !media.has("ograf/media") && !media.has("ograf/media-old/a.mp4"));
+        assert!(glob("*", "") && glob("a*b*c", "aXbYc") && !glob("a*b", "ab-"));
+    }
+
+    #[test]
+    fn a_walk_finds_the_files_below_a_folder_or_the_file_itself() {
+        let dir = std::env::temp_dir().join(format!("studio-walk-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("b/c")).unwrap();
+        std::fs::create_dir_all(dir.join(".trash")).unwrap();
+        for f in ["a.txt", "b/c/d.txt", ".hidden", ".trash/x"] {
+            std::fs::write(dir.join(f), b"abc").unwrap();
+        }
+        let files = walk(&dir);
+        assert_eq!(files.iter().map(|(rel, size, _)| (rel.as_str(), *size)).collect::<Vec<_>>(), vec![("a.txt", 3), ("b/c/d.txt", 3)]);
+        assert_eq!(files_of(&files_json(&files)), files);
+        assert_eq!(walk(&dir.join("a.txt"))[0].0, "");
+        assert!(walk(&dir.join("none")).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -50,7 +50,7 @@
       }
     }
   },
-  "files": { "managed": [] },
+  "files": { "managed": [], "library": ["songs", "lists"] },
   "backend": "backend.js",
   "outputs": [
     {
