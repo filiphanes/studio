@@ -56,9 +56,11 @@ test('both are connected, and each has its own strips under the same names', asy
 test('the same strip of two desks: a set goes to the one it names', async () => {
   await Promise.all([set('audio/foh/ch/10/fader', -7), set('audio/mix/ch/10/fader', -13), set('audio/mix/ch/20/mute', true)]);
   near(wing.get('/ch/10/fdr'), -7, 0.05); // the WING has steps
-  near(await get('audio/foh/ch/10/fader'), -7, 0.05);
-  assert.deepEqual([await get('playout/main/layer/10/volume'), await get('audio/mix/ch/10/fader')], [-13, -13]);
-  assert.deepEqual([wing.get('/ch/20/mute'), await get('playout/main/layer/20/mute')], [0, true]);
+  await until(async () => Math.abs((await get('audio/foh/ch/10/fader')) + 7) <= 0.05, { ...WAIT, what: 'the fader at -7' }); // the KV's storage may answer before it has stored a set
+  await reads('playout/main/layer/10/volume', -13);
+  await reads('audio/mix/ch/10/fader', -13);
+  assert.equal(wing.get('/ch/20/mute'), 0);
+  await reads('playout/main/layer/20/mute', true);
   wing.change('/ch/10/fdr', -20);
   await reads('audio/foh/ch/10/fader', -20);
   assert.equal(await get('audio/mix/ch/10/fader'), -13);
@@ -69,10 +71,10 @@ test('VCAs, layers and meters belong to one desk', async () => {
   await set('audio/mix/vca/1/strips', ['ch/10', 'ch/20']);
   await set('audio/mix/vca/1/fader', -10);
   await reads('audio/mix/ch/10/fader', -23);
-  assert.equal(await get('audio/foh/vca/1/fader'), 0);
+  await reads('audio/foh/vca/1/fader', 0);
   await refused(set('audio/mix/vca/2/strips', ['dca/1']), 'invalid'); // the WING has some, this one not
   await set('audio/foh/layer/band', { name: 'Band', strips: ['ch/1', 'ch/2'] });
-  assert.equal((await get('audio/foh/layer/band')).name, 'Band');
+  await until(async () => (await get('audio/foh/layer/band'))?.name === 'Band', { ...WAIT, what: 'the layer' });
   assert.equal(await get('audio/mix/layer/band'), undefined);
   const frames = { foh: 0, mix: 0 };
   const offs = Object.keys(frames).map((id) => bus.subscribe(`audio/${id}/@meter`, () => frames[id]++));
@@ -92,7 +94,7 @@ test('commands and searches go to the desk they name, else to the first', async 
   await refused(run('sceneNext', { channel: 'nobody' }), 'not-found');
   await set('config/audio/presets/p1', { name: 'Warm', desk: 'wing', values: { 'eq/on': true } });
   await run('presetApply', { channel: 'mix', preset: 'Warm', strip: 'ch/20' });
-  assert.equal((await get('playout/main/layer/20/eq')).enabled, true);
+  await until(async () => (await get('playout/main/layer/20/eq'))?.enabled === true, { ...WAIT, what: 'the equaliser on' });
   const items = async (name, value) => (await bus.request(`audio/@${name}`, { q: '', value })).items.map((x) => x.value);
   assert.deepEqual(await items('scenes'), ['Walk-in', 'Worship', 'Sermon', 'Outro']);
   assert.deepEqual(await items('scenes', { channel: 'mix' }), []);

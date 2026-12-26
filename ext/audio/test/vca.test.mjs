@@ -120,7 +120,7 @@ after(async () => {
 });
 
 test('on a desk: assigning changes nothing, the fader moves the members, a mute leaves alone what was muted', async () => {
-  const { get, set, reads, refused } = audio;
+  const { get, set, reads, nears, refused } = audio;
   assert.deepEqual((await get('audio/desk/about')).strips.vca, { count: 8, has: ['name', 'fader', 'mute'] });
   assert.equal(await get('audio/desk/vca/1/fader'), undefined);
   await refused(set('audio/desk/vca/1/fader', -3), 'not-found');
@@ -134,7 +134,7 @@ test('on a desk: assigning changes nothing, the fader moves the members, a mute 
 
   await set('audio/desk/vca/1/fader', -10);
   level(1, -15), level(2, -20), level(3, -30), level(4, 0);
-  near(await get('audio/desk/ch/2/fader'), -20, 0.05);
+  await nears('audio/desk/ch/2/fader', -20, 0.05);
   await set('audio/desk/vca/1/fader', -144);
   assert.deepEqual([1, 2, 3].map((n) => desk.get(fader(n))), [0, 0, 0]);
   await refused(set('audio/desk/vca/1/fader', 11), 'invalid');
@@ -194,7 +194,7 @@ test('linked: a fader moved here takes the others along, one moved on the desk d
 });
 
 test('linked sends: the same send of all by as many dB, there and back, and no other mix', async () => {
-  const { set, get, refused, bus } = audio;
+  const { set, get, reads, nears, refused, bus } = audio;
   const send = (n, to) => `/ch/0${n}/mix/${String(to).padStart(2, '0')}/level`;
   const sent = (to, ...want) => want.forEach((db, i) => near(desk.get(send(i + 1, to)), RAW(db), 0.001, `channel ${i + 1} to bus ${to}`));
   const settle = async (n, to, db) => {
@@ -205,13 +205,13 @@ test('linked sends: the same send of all by as many dB, there and back, and no o
   await set('audio/desk/ch/1/send/bus/3/level', -12);
   sent(3, -12, 0, OFF, -20);
   await set('audio/desk/vca/1/linkSends', true);
-  assert.equal(await get('audio/desk/vca/1/link'), true);
+  await reads('audio/desk/vca/1/link', true);
   desk.sets.length = 0;
   const main = [1, 2, 3].map((n) => desk.get(fader(n)));
   // A drag past the top: who is there waits, and the balance is back on the way down.
   for (const db of [-8, 0, 6, -6]) await set('audio/desk/ch/1/send/bus/3/level', db);
   sent(3, -6, 6, OFF, -20);
-  near(await get('audio/desk/ch/2/send/bus/3/level'), 6, 0.1);
+  await nears('audio/desk/ch/2/send/bus/3/level', 6, 0.1);
   await set('audio/desk/ch/1/send/bus/3/level', OFF);
   sent(3, OFF, OFF, OFF, -20);
   await set('audio/desk/ch/2/send/bus/3/level', -2);
@@ -251,14 +251,14 @@ test('linked sends: the same send of all by as many dB, there and back, and no o
 });
 
 test('a scene puts the members where it wants them: the VCA starts again, and the desk hears nothing', async () => {
-  const { get, reads, run } = audio;
+  const { get, reads, nears, run } = audio;
   desk.quiet('/-show/showfile/scene/003/hasdata', 1);
   desk.quiet('/-show/showfile/scene/003/name', 'Worship');
   assert.notEqual(await get('audio/desk/vca/1/fader'), 0);
   desk.sets.length = 0;
   await run('sceneRecall', { name: 'Worship' });
   await reads('audio/desk/vca/1/fader', 0);
-  near(await get('audio/desk/ch/1/fader'), -10, 0.1);
+  await nears('audio/desk/ch/1/fader', -10, 0.1);
   assert.deepEqual(desk.sets.map((s) => s.address), ['/-action/goscene']);
   await audio.set('audio/desk/vca/1/fader', -5);
   level(1, -15), level(2, -15);

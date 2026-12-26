@@ -137,17 +137,17 @@ test('a mix is connected like a desk, with its layers as channels', async () => 
 
 test('what is set here is in Playout, and what is set there is here', async () => {
   await set('audio/desk/ch/10/fader', -12.5);
-  assert.equal(await get('playout/main/layer/10/volume'), -12.5);
+  await reads('playout/main/layer/10/volume', -12.5);
   await set('audio/desk/ch/10/fader', OFF);
-  assert.equal(await get('playout/main/layer/10/volume'), -200);
+  await reads('playout/main/layer/10/volume', -200);
   await reads('audio/desk/ch/10/fader', OFF);
   await set('audio/desk/ch/10/mute', true);
-  assert.equal(await get('playout/main/layer/10/mute'), true);
+  await reads('playout/main/layer/10/mute', true);
   await set('audio/desk/main/1/mute', true);
-  assert.equal(await get('playout/main/masterMute'), true);
+  await reads('playout/main/masterMute', true);
   await set('audio/desk/main/1/mute', false);
   await set('audio/desk/ch/20/name', 'Music');
-  assert.equal(await get('playout/main/layer/20/label'), 'Music');
+  await reads('playout/main/layer/20/label', 'Music');
 
   await bus.kv.put('playout/main/layer/10/volume', 12);
   await reads('audio/desk/ch/10/fader', 12);
@@ -203,6 +203,7 @@ test('the master has its loudness processor', async () => {
   await set('audio/desk/main/1/loudness/preset', 'speech');
   await set('audio/desk/main/1/loudness/on', true);
   await set('audio/desk/main/1/loudness/gain', 2.5);
+  await until(async () => (await get('playout/main/masterProcessor'))?.inputGain === 2.5, { ...WAIT, what: 'the gain' });
   assert.deepEqual(await get('playout/main/masterProcessor'), { enabled: true, preset: 'speech', inputGain: 2.5 });
   close();
 });
@@ -228,15 +229,18 @@ test('a VCA works on layers, and survives one that goes away', async () => {
   await set('audio/desk/ch/20/fader', -20);
   await set('audio/desk/vca/1/strips', ['ch/10', 'ch/20']);
   await set('audio/desk/vca/1/fader', -5);
-  assert.deepEqual([await get('playout/main/layer/10/volume'), await get('playout/main/layer/20/volume')], [-15, -25]);
+  await reads('playout/main/layer/10/volume', -15);
+  await reads('playout/main/layer/20/volume', -25);
   await set('audio/desk/vca/1/mute', true);
-  assert.deepEqual([await get('playout/main/layer/10/mute'), await get('playout/main/layer/20/mute')], [true, true]);
+  await reads('playout/main/layer/10/mute', true);
+  await reads('playout/main/layer/20/mute', true);
   await set('audio/desk/vca/1/mute', false);
   await bus.kv.put('playout/main/layer/40/volume', 0);
   await reads('audio/desk/ch/40/fader', 0);
   await reads('audio/desk/vca/1/fader', -5);
   await set('audio/desk/vca/1/fader', 0);
-  assert.deepEqual([await get('playout/main/layer/10/volume'), await get('playout/main/layer/20/volume')], [-10, -20]);
+  await reads('playout/main/layer/10/volume', -10);
+  await reads('playout/main/layer/20/volume', -20);
   await bus.request('playout/@command/clear', { channel: 'main', layer: 40 });
   await set('audio/desk/vca/1/strips', []);
 });
@@ -274,7 +278,8 @@ test('the hub lists its mixes without asking the network, and another one is ano
   await until(async () => (await get('audio/desk/status'))?.name === 'Aux', { ...WAIT, what: 'the other mix' });
   await until(async () => (await desk()).strips.ch.numbers.length === 0 && (await get('audio/desk/ch/10/fader')) === undefined, { ...WAIT, what: 'nothing of the first' });
   await set('audio/desk/main/1/fader', -9);
-  assert.deepEqual([await get('playout/aux/master'), await get('playout/main/master')], [-9, 0]);
+  await reads('playout/aux/master', -9);
+  assert.equal(await get('playout/main/master'), 0);
   await bus.kv.put('channel/audio/desk', { type: 'playout', address: 'nothere' }, { merge: true });
   await until(async () => /no mix nothere/.test((await get('audio/desk/status'))?.error), { ...WAIT, what: 'why there is none' });
   await bus.kv.put('channel/audio/desk', { type: 'playout', address: 'main' }, { merge: true });
