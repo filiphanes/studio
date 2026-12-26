@@ -90,10 +90,8 @@ export function mount(el, ctx) {
 
   const targets = () => sel.fixtures().filter((id) => model.rec.fixture.has(id));
   const programmed = (r) => r.pairs.find((p) => model.live.programmer.has(`${p.fixture}/${p.sub}/${r.ct}`));
-  const releaseRows = (rs) => {
-    const keys = rs.flatMap((r) => r.pairs.map((p) => progKey(p.fixture, p.sub, r.ct)));
-    program(keys.filter((k) => model.live.programmer.has(k)).map((k) => [k, null]));
-  };
+  // All of them, also what the model does not hold: a value entered a moment ago may still be on its way here.
+  const releaseRows = (rs) => program(rs.flatMap((r) => r.pairs.map((p) => [progKey(p.fixture, p.sub, r.ct), null])));
   const rowMenu = (r) => [
     { icon: 'stop', label: t('programmer.releaseRow'), disabled: !programmed(r), onClick: () => releaseRows([r]) },
     { icon: 'stop', label: t('programmer.release'), disabled: !rowModels.some(programmed), onClick: () => releaseRows(rowModels) },

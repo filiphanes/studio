@@ -190,7 +190,7 @@ test('mixer: faders, mutes and sends by touch, and what the desk does by itself'
 
 test('channel: the selected strip in detail, its curve, and phantom power behind a second click', { timeout: 100_000, skip }, async (t) => {
   const tree = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.36, a: pane('p1', 'audio/mixer'), b: pane('p2', 'audio/channel') };
-  const { page, desk, bus, at, touch, tap, text, click, shows } = await open(t, tree, { width: 1600, height: 1000 });
+  const { page, desk, bus, at, touch, text, click, shows } = await open(t, tree, { width: 1600, height: 1000 });
   await shows(`document.querySelectorAll('.wc-sec').length > 8`, 'the sections of the first strip');
   await click(`${strip('ch/10')} .wm-name`);
   await shows(`document.querySelector('.wc-strip small')?.textContent === 'CH 10' && document.querySelectorAll('.wc-sec').length > 8`, 'the selected strip');
@@ -223,12 +223,13 @@ test('channel: the selected strip in detail, its curve, and phantom power behind
   await click('[data-section=dyn] .wc-switch');
   await until(() => desk.get('/ch/10/dyn/on') === 1, { what: 'the dynamics on' });
 
-  // Phantom: one tap only asks, a second one switches it.
-  await tap('[data-phantom]', 60);
-  await shows(`document.querySelector('[data-phantom]').matches('.confirming')`, 'the question');
-  await wait(350); // counted from the question: a tap within 300 ms of it is a double tap, and no answer
+  // Phantom: one click only asks, a second one switches it. With the mouse: a finger that a slow machine lifts late may be a long press, and no click.
+  const press = async () => page.click(...(await at('[data-phantom]')).slice(0, 2));
+  await press();
+  await shows(`document.querySelector('[data-phantom]').matches('.confirming')`, 'the question').catch(async (err) => assert.fail(`${err.message}: ${await page.eval(`document.querySelector('[data-phantom]')?.outerHTML`)}, ${JSON.stringify(await bus.kv.fetch('audio/desk/status'))}`));
+  await wait(350); // counted from the question: a click within 300 ms of it is a double-click, and no answer
   assert.equal(desk.get('/ch/10/in/set/$vph'), 0);
-  await tap('[data-phantom]', 60);
+  await press();
   await until(() => desk.get('/ch/10/in/set/$vph') === 1, { what: 'phantom power' });
   await shows(`document.querySelector('[data-phantom]').textContent === '48 V on'`, 'its state');
 

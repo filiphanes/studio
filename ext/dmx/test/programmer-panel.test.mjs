@@ -163,6 +163,11 @@ test('the rows are the Inspector’s; following, typing, dragging and releasing 
   await page.eval(`${bar(3)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`);
   await holds('1/0/3', null);
   await reads(3, '25%', 'released by Delete');
+  // At once after the value, before the page has heard that it is programmed.
+  await page.eval(`(() => { const b = ${bar(3)}; const key = (k) => b.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); key('End'); key('Delete'); })()`);
+  await wait(400);
+  await holds('1/0/3', null);
+  await reads(3, '25%', 'released at once');
 
   // The row's menu releases the row or all of the selection; Clear is there while the programmer holds anything.
   const clear = `[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.textContent.trim() === 'Clear')`;

@@ -432,7 +432,7 @@ export function paramSlider({
   let current = take(value);
   let editing = false;
   let editOpened = null; // the text the editor opened with; null when a typed character replaced it
-  let editOpenedAt = 0;
+  let editPresses = 0; // presses in the editor since it opened
   let drag = null;
   const outside = waitingSetter(
     () => editing || !!drag,
@@ -520,7 +520,7 @@ export function paramSlider({
   const beginEdit = (seed = null) => {
     if (locked() || editing) return;
     editing = true;
-    editOpenedAt = performance.now();
+    editPresses = 0;
     bar.classList.add('editing');
     edit.classList.remove('invalid');
     edit.hidden = false;
@@ -562,7 +562,10 @@ export function paramSlider({
   });
   edit.addEventListener('input', () => edit.classList.remove('invalid'));
   edit.addEventListener('blur', () => endEdit(true, false)); // focus is moving elsewhere: let it
-  edit.addEventListener('pointerdown', (e) => e.stopPropagation()); // place the caret, do not start a drag
+  edit.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); // place the caret, do not start a drag
+    editPresses++;
+  });
   // A value written to the hidden input by a script (no one can type into it) commits like a typed one.
   const scripted = () => !editing && !locked() && numOr(input.value) != null && commit(Number(input.value));
   input.addEventListener('input', scripted);
@@ -596,9 +599,10 @@ export function paramSlider({
   };
   bar.addEventListener('pointerup', endDrag);
   bar.addEventListener('pointercancel', endDrag);
-  // The first click of a double-click opened the editor: the double-click closes it and resets instead.
+  // The first click of a double-click opened the editor: the double-click closes it and resets instead. One with both its
+  // presses in the editor selects a word there. No clock: what a double-click is, the system says, and a busy page is late.
   bar.addEventListener('dblclick', (e) => {
-    if (!editing || performance.now() - editOpenedAt > 600) return;
+    if (!editing || editPresses > 1) return;
     e.preventDefault();
     endEdit(false);
     reset();
