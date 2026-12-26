@@ -180,8 +180,8 @@ test('logic panel: a rule is built from sources, conditions and targets, and sho
 
   // A command turns the rule into one that acts once, with the command's own form.
   await click('.lg-then .lg-section-title button');
-  await js(() => { const e = [...document.querySelectorAll('.lg-target [data-role="address"]')].at(-1); e.focus(); e.value = 'recorder'; e.dispatchEvent(new Event('input', { bubbles: true })); });
-  await until(async () => (await texts('.picker.ac .ac-main')).some((x) => x.includes('recorder/@command/')), { what: 'commands are suggested' });
+  await js(() => { const e = [...document.querySelectorAll('.lg-target [data-role="address"]')].at(-1); e.focus(); e.value = 'media'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  await until(async () => (await texts('.picker.ac .ac-main')).some((x) => x.includes('media/@command/')), { what: 'commands are suggested' });
   await page.shot?.('logic-suggest');
   await type('.lg-target [data-role="address"]', 'chat/@command/send', -1);
   await until(async () => (await count('.lg-value-form .sf-form')) === 1, { what: "the command's own form" });

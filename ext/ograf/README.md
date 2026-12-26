@@ -77,22 +77,17 @@ linked and how a link behaves is in [docs/extensions.md](../../docs/extensions.m
 The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ograf/paper-shaders/`, watched for changes (⟳ rescans
 on demand).
 
-**The graphics pack** is Studio's own 73 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
+**The graphics pack** is Studio's own 23 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
 they appear in the Graphics panel. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
 show a media channel, a verse or a title with, only your own. Its source is [ograf/](../../ograf/) in the repository; in a checkout,
 copy it in with `mkdir -p files && cp -R ograf files/`. In `graphics/`, by category:
 
-- `broadcast/`, `media/`, `scripture/`, `church-bg/`: 32 copied from SPX-GC, four
-  transparent CSS-effect texts (neon, metallic, morphing, stacked), **Liquid glass** (lyrics on a refracting glass card over an image or video), **Media from URL** for direct image, video and audio
-  addresses, and **Playlist** (below).
-- `ebu-ograf/`: eight of the nine
-  examples of the [EBU repository](https://github.com/ebu/ograf/tree/main/v1/examples) (MIT, copied unmodified: do not edit them). The
-  ninth, `l3rd-name`, carries GSAP, whose licence gives Studio no right to pass it on; a show that wants it copies that folder in.
+- `broadcast/`, `media/`, `scripture/`: 17 copied from SPX-GC, four transparent CSS-effect texts (neon, metallic, morphing, stacked),
+  **Liquid glass** (lyrics on a refracting glass card over an image or video) and **Media from URL** for direct image, video and audio
+  addresses.
 
-In `paper-shaders/`: 26 backgrounds and image filters generated from
-[Paper Shaders](https://github.com/paper-design/shaders) 0.0.77 (Apache-2.0). Their parameters are data fields and 21 of them carry the
-official looks as presets, 90 in all. Position, scale and rotation stay in the source's transform, so the shaders' own `sizing` is
-not offered.
+Any other OGraf graphic works too, such as the [examples of the EBU](https://github.com/ebu/ograf/tree/main/v1/examples): copy its folder
+into `files/ograf/graphics/`.
 
 **Your own graphics:** **Upload** takes a graphic's `.ograf.json`, `.mjs` and asset files together and stores them in
 `files/ograf/graphics/<manifest name>/`; files copied into that folder by hand are picked up too. Manifests follow the EBU graphics
@@ -118,22 +113,6 @@ of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_su
   out when a preset is saved, and get their live values back when one is applied.
 - **Media from URL** shows a direct address without uploading anything. **Auto** takes the type from the address's extension; **Type**
   overrides it for addresses without one. The Image, Video, Audio and Lower clip graphics accept a pasted address too.
-
-### Playlist
-
-`media/playlist` plays a **rundown file** (`/files/rundown/<id>.rundown.json`) or an Extended M3U file (`#EXTINF:<seconds>,<title>`
-before each path; paths relative to the playlist), images and videos one after another.
-
-- **From a rundown** it plays the cues whose `media` is an image or video file and skips the rest. A cue that continues **at its end**
-  plays for its duration, a **follow** cue for its wait, and a cue that **waits for GO** holds until the next step. Each comes in with its
-  own transition, else the rundown's, else the graphic's, and the rundown's **Loop** wins over the field. In a group that plays by itself
-  every cue goes on, a picture after the group's hold.
-- **Items are steps:** Play starts at the first item, **‹** / **›** and the commands `nextStep`/`prevStep` move. The position is computed
-  from the step origin and the item lengths (videos without a length are probed), so outputs agree and a late page joins mid-item,
-  mid-transition.
-- **Every take reads the file again,** so edits apply on the next take.
-- Fields: **Image length** for items without one (5 s), **Loop** (wrap, or hold the last item), **Transition** and its length, **Fit** and
-  **Volume**.
 
 ## Server API
 
@@ -190,8 +169,8 @@ The server modules share one object, `og`: each adds its functions to it, and li
 - **Media keep time without feedback.** Players derive the elapsed time from the channel's `startedAt` and the hub clock. Each page aligns
   its media elements every animation frame: one seek when the playhead moves, a small `playbackRate` nudge for remaining drift
   (`MediaFollower`; never a seek per frame, which would keep long clips buffering), so several windows stay within about one source frame
-  of each other. The Playlist follows its own timeline the same way.
+  of each other.
 - **The way into a file:** a link to `#file` also brings the live record's `transition` (`{ style, duration }`, null for a cut), as the data
   field `fileTransition`. The media graphics (`ograf/graphics/_media.mjs`) then load the new file unseen, at most 3 s, while the old
-  one stays, and the two change places (`_transition.mjs`, shared with the Playlist); the sound goes over with them. A take in the middle
+  one stays, and the two change places (`_transition.mjs`); the sound goes over with them. A take in the middle
   of one starts from the newest picture, and a page that opens shows what is on air at once.

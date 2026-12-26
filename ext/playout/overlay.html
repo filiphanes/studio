@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Playout overlay</title>
-    <!-- The multiview overlay: a transparent browser-source page over a grid channel
+    <!-- The multiview overlay: a transparent browser-source page over a multiview channel
          (`overlay.html?channel=<c>`). It draws a labelled box per visible layer from the layer keys of the
          cells, tally borders from `playout/input/*/tally`, the layer and master meters from
          `playout/<c>/@meter`, and the hub clock. It never touches the picture: a page producer in the channel
@@ -206,7 +206,7 @@
 
       /**
        * `program` (red), `preview` (green) or `''` (neutral) for a cell producer, read literally from
-       * `playout/input/*\/tally`. A channel that carries a multiview grid should set `tally: false`: a tally
+       * `playout/input/*\/tally`. A multiview channel has `tally: false`: a tally
        * channel feeds its visible cells into the input tally (by design), which would make every cell program.
        */
       function tallyOf(producer) {

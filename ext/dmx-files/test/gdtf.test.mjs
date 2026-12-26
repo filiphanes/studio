@@ -16,7 +16,7 @@ import test from 'node:test';
 import zlib from 'node:zlib';
 import { importGdtf, mediaSanitize, mediaSanitizePrefix } from '../gdtf.js';
 import { readZipEntry } from '../zip.js';
-import { decodeEntities, xmlAttr, xmlNext, xmlOpen, xmlTextCopy } from '../xml.js';
+import { decodeEntities, xmlAttr, xmlNext, xmlOpen } from '../xml.js';
 
 // @fixtures:begin
 // Synthetic packages for the tests below; each builds the bytes of one .gdtf file.
@@ -422,7 +422,7 @@ test('xml: bare and unknown entities survive, known ones decode (test_entity_tol
   let ev;
   do ev = xmlNext(r); while (ev !== 'text' && ev !== 'eof' && ev !== 'error');
   assert.equal(ev, 'text', 'text event seen');
-  assert.equal(xmlTextCopy(r, 64), 't&t');
+  assert.equal(decodeEntities(r.doc.slice(r.textS, r.textE)), 't&t');
 });
 
 test('xml: an attribute whose decoded value does not fit the cap reads as absent', () => {

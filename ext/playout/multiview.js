@@ -12,9 +12,8 @@
  * A channel whose record says `multiview` is kept by the backend: input n is on layer n, in the operator's order,
  * and an input that is added, removed, renamed or moved changes the picture at once.
  *
- * The `grid` command writes cell n to layer n (`playout/<c>/layer/<n>`) and uses these rectangles for the
- * layer's `transform`; the Multiview panel draws its hit regions from the same list, and overlay.html reads the
- * transforms and labels the command wrote (it never needs the layout itself).
+ * The rectangles are the `transform` of those layers; the Multiview panel draws its hit regions from the same list,
+ * and overlay.html reads the transforms and labels of the layers (it never needs the layout itself).
  *
  * Geometry. Cell 1 is the main cell of the composite layouts. The counts are unique per layout (4, 9, 16, 5, 6,
  * 10), so the panel can tell a layout from the number of cell layers:
@@ -27,12 +26,12 @@
  * A layer 17 (`OVERLAY_LAYER`) carries the overlay page above the cells and below the stinger layer 2000, and
  * below the switcher's default key layers (20, 30) and black layer (1000).
  * A monitor (`Browser windows` → the channel's `view` output, i.e. `view.html?channel=<c>`) shows the same channel
- * with the grid and the overlay composited by the engine; the Multiview panel shows that same WHEP picture.
+ * with the cells and the overlay composited by the engine; the Multiview panel shows that same WHEP picture.
  */
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
-/** The layer that carries `overlay.html` when a grid is built with `overlay: true` (cells are 1…16, the stinger owns 2000+). */
+/** The layer that carries `overlay.html` (cells are 1…16, the stinger owns 2000+). */
 export const OVERLAY_LAYER = 17;
 
 /** The transform of a full-frame layer (the overlay page, and the default of a layer with no transform). */
@@ -89,7 +88,7 @@ export const isLayout = (name) => typeof name === 'string' && Object.prototype.h
 
 /**
  * The normalized cells of a layout, or null for an unknown name. The rectangles are the module's frozen ones:
- * treat them as read-only (`grid` and the panel only read them).
+ * treat them as read-only.
  */
 export function layoutCells(name) {
   return isLayout(name) ? LAYOUTS[name] : null;
@@ -134,12 +133,4 @@ export function producerLabel(producer, { inputName = null, channelName = null }
     return label ?? (typeof producer.channel === 'string' && producer.channel ? producer.channel : 'route');
   }
   return typeof producer.type === 'string' && producer.type ? producer.type : '';
-}
-
-/** Alias: a cell's label from its producer. */
-/** The layout's cell index (0-based) at a normalized point, or -1 (for tests and hit-testing helpers). */
-export function cellAt(name, x, y) {
-  const cells = layoutCells(name);
-  if (!cells || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return -1;
-  return cells.findIndex((r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height);
 }

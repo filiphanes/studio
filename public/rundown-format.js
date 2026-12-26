@@ -1,6 +1,6 @@
 /**
  * The rundown file format (`<id>.rundown.json`, files/rundown): one rundown as one document with a header, the list
- * KV holds as a key per cue (`rundown/list/<id>`, `rundown/list/<id>/cues/<cue>`: ext/rundown/store.js), its cues in order. The Rundown writes these files; other programs (the OGraf Playlist graphic, the Media panel's
+ * KV holds as a key per cue (`rundown/list/<id>`, `rundown/list/<id>/cues/<cue>`: ext/rundown/store.js), its cues in order. The Rundown writes these files; other programs (the Media panel's
  * playlist lengths) only read them. Import-mapped as `@studio/rundown-format`.
  *
  *   { format: "studio.rundown", version: 1, id, name, loop?, transition?, transitionDuration?,

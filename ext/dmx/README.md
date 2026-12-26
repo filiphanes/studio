@@ -177,9 +177,8 @@ A gobo of your own is an image whose light parts are white: black and transparen
   - `dmxe.*`: the compiled engine
   - `artnet.*`, `sacn.*`: transmitters (`artnet.c` sends the ArtDmx OpCode `0x5000`; `sacn.c` is an E1.31 sender of its own: change-driven sends with an 800 ms keep-alive, termination, universe discovery)
   - `tree*`: the path-addressed apply layer
-  - `yyjson.*`: vendored
   - `test_core.c`: the core and the sACN encoder, without a network (`make test`, under AddressSanitizer)
-- `engine/host/` is the zenoh-pico adapter:
+- `engine/host/` is the zenoh-pico adapter, with yyjson for JSON (the Makefile downloads both, pinned, into `.deps/`):
   - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest; zenoh-pico's mutex, condvar and task), the startup KV replay, the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)

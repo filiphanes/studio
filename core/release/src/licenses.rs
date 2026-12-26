@@ -442,7 +442,7 @@ mod tests {
         }
         // What only the graphics pack carries is in the notices of that.
         let pack = render(root(), "9.9.9", "the graphics pack", &[("In it".into(), repository_parts(root(), &map, |f| f.starts_with(crate::graphics::FOLDER)))]).unwrap();
-        for part in ["Paper Shaders", "Copyright (c) Giana", "SIL OPEN FONT LICENSE"] {
+        for part in ["Copyright (c) Giana", "Copyright (c) TajShireen"] {
             assert!(pack.contains(part) && !text.contains(part), "{part}");
         }
         assert!(!pack.contains("VanJS"));

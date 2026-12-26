@@ -18,6 +18,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { stillPng } from '../../../test/helpers/png.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -297,7 +298,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'color-waves.mp4'));
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', '000deeaa6099742cd134893b187b031e.jpg'), path.join(hub.home, 'files', 'ograf', 'media', 'still.jpg'));
-  await fsp.copyFile(path.join(ROOT, 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
+  await fsp.writeFile(path.join(hub.home, 'files', 'ograf', 'media', 'still.png'), stillPng());
 
   await bus.kv.put('config/ext/gst', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);
@@ -612,7 +613,7 @@ test('playout: a PNG chosen in Media reaches a media input and stays live', { ti
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
-  await fsp.copyFile(path.join(ROOT, 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
+  await fsp.writeFile(path.join(hub.home, 'files', 'ograf', 'media', 'still.png'), stillPng());
 
   await bus.kv.put('config/ext/gst', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/gst running' }).catch(fail);

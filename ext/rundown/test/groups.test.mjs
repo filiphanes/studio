@@ -61,8 +61,8 @@ test('planned cues of a group that is off do not go', () => {
   assert.equal(nextPlanned({ items: items(false) }, { from: Date.now() }), null);
 });
 
-test('a graphic that plays the file goes through a group as the group says', () => {
+test('a playlist file goes through a group as the group says', () => {
   const pic = (id, more) => ({ id, media: `/files/ograf/media/${id}.png`, ...more });
   const seq = sequenceOf({ items: [{ id: 'g', group: 'playlist', hold: 8 }, pic('a', { parent: 'g' }), pic('b', { parent: 'g', duration: 3 }), { id: 'h', group: 'playlist', enabled: false }, pic('c', { parent: 'h' }), pic('d')] });
-  assert.deepEqual(seq.items.map((x) => [x.duration, x.hold]), [[8, false], [3, false], [null, true]]);
+  assert.deepEqual(seq.map((x) => [x.duration, x.hold]), [[8, false], [3, false], [null, true]]);
 });

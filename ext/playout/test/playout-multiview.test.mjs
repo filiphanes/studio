@@ -1,7 +1,7 @@
 /**
- * Multiview layouts and the `grid` command: the pure cell rectangles and labels, and the
- * command's layer writes (producers, labels, transforms and the overlay page) through the real backend on an
- * in-memory KV, like `ext/playout/test/playout-backend.test.mjs`.
+ * Multiview layouts and the channel that keeps itself: the pure cell rectangles and labels, and the layers that the
+ * real backend writes (producers, labels, transforms and the overlay page) on an in-memory KV, like
+ * `ext/playout/test/playout-backend.test.mjs`.
  *
  *   node --test ext/playout/test/playout-multiview.test.mjs
  */
@@ -12,7 +12,7 @@ import { createChannels } from '../../../sdk/node/channels.js';
 import { createCommands } from '../../../sdk/node/commands.js';
 import { createParams } from '../../../sdk/node/params.js';
 import { matchKey } from '../../../public/keyexpr.js';
-import { cellAt, cellCount, isLayout, isMultiview, isOverlayPage, LAYOUTS, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from '../multiview.js';
+import { cellCount, isLayout, isMultiview, isOverlayPage, LAYOUTS, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from '../multiview.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const settle = (ms = 100) => new Promise((r) => setTimeout(r, ms));
@@ -177,7 +177,6 @@ test('multiview: every layout covers the frame with no overlap and the expected 
         const y = (yi + 0.5) / 40;
         const hits = cells.filter((r) => x > r.x && x < r.x + r.width && y > r.y && y < r.y + r.height).length;
         assert.equal(hits, 1, `${name}: point ${x},${y} is in ${hits} cells`);
-        assert.equal(cellAt(name, x, y), cells.findIndex((r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height));
       }
     }
   }
@@ -221,127 +220,6 @@ test('multiview: cell labels prefer the input and channel names, then the produc
   assert.equal(isOverlayPage({ type: 'page', url: '/n/playout/view.html?channel=main' }), false);
 });
 
-test('backend grid: cells become layers 1…n with labels, transforms and the overlay page', async () => {
-  const b = await startBackend({
-    'channel/playout/main': CHANNEL,
-    'channel/playout/pip': { ...CHANNEL, name: 'PiP', order: 1, tally: false },
-    'gst/main/status': { browser: 'cef' },
-    'playout/input/cam1': { name: 'Camera 1', order: 0, kind: 'stream', uri: 'rtsp://example/one', audio: { gain: 0, delay: 0 } },
-    'playout/main/layer/1/transform': { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 45, crop: { left: 0.1, top: 0, right: 0, bottom: 0 }, opacity: 0.5 },
-    'playout/main/layer/2/producer': { type: 'color', color: '#ff0000' },
-    'playout/main/layer/2/label': 'stale',
-    'playout/main/layer/3/on': false,
-  });
-  try {
-    await b.run('grid', {
-      channel: 'main',
-      layout: '2x2',
-      cells: [input('cam1'), null, { type: 'route', channel: 'pip' }, { type: 'page', url: '/n/playout/view.html?channel=other' }],
-      overlay: true,
-    });
-    // Cell 1: the producer is a take, the label the input's name and the transform the layout rect with the
-    // layer's other fields preserved and opacity forced to 1.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), input('cam1'));
-    assert.equal(b.kv.store.get('playout/main/layer/1/on'), true, 'a built cell is visible');
-    assert.equal(b.kv.store.get('playout/main/layer/3/on'), true, 'a cell left off by an earlier take is turned on');
-    assert.equal(b.kv.store.get('playout/main/layer/1/label'), 'Camera 1');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/transform'), {
-      x: 0,
-      y: 0,
-      width: 0.5,
-      height: 0.5,
-      rotation: 45,
-      crop: { left: 0.1, top: 0, right: 0, bottom: 0 },
-      opacity: 1,
-    });
-    // Cell 2 was a color: a null cell clears every key, not just the producer.
-    assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false);
-    assert.equal(b.kv.store.has('playout/main/layer/2/label'), false);
-    // Cell 3 is a route, labelled with the routed channel's name; cell 4 falls back to the producer type.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/3/producer'), { type: 'route', channel: 'pip' });
-    assert.equal(b.kv.store.get('playout/main/layer/3/label'), 'PiP');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/3/transform'), { x: 0, y: 0.5, width: 0.5, height: 0.5, opacity: 1 });
-    assert.equal(b.kv.store.get('playout/main/layer/4/label'), 'page');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/4/transform'), { x: 0.5, y: 0.5, width: 0.5, height: 0.5, opacity: 1 });
-    // The overlay page is layer 17: full frame, visible, above the cells and below the stinger layer.
-    const layer = String(OVERLAY_LAYER);
-    assert.deepEqual(b.kv.store.get(`playout/main/layer/${layer}/producer`), { type: 'page', url: '/n/playout/overlay.html?channel=main' });
-    assert.equal(b.kv.store.get(`playout/main/layer/${layer}/on`), true);
-    assert.deepEqual(b.kv.store.get(`playout/main/layer/${layer}/transform`), { x: 0, y: 0, width: 1, height: 1, opacity: 1 });
-    // The graph builder resolves the page's relative URL against STUDIO_HTTP_URL (the engine's browser source
-    // must fetch the hub's /n/playout/overlay.html, not the files root).
-    const pageGraph = [...b.kv.store].find(([key]) => key.startsWith(`gst/main/producer/ly=main=${layer}=`))?.[1];
-    assert.ok(pageGraph, 'the overlay page producer graph exists (the engine reports a browser)');
-    assert.match(pageGraph.pipeline, /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/n\/playout\/overlay\.html\?channel=main"/);
-    // The layer live records followed the takes, and the channel graph lists the cells.
-    assert.equal(b.kv.store.get('playout/main/layer/1/live')?.producer?.input, 'cam1');
-    assert.ok(b.kv.store.has('gst/main/channel/main'));
-
-    // Without overlay the grid clears its own overlay page again; nothing else on layer 17 is touched.
-    await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('cam1')], overlay: false });
-    assert.equal(b.kv.store.has(`playout/main/layer/${layer}/producer`), false);
-    assert.equal(b.kv.store.has(`playout/main/layer/${layer}/transform`), false);
-    assert.equal(b.kv.store.has(`playout/main/layer/${layer}/on`), false);
-    // Missing cells are cleared too (layers 2…4 of the layout).
-    for (const n of [2, 3, 4]) assert.equal(b.kv.store.has(`playout/main/layer/${n}/producer`), false, `layer ${n} cleared`);
-
-    // A new layout re-tiles the cells that are present and leaves the rest of the frame to the layout.
-    await b.run('grid', { channel: 'main', layout: '1+4', cells: [input('cam1'), { type: 'color', color: '#00ff00' }], overlay: false });
-    const layer1 = b.kv.store.get('playout/main/layer/1/transform');
-    assert.deepEqual(
-      { x: layer1.x, y: layer1.y, width: layer1.width, height: layer1.height, opacity: layer1.opacity },
-      { x: 0, y: 0, width: 2 / 3, height: 1, opacity: 1 },
-    );
-    assert.equal(layer1.rotation, 45, 'the re-tile keeps the layer\'s other transform fields');
-    const layer2 = b.kv.store.get('playout/main/layer/2/transform');
-    near(layer2.x, 2 / 3, 'cell 2 x');
-    near(layer2.y, 0, 'cell 2 y');
-    near(layer2.width, 1 / 3, 'cell 2 width');
-    near(layer2.height, 1 / 4, 'cell 2 height');
-    assert.equal(layer2.opacity, 1);
-    assert.equal(b.kv.store.get('playout/main/layer/2/label'), 'color');
-  } finally {
-    b.stop();
-  }
-});
-
-test('backend grid: a known source aspect is contained in its cell instead of stretched', async () => {
-  const b = await startBackend({
-    'channel/playout/main': CHANNEL,
-    'playout/input/portrait': { name: 'Portrait', order: 0, kind: 'stream', uri: 'rtsp://example/portrait', audio: { gain: 0, delay: 0 }, aspect: 9 / 16 },
-  });
-  try {
-    await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('portrait')], overlay: false });
-    const t = b.kv.store.get('playout/main/layer/1/transform');
-    // 9:16 inside a 16:9 cell: full height, centred, 81/256 of the cell width.
-    near(t.height, 0.5, 'the portrait fills the cell height');
-    near(t.width, 0.5 * (9 / 16) / (16 / 9), 'the portrait keeps its aspect');
-    near(t.x, (0.5 - 0.5 * (9 / 16) / (16 / 9)) / 2, 'the portrait is centred horizontally');
-    near(t.y, 0, 'the portrait starts at the cell top');
-    near(t.opacity, 1, 'opacity');
-  } finally {
-    b.stop();
-  }
-});
-
-test('backend grid: the capture mode wins over a stale source-aspect hint', async () => {
-  const b = await startBackend({
-    'channel/playout/main': CHANNEL,
-    'gst/main/devices': [{ id: 'cam0', name: 'FaceTime', class: 'Video/Source', element: 'avfvideosrc', props: {}, caps: ['video/x-raw,width=1920,height=1080,framerate=30/1'] }],
-    'playout/input/cam': { name: 'Cam', order: 0, kind: 'device', device: 'cam0', deviceMode: '1920x1080@30', aspect: 9 / 16, audio: { gain: 0, delay: 0 } },
-  });
-  try {
-    await b.run('grid', { channel: 'main', layout: '2x2', cells: [input('cam')], overlay: false });
-    const t = b.kv.store.get('playout/main/layer/1/transform');
-    near(t.width, 0.5, 'the 16:9 capture mode fills a 16:9 cell');
-    near(t.height, 0.5, 'the 16:9 capture mode fills a 16:9 cell');
-    near(t.x, 0, 'no stale pillarbox');
-    near(t.y, 0, 'no stale pillarbox');
-  } finally {
-    b.stop();
-  }
-});
-
 const camera = (n, order = n - 1) => ({ name: `Camera ${n}`, order, kind: 'stream', uri: `rtsp://example/${n}`, audio: { gain: 0, delay: 0 } });
 /** What a multiview shows: the input and label of each cell, in cell order. */
 const shown = (b, c = 'multiview') =>
@@ -379,6 +257,9 @@ test('backend multiview: follows the inputs as they are added, renamed, moved an
     assert.deepEqual([record.name, record.tally, record.order, record.multiview, record.overlay], ['Multiview', false, 1, 'auto', true]);
     assert.deepEqual(shown(b), [1, 2, 3, 4].map((n) => [`cam${n}`, `Camera ${n}`]));
     assert.deepEqual(b.kv.store.get(`playout/multiview/layer/${OVERLAY_LAYER}/producer`), { type: 'page', url: '/n/playout/overlay.html?channel=multiview' });
+    // The engine's browser fetches the page from the hub, not from the files root.
+    const page = [...b.kv.store].find(([key]) => key.startsWith(`gst/main/producer/ly=multiview=${OVERLAY_LAYER}=`))?.[1];
+    assert.match(page?.pipeline ?? '', /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/n\/playout\/overlay\.html\?channel=multiview"/);
     assert.deepEqual(await touched(b, async () => {}), [], 'a multiview in step writes nothing');
 
     // A fifth input: the grid grows, and the cells that were there only move.
@@ -449,140 +330,61 @@ test('backend multiview: a cell takes the source aspect as soon as the input has
     near(b.kv.store.get('playout/multiview/layer/1/transform').width, 0.5, 'the whole cell while the shape is unknown');
     await b.write('playout/input/cam1', { ...camera(1), aspect: 9 / 16 });
     await until(() => b.kv.store.get('playout/multiview/layer/1/transform').width < 0.2, { what: 'the portrait cell' });
-    near(b.kv.store.get('playout/multiview/layer/1/transform').width, 0.5 * (9 / 16) / (16 / 9), 'the portrait keeps its aspect');
+    // 9:16 inside a 16:9 cell: full height, centred, 81/256 of the cell width.
+    const t = b.kv.store.get('playout/multiview/layer/1/transform');
+    const width = 0.5 * (9 / 16) / (16 / 9);
+    near(t.width, width, 'the portrait keeps its aspect');
+    near(t.height, 0.5, 'the portrait fills the cell height');
+    near(t.x, (0.5 - width) / 2, 'the portrait is centred horizontally');
+    near(t.y, 0, 'the portrait starts at the cell top');
   } finally {
     b.stop();
   }
 });
 
-test('backend multiview: a program is not taken over, and a multiview takes no other grid', async () => {
+test('backend multiview: the capture mode of a device wins over a stale source-aspect hint', async () => {
+  const b = await startBackend({
+    'channel/playout/main': CHANNEL,
+    'gst/main/devices': [{ id: 'cam0', name: 'FaceTime', class: 'Video/Source', element: 'avfvideosrc', props: {}, caps: ['video/x-raw,width=1920,height=1080,framerate=30/1'] }],
+    'playout/input/cam': { name: 'Cam', order: 0, kind: 'device', device: 'cam0', deviceMode: '1920x1080@30', aspect: 9 / 16, audio: { gain: 0, delay: 0 } },
+  });
+  try {
+    await b.run('multiview', {});
+    assert.deepEqual(b.kv.store.get('playout/multiview/layer/1/transform'), { x: 0, y: 0, width: 0.5, height: 0.5, opacity: 1 }, 'the whole 16:9 cell');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend multiview: a program is not taken over', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/cam1': camera(1), 'playout/main/layer/1/producer': input('cam1') });
   try {
     await assert.rejects(b.run('multiview', { channel: 'main' }), (err) => err.code === 'invalid' && /is a program/.test(err.message));
     assert.equal('multiview' in b.kv.store.get('channel/playout/main'), false);
     assert.equal(b.kv.store.has('playout/main/layer/1/transform'), false);
     await assert.rejects(b.run('multiview', { layout: '5x5' }), (err) => err.code === 'invalid');
-    await b.run('multiview', { layout: '2x2', overlay: false });
-    await assert.rejects(b.run('grid', { channel: 'multiview', layout: '2x2', cells: [] }), (err) => err.code === 'invalid' && /its own grid/.test(err.message));
   } finally {
     b.stop();
   }
 });
 
-test('backend grid: the argument is checked before anything is written', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  try {
-    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 'not-found');
-    await assert.rejects(b.run('grid', { channel: 'main', layout: '5x5', cells: [] }), (err) => err.code === 'invalid' && /unknown layout/.test(err.message));
-    await assert.rejects(
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [input('a'), input('b'), input('c'), input('d'), input('e')] }),
-      (err) => err.code === 'invalid' && /has 4 cells/.test(err.message),
-    );
-    // A route that reads the grid's own channel is a cycle and the command refuses the whole grid.
-    await assert.rejects(
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [{ type: 'route', channel: 'main' }] }),
-      (err) => err.code === 'cycle',
-    );
-    // A cell's producer fields are checked like a client write (a media producer without a file).
-    await assert.rejects(b.run('grid', { channel: 'main', layout: '2x2', cells: [{ type: 'media' }] }), (err) => err.code === 'invalid');
-    assert.equal([...b.kv.store.keys()].some((k) => /^playout\/main\/layer\/\d+\/producer$/.test(k)), false, 'no partial grid was written');
-    assert.equal([...b.kv.store.keys()].some((k) => k.startsWith(`playout/main/layer/${OVERLAY_LAYER}/`)), false);
-  } finally {
-    b.stop();
-  }
-});
-
-test('backend grid: a 3x3 layout fills nine cells and clears the ones left out', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  try {
-    const cells = Array.from({ length: 9 }, (_, i) => input(`cam${i + 1}`));
-    await b.run('grid', { channel: 'main', layout: '3x3', cells });
-    for (let i = 0; i < 9; i += 1) {
-      assert.equal(b.kv.store.get(`playout/main/layer/${i + 1}/producer`)?.input, `cam${i + 1}`);
-      assert.equal(b.kv.store.get(`playout/main/layer/${i + 1}/label`), `cam${i + 1}`);
-    }
-    await until(() => b.kv.store.get('playout/main/layer/9/live')?.producer?.input === 'cam9', { what: 'layer 9 live' });
-    await b.run('grid', { channel: 'main', layout: '3x3', cells: [input('cam1')] });
-    assert.equal(b.kv.store.get('playout/main/layer/1/producer')?.input, 'cam1');
-    for (let i = 2; i <= 9; i += 1) assert.equal(b.kv.store.has(`playout/main/layer/${i}/producer`), false, `layer ${i} cleared`);
-  } finally {
-    b.stop();
-  }
-});
-
-const color = (value) => ({ type: 'color', color: value });
-
-test('backend grid: routes on the cells the grid replaces do not count against the final assignment', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  try {
-    // Layer 1 currently reads layer 2. The grid replaces both cells, so that old edge must not take part in
-    // the cycle walk: the final assignment (layer 2 reads layer 1, layer 1 is a color) is acyclic.
-    await b.write('playout/main/layer/2/producer', color('#222222'));
-    await b.write('playout/main/layer/1/producer', { type: 'route', channel: 'main', layer: 2 });
-    const result = await b.run('grid', {
-      channel: 'main',
-      layout: '2x2',
-      cells: [color('#ff0000'), { type: 'route', channel: 'main', layer: 1 }],
-      overlay: false,
-    });
-    assert.equal(result.layers, 4);
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#ff0000'));
-    assert.deepEqual(b.kv.store.get('playout/main/layer/2/producer'), { type: 'route', channel: 'main', layer: 1 });
-    // Each completed take flips the layer's front side, so the route may sit on either side; it must read layer 1.
-    const layer2 = b.kv.store.get('gst/main/channel/main').layers.find((l) => l.layer === 2);
-    assert.equal(layer2?.[layer2.front]?.source.startsWith('prod=ly=main=1='), true);
-  } finally {
-    b.stop();
-  }
-});
-
-test('backend grid: concurrent commands run one at a time on the serial queue', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  const put = b.kv.put;
-  // A slow write would expose any interleaving: with one queue the whole first grid finishes before the second.
-  b.kv.put = async (key, value, opts) => {
-    if (/^playout\/main\/layer\//.test(key)) await settle(5);
-    return put(key, value, opts);
-  };
-  try {
-    const [first, second] = await Promise.all([
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#aa0000'), color('#00aa00')], overlay: false }),
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000aa')], overlay: false }),
-    ]);
-    assert.equal(first.layers, 4);
-    assert.equal(second.layers, 4);
-    // The second command ran after the first: its single cell and its clear of cell 2 are both visible.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#0000aa'));
-    assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the second grid cleared cell 2');
-  } finally {
-    b.kv.write = put;
-    b.stop();
-  }
-});
-
-test('backend grid: a failed command rejects and the command queued behind it still runs', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
-  const put = b.kv.write; // the owner's own writes
-  let failures = 1;
+test('backend multiview: concurrent commands run one at a time on the serial queue', async () => {
+  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/cam1': camera(1), 'playout/input/cam2': camera(2) });
+  const write = b.kv.write; // the owner's own writes
+  // A slow write would expose any interleaving: with one queue the whole first picture finishes before the second.
   b.kv.write = async (key, value, opts) => {
-    if (failures > 0 && key === 'playout/main/layer/2/transform') {
-      failures -= 1;
-      throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });
-    }
-    return put(key, value, opts);
+    if (key.startsWith('playout/multiview/layer/')) await settle(5);
+    return write(key, value, opts);
   };
   try {
-    const [bad, good] = await Promise.allSettled([
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#ff0000'), color('#00ff00')], overlay: false }),
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000ff')], overlay: false }),
-    ]);
-    assert.equal(bad.status, 'rejected');
-    assert.equal(bad.reason?.code, 'write-failed');
-    assert.equal(good.status, 'fulfilled', 'the queue recovered after the failed command');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#0000ff'));
-    assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the queued grid completed');
+    const [first, second] = await Promise.all([b.run('multiview', { layout: '2x2' }), b.run('multiview', { layout: '1+4' })]);
+    assert.deepEqual([first.layers, second.layers], [4, 5]);
+    // The second command ran after the first: every cell is where its layout has it.
+    for (const [i, rect] of layoutCells('1+4').slice(0, 2).entries()) {
+      assert.deepEqual(b.kv.store.get(`playout/multiview/layer/${i + 1}/transform`), { ...rect, opacity: 1 }, `cell ${i + 1}`);
+    }
   } finally {
-    b.kv.write = put;
+    b.kv.write = write;
     b.stop();
   }
 });

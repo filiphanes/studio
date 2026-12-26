@@ -269,8 +269,8 @@
         },
         "overlay": {
           "type": "boolean",
-          "titleKey": "schemas.grid.overlay",
-          "descriptionKey": "schemas.grid.overlay.description",
+          "titleKey": "schemas.multiview.overlay",
+          "descriptionKey": "schemas.multiview.overlay.description",
           "x-ui": {
             "visibleWhen": { "multiview": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"] }
           }
@@ -1410,16 +1410,6 @@
               "internal": "keyer.internal",
               "external": "keyer.external"
             },
-            "visibleWhen": {
-              "kind": "decklink"
-            }
-          }
-        },
-        "genlock": {
-          "type": "boolean",
-          "titleKey": "schemas.genlock",
-          "descriptionKey": "schemas.genlock.description",
-          "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
             }
@@ -2812,63 +2802,6 @@
         "required": []
       }
     },
-    "grid": {
-      "idempotent": true,
-      "input": {
-        "type": "object",
-        "titleKey": "schemas.grid",
-        "properties": {
-          "channel": {
-            "type": "string",
-            "titleKey": "schemas.layerArg.channel",
-            "descriptionKey": "schemas.layerArg.channel.description",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-            "x-ui": { "suggest": "channel/playout/*" }
-          },
-          "layout": {
-            "type": "string",
-            "titleKey": "schemas.grid.layout",
-            "descriptionKey": "schemas.grid.layout.description",
-            "minLength": 1
-          },
-          "cells": {
-            "type": "array",
-            "titleKey": "schemas.grid.cells",
-            "descriptionKey": "schemas.grid.cells.description",
-            "items": {
-              "$ref": "#/$defs/producer"
-            }
-          },
-          "overlay": {
-            "type": "boolean",
-            "titleKey": "schemas.grid.overlay",
-            "descriptionKey": "schemas.grid.overlay.description"
-          }
-        },
-        "required": [
-          "channel",
-          "layout",
-          "cells"
-        ]
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "channel": {
-            "type": "string"
-          },
-          "layout": {
-            "type": "string"
-          },
-          "layers": {
-            "type": "integer"
-          },
-          "overlay": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
     "multiview": {
       "idempotent": true,
       "input": {
@@ -2887,7 +2820,7 @@
           },
           "layout": {
             "type": "string",
-            "titleKey": "schemas.grid.layout",
+            "titleKey": "schemas.multiview.layout",
             "descriptionKey": "schemas.channel.multiview.description",
             "enum": [
               "auto",
@@ -2902,8 +2835,8 @@
           },
           "overlay": {
             "type": "boolean",
-            "titleKey": "schemas.grid.overlay",
-            "descriptionKey": "schemas.grid.overlay.description"
+            "titleKey": "schemas.multiview.overlay",
+            "descriptionKey": "schemas.multiview.overlay.description"
           }
         }
       },

@@ -58,13 +58,6 @@ SPDX-License-Identifier = "Apache-2.0"
 SPDX-PackageName = "QLC+, the gobos"
 SPDX-PackageDownloadLocation = "https://github.com/mcallegari/qlcplus"
 
-[[annotations]]
-path = "ext/dmx/engine/src/yyjson.*"
-SPDX-FileCopyrightText = "2020 YaoYuan <ibireme@gmail.com>"
-SPDX-License-Identifier = "MIT"
-SPDX-PackageName = "yyjson"
-SPDX-PackageDownloadLocation = "https://github.com/ibireme/yyjson"
-
 # The engine core compiled with zig, which links its C library in.
 [[annotations]]
 path = "ext/dmx/lib/show.wasm"
@@ -92,35 +85,6 @@ SPDX-PackageName = "Strom, the wipes and master effects"
 SPDX-PackageDownloadLocation = "https://github.com/Eyevinn/strom"
 
 # ── graphics ──────────────────────────────────────────────────────────
-
-[[annotations]]
-path = "ograf/graphics/ebu-ograf/**"
-SPDX-FileCopyrightText = "2026 European Broadcasting Union (EBU)"
-SPDX-License-Identifier = "MIT"
-SPDX-PackageName = "OGraf example graphics"
-SPDX-PackageDownloadLocation = "https://github.com/ebu/ograf"
-
-# These three embed the Open Sans font and lottie-web.
-[[annotations]]
-path = [
-  "ograf/graphics/ebu-ograf/bar-chart/graphic.mjs",
-  "ograf/graphics/ebu-ograf/bar-chart/lib/**",
-  "ograf/graphics/ebu-ograf/headline/graphic.mjs",
-  "ograf/graphics/ebu-ograf/headline/lib/**",
-  "ograf/graphics/ebu-ograf/weather/graphic.mjs",
-  "ograf/graphics/ebu-ograf/weather/lib/**",
-]
-SPDX-FileCopyrightText = ["2026 European Broadcasting Union (EBU)", "2015 Bodymovin", "2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans)"]
-SPDX-License-Identifier = "MIT AND OFL-1.1"
-SPDX-PackageName = "Open Sans and lottie-web 5.12.2, in the OGraf example graphics"
-SPDX-PackageDownloadLocation = "https://github.com/airbnb/lottie-web"
-
-[[annotations]]
-path = "ograf/paper-shaders/**"
-SPDX-FileCopyrightText = ["the Paper Shaders authors", "Studio Hub contributors"]
-SPDX-License-Identifier = "Apache-2.0"
-SPDX-PackageName = "Paper Shaders 0.0.77"
-SPDX-PackageDownloadLocation = "https://github.com/paper-design/shaders"
 
 [[annotations]]
 path = "ograf/graphics/broadcast/neon_text.mjs"

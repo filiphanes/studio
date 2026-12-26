@@ -28,7 +28,7 @@ The only part that is built, besides the two native engines.
 | `clock.rs`, `mdns.rs` | the show clock; `<name>.local` |
 | `services.rs`, `control.rs`, `events.rs`, `log.rs` | the hub's own services (`hub/…`), events, log |
 
-`core/dev` holds the developer's commands (`cargo doctor`, `cargo engines`, `cargo ci`), `core/release` is the release tool (`cargo rel`), which also gathers what a release is made of (Node.js in `node.rs`, the third-party notices in `licenses.rs`), and `core/spike` holds the measurements behind MESH.md (`cargo spike`).
+`core/dev` holds the developer's commands (`cargo doctor`, `cargo engines`, `cargo ci`), and `core/release` is the release tool (`cargo rel`), which also gathers what a release is made of (Node.js in `node.rs`, the third-party notices in `licenses.rs`).
 
 Every backend is started detached and outlives a crash of the hub, whose next run adopts it (MESH.md "Local launch"). State is written to disk within 20 ms and synced every 2 s, so a hub that crashes under the on-air engines leaves state that matches what they run.
 

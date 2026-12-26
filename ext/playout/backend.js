@@ -29,9 +29,9 @@ import { clone, hubNow, isId } from '../../public/util.js';
 import { liveAgents, liveRecords } from '../../public/agent-records.js';
 import { ease } from './easing.js';
 import { createDerive } from './server/derive.js';
-import { parseDeviceMode } from './server/templates.js';
 import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
-import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, isOverlayPage, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from './multiview.js';
+import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, layoutCells, layoutNames, OVERLAY_LAYER, resolveLayout } from './multiview.js';
+import { containRect, sourceAspect } from './source-aspect.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
@@ -966,207 +966,21 @@ export async function activate(ctx) {
     await syncNow();
     return { channel: c, layer: Number(n) };
   }
-  // ── grid ──
-  /**
-   * The route state of a whole grid as it will be after the command: every route outside the cells the grid
-   * replaces, plus the grid's cells themselves. A route on a replaced cell is gone once the grid is applied, so
-   * it must not take part in the cycle walk (it would report a cycle the final assignment does not have).
-   */
-  function gridCycleState(c, cells) {
-    const routes = [];
-    const layers = new Map();
-    const replaced = new Map(cells.map((producer, i) => [i + 1, producer]));
-    for (const ch of channels.keys()) layers.set(ch, new Set());
-    for (const [snapKey, entry] of snapshot) {
-      const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/(producer|next)$/.exec(snapKey);
-      if (!m || !isObj(entry.value)) continue;
-      const channel = m[1];
-      const layer = Number(m[2]);
-      // The grid rewrites both the producer and the next of every cell it fills or clears.
-      if (channel === c && replaced.has(layer)) continue;
-      if (!layers.has(channel)) layers.set(channel, new Set());
-      layers.get(channel).add(layer);
-      if (entry.value.type === 'route') routes.push({ channel, layer, producer: entry.value });
-    }
-    if (!layers.has(c)) layers.set(c, new Set());
-    for (const [layer, producer] of replaced) {
-      if (!isObj(producer)) continue; // a cleared cell leaves no layer node behind
-      layers.get(c).add(layer);
-      if (producer.type === 'route') routes.push({ channel: c, layer, producer });
-    }
-    return { routes, channels: [...layers.keys()], layers };
-  }
 
-  /** Why a `grid` argument cannot be applied (`{ code, message }`), or null: the channel, layout and producer writes. */
-  function gridProblem(arg) {
-    if (!isObj(arg)) return { code: 'invalid', message: 'a grid argument is an object' };
-    if (!channels.has(arg.channel)) return { code: 'not-found', message: `channel "${arg.channel}" does not exist` };
-    if (isMultiview(channels.get(arg.channel))) return { code: 'invalid', message: `channel "${arg.channel}" is a multiview: it builds its own grid` };
-    if (!isLayout(arg.layout)) {
-      return { code: 'invalid', message: `unknown layout ${JSON.stringify(arg.layout)} (one of ${layoutNames.join(', ')})` };
-    }
-    const rects = layoutCells(arg.layout);
-    if (!Array.isArray(arg.cells)) return { code: 'invalid', message: 'cells must be an array' };
-    if (arg.cells.length > rects.length) {
-      return { code: 'invalid', message: `layout ${arg.layout} has ${rects.length} cells, not ${arg.cells.length}` };
-    }
-    const cells = rects.map((_, i) => arg.cells[i] ?? null);
-    const state = gridCycleState(arg.channel, cells);
-    for (let i = 0; i < cells.length; i += 1) {
-      const cell = cells[i];
-      if (cell === null) continue;
-      const key = `playout/${arg.channel}/layer/${i + 1}/producer`;
-      // Every other final route is in the state; `writeProblem` adds this candidate back once, so each cell is
-      // checked against exactly the assignment the whole command is about to write.
-      const others = { ...state, routes: state.routes.filter((r) => !(r.channel === arg.channel && r.layer === i + 1)) };
-      const bad = writeProblem(schemas, key, cell, others);
-      if (bad) return bad;
-    }
-    return null;
-  }
-
-  /** A cell's label: the input's name, the routed channel's name, else the producer type. */
-  const gridLabel = (cell) =>
-    producerLabel(cell, {
-      inputName: (id) => {
-        const record = snapshotValue(`playout/input/${id}`);
-        return isObj(record) ? record.name : null;
-      },
-      channelName: (id) => channels.get(id)?.name ?? null,
+  // ── multiviews ──
+  /** The transform of a cell: the picture contained in it, at full opacity. It fills the cell while its shape is unknown. */
+  function cellTransform(channel, rect, producer) {
+    const aspect = sourceAspect(producer, {
+      input: (id) => snapshotValue(`playout/input/${id}`),
+      status: (id) => snapshotValue(`playout/input/${id}/status`),
+      devices: snapshotValue('gst/devices'),
     });
-
-  /** The first width/height in a device's caps strings (`video/x-raw,width=1920,height=1080,…`). */
-  function capsSize(caps) {
-    for (const text of Array.isArray(caps) ? caps : []) {
-      const w = /(?:^|,)\s*width=(?:\(int\))?(\d+)/.exec(String(text));
-      const h = /(?:^|,)\s*height=(?:\(int\))?(\d+)/.exec(String(text));
-      if (w && h) return { width: Number(w[1]), height: Number(h[1]) };
-    }
-    return null;
-  }
-
-  /** The producer's source aspect (width / height), when the record or the engine tells it. */
-  function sourceAspect(producer) {
-    if (!isObj(producer)) return null;
-    if (producer.type === 'page') {
-      if (Number.isInteger(producer.width) && Number.isInteger(producer.height) && producer.width > 0 && producer.height > 0) {
-        return producer.width / producer.height;
-      }
-      return null;
-    }
-    if (producer.type === 'route') {
-      const channel = channels.get(producer.channel);
-      if (isObj(channel) && Number.isInteger(channel.width) && Number.isInteger(channel.height) && channel.width > 0 && channel.height > 0) {
-        return channel.width / channel.height;
-      }
-      return null;
-    }
-    if (producer.type !== 'input' || typeof producer.input !== 'string') return null;
-    const status = snapshotValue(`playout/input/${producer.input}/status`);
-    const video = isObj(status?.video) ? status.video : null;
-    if (Number.isFinite(video?.width) && Number.isFinite(video?.height) && video.width > 0 && video.height > 0) {
-      return video.width / video.height;
-    }
-    const record = snapshotValue(`playout/input/${producer.input}`);
-    if (!isObj(record)) return null;
-    // The capture mode is the explicit source shape; a stale aspect hint must not override it.
-    if (record.kind === 'device') {
-      const mode = parseDeviceMode(record.deviceMode);
-      if (mode) return mode.width / mode.height;
-    }
-    if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
-    // A color input is a 16:9 frame (the graph's capsfilter), live or not.
-    if (record.kind === 'color') return 16 / 9;
-    if ((record.kind === 'page' || record.kind === 'text') && Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0) {
-      return record.width / record.height;
-    }
-    if (record.kind === 'device') {
-      const devices = Array.isArray(snapshotValue('gst/devices')) ? snapshotValue('gst/devices') : [];
-      const device = devices.find((d) => isObj(d) && d.id === record.device);
-      const size = capsSize(device?.caps);
-      if (size) return size.width / size.height;
-    }
-    return null;
-  }
-
-  /**
-   * The cell transform: the layout rectangle, contained to the producer's source aspect (pillarbox/letterbox), at
-   * full opacity. Without a known aspect it fills the cell.
-   */
-  function cellTransform(c, rect, producer) {
-    const channel = channels.get(c);
-    const W = Number.isFinite(channel?.width) ? channel.width : 1920;
-    const H = Number.isFinite(channel?.height) ? channel.height : 1080;
-    const aspect = sourceAspect(producer);
-    let fit = rect;
-    if (aspect && aspect > 0) {
-      const cellAspect = (rect.width * W) / (rect.height * H);
-      if (cellAspect > 0) {
-        let width = rect.width;
-        let height = rect.height;
-        if (aspect > cellAspect) height = rect.height * (cellAspect / aspect);
-        else width = rect.width * (aspect / cellAspect);
-        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
-          fit = {
-            x: rect.x + (rect.width - width) / 2,
-            y: rect.y + (rect.height - height) / 2,
-            width,
-            height,
-          };
-        }
-      }
-    }
-    return { x: fit.x, y: fit.y, width: fit.width, height: fit.height, opacity: 1 };
-  }
-
-  /** The cell transform over the layer's other transform fields (a rotation, a crop). */
-  function gridTransform(c, n, rect, producer) {
-    const previous = snapshotValue(`${layerPrefix(c, n)}transform`);
-    return { ...(isObj(previous) ? clone(previous) : {}), ...cellTransform(c, rect, producer) };
+    const { x, y, width, height } = containRect(rect, aspect, channel.width, channel.height);
+    return { x, y, width, height, opacity: 1 };
   }
 
   const overlayUrl = (c) => `/n/playout/overlay.html?channel=${encodeURIComponent(c)}`;
 
-  /**
-   * `grid`: writes layers 1…n as the cells of a layout, plus the overlay page on layer 17 when asked.
-   * A null (or missing) cell clears its layer, so a rebuilt grid never leaves a stale producer. The layer
-   * machine's owner paths write through params, so the manifest checks every producer and transform.
-   * The command entry point queues it, so the whole grid is one task on the serial queue.
-   */
-  async function runGrid(arg) {
-    const bad = gridProblem(arg);
-    if (bad) throw Object.assign(new Error(`playout/@command/grid: ${bad.message}`), { code: bad.code });
-    const c = arg.channel;
-    const rects = layoutCells(arg.layout);
-    const cells = rects.map((_, i) => arg.cells[i] ?? null);
-    for (let i = 0; i < rects.length; i += 1) {
-      const n = String(i + 1);
-      const cell = cells[i];
-      if (cell === null) {
-        // Every key of the layer goes, not only the producer: a stale label or transform must not outlive it.
-        await step(c, n, { type: 'command', name: 'clear' });
-        continue;
-      }
-      await step(c, n, { type: 'take', producer: cell });
-      // A built cell is visible: a layer left off by an earlier take must not stay black in the grid.
-      await step(c, n, { type: 'set', prop: 'on', value: true });
-      await step(c, n, { type: 'set', prop: 'label', value: gridLabel(cell) });
-      await step(c, n, { type: 'set', prop: 'transform', value: gridTransform(c, n, rects[i], cell) });
-    }
-    const overlayLayer = String(OVERLAY_LAYER);
-    if (arg.overlay === true) {
-      await step(c, overlayLayer, { type: 'set', prop: 'on', value: true });
-      await step(c, overlayLayer, { type: 'set', prop: 'transform', value: { ...FULL_FRAME } });
-      await step(c, overlayLayer, { type: 'take', producer: { type: 'page', url: overlayUrl(c) } });
-    } else if (isOverlayPage(snapshotValue(`${layerPrefix(c, OVERLAY_LAYER)}producer`))) {
-      // Only our own overlay page: a layer 17 the operator filled with something else is not the grid's.
-      await step(c, overlayLayer, { type: 'command', name: 'clear' });
-    }
-    await syncNow();
-    return { channel: c, layout: arg.layout, layers: rects.length, overlay: arg.overlay === true };
-  }
-
-  // ── multiviews ──
   /** The inputs in the operator's order. */
   const orderedInputs = () =>
     [...snapshot]
@@ -1210,7 +1024,7 @@ export async function activate(ctx) {
         continue;
       }
       const producer = { type: 'input', input: inputs[i].id };
-      await keepLayer(c, n, { producer, label: gridLabel(producer), transform: cellTransform(c, rects[i], producer) });
+      await keepLayer(c, n, { producer, label: inputs[i].record.name || inputs[i].id, transform: cellTransform(record, rects[i], producer) });
     }
     // The page needs the engine's browser source; without one the panel draws the names itself. While no engine has
     // said what it can do, the layer stays as it is.
@@ -1295,7 +1109,6 @@ export async function activate(ctx) {
   // Every mutation command is one serial task: commands queue with the handlers, ticks and statuses instead of
   // racing them, and a failure (including a failed key write) rejects the request instead of being swallowed.
   const commandRuns = {
-    grid: (arg) => serial(() => runGrid(arg)),
     multiview: (arg) => serial(() => runMultiview(arg)),
     play: (arg) => serial(() => layerCommand('play', arg)),
     cut: (arg) => serial(() => layerCommand('cut', arg)),

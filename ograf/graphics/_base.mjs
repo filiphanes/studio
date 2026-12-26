@@ -8,7 +8,7 @@
  *   the look            the `.ograf-*` classes and `--ograf-*` properties of LOOK
  *   what it must undo   `every`, `on` and `makeMedia` are cleared by dispose
  *
- * _broadcast.mjs, _media.mjs, _surface.mjs and ../paper-shaders/_paper.mjs extend it for their families.
+ * _broadcast.mjs, _media.mjs and _surface.mjs extend it for their families.
  */
 
 const FADE_MS = 1000;

@@ -1205,7 +1205,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     });
     set = (v) => document.activeElement !== node && (node.value = json ? JSON.stringify(v ?? null, null, 1) : v ?? '');
   } else if (kind === 'file') {
-    const text = textField(); // may search files from elsewhere too (a rundown for the playlist graphic)
+    const text = textField(); // may search files from elsewhere too
     // The file types the field takes: SPX `v_procue.extension` ("MP4,WEBM") or `x-ui.extensions` (["m3u"]).
     const extensions = fileExtensions(p);
     node = el('div', { class: cls.inline }, text.el, filePicker ? el('button', { class: cls.mini, title: browseTitle, onclick: (e) => filePicker(e.currentTarget, (url) => text.pick(url), { extensions }) }, iconEl('folder', { size: 11 })) : null);

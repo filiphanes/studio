@@ -33,9 +33,8 @@ track are in its folder `recordings`.
 looping. The panel makes them (a folder's menu, the files in view, files dropped on a playlist's card) and shows them as cards; their
 order, lengths and transitions are edited like any rundown's, in the Rundown panel. Making or adding to one never changes the show's
 active rundown. The panel knows no rundown records: it uses the service an extension declares as `media.playlists`
-([docs/extensions.md](../../docs/extensions.md) "Contributions"). A playlist dragged to a rundown makes a Playlist cue, which plays the
-rundown file in the OGraf **Playlist** graphic. An `.m3u` file is imported as a playlist (click), or plays as it is from a Playlist cue
-(drag).
+([docs/extensions.md](../../docs/extensions.md) "Contributions"). Open one in the Rundown panel to play it. An `.m3u` file is
+imported as a playlist with a click.
 
 ## Playing
 

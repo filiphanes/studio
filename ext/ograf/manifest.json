@@ -45,34 +45,6 @@
         },
         "match": "ograf/**",
         "order": 30
-      },
-      "playlist": {
-        "icon": "list",
-        "actions": [
-          {
-            "address": "ograf/{channel}/playlist/graphic",
-            "value": "playlist"
-          },
-          {
-            "address": "ograf/{channel}/playlist/data/playlist",
-            "value": "",
-            "match": "ograf/*/*/data/playlist",
-            "show": "file",
-            "duration": "media",
-            "required": true
-          },
-          {
-            "address": "ograf/{channel}/playlist/playing",
-            "value": true
-          }
-        ],
-        "running": {
-          "on": "ograf/{channel}/playlist/playing",
-          "content": "ograf/{channel}/playlist/state#instanceId",
-          "stop": { "address": "ograf/{channel}/playlist/playing", "value": false }
-        },
-        "match": "ograf/*/playlist/**",
-        "order": 31
       }
     },
     "shell.inspector": {

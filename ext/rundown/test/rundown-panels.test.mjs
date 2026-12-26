@@ -444,7 +444,9 @@ test(
     const graphicName = await page1.eval(`${graphicField}.value`);
     assert.notEqual(graphicName, 'breaking-news', 'the field shows the name of the graphic, not its id');
     await page1.eval(`(() => { const i = ${graphicField}; i.focus(); i.click(); })()`);
-    await until(async () => (await page1.eval(acList)).length > 50, { what: 'the whole library in the list' });
+    const library = (await request('ograf/@graphics')).length;
+    assert.ok(library > 12, 'more than an autocomplete shows by default');
+    await until(async () => (await page1.eval(acList)).length === library, { what: 'the whole library in the list' });
     assert.equal(await page1.eval(`document.querySelector('.picker.ac .picker-item.active .ac-main')?.textContent`), graphicName, 'the list opens at the current graphic');
     await page1.shot('03b-graphic-list');
     const graphicBefore = await graphicAction();

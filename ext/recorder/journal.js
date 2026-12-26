@@ -2,11 +2,10 @@
  * The journal: an always-on record on disk of what was shown and when, one JSON object per line in one file per day
  * (`<dir>/2026-12-22.jsonl`, the local day of the show clock).
  *
- *   { "time": <show ms>, "key": "lyrics/live", "value": { … }, "revision": "…", "initial"?: true, "playback"?: true }
+ *   { "time": <show ms>, "key": "lyrics/live", "value": { … }, "revision": "…", "initial"?: true }
  *
  * `time` is when the owner wrote the value, not when it arrived here. `initial` marks a value that was already there
  * when recording began, so it is not a take; every file starts with (or gets) the state it needs to be read alone.
- * `playback` marks what the recorder's own playback caused.
  *
  * Only changes are written: owners write their keys again when a hub restarts, and that is not a take. A deletion is
  * not written either: a live record is never deleted, only missing while a storage starts.

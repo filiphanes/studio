@@ -128,7 +128,7 @@ function createInstance(l, info, { autoplay }) {
       const res = asResult(await inst.el.load({ data: structuredClone(l.data ?? {}), renderType, renderCharacteristics: characteristics() }));
       // Graphics of this runtime read the hub clock, so a timed graphic counts from the same moment in every window.
       if (hubClock && typeof inst.el.clock === 'function') inst.el.clock = hubClock;
-      // A page that opens late lands on the step and its origin (a playlist computes where it has got to since).
+      // A page that opens late lands on the step and its origin (a timed graphic computes where it has got to since).
       const timing = l.stepAt ? { v_timing: { atEpoch: l.stepAt } } : {};
       if (autoplay && renderType === 'realtime' && l.playing) await inst.el.playAction(l.step == null ? { goto: 0, skipAnimation: true } : { goto: l.step, skipAnimation: true, ...timing });
       return res;

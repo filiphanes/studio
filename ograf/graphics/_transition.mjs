@@ -2,9 +2,8 @@
 // _transition.mjs — one picture to the next
 //
 // The ways one full-frame element (an image, a video, a frame around
-// either) gives way to another: fade, dip, slide and zoom. Shared by the
-// media graphics (_media.mjs) and the Playlist, so a slideshow looks the
-// same whichever plays it.
+// either) gives way to another: fade, dip, slide and zoom. Used by the
+// media graphics (_media.mjs).
 //
 // Both elements fill the same box, whose CSS isolates it (`isolation:
 // isolate`). In a fade the two add up (plus-lighter): what both pictures

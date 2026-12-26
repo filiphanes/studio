@@ -427,17 +427,13 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   assert.deepEqual(seq, ['probe/a', 'probe/b', 'probe/a', 'probe/b', 'probe/a'], 'a, b, then round again (the disabled cue is skipped)');
   fired.slice(0, 5).forEach((f, i) => assert.ok(Math.abs(f.at - (start + i * 400)) < 150, `cue ${i + 1} on time (${Math.round(f.at - start)} ms, due ${i * 400})`));
 
-  // rundown.create: a playlist of media cues, its file there before the reply; rundown.suggest finds it.
+  // rundown.create: a playlist of media cues, its file there before the reply.
   const made = await bus.request('rundown/@create', { name: 'Zq Slides', loop: true, transition: 'dip', cues: [{ item: 'bible.verse', value: 'jn 1', continue: 'end', duration: 8 }] });
   assert.equal(made.n, 1);
   assert.equal(made.url, `/files/rundown/${made.id}.rundown.json`);
   const file = await onDisk(made.id);
   assert.deepEqual({ name: file.name, loop: file.loop, transition: file.transition, cue: { ...file.items[0], id: undefined } }, { name: 'Zq Slides', loop: true, transition: 'dip', cue: { id: undefined, actions: [{ op: 'set', key: 'bible/ref', value: 'jn 1' }], continue: 'end', duration: 8 } });
   assert.equal(await bus.kv.fetch('rundown/active'), 'loop', 'a new list is not made the active one');
-  // (the hub seeds files/ from the project folder, so a developer's own rundowns may be there too)
-  const found = await bus.request('rundown/@suggest', { q: 'zq sli' });
-  assert.deepEqual(found.items, [{ value: made.url, label: 'Zq Slides', hint: '1' }]);
-
   // A file names the media each cue shows, from what the cue items declare (the Media cue's file); the KV record
   // does not carry it. rundown.lists offers the lists with their files, `media: true` only the playlists.
   const listsEvents = [];
@@ -464,7 +460,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   assert.equal(await bus.kv.fetch(`rundown/list/${pics.id}`), undefined);
   await until(() => !fs.existsSync(path.join(dir, `${pics.id}.rundown.json`)), { what: 'its file removed' });
 
-  // A rename follows into the cues: a file renamed anywhere (here a rundown file a Playlist cue plays), and the
+  // A rename follows into the cues: a file renamed anywhere (here a rundown file a cue names), and the
   // renamed rundown is the same list under its new id.
   const patch = (url, name) => fetch(`http://127.0.0.1:${hub.port}${url}`, { method: 'PATCH', body: JSON.stringify({ name }), headers: { 'content-type': 'application/json' } });
   await writeRundown(bus.kv, { id: 'plays', name: 'Plays', items: [{ id: 'c-p', title: `${made.id}.rundown.json`, actions: [{ address: 'ograf/src/data#playlist', value: `http://127.0.0.1:${hub.port}${made.url}?t=1` }] }] });

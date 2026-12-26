@@ -3,16 +3,16 @@
 # release tool (core/release) runs it with TARGET for each macOS release.
 #
 #   make                 builds dmx-host and installs it into ../bin/<os>-<arch>/. The first build downloads the
-#                        pinned zenoh-pico source and builds it. Needs a C compiler (clang), make and node (for the
+#                        pinned sources of zenoh-pico and yyjson and builds them. Needs a C compiler (clang), make and node (for the
 #                        description it carries, sdk/node/describe-bundle.mjs); the first build also cmake, curl and tar
 #   make check           only checks that those are there
 #   make TARGET=darwin-amd64   the other architecture of a Mac (clang -arch)
 #   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
 #   make notices         the C libraries that dmx-host links, for the release's THIRD_PARTY_NOTICES.txt: name, licence,
 #                        source and notice files, with tabs between them
-#   make clean           objects and binaries (keeps the downloaded zenoh-pico)
+#   make clean           objects and binaries (keeps the downloads)
 #
-# Objects and binaries go to .build/, zenoh-pico's build and install prefix
+# Objects and binaries go to .build/, the downloads and zenoh-pico's build and install prefix
 # to .deps/ (both gitignored, both marked with CACHEDIR.TAG).
 
 ifeq ($(origin CC),default)
@@ -66,6 +66,13 @@ ZP_BLD  := $(DEPS)/zenoh-pico-build$(FLAVOR)
 ZP_PFX  := $(DEPS)/zenoh-pico$(FLAVOR)
 ZP_LIB  := $(ZP_PFX)/lib/libzenohpico.a
 
+# yyjson, the host's JSON: a commit between the releases 0.12.0 and 0.13.0.
+YY_VERSION := 5c8284f42cdeda5f0774b7c5efa5c654b9f26d12
+YY_SHA256  := 9c08ccd591878fa7778827944691f794e759bd7bf3b4ca76e8fefe5acdd6d927
+YY_URL     := https://github.com/ibireme/yyjson/archive/$(YY_VERSION).tar.gz
+YY_SRC     := $(DEPS)/yyjson-$(YY_VERSION)
+YY_TGZ     := $(YY_SRC).tar.gz
+
 ifeq ($(OS),darwin)
   ZP_OS     := -DZENOH_MACOS
 else
@@ -103,11 +110,11 @@ install: $(B)/dmx-host
 	  mkdir -p $(dir $(BIN)) && cp $< $(BIN).tmp && chmod 755 $(BIN).tmp && mv $(BIN).tmp $(BIN) && echo "installed bin/$(TARGET)/dmx-host"; fi
 
 check:
-	@$(call need,$(firstword $(CC)) node$(if $(wildcard $(ZP_LIB)),, cmake curl tar))
+	@$(call need,$(firstword $(CC)) node$(if $(wildcard $(ZP_LIB)),, cmake)$(if $(and $(wildcard $(ZP_LIB)),$(wildcard $(YY_SRC)/LICENSE)),, curl tar))
 
-# yyjson is in the repository, so REUSE.toml has it.
-notices: | $(ZP_SRC)/CMakeLists.txt
+notices: | $(ZP_SRC)/CMakeLists.txt $(YY_SRC)/LICENSE
 	@printf '%s\t%s\t%s\t%s\n' 'zenoh-pico $(ZP_VERSION)' 'EPL-2.0 OR Apache-2.0' 'https://github.com/eclipse-zenoh/zenoh-pico' '$(ZP_SRC)/LICENSE $(ZP_SRC)/NOTICE.md'
+	@printf '%s\t%s\t%s\t%s\n' 'yyjson' 'MIT' 'https://github.com/ibireme/yyjson' '$(YY_SRC)/LICENSE'
 
 $(B)/CACHEDIR.TAG:
 	@$(call need,$(firstword $(CC)) node)
@@ -129,28 +136,33 @@ $(ZP_LIB): | $(ZP_SRC)/CMakeLists.txt
 	cmake --build $(ZP_BLD) --config Release --parallel
 	cmake --install $(ZP_BLD) --config Release
 
-# The pinned source release, checked against its sha256 before it is unpacked.
-$(ZP_SRC)/CMakeLists.txt:
+# $(call fetch,<name>,<url>,<sha256>,<archive>): downloads a pinned source, checked before it is unpacked into $(DEPS).
+define fetch
 	@$(call need,curl tar)
 	@mkdir -p $(DEPS)
-	@printf 'Signature: 8a477f597d28d172789f06886806bc55\n# zenoh-pico download and build (ext/dmx/engine/Makefile)\n' > $(DEPS)/CACHEDIR.TAG
-	@pinned() { test "$$({ sha256sum "$$1" || shasum -a 256 "$$1"; } 2>/dev/null | cut -d ' ' -f 1)" = $(ZP_SHA256); }; \
-	if ! pinned $(ZP_TGZ); then \
-	  echo "downloading zenoh-pico $(ZP_VERSION)"; \
-	  curl -fsSL -o $(ZP_TGZ).tmp $(ZP_URL) || exit 1; \
-	  pinned $(ZP_TGZ).tmp || { echo "✖ $(ZP_URL): not the pinned sha256" >&2; exit 1; }; \
-	  mv $(ZP_TGZ).tmp $(ZP_TGZ); \
+	@printf 'Signature: 8a477f597d28d172789f06886806bc55\n# downloaded sources and their builds (ext/dmx/engine/Makefile)\n' > $(DEPS)/CACHEDIR.TAG
+	@pinned() { test "$$({ sha256sum "$$1" || shasum -a 256 "$$1"; } 2>/dev/null | cut -d ' ' -f 1)" = $(3); }; \
+	if ! pinned $(4); then \
+	  echo "downloading $(1)" >&2; \
+	  curl -fsSL -o $(4).tmp $(2) || exit 1; \
+	  pinned $(4).tmp || { echo "✖ $(2): not the pinned sha256" >&2; exit 1; }; \
+	  mv $(4).tmp $(4); \
 	fi
-	@tar -xzf $(ZP_TGZ) -C $(DEPS)
+	@tar -xzf $(4) -C $(DEPS)
+endef
+$(ZP_SRC)/CMakeLists.txt:
+	$(call fetch,zenoh-pico $(ZP_VERSION),$(ZP_URL),$(ZP_SHA256),$(ZP_TGZ))
+$(YY_SRC)/LICENSE:
+	$(call fetch,yyjson,$(YY_URL),$(YY_SHA256),$(YY_TGZ))
 
 # ── dmx-host ──────────────────────────────────────────────────────────
 $(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ)
 	@echo "LD $@"
 	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(LDLIBS)
 
-$(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(B)/CACHEDIR.TAG
+$(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(YY_SRC)/LICENSE $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
-	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost $(INC) -I$(ZP_PFX)/include -c -o $@ $<
+	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost -I$(YY_SRC)/src $(INC) -I$(ZP_PFX)/include -c -o $@ $<
 
 $(B)/description.c: FORCE | $(B)/CACHEDIR.TAG
 	@node ../../../sdk/node/describe-bundle.mjs .. --c $@
@@ -165,8 +177,8 @@ $(B)/dmxe.o: src/dmxe.c src/dmxe.h src/dmxe_math.h | $(B)/CACHEDIR.TAG
 $(TREE_OBJ): $(B)/%.o: src/%.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-$(B)/yyjson.o: src/yyjson.c src/yyjson.h | $(B)/CACHEDIR.TAG
-	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/yyjson.o: | $(YY_SRC)/LICENSE $(B)/CACHEDIR.TAG
+	$(CC) $(CFLAGS) -c -o $@ $(YY_SRC)/src/yyjson.c
 
 $(B)/artnet.o: src/artnet.c src/artnet.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<

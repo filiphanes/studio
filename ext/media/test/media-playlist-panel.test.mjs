@@ -116,7 +116,7 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   assert.equal(await page.eval(`!!document.querySelector('.md-pl-item, .md-pl-bar')`), false, 'no playlist editor in the Media panel');
   assert.deepEqual(
     await page.eval(`(() => { const c = ${cardNamed('show', 'md-playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); return [...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim()); })()`),
-    ['Add to the Rundown', 'Delete the playlist'],
+    ['Delete the playlist'],
     'its menu: into the Rundown, or delete',
   );
   await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

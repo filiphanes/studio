@@ -592,7 +592,6 @@ test('backend: a named channel that does not exist is a 404 for every command, n
     }
     await assert.rejects(b.run('stopOutputs', { channel: 'nope' }), (err) => err.code === 'not-found');
     await assert.rejects(b.run('stinger', { channel: 'nope' }), (err) => err.code === 'not-found');
-    await assert.rejects(b.run('grid', { channel: 'nope', layout: '2x2', cells: [] }), (err) => err.code === 'not-found');
     // Nothing on either channel was touched: the unknown name never fell back to `main`.
     assert.equal(b.kv.store.get('playout/main/output/m/on'), true);
     assert.equal(b.kv.store.get('playout/aux/output/x/on'), true);
@@ -695,32 +694,34 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
 
 // ── one serial queue, and a command reports a failed write ──
 
+const colorInput = (order) => ({ name: `Color ${order}`, order, kind: 'color', color: '#808080', audio: { gain: 0, delay: 0 } });
+
 test('backend: a command rejects when a layer write fails; the queue keeps serving the next command', async () => {
-  const b = await startBackend({ 'channel/playout/main': CHANNEL });
+  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/red': colorInput(0), 'playout/input/green': colorInput(1) });
   try {
     const put = b.kv.write;
     let failures = 1;
     b.kv.write = async (key, value, opts) => {
-      if (failures > 0 && key === 'playout/main/layer/2/transform') {
+      if (failures > 0 && key === 'playout/multiview/layer/2/transform') {
         failures -= 1;
         throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });
       }
       return put(key, value, opts);
     };
     await assert.rejects(
-      b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#ff0000'), color('#00ff00')], overlay: false }),
+      b.run('multiview', {}),
       (err) => err.code === 'write-failed' && /bucket unavailable/.test(err.message),
-      'the grid reports the failed write instead of success',
+      'the command reports the failed write instead of success',
     );
     assert.equal(failures, 0);
     assert.ok(
-      b.events.some((e) => e.code === 'unavailable' && e.address === 'playout/main/layer/2/transform'),
+      b.events.some((e) => e.code === 'unavailable' && e.address === 'playout/multiview/layer/2/transform'),
       `the failed key is reported as an event (${JSON.stringify(b.events)})`,
     );
-    // The machine advanced and left a partial grid: the next command still runs and repairs it.
-    await b.run('grid', { channel: 'main', layout: '2x2', cells: [color('#0000ff')], overlay: false });
-    assert.deepEqual(b.kv.store.get('playout/main/layer/1/producer'), color('#0000ff'));
-    assert.equal(b.kv.store.has('playout/main/layer/2/producer'), false, 'the retried grid cleared the partial cell');
+    // The machine advanced and left a partial picture: the next command still runs and repairs it.
+    await b.run('multiview', {});
+    assert.equal(b.kv.store.get('playout/multiview/layer/2/producer')?.input, 'green');
+    assert.equal(b.kv.store.get('playout/multiview/layer/2/transform')?.x, 0.5, 'the retried cell is in its place');
   } finally {
     b.stop();
   }

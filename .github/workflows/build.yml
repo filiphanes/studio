@@ -1,7 +1,8 @@
 # Single-executable releases of Studio Hub: the Rust core with its Zenoh router and the app embedded.
 #
 #   push / pull request   test, build every target, smoke-test each native one; built folders kept as artifacts
-#                         (the macOS job also makes Studio Hub.app in a .dmg per target and smoke-tests its own)
+#                         (the macOS job makes Studio Hub.app in a .dmg, smoke-tests it, and keeps the .dmg
+#                         instead, not zipped)
 #   tag v*                pack the downloaded folders and publish the archives and .dmgs with their .sha256 files, and the
 #                         packages of the browser source, which gst-page.yml makes, and of the graphics
 #
@@ -12,9 +13,10 @@
 # the cache's key, and when that changes the action drops whatever in the old cache is older than a week.
 #
 # The release tool (core/release) runs `cargo build --release --features payload --target <triple>` per target.
-# macOS builds both Mac targets, and wraps each in an ad-hoc signed Studio Hub.app (a menu bar launcher compiled
-# with swiftc, core/release/macos) inside a .dmg: made there, since the release job runs on Linux (no hdiutil).
-# Linux builds on x86_64 and arm64 runners (static musl executables, musl-tools); Windows builds on its own runner.
+# macOS builds Apple Silicon only (the tool can make macos-amd64 too), and wraps it in an ad-hoc signed
+# Studio Hub.app (a menu bar launcher compiled with swiftc, core/release/macos) inside a .dmg: made there, since the
+# release job runs on Linux (no hdiutil).
+# Linux builds arm64 only, on an arm64 runner (a static musl executable, musl-tools); Windows builds on its own runner.
 # Every runner smoke-tests the executable for its own machine, on the Node.js that the release carries: the official
 # build, downloaded against core/release/node.sha256.
 #
@@ -134,9 +136,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, targets: 'macos-arm64,macos-amd64', artifact: macos, engines: 'ext/gst/engine -> .target' }
+          - { os: macos-latest, targets: macos-arm64, artifact: macos, engines: 'ext/gst/engine -> .target' }
           - { os: windows-latest, targets: windows-amd64, artifact: windows-amd64 }
-          - { os: ubuntu-latest, targets: linux-amd64, artifact: linux-amd64, musl: true }
           - { os: ubuntu-24.04-arm, targets: linux-arm64, artifact: linux-arm64, musl: true }
     steps:
       - uses: actions/checkout@v5
@@ -175,10 +176,25 @@ jobs:
         shell: bash
         run: cargo run --manifest-path core/Cargo.toml -p studio-release --profile tool --locked -- --targets '${{ matrix.targets }}' --no-archives --smoke
 
-      - uses: actions/upload-artifact@v7
+      # The Mac build's artifact is its .dmg, downloaded as it is (`archive: false` takes one file and names the artifact
+      # after it).
+      - name: Upload the .dmg
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/release/*-macos-arm64.dmg
+          archive: false
+          if-no-files-found: error
+
+      # The built folders. The Mac's, with the .dmg's checksum, only for a release, which packs them for Homebrew.
+      - name: Upload the built folders
+        if: runner.os != 'macOS' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
         with:
           name: studio-agent-${{ matrix.artifact }}
-          path: dist/release/
+          path: |
+            dist/release/
+            !dist/release/*.dmg
           if-no-files-found: error
 
   # The browser source, a download of its own.

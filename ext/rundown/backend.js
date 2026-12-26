@@ -70,8 +70,6 @@
  *           `parent` puts it in that group, `at` its place there.
  *           A payload may carry the cue's own fields too: plannedTime, continue, postWait, duration, transition,
  *           transitionDuration, enabled.
- *           rundown/@suggest { q, limit? } → { items: [{ value, label, hint }] } — rundown files by name (the value is the
- *           file's URL), for fields that take a rundown (the OGraf Playlist graphic's file, `x-ui.suggest`)
  *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the last cue fired, or
  *           one still running, wrote it (an action with that address, and that value when given)
@@ -94,7 +92,7 @@ import { isPlannedTime, nextPlanned } from './planned.js';
 import { createRunning } from './running.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
-import { fold, formatTimeOfDay, isObj, same } from '../../public/util.js';
+import { formatTimeOfDay, isObj, same } from '../../public/util.js';
 import { resolveLink, splitLink } from '#link';
 import { followAgents, isLive } from '../../public/agent-records.js';
 
@@ -936,21 +934,6 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     listsTimer = setTimeout(() => events.emit('lists'), 100);
   };
   kv.watch(`${LIST}**`, listsChanged); // the lists and their cues
-
-  // rundown/@suggest: rundown files by name, for a field that plays one (the OGraf Playlist graphic).
-  bus.serve('rundown/@suggest', async ({ q = '', limit = 12 } = {}) => {
-    const words = fold(q).split(/\s+/).filter(Boolean);
-    const items = [];
-    for (const id of listIds()) {
-      const rec = readList(id);
-      if (!rec) continue;
-      const name = typeof rec.name === 'string' && rec.name ? rec.name : id;
-      const hay = fold(`${name} ${id}`);
-      if (words.every((w) => hay.includes(w))) items.push({ value: files.url(`${id}.rundown.json`), label: name, hint: String(rec.items.length) });
-    }
-    items.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-    return { items: items.slice(0, Math.max(1, Math.min(50, Number(limit) || 12))) };
-  });
 
   /**
    * The record of a group's subcue as it is on air now, or null. `rundown/running` is written a moment after the subcue was

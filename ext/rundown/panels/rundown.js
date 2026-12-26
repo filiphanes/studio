@@ -41,7 +41,7 @@ import { idFrom } from '@studio/keyexpr';
 import { mediaElapsed, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { mediaThumb } from '@studio/media-thumb';
-import { DEFAULT_TRANSITION_MS } from '@studio/sequence';
+import { DEFAULT_TRANSITION_MS } from '@studio/rundown-format';
 import { formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { onAirOf } from '../cues.js';
 import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';

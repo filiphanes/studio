@@ -1,6 +1,6 @@
 /**
  * Browser test of the playout Multiview panel, over CDP with headless Chromium. A scratch hub serves three inputs and a
- * layout with the panel; a real bus client asserts that choosing Multiview makes the channel, that both views follow
+ * layout with the panel; a real bus client asserts that the panel makes the multiview channel, that the picture follows
  * the inputs with nothing to press, that a click writes the target layer's `next`, and that overlay.html draws the
  * labels and the clock. No GStreamer engine is started: the WHEP preview stays black, which is the offline path
  * the panel must survive.
@@ -93,7 +93,7 @@ const channel = {
 const camera = (n) => ({ name: `Camera ${n}`, order: n - 1, kind: 'stream', uri: `rtsp://example/${n}`, audio: { gain: 0, delay: 0 } });
 
 test(
-  'playout multiview panel: both views follow the inputs, a click writes next, overlay.html draws labels and the clock',
+  'playout multiview panel: the picture follows the inputs, a click writes next, overlay.html draws labels and the clock',
   { timeout: 120_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
   async (t) => {
     const tree = {
@@ -149,48 +149,25 @@ test(
     await page.eval(`localStorage.setItem('studio.lang', 'en')`);
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
 
-    // A fresh panel opens on the input multiview: one card per input, not the channel's layers.
     const choose = (attr, value) => page.eval(`(() => { const s = document.querySelector('[${attr}]'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
     const options = (attr) => page.eval(`[...document.querySelector('[${attr}]').options].map((o) => o.textContent)`);
-    const cards = () => page.eval(`[...document.querySelectorAll('.mv-in:not([hidden])')].map((el) => el.dataset.mvInput)`);
     const cells = () => page.eval(`[...document.querySelectorAll('.mv-cell:enabled')].map((b) => b.getAttribute('aria-label'))`);
+    const shows = (attr) => page.eval(`document.querySelector('[${attr}]').getClientRects().length > 0`);
     const same = (read, want, what) => until(async () => JSON.stringify(await read()) === JSON.stringify(want), { timeout: 10_000, what });
-    await until(() => page.eval(`document.querySelectorAll('.mv-in[data-mv-input]').length === 3`), { timeout: 20_000, what: 'the three input cards' });
-    assert.equal(await page.eval(`document.querySelector('.mv-stage').hidden`), true, 'the channel view is not the default');
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in .plv')].map((p) => p.dataset.target)`), ['input/cam1', 'input/cam2', 'input/cam3']);
-    // The inputs sit in the layout's cells (2x2 here), not in a CSS auto-fit list.
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in')].map((el) => [el.style.left, el.style.top, el.style.width, el.style.height])`), [
-      ['0%', '0%', '50%', '50%'],
-      ['50%', '0%', '50%', '50%'],
-      ['0%', '50%', '50%', '50%'],
-    ]);
-    const gridAspect = await page.eval(`(() => { const r = document.querySelector('.mv-grid').getBoundingClientRect(); return [r.width, r.height]; })()`);
-    assert.ok(gridAspect[0] > 0 && Math.abs(gridAspect[0] / gridAspect[1] - 16 / 9) < 0.02, `the input grid is 16:9 (${gridAspect})`);
+    const make = `[...document.querySelectorAll('.mv-hint:not([hidden]) button')].find((b) => /Make a multiview/.test(b.textContent))`;
 
-    assert.deepEqual(await options('data-mv-view'), ['Inputs', 'Multiview'], 'the multiview is offered before there is one');
-    assert.equal((await options('data-mv-layout'))[0], 'Auto (2x2)');
-    assert.equal(await page.eval(`!!document.querySelector('[data-mv-build], [data-mv-clear]')`), false, 'nothing to build or clear by hand');
-
-    // Two more inputs: the grid grows by itself.
-    await bus.kv.put('playout/input/cam4', camera(4));
-    await bus.kv.put('playout/input/cam5', camera(5));
-    await same(cards, ['cam1', 'cam2', 'cam3', 'cam4', 'cam5'], 'the added inputs');
-    await until(async () => (await options('data-mv-layout'))[0] === 'Auto (3x3)', { what: 'the larger grid' });
-    // A layout that is too small says so; Auto shows them all again.
-    await choose('data-mv-layout', '2x2');
-    await until(() => page.eval(`/1 inputs do not fit/.test(document.querySelector('.mv-note:not([hidden])')?.textContent ?? '')`), { what: 'the note about the input that does not fit' });
-    await choose('data-mv-layout', 'auto');
-    await until(() => page.eval(`document.querySelector('.mv-note').hidden`), { what: 'the note to go' });
-    await bus.kv.delete('playout/input/cam4');
-    await bus.kv.delete('playout/input/cam5');
-    await same(cards, ['cam1', 'cam2', 'cam3'], 'the removed inputs');
-
-    // Choosing Multiview makes the channel: its own, never the program.
-    await choose('data-mv-view', 'new');
-    await until(() => page.eval(`document.querySelector('[data-mv-view]').value === 'channel/multiview'`), { timeout: 10_000, what: 'the multiview view' });
+    // Without a multiview the panel offers one thing: to make it. The channel is its own, never the program.
+    await until(() => page.eval(`!!${make}`), { timeout: 20_000, what: 'the button that makes a multiview' });
+    assert.deepEqual([await shows('data-mv-view'), await shows('data-mv-layout'), await shows('data-mv-overlay')], [false, false, false], 'no controls of a multiview that is not there');
+    assert.equal(await page.eval(`document.querySelectorAll('.mv-cell').length`), 0);
+    await page.shot('00-none');
+    await page.eval(`${make}.click()`);
+    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'multiview'`), { timeout: 10_000, what: 'the WHEP target' });
+    await until(() => page.eval(`!document.querySelector('.mv-hint:not([hidden])')`), { what: 'the hint to go' });
     const composed = await bus.kv.fetch('channel/playout/multiview');
     assert.deepEqual([composed.name, composed.tally, composed.multiview, composed.overlay], ['Multiview', false, 'auto', true]);
-    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'multiview'`), { what: 'the WHEP target' });
+    assert.equal((await options('data-mv-layout'))[0], 'Auto (2x2)');
+    assert.deepEqual([await shows('data-mv-view'), await shows('data-mv-layout')], [false, true], 'one multiview needs no choice');
     await until(() => page.eval(`document.querySelectorAll('.mv-cell[data-cell]').length === 4`), { timeout: 10_000, what: 'the four cell regions' });
     await same(cells, ['Camera 1', 'Camera 2', 'Camera 3'], 'the input cells');
     assert.deepEqual(await page.eval(`[...document.querySelector('[data-mv-target-channel]').options].map((o) => o.value)`), ['main'], 'a click cannot be sent to the multiview itself');
@@ -261,6 +238,19 @@ test(
     await bus.kv.delete('playout/input/cam4');
     await bus.kv.put('playout/input/cam2', camera(2));
     await same(cells, ['Camera 1', 'Camera 2', 'Camera 3'], 'the inputs as they were');
+
+    // A layout that is too small says so; Auto shows them all again.
+    await bus.kv.put('playout/input/cam4', camera(4));
+    await bus.kv.put('playout/input/cam5', camera(5));
+    await choose('data-mv-layout', '2x2');
+    await until(() => page.eval(`/1 inputs do not fit/.test(document.querySelector('.mv-note:not([hidden])')?.textContent ?? '')`), { what: 'the note about the input that does not fit' });
+    await choose('data-mv-layout', 'auto');
+    await until(() => page.eval(`document.querySelector('.mv-note').hidden`), { what: 'the note to go' });
+    await until(async () => (await options('data-mv-layout'))[0] === 'Auto (3x3)', { what: 'the larger grid' });
+    await same(cells, ['Camera 1', 'Camera 2', 'Camera 3', 'Camera 4', 'Camera 5'], 'all five inputs');
+    await bus.kv.delete('playout/input/cam4');
+    await bus.kv.delete('playout/input/cam5');
+    await same(cells, ['Camera 1', 'Camera 2', 'Camera 3'], 'the removed inputs');
     await wait(300);
     await page.shot('02-multiview-followed');
 
@@ -278,19 +268,7 @@ test(
     await page.shot('03-overlay');
 
     await page.navigate(`http://127.0.0.1:${hub.port}/playout-multiview`);
-    await until(() => page.eval(`document.querySelector('[data-mv-view]')?.value === 'channel/multiview'`), { timeout: 10_000, what: 'the saved view' });
-
-    // ── the inputs view: one live WHEP target per input, not a channel's layers ──
-    await choose('data-mv-view', 'inputs');
-    await until(() => page.eval(`document.querySelectorAll('.mv-in[data-mv-input]').length === 3`), { timeout: 10_000, what: 'the three input cards' });
-    assert.equal(await page.eval(`document.querySelector('.mv-stage').hidden`), true, 'the channel preview is hidden in the inputs view');
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in .plv')].map((p) => p.dataset.target)`), ['input/cam1', 'input/cam2', 'input/cam3']);
-    assert.deepEqual(await page.eval(`[...document.querySelectorAll('.mv-in-name')].map((e) => e.textContent)`), ['Camera 1', 'Camera 2', 'Camera 3']);
-    // A click stages that input on the target layer; the card marks it as next.
-    await page.eval(`document.querySelector('.mv-in[data-mv-input="cam2"]').click()`);
-    await until(async () => (await bus.kv.fetch('playout/main/layer/10/next'))?.input === 'cam2', { what: 'the input card next write' });
-    await until(() => page.eval(`document.querySelector('.mv-in[data-mv-input="cam2"]').classList.contains('pvw')`), { what: 'the staged input card' });
-    assert.equal(await page.eval(`document.querySelector('.mv-in[data-mv-input="cam1"]').classList.contains('pgm')`), true, 'the target layer keeps cam1 on program');
+    await until(() => page.eval(`document.querySelector('.mv-stage')?.dataset.target === 'multiview'`), { timeout: 10_000, what: 'the multiview after a reload' });
 
     // A vertical source stays pillarboxed: the target layer can be fitted to its source aspect.
     const cam1 = await bus.kv.fetch('playout/input/cam1');
@@ -305,7 +283,7 @@ test(
       return t && Math.abs(t.width - 0.31640625) < 1e-6 && Math.abs(t.height - 1) < 1e-6 && Math.abs(t.x - 0.341796875) < 1e-6 && t.y === 0;
     }, { timeout: 5000, what: 'the portrait fit transform' });
 
-    // A layer reused after a grid build keeps its cell transform; the options menu restores full frame.
+    // A layer that was used for something else keeps its transform; the options menu restores full frame.
     await bus.kv.put('playout/main/layer/10/transform', { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 12, opacity: 0.5 });
     await wait(500); // the menu trigger ignores a click right after its own menu was dismissed
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Multiview options').click()`);
@@ -316,14 +294,18 @@ test(
       return t && t.x === 0 && t.y === 0 && t.width === 1 && t.height === 1 && t.opacity === 1 && t.rotation === undefined;
     }, { timeout: 5000, what: 'the full-frame target transform' });
 
-    // The view is saved with the layout. A multiview removed elsewhere leaves the panel on the inputs.
-    await choose('data-mv-view', 'channel/multiview');
-    await wait(700);
-    const tab = (await bus.kv.fetch('layout/playout-multiview'))?.tree?.tabs?.[0];
-    assert.deepEqual([tab?.state?.mode, tab?.state?.channel], ['channel', 'multiview'], 'the view is saved in the layout');
+    // With two of them the header has a choice, saved with the layout. One that is removed gives way to the other, and
+    // without any the panel offers to make one again.
+    await bus.kv.put('channel/playout/wall', { ...channel, name: 'Wall', order: 2, tally: false, multiview: '2x2', overlay: false });
+    await until(() => shows('data-mv-view'), { timeout: 10_000, what: 'the choice of a multiview' });
+    assert.deepEqual(await options('data-mv-view'), ['Multiview', 'Wall']);
+    await choose('data-mv-view', 'wall');
+    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'wall'`), { what: 'the other multiview' });
+    await until(async () => (await bus.kv.fetch('layout/playout-multiview'))?.tree?.tabs?.[0]?.state?.channel === 'wall', { timeout: 5000, what: 'the choice saved in the layout' });
+    await bus.kv.delete('channel/playout/wall');
+    await until(() => page.eval(`document.querySelector('.mv-stage').dataset.target === 'multiview'`), { timeout: 10_000, what: 'the multiview that is left' });
     await bus.kv.delete('channel/playout/multiview');
-    await until(() => page.eval(`document.querySelector('[data-mv-view]').value === 'inputs'`), { timeout: 10_000, what: 'the inputs view' });
-    assert.deepEqual(await options('data-mv-view'), ['Inputs', 'Multiview']);
+    await until(() => page.eval(`!!${make}`), { timeout: 10_000, what: 'the button again' });
 
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },

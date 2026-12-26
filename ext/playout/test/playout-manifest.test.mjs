@@ -110,7 +110,7 @@ test('manifest: every key pattern is declared, with readOnly and persist as in t
 });
 
 test('manifest: commands, events and streams', () => {
-  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'grid', 'multiview', 'pause', 'play', 'record', 'stinger', 'stop', 'stopOutputs', 'stopRecording']);
+  assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'multiview', 'pause', 'play', 'record', 'stinger', 'stop', 'stopOutputs', 'stopRecording']);
   assert.deepEqual(manifest.commands.play.keys, ['a']);
   assert.equal(manifest.commands.play.scope, 'panel');
   assert.deepEqual(manifest.commands.cut.keys, ['c']);
@@ -130,7 +130,7 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.events.stinger.data.required, ['channel', 'state', 'file']);
   assert.deepEqual(manifest.properties['playout/*/stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
-  assert.deepEqual(kinds, { kv: 39, command: 9, event: 4, bus: 2 });
+  assert.deepEqual(kinds, { kv: 39, command: 8, event: 4, bus: 2 });
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {
@@ -250,7 +250,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.match(write(out({ uri: 'ndi://' }))?.message, /needs a name/);
   assert.equal(write(out({ uri: 'ndi://x', stream: 'audio' })), null);
   assert.match(write(out({ uri: 'ndi://x', stream: 'both' }))?.message, /stream/);
-  assert.equal(write(out({ kind: 'decklink', decklinkMode: '1080p25', audioChannels: 8, keyer: 'internal', genlock: true })), null);
+  assert.equal(write(out({ kind: 'decklink', decklinkMode: '1080p25', audioChannels: 8, keyer: 'internal' })), null);
   assert.match(write(out({ kind: 'decklink', decklinkMode: '1080p27' }))?.message, /decklinkMode/);
   assert.match(write(out({ kind: 'decklink', deviceNumber: -1 }))?.message, /deviceNumber/);
   assert.match(write(out({ kind: 'decklink', keyer: 'hardware' }))?.message, /keyer/);

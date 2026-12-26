@@ -16,7 +16,7 @@ const TIMEOUT = 4000;
 /** Codes that say nobody answers: true of everything else that owner would be asked. */
 const SILENT = new Set(['offline', 'timeout']);
 
-/** Every file of the hub a value names (a media file, a rundown a playlist plays), at any depth. */
+/** Every file of the hub a value names (a media file), at any depth. */
 function filesIn(value, out = new Set()) {
   if (typeof value === 'string') {
     if (value.startsWith('/files/')) out.add(value);

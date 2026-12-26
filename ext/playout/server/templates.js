@@ -624,7 +624,7 @@ function requireDecklinkDevice(devices, deviceNumber, where) {
 
 /**
  * The settings of a DeckLink record: `{ stream, deviceNumber, mode, videoFormat, connection, audioChannels,
- * keyer, genlock }`. `output` adds `keyer` and `genlock`; an input ignores them. The values are the plugin's
+ * keyer }`. `output` adds `keyer`; an input ignores it. The values are the plugin's
  * nicks/enums, so an invalid one is refused here and never reaches `gst_element_set_property`.
  */
 export function decklinkSettings(record, { output = false, where = '' } = {}) {
@@ -645,8 +645,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
   if (!DECKLINK_AUDIO_CHANNELS.includes(audioChannels)) fail('invalid', `${at}decklink audioChannels ${JSON.stringify(audioChannels)} is not 2, 8 or 16`);
   const keyer = r.keyer ?? 'off';
   if (!DECKLINK_KEYERS.includes(keyer)) fail('invalid', `${at}decklink keyer ${JSON.stringify(keyer)} is not ${DECKLINK_KEYERS.join(', ')}`);
-  if (r.genlock !== undefined && typeof r.genlock !== 'boolean') fail('invalid', `${at}decklink genlock is not a boolean`);
-  return { stream, deviceNumber, mode, videoFormat, connection, audioChannels, keyer: output ? keyer : 'off', genlock: r.genlock === true };
+  return { stream, deviceNumber, mode, videoFormat, connection, audioChannels, keyer: output ? keyer : 'off' };
 }
 
 /**

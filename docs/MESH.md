@@ -515,7 +515,7 @@ A remote laptop should still run its own agent (router and UI, core domains only
 
 ## Phase 0 results
 
-The spike ([core/spike/](../core/spike/src/main.rs), `cargo spike [scenario…]`) ran on 2026-12-12. It used real Zenoh 1.10.2 routers with the storage manager linked statically, several routers per process, on loopback on one Mac, with a 1 s replication interval.
+Measured on 2026-12-12 with real Zenoh 1.10.2 routers with the storage manager linked statically, several routers per process, on loopback on one Mac, with a 1 s replication interval.
 
 **Confirmed:**
 

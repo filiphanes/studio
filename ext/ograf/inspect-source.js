@@ -27,7 +27,7 @@ export function mount(el, ctx) {
   const selection = O.selection; // the layout's selection (kind ograf.source)
   /** Folder menu: files in the ograf media folder, plus upload. */
   const fileMenu = createFilePicker(ctx.files, { uploadLabel: t('inspector.upload'), groupLabel: t('inspector.media'), onError: O.fail });
-  // A field that names its owner's search (`x-ui.suggest`): the playlist graphic offers the rundowns (rundown/@suggest).
+  // A field that names its owner's search (`x-ui.suggest`) autocompletes from it.
   const suggest = suggestFrom((key, data) => ctx.bus.request(key, data), { kv: ctx.kv, labels: { none: t('common.noMatches'), down: t('common.backendDown') } });
 
   let state = null;

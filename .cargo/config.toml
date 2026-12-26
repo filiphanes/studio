@@ -9,7 +9,6 @@
 #   cargo ci                         every check CI runs; the two parts of it by hand:
 #   cargo test --release --workspace --manifest-path core/Cargo.toml    the core's and the release tool's tests
 #   node test/run.mjs                the Node tests (after cargo dist)
-#   cargo spike [scenario…]          the Zenoh measurements behind docs/MESH.md (core/spike)
 [alias]
 doctor = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- doctor"
 engines = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- engines"
@@ -17,4 +16,3 @@ ci = "run --quiet --release --manifest-path core/Cargo.toml -p studio-dev -- ci"
 hub = "run --release --manifest-path core/Cargo.toml -p studio-agent -- --dev"
 dist = "run --manifest-path core/Cargo.toml -p studio-release --release -- dist"
 rel = "run --manifest-path core/Cargo.toml -p studio-release --release --"
-spike = "run --release --manifest-path core/spike/Cargo.toml --target-dir core/target --"

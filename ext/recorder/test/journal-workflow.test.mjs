@@ -89,16 +89,6 @@ test('journal hub: what is shown is recorded with nobody pressing record, across
   await bus.kv.put('recorder/journal', true);
   await recorded('the verse already there', (e) => e.key === 'lyrics/live' && e.initial && e.value.index === 2);
 
-  // A replayed take is not what a person did.
-  await bus.request('recorder/@command/start');
-  await bus.kv.put('lyrics/index', 1);
-  await until(async () => (await bus.request('recorder/@events', {})).events.some((e) => e.key === 'lyrics/index' && !e.initial), { what: 'the take' });
-  await bus.request('recorder/@command/stop');
-  await bus.kv.put('lyrics/index', 2);
-  await bus.request('recorder/@command/play');
-  await recorded('the replayed verse', (e) => e.key === 'lyrics/live' && e.playback && e.value.index === 1);
-  await until(async () => (await bus.kv.fetch('recorder/state'))?.status === 'idle', { what: 'the end of playback' });
-
   await t.test('the panel switches it', { skip: !CHROME && 'no Chromium-based browser found (set CHROME_BIN)' }, async (t2) => {
     const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
     const port = await freePort();

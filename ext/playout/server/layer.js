@@ -629,11 +629,11 @@ export function stepLayer(state, event, at) {
       break;
     case 'set': {
       // The owner writes a layer key: apply it as a client's write would, and write the key itself too (an
-      // owner write is not already in KV, unlike a client's).
+      // owner write is not already in KV, unlike a client's). Also when the machine has the value already: a write
+      // that failed left it here and not in KV.
       const prop = String(event.prop ?? '');
-      const before = s.keys[prop];
       write(s, prop, event.value, at, changes);
-      if (!sameValue(before, s.keys[prop])) changes.push({ prop, op: 'set', value: s.keys[prop] });
+      changes.push({ prop, op: 'set', value: s.keys[prop] });
       break;
     }
     case 'take': {

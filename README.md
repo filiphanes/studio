@@ -31,7 +31,7 @@ Lighting and live video run on native engines, which only the macOS releases car
 
 **More extensions** go into the folder `ext/` beside `data/` and `files/`, each in a folder of its own; then press **Rescan** in the Extensions panel, which restarts every backend, or restart the hub. Updates leave them alone. An extension runs programs with your rights, so add only those you trust. The first one is **`gst-page`**, Chromium for web pages in live video: about 110 MB to download, so it is not in the main one ([how to install it](ext/gst/README.md#web-pages)).
 
-**Ready-made graphics** (titles, lower thirds, media players, scripture, backgrounds; 73 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Graphics panel. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
+**Ready-made graphics** (titles, lower thirds, media players, scripture; 23 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Graphics panel. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
 
 **From a checkout** (Rust 1.92+, Node.js 22.15+):
 
@@ -63,7 +63,7 @@ Turn them on and off in the **Extensions** panel. Those marked "off" stay off un
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server: layered renderer pages, the OGraf Server API | on |
 | [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library and playlists | on |
 | [rundown](ext/rundown/README.md) | The show's cue list: a cue sets values and runs commands of any extension, by GO, by itself or at a planned time | on |
-| [recorder](ext/recorder/README.md) | A journal of every song, verse and scripture shown; records and replays changes | on |
+| [recorder](ext/recorder/README.md) | A journal of every song, verse and scripture shown | on |
 | [logic](ext/logic/README.md) | Rules without code: values that follow others, and commands when conditions become true | on |
 | [chat](ext/chat/README.md) | Messages between operators | on |
 | [mcp](ext/mcp/README.md) | Lets AI agents find, read and control the show, on `/mcp` | on |
@@ -170,7 +170,7 @@ On an Apple M5 Pro, with a real hub and real clients ([docs/BENCHMARKS.md](docs/
 
 ## Releases
 
-`cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded and the official Node.js build for it beside it (pinned by checksum in `core/release/node.sha256`; `cargo rel node <version>` moves to another). macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. `cargo rel page` packages the browser source (`gst-page`) for the machine it runs on, and `cargo rel graphics` the graphics pack, for all of them. GitHub Actions tests, builds and smoke-tests every target. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-agent.rb`.
+`cargo rel` builds one executable per platform (macOS arm64/amd64, Windows amd64, Linux amd64/arm64 static musl), each with the app embedded and the official Node.js build for it beside it (pinned by checksum in `core/release/node.sha256`; `cargo rel node <version>` moves to another). macOS releases also carry the native engines (`dmx-host`, and `gst-host` on Apple Silicon, which needs `brew install gstreamer`) and a `.dmg` with `Studio Hub.app`. `cargo rel page` packages the browser source (`gst-page`) for the machine it runs on, and `cargo rel graphics` the graphics pack, for all of them. GitHub Actions tests, builds and smoke-tests every target except macOS amd64 and Linux amd64. A `v<version>` tag matching `core/Cargo.toml` publishes a release and refreshes `Formula/studio-agent.rb`.
 
 ## Licence
 

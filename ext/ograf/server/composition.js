@@ -413,7 +413,7 @@ export function createComposition(ctx, og) {
     const toEnd = stepCount > 0 && target >= stepCount;
     l.playing = !toEnd;
     l.step = toEnd || zeroStep ? null : Math.max(0, target);
-    // The step's origin on the hub clock: a timed graphic (a playlist) counts from it, so every renderer page —
+    // The step's origin on the hub clock: a timed graphic counts from it, so every renderer page —
     // and one that opens later — computes the same position (OGraf vendor timing, `v_timing.atEpoch`).
     l.stepAt = l.step == null ? null : Math.round(hubNow(bus));
     if (l.playing) l.visible = true;

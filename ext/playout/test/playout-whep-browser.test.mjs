@@ -18,6 +18,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../../../public/bus-client.js';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { stillPng } from '../../../test/helpers/png.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -236,7 +237,7 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
 
   await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
-  await fsp.copyFile(path.join(ROOT, 'ograf', 'graphics', 'ebu-ograf', 'headline', 'thumbnails', '1280x720.png'), path.join(hub.home, 'files', 'ograf', 'media', 'still.png'));
+  await fsp.writeFile(path.join(hub.home, 'files', 'ograf', 'media', 'still.png'), stillPng());
   await bus.kv.put('config/ext/gst', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.status === 'running', { timeout: 30_000, what: 'ext/gst running' });
   await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' });

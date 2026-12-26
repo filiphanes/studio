@@ -303,12 +303,6 @@ export function xmlAttr(r, name, cap) {
   return null;
 }
 
-/** The current TEXT event, entity-decoded; null when it would not fit `cap`. */
-export function xmlTextCopy(r, cap = 64) {
-  const value = decodeEntities(r.doc.slice(r.textS, r.textE));
-  return value.length > cap - 2 ? null : value;
-}
-
 /** ASCII-only lower-casing (the C locale's tolower). */
 export function asciiLower(s) {
   return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));

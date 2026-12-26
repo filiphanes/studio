@@ -30,6 +30,24 @@ async function rendererState(bus, rid) {
   return config ? assembleRenderer(rid, entries, config) : null;
 }
 
+/** Graphics made for these tests: steps with custom actions, one that is not realtime, and one in the second root. */
+async function writeFixtures(dir) {
+  const base = { main: 'graphic.mjs', supportsRealTime: true, supportsNonRealTime: false, stepCount: 1 };
+  const score = { type: 'integer', default: 0 };
+  const graphics = {
+    'graphics/test/scoreboard': { ...base, stepCount: 5, schema: { type: 'object', properties: { homeScore: score, awayScore: score } }, customActions: [{ id: 'goal-home', name: 'Home' }, { id: 'goal-away', name: 'Away' }] },
+    'graphics/test/timed': { ...base, supportsNonRealTime: true, customActions: [{ id: 'setColor', name: 'Color', schema: { type: 'object', properties: { color: { type: 'string' } } } }], thumbnails: [{ file: 'thumbnail.webp', resolution: { width: 640, height: 360 } }] },
+    'paper-shaders/second-root': { ...base, thumbnails: [{ file: 'thumbnail.webp', resolution: { width: 640, height: 360 } }], schema: { type: 'object', properties: { colors: { type: 'string' } } }, v_presets: [{ id: 'beach', name: 'Beach', data: { colors: '#fff' }, thumbnail: 'thumbnail.webp' }] },
+  };
+  for (const [folder, manifest] of Object.entries(graphics)) {
+    const id = path.basename(folder);
+    await fsp.mkdir(path.join(dir, folder), { recursive: true });
+    await fsp.writeFile(path.join(dir, folder, `${id}.ograf.json`), JSON.stringify({ id, name: id, ...manifest }));
+    await fsp.writeFile(path.join(dir, folder, 'graphic.mjs'), 'export default class extends HTMLElement {}');
+    await fsp.copyFile(path.join(ROOT, 'ograf/graphics/media/thumbnails/image.webp'), path.join(dir, folder, 'thumbnail.webp'));
+  }
+}
+
 async function startHub({ seed } = {}) {
   if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ograf-'));
@@ -39,6 +57,7 @@ async function startHub({ seed } = {}) {
   const lyrics = path.join(home, 'files', 'lyrics');
   await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
   await fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true });
+  await writeFixtures(path.join(home, 'files', 'ograf'));
   await fsp.mkdir(path.join(lyrics, 'songs', 'Test'), { recursive: true });
   await fsp.writeFile(
     path.join(lyrics, 'songs', 'Test', 'workflow.txt'),
@@ -111,34 +130,18 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
     { timeout: 15_000, what: 'ograf renderer' },
   );
 
-  // The second graphics root is scanned too: Paper Shaders live in files/ograf/paper-shaders.
+  // The second graphics root, files/ograf/paper-shaders, is scanned too. Every card carries its category for the
+  // Browser's type/category filter: the folder under graphics/, the paper-shaders root, or the manifest's v_category.
   const graphicsList = await request('ograf/@graphics');
-  const paperGraphics = graphicsList.filter((g) => g.id.startsWith('paper-'));
-  assert.equal(paperGraphics.length, 26);
-  // Every card carries its category for the Browser's type/category filter: the folder under graphics/,
-  // the paper-shaders root, or the manifest's v_category.
   assert.ok(graphicsList.every((g) => typeof g.category === 'string' && g.category), 'every graphic has a category');
   assert.equal(graphicsList.find((g) => g.id === 'text').category, 'media');
   assert.ok(graphicsList.some((g) => g.category === 'scripture'));
-  assert.ok(paperGraphics.every((g) => g.category === 'paper-shaders'));
-  const paperMesh = await request('ograf/@graphic', { graphicId: 'paper-mesh-gradient' });
-  assert.equal(paperMesh.category, 'paper-shaders');
-  assert.equal(paperMesh.baseUrl, '/files/ograf/paper-shaders/');
-  assert.equal(paperMesh.mainUrl, '/files/ograf/paper-shaders/mesh-gradient.mjs');
-  assert.equal(paperMesh.thumbnailUrl, '/files/ograf/paper-shaders/thumbnails/paper-mesh-gradient.webp');
-  assert.equal(paperMesh.manifest.schema.properties.colors.type, 'string');
-  const transparentBack = (v) => typeof v === 'string' && (/^#[0-9a-f]{6}00$/i.test(v) || /^#[0-9a-f]{3}0$/i.test(v) || v === 'transparent');
-  for (const paper of paperGraphics) {
-    const full = await request('ograf/@graphic', { graphicId: paper.id });
-    for (const transform of ['position', 'scale', 'rotation', 'originX', 'originY', 'offsetX', 'offsetY', 'fit', 'worldWidth', 'worldHeight']) {
-      assert.equal(Object.hasOwn(full.manifest.schema.properties, transform), false, `${paper.id}: ${transform} must not be a data field`);
-    }
-    const back = full.manifest.schema.properties.colorBack?.default;
-    assert.equal(transparentBack(back), false, `${paper.id}: the default colorBack must be opaque`);
-    for (const preset of full.manifest.v_presets ?? []) {
-      assert.equal(transparentBack(preset.data?.colorBack), false, `${paper.id} ${preset.name}: colorBack must be opaque`);
-    }
-  }
+  const second = await request('ograf/@graphic', { graphicId: 'second-root' });
+  assert.equal(second.category, 'paper-shaders');
+  assert.equal(second.baseUrl, '/files/ograf/paper-shaders/second-root/');
+  assert.equal(second.mainUrl, '/files/ograf/paper-shaders/second-root/graphic.mjs');
+  assert.equal(second.thumbnailUrl, '/files/ograf/paper-shaders/second-root/thumbnail.webp');
+  assert.equal(second.manifest.schema.properties.colors.type, 'string');
   // A graphic declares the media kind it plays; the media extension keeps no graphic-id list.
   for (const [id, kind] of [
     ['image', 'image'],
@@ -163,10 +166,8 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   });
   assert.equal(fieldSchema.schema.title, 'Label', 'a data field returns its graphic field schema');
   assert.deepEqual(fieldSchema.dependsOn, ['ograf/main/breaking-news/graphic']);
-  const paperPresets = await request('ograf/@presets');
-  const beach = paperPresets.find((p) => p.graphic === 'paper-mesh-gradient' && p.factory && p.name === 'Mesh Gradient · Beach');
-  assert.ok(beach, 'paper shader factory preset');
-  assert.equal(beach.thumbnailUrl, '/files/ograf/paper-shaders/thumbnails/paper-mesh-gradient-beach.webp');
+  const beach = (await request('ograf/@presets')).find((p) => p.graphic === 'second-root' && p.factory && p.name === 'Beach');
+  assert.equal(beach?.thumbnailUrl, '/files/ograf/paper-shaders/second-root/thumbnail.webp');
 
   // Renderer outputs are declared once, per channel: stations repeat the output for every channel/ograf/<id>.
   const manifest = (await bus.kv.fetch('catalog/ograf')).manifest;
@@ -762,21 +763,20 @@ test('Server API clear, step, duration, custom action and epoch details follow t
 
   // Instance custom actions carry their payload through the panel API.
   calls.length = 0;
-  const rt = await load(6, 'renderer-test');
-  await request('ograf/@custom', { renderer: 'main', graphicInstanceId: rt.graphicInstanceId, key: 'renderer-test', layer: 6, actionId: 'setColor', payload: { color: 'blue' } });
+  const rt = await load(6, 'timed');
+  await request('ograf/@custom', { renderer: 'main', graphicInstanceId: rt.graphicInstanceId, key: 'timed', layer: 6, actionId: 'setColor', payload: { color: 'blue' } });
   assert.deepEqual(calls.find((c) => c.method === 'customAction')?.params, { id: 'setColor', payload: { color: 'blue' } });
 
   // goToTime is forwarded for a non-realtime-capable graphic in a non-realtime channel.
   await bus.kv.put('channel/ograf/main', { name: 'Program', width: 1920, height: 1080, frameRate: 50, renderType: 'non-realtime' });
   await until(async () => (await state())?.renderType === 'non-realtime', { what: 'non-realtime renderer state' });
   calls.length = 0;
-  const headline = JSON.parse(fs.readFileSync(path.join(ROOT, 'ograf/graphics/ebu-ograf/headline/headline.ograf.json'), 'utf8')).id;
-  const timed = await load(7, headline);
+  const timed = await load(7, 'timed');
   await request('ograf/@goToTime', { renderer: 'main', graphicInstanceId: timed.graphicInstanceId, key: timed.key, layer: 7, timestamp: 1234 });
   assert.deepEqual(calls.find((c) => c.method === 'goToTime')?.params, { timestamp: 1234 });
 
   // Thumbnails are the image bytes (200), not a redirect to the file.
-  const thumbnail = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/${headline}/thumbnail?file=${encodeURIComponent('thumbnail.jpg')}`, { redirect: 'manual' });
+  const thumbnail = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/timed/thumbnail?file=thumbnail.webp`, { redirect: 'manual' });
   assert.equal(thumbnail.status, 200);
   assert.match(thumbnail.headers.get('content-type') ?? '', /^image\//);
   assert.ok((await thumbnail.arrayBuffer()).byteLength > 500);

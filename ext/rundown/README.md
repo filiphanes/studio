@@ -28,8 +28,7 @@ say.
   more, the station numbers them 1, 2, 3… again). Subcues are ordered among themselves, so a group moves with one write. A deleted
   group takes its subcues along, a deleted list its cues. A cue of a list that does not exist is refused (`not-found`).
 - **An edit sends only the fields it changes** (`merge`); of two operators who edit the same field of one cue, the last one wins.
-- **The same file plays in a graphic.** The OGraf **Playlist** graphic plays its image and video cues, frame-accurate in every output
-  window, with transitions. In the file every cue that shows a file carries `media` (its URL), computed on each write and never stored
+- **In the file** every cue that shows a file carries `media` (its URL), computed on each write and never stored
   in KV.
 - `rundown/active`, the list GO drives, is shared by every station. After a restart the playhead is restored; automatic continues that
   waited are not resumed.
@@ -163,15 +162,13 @@ start at their first verse (`lyrics/song`, `lyrics/index` = 1).
 | `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Media panel makes its playlists this way |
 | `rundown/@delete { id }` | removes a list, its cues and its file; the active rundown is refused (`busy`) |
 | `rundown/@lists { media? }` | `{ items: [{ id, name, url, cues, loop }] }`, the rundowns with their files; `media: true`: only playlists, whose every enabled cue shows an image or video. `event/rundown/lists` says they changed |
-| `rundown/@suggest { q }` | rundown files by name (`{ items: [{ value: url, label, hint }] }`), for fields that take one |
 | `rundown/@check { list? }` | the show check, above |
 | `rundown/@continue { address, value }` | a presenter that runs out of content hands on to the show: the Rundown GOes only if the last cue fired, or one still running, wrote that value to that address (so a hand-taken passage never moves the show), and answers `{ advanced }`. NEXT after the last page of a Bible passage taken by a cue goes to the next cue this way |
 
 **Renames follow into the cues.** A stored file renamed anywhere (`event/<ns>/file` with `op: rename`) rewrites every cue value that is its
 `/files/…` address, or one inside a renamed folder, with or without an origin and keeping a query. A library item renamed by its owner
 (`event/<ext>/renamed { address, from, to, folder? }`, a song) rewrites the values of actions on that address. A cue or playlist named
-after what was renamed takes the new name. A renamed rundown file is the same list under its new id. A Playlist graphic already playing
-reads its file again when an item fails to load, so it picks up the new addresses without a new take.
+after what was renamed takes the new name. A renamed rundown file is the same list under its new id.
 
 **From outside:** run the command with a request (`curl http://studio.local:8000/rundown/@command/go`), or fire a cue
 (`curl -d '"cue-id"' http://studio.local:8000/set/rundown/cue`).

@@ -169,15 +169,10 @@ Another extension gets the colors of parts of a channel or an input with the con
 
 ### Multiview
 
-Every input at a glance, and a click to switch. Nothing is built by hand: input *n* is in cell *n*, in the order of the
-Inputs panel, and the picture follows the inputs as they are added, removed, renamed and moved. The panel shows one of two
-things:
-
-- **Inputs**, the panel's own grid, with one WHEP preview (one encoder) per `playout/input/<i>`. The backend keeps a
-  watched input running (`WHEP → requestInput`), so cameras stay warm for switching even when no layer shows them. An
-  input that delivers says **Ready**: only the frame says what is on air.
-- **A multiview channel**, one picture that the engine composes. It is an ordinary playout channel, so the panel,
-  `view.html?channel=<c>` and any output added in **Outputs** carry the same picture.
+Every input at a glance, and a click to switch. A multiview is a channel of its own, one picture that the engine composes:
+input *n* is in cell *n*, in the order of the Inputs panel, and the picture follows the inputs as they are added, removed,
+renamed and moved. The panel, `view.html?channel=<c>` and any output added in **Outputs** carry the same picture. While there
+is none, the panel offers to make one.
 
 A click stages the input on the channel and layer that the header names, a double-click cuts it. A red frame is program, a
 green one preview. A take changes the producer, not the layer's `transform`: a layer that still carries a scale or a crop
@@ -185,21 +180,17 @@ is put right with **Reset target layer transform** in the options menu.
 
 - **Layout.** **Auto** takes the smallest equal grid that holds every input (`2x2`, `3x3`, `4x4`), so another input never
   makes one of them the big one. The named layouts (those three, `1+4`, `1+5`, `2+8`) stay as they are, and a note counts
-  the inputs that do not fit. In the Inputs view the layout is the panel's own; that of a multiview channel is in its
-  record, the same for every station and output.
+  the inputs that do not fit. The layout is in the channel's record, the same for every station and output.
 - **The channel keeps itself.** A channel is a multiview when its record says `multiview` (`auto` or a layout), and
   `overlay` when names, tally and clock are in the picture. The backend compares its layers with the inputs before each
   derive and writes only what differs, so the cells that stay where they are run on untouched, with no panel open too.
-  Layers 1 to 17 of such a channel belong to it: what somebody else puts there is replaced, and `grid` refuses it.
+  Layers 1 to 17 of such a channel belong to it: what somebody else puts there is replaced.
   `playout/@command/multiview` makes one or changes the one there is; `channel`, `layout` (`auto`) and `overlay` (on) are
   optional. It refuses a channel that feeds the tally: that is a program. To be rid of a multiview, remove its channel.
 - **Overlay.** Layer 17 carries the transparent `overlay.html?channel=<c>`: a labelled box per visible cell, red and green
   borders from `playout/input/*/tally`, the meters from `playout/<c>/@meter`, and the hub clock. It is above the cells and
   below the switcher's keys (20, 30), its black (1000) and the stinger layer 2000. The page needs the engine's browser
   source (`gst/status` field `browser` is `cef`); without it the panel draws the names and borders over the picture itself.
-- **A grid of your own.** `playout/@command/grid` writes layers 1…n of an ordinary channel as the cells of a layout,
-  once: each cell's producer (an input, a route, a page, …), `label` and `transform`. A null cell clears its layer and
-  `overlay: true` adds the overlay page.
 
 ### Master FX
 
@@ -492,7 +483,6 @@ and then loses signal or disappears is the element's own error, so the graph goe
 | input | `connection` | video connector: `auto`, `sdi`, `hdmi`, `optical-sdi`, `component`, `composite`, `svideo`; audio uses embedded for SDI/HDMI/optical and auto otherwise |
 | input, output | `audioChannels` | 2, 8 or 16 at 48 kHz (default 2) |
 | output | `keyer` | `off`, `internal` or `external` → the sink's `keyer-mode` (fill+key) |
-| output | `genlock` | accepted for compatibility; the stock sink has no genlock property, so the output is mode-matched to `decklinkMode` |
 
 `connection` is a video-source property: an output record may carry it but `decklinkvideosink` has no connector
 setting and ignores it. A keyer takes its alpha from the pixel format, so for fill+key set `videoFormat` to
