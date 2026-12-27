@@ -6,8 +6,8 @@
 #   make test    lint and unit tests
 #   make clean   the build
 #
-# Needs Rust (rust-version in Cargo.toml), GStreamer, and node for the description the engine carries (build.rs). The
-# build goes to .target/ (gitignored). The browser source is a program of its own: page/Makefile.
+# Needs Rust (rust-version in Cargo.toml) and GStreamer. The build goes to .target/ (gitignored). The browser source is a
+# program of its own: page/Makefile.
 
 # ── target ────────────────────────────────────────────────────────────
 # <os>-<arch> as in the manifest's backend.command. Not named OS: Windows has a variable of that name.

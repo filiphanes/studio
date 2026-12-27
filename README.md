@@ -31,7 +31,7 @@ Lighting and live video run on native engines, which only the macOS releases car
 
 **More extensions** go into the folder `ext/` beside `data/` and `files/`, each in a folder of its own; then press **Rescan** in the Extensions panel, which restarts every backend, or restart the hub. Updates leave them alone. An extension runs programs with your rights, so add only those you trust. The first one is **`gst-page`**, Chromium for web pages in live video: about 110 MB to download, so it is not in the main one ([how to install it](ext/gst/README.md#web-pages)).
 
-**Ready-made graphics** (titles, lower thirds, media players, scripture; 23 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Graphics panel. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
+**Ready-made graphics** (titles, lower thirds, media players, scripture; 20 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Graphics panel. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
 
 **From a checkout** (Rust 1.92+, Node.js 22.15+):
 

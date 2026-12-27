@@ -8,8 +8,9 @@
  * Stops on a put to ext/dmx/@shutdown naming this process ({ pid, agent }),
  * SIGTERM or SIGINT. It outlives its agent (docs/MESH.md "Local launch"): it
  * holds run/<agent>/dmx/<pid>, so the agent's next run adopts it, and
- * when a new agent is up it writes every key it holds again and deletes the
- * stored ones it no longer holds (hub_watch lists them, EV_HUB decides).
+ * when a new agent is up it puts every key it holds there again, each with
+ * the time it was written; what another engine wrote later stays, and this
+ * one starts over with it (hub_watch reads the storage, compare_stored decides).
  *
  * One engine runs per show: every agent with dmx enabled starts one, and
  * the elected one runs (lead.c). The others stand by (no output, no keys, no
@@ -18,7 +19,6 @@
  * exits with 3, and its agent starts it again as a standby. One that loses its
  * hub while another engine stands by stops sending, since that one takes over. */
 #include "host.h"
-#include "description.h"
 #include "artnet.h"
 #include "sacn.h"
 
@@ -209,8 +209,8 @@ static void on_query(z_loaned_query_t *q, void *arg)
 static void on_signal(int sig) { (void)sig; H.stop = 1; }
 #endif
 
-/* The keys the dmx domain's storages hold ([<ns>/]dmx/(everything)), newline-separated, read off the output
-   thread; NULL when no storage answers. */
+/* What the hub's storage of the dmx domain holds ([<ns>/]dmx/(everything)), a line "<revision> <key>" for each, read
+   off the output thread; NULL when no storage answers. */
 static char *stored_keys(size_t *len)
 {
     *len = 0;
@@ -221,7 +221,6 @@ static char *stored_keys(size_t *len)
     z_get_options_t opts;
     z_get_options_default(&opts);
     opts.timeout_ms = 5000;
-    opts.target = Z_QUERY_TARGET_ALL; /* every hub's: after a split they differ */
     opts.consolidation = z_query_consolidation_none();
     z_owned_closure_reply_t closure;
     z_owned_fifo_handler_reply_t handler;
@@ -240,13 +239,10 @@ static char *stored_keys(size_t *len)
             answered = 1;
             char *full = view_str(z_sample_keyexpr(z_reply_ok(z_loan(reply))));
             const char *key = local_key(full);
-            size_t kl = strlen(key);
-            if (!strncmp(key, "dmx/", 4)) {
-                while (*len + kl + 2 > cap) out = realloc(out, cap *= 2);
-                memcpy(out + *len, key, kl);
-                *len += kl;
-                out[(*len)++] = '\n';
-                out[*len] = 0;
+            const z_timestamp_t *ts = z_sample_timestamp(z_reply_ok(z_loan(reply)));
+            if (ts && !strncmp(key, "dmx/", 4)) {
+                while (*len + strlen(key) + 24 > cap) out = realloc(out, cap *= 2);
+                *len += (size_t)sprintf(out + *len, "%llu %s\n", (unsigned long long)z_timestamp_ntp64_time(ts), key);
             }
             free(full);
         }
@@ -275,36 +271,23 @@ static void ask_followed(void)
 }
 
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
-   second, whether the storages need the keys again (lead_t.news, EV_HUB) and whether a hub is back (after a while
-   without one, what fields follow may have changed); every
+   second, whether to compare the keys with the storage (EV_HUB): when there is news (lead_t.news), while some were
+   missing there, and LOOK_AGAIN_US after a start or news, as storages that meet exchange what they have within Zenoh's
+   10 s interval; and whether a hub is back (after a while without one, what fields follow may have changed); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
-/* catalog/<id> says admitted (on_catalog): set from the Zenoh thread, read by hub_watch. */
-static volatile int g_admitted;
-
 static volatile int g_rivals;   /* other engines of the show, when it last knew (still_ours) */
 static volatile int g_cut;      /* the hub has closed the link (hub_watch) */
 static unsigned g_drops;        /* lead_t.drops, when it last knew */
-
-static void on_catalog(z_loaned_sample_t *s, void *arg)
-{
-    (void)arg;
-    int admitted = 0;
-    if (z_sample_kind(s) == Z_SAMPLE_KIND_PUT) {
-        size_t len;
-        char *json = bytes_str(z_sample_payload(s), &len);
-        yyjson_doc *d = yyjson_read(json, len, 0);
-        admitted = d && jbool(yyjson_doc_get_root(d), "admitted", 0);
-        if (d) yyjson_doc_free(d);
-        free(json);
-    }
-    g_admitted = admitted;
-}
+static unsigned g_ran;          /* lead_t.ran, when it last knew */
+#define LOOK_AGAIN_US (15 * 1000000LL)
+static volatile int g_missing;  /* keys the storage did not have (compare_stored): look again soon */
+static int g_newer;             /* the storage holds newer writes: start over (still_ours) */
 
 static void *hub_watch(void *arg)
 {
     unsigned news = *(unsigned *)arg;
-    int admitted = 0, up = 0;
-    int64_t clock_at = mono_us() + 15 * 1000000LL;
+    int up = 0;
+    int64_t clock_at = mono_us() + 15 * 1000000LL, look_at = mono_us() + LOOK_AGAIN_US;
     while (!H.stop) {
         lead_t v;
         lead_view(&v);
@@ -312,24 +295,22 @@ static void *hub_watch(void *arg)
         up = v.linked && v.hub;
         if (up && !was_up) ask_followed();
         /* Not while another engine still runs: what it wrote last would be the newer one. */
-        if (v.settled && up && v.leads && !v.running[0] && v.news != news) {
-            news = v.news;
-            hub_clock_sample(3, 500);
+        int fresh = v.news != news;
+        if (v.settled && up && v.leads && !v.running[0] && (fresh || g_missing || mono_us() >= look_at)) {
+            if (fresh) {
+                news = v.news;
+                look_at = mono_us() + LOOK_AGAIN_US;
+                hub_clock_sample(3, 500);
+            } else if (!g_missing) {
+                look_at = INT64_MAX;
+            }
+            g_missing = 0;
             ev_t *e = calloc(1, sizeof *e);
             e->type = EV_HUB;
-            e->payload = stored_keys(&e->len); /* what the storages hold: the main thread drops what it does not */
-            push(e);
-        }
-        /* Admitted while running (docs/MESH.md "Self-description"): what it wrote before any agent stored the
-           dmx domain was lost, so it writes every key again, the way it does for a new hub. */
-        if (g_admitted && !admitted) {
-            ev_t *e = calloc(1, sizeof *e);
-            e->type = EV_HUB;
-            e->del = 1; /* the reason, for the log */
+            e->del = !fresh;
             e->payload = stored_keys(&e->len);
             push(e);
         }
-        admitted = g_admitted;
         if (!H.stop && mono_us() >= clock_at) {
             hub_clock_sample(1, 500);
             clock_at = mono_us() + 15 * 1000000LL;
@@ -342,16 +323,65 @@ static void *hub_watch(void *arg)
     return NULL;
 }
 
-/* A new hub's storage holds only what was saved to disk: put back every key
-   this process holds (it is their only writer, so its values are the truth). */
-static void rewrite_key(entry_t *e, void *arg)
+static void not_stored(entry_t *e, void *arg)
 {
-    if (!e->doc) return;
-    char *json = kv_json(e);
-    e->rev = kv_put_own(e->key, json);
-    free(json);
-    kv_note_rev(e->rev);
-    (*(int *)arg)++;
+    (void)arg;
+    e->stored = 0;
+}
+
+typedef struct { int all, any, wrote, missing, newer; } compare_t;
+
+/* A held key against the storage. One that is still not there after it was put twice was deleted later elsewhere: a storage
+   says nothing of a deletion. Once is not enough: the storage may have come up in between. */
+static void put_held(entry_t *e, void *arg)
+{
+    compare_t *c = arg;
+    if (!e->doc || !e->rev) return;
+    if (c->all) e->missed = 0;
+    if (e->stored) {
+        e->missed = 0;
+    } else if (c->any) {
+        if (e->missed == 2) {
+            LOG("%s was deleted elsewhere", e->key);
+            kv_delete_own(e->key); /* who follows the key has just seen it put again */
+            c->newer++;
+            return;
+        }
+        e->missed++;
+        c->missing++;
+    }
+    if (!c->all && e->stored >= e->rev) return;
+    kv_put_again(e);
+    c->wrote++;
+}
+
+/* What this process holds against what the storage holds (stored_keys): of each key the newer write stays (docs/MESH.md
+   "Newest wins"). `all`: a new hub is up, whose storage may lack anything. */
+static void compare_stored(char *lines, int all)
+{
+    compare_t c = { .all = all, .any = lines && *lines };
+    int gone = 0;
+    kv_each("dmx/", not_stored, NULL);
+    for (char *k = lines, *nl; k && *k; k = nl + 1) {
+        if (!(nl = strchr(k, '\n'))) break;
+        *nl = 0;
+        char *key;
+        uint64_t rev = strtoull(k, &key, 10);
+        key++;
+        entry_t *e = kv_find(key);
+        uint64_t mine = e ? e->rev : kv_gone_rev(key);
+        if (e && rev > e->stored) e->stored = rev;
+        if (rev > mine) {
+            if (!c.newer++) LOG("%s changed elsewhere since", key);
+        } else if (!e && rev < mine) {
+            kv_delete_again(key, mine);
+            gone++;
+        }
+    }
+    if (!c.newer) kv_each("dmx/", put_held, &c);
+    if (c.newer) g_newer = 1;
+    else if (all) LOG("a new hub is up: wrote %d key(s) again, removed %d it no longer holds", c.wrote, gone);
+    g_missing = c.missing;
 }
 
 /* ── declarations ───────────────────────────────────────────────────── */
@@ -466,6 +496,7 @@ static int replay(void)
     for (size_t i = 0; i < n; i++) {
         entry_t *e = kv_find(reps[i].key);
         if (!e || reps[i].rev > e->rev) rec_put(reps[i].key, reps[i].raw, reps[i].rev);
+        if (!kv_find(reps[i].key)) kv_gone(reps[i].key, reps[i].rev); /* not taken: known, so not news later */
         free(reps[i].key);
         free(reps[i].raw);
     }
@@ -540,7 +571,7 @@ static int read_env(void)
     H.tick_hz = 44;
     H.compile_ms = 50;
     H.artnet_on = H.sacn_on = 1;
-    /* Not started by an agent (a service, docs/MESH.md "Self-description"): no folder, the files it carries. */
+    /* Not started by an agent (an ESP32, a test): no folder, the built-in manifest. */
     if (!ext) {
         H.ext_dir[0] = 0;
         return 0;
@@ -593,6 +624,7 @@ static int stand_by(void)
                 if (said[0]) LOG("no other engine runs: taking over");
                 g_rivals = v.others;
                 g_drops = v.drops;
+                g_ran = v.ran;
                 return 1;
             }
             if (!v.leads) snprintf(say, sizeof say, "standing by: %s leads", v.best);
@@ -616,18 +648,24 @@ static int still_ours(void)
         LOG("%s leads: stepping down", v.best);
         return 0;
     }
-    if (g_rivals && v.linked && v.hub && v.drops != g_drops) {
-        /* the other engine has run meanwhile: what this one holds may be older than what that one wrote */
+    if ((g_rivals || v.ran != g_ran) && v.linked && v.hub && v.drops != g_drops) {
+        /* Another engine has run meanwhile, one that stood by or one that came up later (it still ran when the link came
+           back): what this one holds may be older than what that one wrote. */
         LOG("the hub is back: starting over from the show as it is now");
+        return 0;
+    }
+    if (g_newer) {
+        LOG("the storage holds newer writes: starting over with them");
         return 0;
     }
     int muted = g_rivals && (!v.linked || g_cut);
     if (muted && !g_muted) LOG("the hub is gone and another engine stands by: no output from here on");
     if (!muted && g_muted) LOG("the hub is there: output again");
     g_muted = muted;
-    if (v.settled && v.linked && !g_cut) {
+    if (v.settled && v.linked && v.hub && !g_cut) { /* without a hub's storages the check above still has to come */
         g_rivals = v.others;
         g_drops = v.drops;
+        g_ran = v.ran;
     }
     return 1;
 }
@@ -654,9 +692,8 @@ static void handle(ev_t *e)
         char *end;
         double b = strtod(e->payload, &end);
         if (end != e->payload) {
-            char err[160];
-            tree_val_t v = tree_int((long long)b);
-            if (tree_apply(H.tree, "/timecode/qf", &v, err, sizeof err) < 0) LOG("qf: %s", err);
+            if (b >= 0 && b <= 255) tree_tc_qf(H.tree, (uint8_t)b);
+            else LOG("qf: one MTC data byte (0..255)");
         }
         break;
     }
@@ -668,25 +705,7 @@ static void handle(ev_t *e)
         cmd_handle(e->key, e->params ? e->params : "", e->payload, e->len, &e->q);
         z_drop(z_move(e->q));
         break;
-    case EV_HUB: {
-        int n = 0, gone = 0;
-        kv_each("dmx/", rewrite_key, &n);
-        /* A stored key this process no longer holds was deleted while no storage saw it (the agent was down): this
-           process is its only writer, so it goes. No answer from the storages: nothing is deleted. */
-        for (char *k = e->payload; k && *k;) {
-            char *nl = strchr(k, '\n');
-            if (nl) *nl = 0;
-            entry_t *held = kv_find(k);
-            if (!held) {
-                kv_delete_own(k);
-                gone++;
-            }
-            if (!nl) break;
-            k = nl + 1;
-        }
-        LOG("%s: wrote %d key(s) again, removed %d it no longer holds", e->del ? "admitted" : "a new hub is up", n, gone);
-        break;
-    }
+    case EV_HUB: compare_stored(e->payload, !e->del); break;
     default: break;
     }
 }
@@ -704,6 +723,25 @@ static void drain(void)
         if (e->type == EV_QUERY) z_drop(z_move(e->q));
         ev_free(e);
     }
+}
+
+/* A file of the extension folder: malloc'd and NUL-terminated, or NULL. */
+static char *ext_file(const char *rel, size_t *len)
+{
+    char path[2048];
+    snprintf(path, sizeof path, "%s/%s", H.ext_dir, rel);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char *buf = NULL;
+    if (!fseek(f, 0, SEEK_END)) {
+        long n = ftell(f);
+        if (n >= 0 && !fseek(f, 0, SEEK_SET) && (buf = malloc((size_t)n + 1))) {
+            if (fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
+            else { buf[n] = 0; if (len) *len = (size_t)n; }
+        }
+    }
+    fclose(f);
+    return buf;
 }
 
 int main(void)
@@ -724,15 +762,15 @@ int main(void)
         size_t mlen = 0;
         char *mjson = H.ext_dir[0] ? ext_file("manifest.json", &mlen) : NULL;
         int rc = mjson ? schema_load("manifest.json", mjson, mlen, err, sizeof err)
-                       : schema_load("the built-in manifest", DESC_MANIFEST, strlen(DESC_MANIFEST), err, sizeof err);
+                       : schema_load("the built-in manifest", BUILTIN_MANIFEST, strlen(BUILTIN_MANIFEST), err, sizeof err);
         free(mjson);
         if (rc < 0) { LOG("%s", err); return 2; }
     }
     if (!H.ext_dir[0]) {
-        yyjson_doc *info = yyjson_read(DESC_INFO, strlen(DESC_INFO), 0);
+        yyjson_doc *info = yyjson_read(BUILTIN_MANIFEST, strlen(BUILTIN_MANIFEST), 0);
         snprintf(H.version, sizeof H.version, "%s", jstr(info ? yyjson_doc_get_root(info) : NULL, "version", "0.0.0"));
         if (info) yyjson_doc_free(info);
-        LOG("no STUDIO_EXTENSION: running from the files it carries (%s %s)", DESC_ID, H.version);
+        LOG("no STUDIO_EXTENSION: running on the built-in manifest (%s)", H.version);
     }
 
     const char *url = env("STUDIO_ZENOH_URL", "tcp/127.0.0.1:7447");
@@ -764,15 +802,12 @@ int main(void)
         z_view_keyexpr_t rke;
         if (z_view_keyexpr_from_str(&rke, nrk) == 0 && z_liveliness_declare_token(z_loan(H.session), &g_run, z_loan(rke), NULL) == 0) g_have_run = 1;
     }
-    /* What it is, at once (describe.c): an agent without the folder installed can list it. */
-    describe_serve();
 
     subscribe("ext/dmx/@shutdown", on_shutdown);
     if (lead_start(&g_engine) < 0) { LOG("cannot take part in the election"); return 1; }
     if (!stand_by()) {
         z_liveliness_undeclare_token(z_move(g_engine));
         if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
-        describe_stop();
         z_undeclare_subscriber(z_move(g_subs[0]));
         z_drop(z_move(H.session));
         return 0;
@@ -794,11 +829,6 @@ int main(void)
     subscribe("dmx/timecode/@qf", on_qf);
     subscribe("dmx/effect/*/@rgb", on_frame);
     subscribe(FOLLOWED, on_follow);
-    {
-        char ck[96];
-        snprintf(ck, sizeof ck, "catalog/%s", DESC_ID);
-        subscribe(ck, on_catalog);
-    }
     static const char *cmds[] = { "go", "back", "off", "release", "blackout" };
     for (size_t i = 0; i < sizeof cmds / sizeof *cmds; i++) {
         char k[64];
@@ -822,7 +852,6 @@ int main(void)
     z_view_keyexpr_t tke;
     z_view_keyexpr_from_str(&tke, ntok);
     if (z_liveliness_declare_token(z_loan(H.session), &g_token, z_loan(tke), NULL) == 0) g_have_token = 1;
-    describe_ready();
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 
     int64_t period = (int64_t)(1e6 / H.tick_hz);
@@ -863,7 +892,6 @@ int main(void)
     z_liveliness_undeclare_token(z_move(g_engine));
     z_task_join(z_move(hub_th)); /* its requests use the session dropped below */
     if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
-    describe_stop();
     for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
     for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
     if (g_art) artnet_destroy(g_art);

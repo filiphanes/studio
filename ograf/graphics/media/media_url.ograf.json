@@ -3,8 +3,8 @@
     "id": "media-url",
     "mediaKind": "any",
     "version": "1",
-    "name": "Media from URL",
-    "description": "Image, video or audio from a direct URL; Auto reads the type from the address. Not a web page or YouTube link.",
+    "name": "Media",
+    "description": "Image, video or audio, from a file or a direct URL; Auto reads the type from the address. Not a web page or YouTube link.",
     "v_category": "media",
     "supportsRealTime": true,
     "supportsNonRealTime": false,
@@ -28,11 +28,14 @@
         "properties": {
             "url": {
                 "type": "string",
-                "title": "URL",
-                "description": "Direct image, video or audio address, e.g. https://example.com/clip.mp4 (not a web page).",
+                "title": "File or URL",
+                "description": "Pick a file from the media folder, or paste a direct image, video or audio address, e.g. https://example.com/clip.mp4 (not a web page).",
                 "default": "",
                 "v_procue": {
-                    "ftype": "textfield"
+                    "ftype": "filebrowser",
+                    "assetfolder": "/media/",
+                    "extension": "PNG,JPG,JPEG,GIF,WEBP,SVG,MP4,WEBM,MOV,MKV,MP3,WAV,OGG,M4A,AAC",
+                    "role": "src"
                 }
             },
             "type": {

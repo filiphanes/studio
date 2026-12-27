@@ -457,7 +457,7 @@ impl Persist {
         st.exts.insert(ext_id.to_string(), ephemeral);
     }
 
-    /// The registered domains (extensions, admitted nodes, --domain) and whether a key is saved: what a show file
+    /// The registered domains (extensions, --domain) and whether a key is saved: what a show file
     /// holds (show.rs).
     pub fn saved_domains(&self) -> (Vec<String>, HashMap<String, Ephemeral>) {
         let st = self.st.lock().unwrap();
@@ -489,9 +489,17 @@ impl Persist {
         if candidates.is_empty() {
             return;
         }
-        // A key already in the KV was written since (by a replica, or by a backend that survived the hub): kept.
-        let present: std::collections::HashSet<String> = self.kv.keys(&format!("{ext_id}/**")).await.into_iter().collect();
-        let n = self.put_back(candidates.into_iter().filter(|(k, _)| !present.contains(k)).collect()).await;
+        // What the KV has already (from a replica, or from a backend that survived the hub) stays unless the saved write
+        // is newer: this hub may have run the show while the others were away.
+        let mut present: HashMap<String, Timestamp> = HashMap::new();
+        for e in self.kv.entries(&format!("{ext_id}/**")).await {
+            if let Some(ts) = e.timestamp
+                && present.get(&e.key).is_none_or(|seen| *seen < ts)
+            {
+                present.insert(e.key, ts);
+            }
+        }
+        let n = self.put_back(candidates.into_iter().filter(|(k, i)| present.get(k).is_none_or(|ts| i.ts > *ts)).collect()).await;
         if n > 0 {
             info!("restored {n} persisted KV entries for {ext_id}");
         }

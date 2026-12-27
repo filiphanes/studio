@@ -90,7 +90,8 @@ test('an image cue scales its picture to the frame by its fit', { skip: !CHROME 
   };
 
   const whole = [0, 0, 800, 400];
-  for (const module of ['media_url', 'media_image']) {
+  {
+    const module = 'media_url';
     await page.eval(`(async () => {
       const { default: Graphic } = await import('/files/ograf/graphics/media/${module}.mjs');
       if (!customElements.get('t-${module.replace('_', '-')}')) customElements.define('t-${module.replace('_', '-')}', Graphic);

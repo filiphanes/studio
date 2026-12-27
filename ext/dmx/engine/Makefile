@@ -4,7 +4,7 @@
 #
 #   make                 builds dmx-host and installs it into ../bin/<os>-<arch>/. The first build downloads the
 #                        pinned sources of zenoh-pico and yyjson and builds them. Needs a C compiler (clang), make and node (for the
-#                        description it carries, sdk/node/describe-bundle.mjs); the first build also cmake, curl and tar
+#                        manifest it carries, manifest-c.mjs); the first build also cmake, curl and tar
 #   make check           only checks that those are there
 #   make TARGET=darwin-amd64   the other architecture of a Mac (clang -arch)
 #   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
@@ -87,18 +87,16 @@ CFLAGS += $(OS_CFLAGS)
 INC := -Isrc
 
 CORE_OBJ   := $(B)/dmx_show.o $(B)/dmxe.o
-TREE_OBJ   := $(B)/tree_enums.o $(B)/tree_addr.o \
-              $(B)/tree_leaf.o $(B)/tree_proto.o $(B)/tc_clock.o
+TREE_OBJ   := $(B)/tree.o $(B)/tc_clock.o
 OUT_OBJ    := $(B)/artnet.o $(B)/sacn.o
 JSON_OBJ   := $(B)/yyjson.o
 HOST_SRC   := $(wildcard host/*.c)
 HOST_OBJ   := $(patsubst host/%.c,$(B)/host/%.o,$(HOST_SRC))
 HOST_HDR   := $(wildcard host/*.h)
-# What the engine says it is (host/description.h): generated from manifest.json on every build, written only when it
-# changed (sdk/node/describe-bundle.mjs), so it recompiles only then. The UI is no part of it.
-DESC_OBJ   := $(B)/description.o
+# manifest.json as C data (BUILTIN_MANIFEST, host/host.h): written only when it changed, so it recompiles only then.
+MANIFEST_OBJ := $(B)/manifest.o
 
-TREE_HDR := src/tree.h src/tree_priv.h src/dmx_show.h src/dmx_show_internal.h src/tc_clock.h
+TREE_HDR := src/tree.h src/dmx_show.h src/dmx_show_internal.h src/tc_clock.h
 
 BIN := ../bin/$(TARGET)/dmx-host
 
@@ -156,18 +154,18 @@ $(YY_SRC)/LICENSE:
 	$(call fetch,yyjson,$(YY_URL),$(YY_SHA256),$(YY_TGZ))
 
 # ── dmx-host ──────────────────────────────────────────────────────────
-$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ)
+$(B)/dmx-host: $(ZP_LIB) $(HOST_OBJ) $(MANIFEST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ)
 	@echo "LD $@"
-	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(DESC_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(LDLIBS)
+	@$(CC) $(ARCH_FLAGS) -o $@ $(HOST_OBJ) $(MANIFEST_OBJ) $(CORE_OBJ) $(TREE_OBJ) $(OUT_OBJ) $(JSON_OBJ) $(ZP_LIB) $(LDLIBS)
 
 $(B)/host/%.o: host/%.c $(HOST_HDR) $(TREE_HDR) $(ZP_LIB) | $(YY_SRC)/LICENSE $(B)/CACHEDIR.TAG
 	@mkdir -p $(dir $@)
 	$(CC) $(HOST_CFLAGS) -DZENOH_C_STANDARD=11 $(ZP_OS) -Ihost -I$(YY_SRC)/src $(INC) -I$(ZP_PFX)/include -c -o $@ $<
 
-$(B)/description.c: FORCE | $(B)/CACHEDIR.TAG
-	@node ../../../sdk/node/describe-bundle.mjs .. --c $@
-$(B)/description.o: $(B)/description.c host/description.h
-	$(CC) $(HOST_CFLAGS) -Ihost -c -o $@ $<
+$(B)/manifest.c: FORCE | $(B)/CACHEDIR.TAG
+	@node manifest-c.mjs ../manifest.json $@
+$(B)/manifest.o: $(B)/manifest.c
+	$(CC) $(HOST_CFLAGS) -c -o $@ $<
 
 $(B)/dmx_show.o: src/dmx_show.c src/dmx_show.h src/dmx_show_internal.h src/dmxe.h | $(B)/CACHEDIR.TAG
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<

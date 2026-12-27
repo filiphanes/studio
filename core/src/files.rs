@@ -3,8 +3,7 @@
 //! listings). An extension that declares `files.managed` folders limits renames and deletes by other clients to
 //! them. Every write, delete or rename is announced as the event event/<ns>/file ({ data: { op, path, from? } }).
 //!
-//! The same files are served to the mesh on `@files/<agent>` (`serve_bus`): an output node mirrors the media its
-//! specs name from whichever agent has the newest copy (docs/MESH.md "Files"). A GET or HEAD of a file this agent
+//! The same files are served to the mesh on `@files/<agent>` (`serve_bus`, docs/MESH.md "Files"). A GET or HEAD of a file this agent
 //! does not have is answered from that agent too (`serve_remote`): streamed range by range, nothing kept here. A
 //! directory listing holds every agent's entries (`remote_lists`): one only another agent has carries its `agent`. A
 //! delete or rename is sent to every agent (`forward`, `bus_change`), so the copies of that version follow. The library
@@ -80,6 +79,11 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// The hash of `key` (`<ns>/<path>`) at `size` and `mtime`, when it is known already.
+fn known_hash(hashes: &Hashes, key: &str, size: u64, mtime: u64) -> Option<String> {
+    hashes.lock().unwrap().get(key).filter(|(s, m, sha)| (*s, *m) == (size, mtime) && !sha.is_empty()).map(|(.., sha)| sha.clone())
+}
+
 /// The hash of `abs` (`key` = `<ns>/<path>`) at `size` and `mtime`, when known; starts computing it otherwise.
 fn hash_of(hashes: &Hashes, key: &str, abs: &Path, size: u64, mtime: u64) -> Option<String> {
     {
@@ -151,7 +155,7 @@ fn file_url(ns: &str, rel: &str) -> String {
 
 /// A path under a namespace folder: no `..`, no hidden segment. Returns the absolute path and the clean relative one.
 fn resolve_in(root: &Path, ext: &Manager, ns: &str, rel: &str) -> Result<(PathBuf, String), FileError> {
-    if !NS_RE.is_match(ns) || !(ns == "shared" || ext.has_files(ns)) {
+    if !NS_RE.is_match(ns) || !(ns == "shared" || ext.has_extension(ns)) {
         return Err(ferr(404, format!("unknown file namespace {ns:?}")));
     }
     let clean = clean_path(rel)?;
@@ -211,10 +215,15 @@ async fn remote_range(session: &zenoh::Session, agent: &str, path: &str, offset:
 /// How often pulled folders are listed again, and how long a file must stay unchanged before it is pulled.
 const PULL_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 const STABLE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Two files of one time and one size are told apart by their hash. Up to this size it is computed for that; of larger
+/// files (media) only hashes that are known anyway are compared, so that a start does not read the whole library.
+const TIE_HASH_MAX: u64 = 16 * 1024 * 1024;
+/// How much of a hash a `walk` carries, in hex digits.
+const TIE_HASH_LEN: usize = 16;
 /// Folders below a pulled, deleted or renamed one that count.
 const WALK_DEPTH: usize = 8;
 /// Free space a pull keeps on the files folder's disk, unless `STUDIO_FILES_RESERVE_MB` says otherwise (the gst
-/// engine keeps the same for its copies).
+/// engine keeps the same for its recordings).
 const RESERVE_MB: u64 = 1024;
 
 fn pull_reserve() -> u64 {
@@ -290,6 +299,21 @@ fn files_of(v: &Value) -> Vec<Found> {
     v.as_array().into_iter().flatten().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_u64()?, f[2].as_u64()?))).collect()
 }
 
+/// Gives an upload its time: the show clock's, so the agents order copies the same way whatever their own clocks say, but
+/// always later than `floor`, the version it replaces (a camera's or a laptop's clock may have been ahead). Returns it
+/// (ms), as the disk keeps it.
+fn set_later(file: &std::fs::File, floor: u64) -> std::io::Result<u64> {
+    let ms = |ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
+    file.set_modified(crate::clock::show_time().max(ms(floor + 1)))?;
+    let got = mtime_ms(&file.metadata()?);
+    if got > floor {
+        return Ok(got);
+    }
+    // FAT disks keep times to 2 s.
+    file.set_modified(ms(floor + 2000))?;
+    Ok(mtime_ms(&file.metadata()?))
+}
+
 /// Logs that `files` of `path` went at `at`.
 fn log_gone(log: &mut Log, path: &str, files: &[Found], at: u64) {
     for (rel, _, mtime) in files {
@@ -325,8 +349,8 @@ fn keep_old(root: &Path, ns: &str, clean: &str, abs: &Path) {
     let to = root.join(ns).join(TRASH).join(&id).join(clean);
     let made = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::hard_link(abs, &to).or_else(|_| std::fs::copy(abs, &to).map(|_| ())));
     match made {
-        Ok(()) => crate::info!("{ns}/{clean}: a newer version replaces this one, kept for a day in {ns}/{TRASH}/{id}"),
-        Err(e) => warn!("{ns}/{clean}: the version a newer one replaces cannot be kept: {e}"),
+        Ok(()) => crate::info!("{ns}/{clean}: another version replaces this one, kept for a day in {ns}/{TRASH}/{id}"),
+        Err(e) => warn!("{ns}/{clean}: the version another one replaces cannot be kept: {e}"),
     }
 }
 
@@ -380,6 +404,12 @@ struct Short {
     files: usize,
     bytes: u64,
 }
+
+/// Files with a time ahead of this machine's clock that wait to be pulled: size, time, and since when they are like that.
+type Ahead = std::collections::HashMap<String, (u64, u64, std::time::Instant)>;
+
+/// What a pass may copy: path → (agent, size, mtime).
+type Versions = std::collections::BTreeMap<String, (String, u64, u64)>;
 
 /// A folder this agent keeps copied from the others: `<ns>`, or `<ns>/<path>`, without the folders in `except`.
 #[derive(Clone, Debug, PartialEq)]
@@ -447,10 +477,12 @@ fn glob(pat: &str, s: &str) -> bool {
 struct Theirs {
     agent: String,
     files: Vec<Found>,
+    /// The beginning of each file's SHA-256, where that agent knows it.
+    hashes: std::collections::HashMap<String, String>,
     gone: Vec<(String, Entry)>,
 }
 
-/// `@files/<agent>`'s `{ size, mtime, sha256?, zid }` of a file.
+/// `@files/<agent>`'s `{ size, mtime, sha256? }` of a file.
 async fn remote_meta(session: &zenoh::Session, agent: &str, path: &str) -> Option<Value> {
     let request = json!({ "path": path }).to_string();
     let replies = session.get(format!("@files/{agent}")).payload(request).timeout(META_TIMEOUT).await.ok()?;
@@ -506,10 +538,10 @@ fn valid_name(name: &str) -> bool {
     !(name.is_empty() || name == "." || name == ".." || name.starts_with('.') || RENAME_BAD.is_match(name) || name.len() > 255)
 }
 
-/// Writes an upload (HTTP PUT): into a hidden file beside its place, given the show clock's time, then renamed into
+/// Writes an upload (HTTP PUT): into a hidden file beside its place, given its time (`set_later`), then renamed into
 /// place and announced.
 #[allow(clippy::too_many_arguments)]
-async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::Session, max_bytes: u64, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
+async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, session: &zenoh::Session, max_bytes: u64, ns: &str, rel: &str, body: Body) -> Result<Value, FileError> {
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
     if clean.is_empty() {
         return Err(ferr(400, "a file name is required"));
@@ -535,11 +567,21 @@ async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::
             f.write_all(&chunk).await?;
         }
         f.flush().await?;
-        // The upload's time is on the show clock, so the agents order copies the same way whatever their own
-        // clocks say (docs/MESH.md "Files").
-        f.into_std().await.set_modified(crate::clock::show_time())?;
-        tokio::fs::rename(&tmp, &abs).await?;
-        Ok::<_, FileError>((n, hex::encode(hasher.finalize())))
+        let f = f.into_std().await;
+        let sha = hex::encode(hasher.finalize());
+        // Under the log's lock, as a pull is (`pull_file`): neither replaces what the other just put there.
+        let path = format!("{ns}/{clean}");
+        gone.with(|log| {
+            let here = std::fs::metadata(&abs).map(|md| mtime_ms(&md)).unwrap_or(0);
+            let deleted = log.get(&path).map_or(0, |e| e.mtime);
+            // A pulled file's own time, where this disk keeps times less exactly.
+            let noted = hashes.lock().unwrap().get(&path).map_or(0, |(_, m, _)| *m);
+            let mtime = set_later(&f, here.max(deleted).max(noted))?;
+            std::fs::rename(&tmp, &abs)?;
+            hashes.lock().unwrap().insert(path.clone(), (n, mtime, sha.clone()));
+            Ok::<_, FileError>(())
+        })?;
+        Ok::<_, FileError>((n, sha))
     }
     .await;
     let (n, sha) = match result {
@@ -549,9 +591,6 @@ async fn write_in(root: &Path, ext: &Manager, hashes: &Hashes, session: &zenoh::
             return Err(e);
         }
     };
-    if let Ok(md) = std::fs::metadata(&abs) {
-        hashes.lock().unwrap().insert(format!("{ns}/{clean}"), (n, mtime_ms(&md), sha.clone()));
-    }
     events::publish(session, ns, "file", Event { data: Some(json!({ "op": "put", "path": clean, "size": n })), ..Default::default() });
     Ok(json!({ "path": clean, "size": n, "sha256": sha, "url": file_url(ns, &clean) }))
 }
@@ -630,13 +669,13 @@ fn bus_change(root: &Path, ext: &Manager, gone: &Gone, req: &Value) -> Result<(V
     }
 }
 
-/// One `@files/<agent>` query: `{ "path": "<ns>/<rel>" }` asks for the file's `{ size, mtime, sha256?, zid }` (mtime in
-/// ms since the epoch, on the show clock for an upload; the hash once it is known; `zid`, this agent's session, so a
-/// client tells its own agent's answer from the others'); with `offset` (and `length`, at most
+/// One `@files/<agent>` query: `{ "path": "<ns>/<rel>" }` asks for the file's `{ size, mtime, sha256? }` (mtime in
+/// ms since the epoch, on the show clock for an upload; the hash once it is known); with `offset` (and `length`, at most
 /// `BUS_CHUNK_MAX`) it asks for those bytes; with `"list": true` it asks for the folder's listing (an array of the
 /// HTTP listing's entries; empty when this agent has no such folder); with `"walk": true` for every file below it and
-/// what was deleted there, `{ files: [[path, size, mtime]], gone: [[path, at, mtime]] }`, all paths as `<ns>/<rel>`.
-fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, zid: &str, req: &Value) -> Result<(Vec<u8>, bool), FileError> {
+/// what was deleted there, `{ files: [[path, size, mtime, hash?]], gone: [[path, at, mtime]] }`, all paths as
+/// `<ns>/<rel>` (`hash`: the first `TIE_HASH_LEN` digits of the SHA-256, when it is known already).
+fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, req: &Value) -> Result<(Vec<u8>, bool), FileError> {
     let path = req.get("path").and_then(Value::as_str).ok_or_else(|| ferr(400, "expected { path }"))?;
     let (ns, rel) = path.split_once('/').unwrap_or((path, ""));
     if req.get("list") == Some(&Value::Bool(true)) {
@@ -645,9 +684,18 @@ fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, zid: &st
     let (abs, clean) = resolve_in(root, ext, ns, rel)?;
     if req.get("walk") == Some(&Value::Bool(true)) {
         let folder = if clean.is_empty() { ns.to_string() } else { format!("{ns}/{clean}") };
-        let files: Vec<Found> = walk(&abs).into_iter().map(|(rel, size, mtime)| (below(&folder, &rel), size, mtime)).collect();
+        let files: Vec<Value> = walk(&abs)
+            .into_iter()
+            .map(|(rel, size, mtime)| {
+                let path = below(&folder, &rel);
+                match known_hash(hashes, &path, size, mtime) {
+                    Some(sha) => json!([path, size, mtime, sha[..TIE_HASH_LEN]]),
+                    None => json!([path, size, mtime]),
+                }
+            })
+            .collect();
         let gone: Vec<Value> = gone.with(|log| log.under(&folder)).into_iter().map(|(p, e)| json!([p, e.at, e.mtime])).collect();
-        return Ok((json!({ "files": files_json(&files), "gone": gone }).to_string().into_bytes(), true));
+        return Ok((json!({ "files": files, "gone": gone }).to_string().into_bytes(), true));
     }
     if clean.is_empty() {
         return Err(ferr(400, "a file path is required"));
@@ -658,7 +706,7 @@ fn bus_answer(root: &Path, ext: &Manager, hashes: &Hashes, gone: &Gone, zid: &st
     }
     let Some(offset) = req.get("offset").and_then(Value::as_u64) else {
         let mtime = mtime_ms(&md);
-        let mut meta = json!({ "size": md.len(), "mtime": mtime, "zid": zid });
+        let mut meta = json!({ "size": md.len(), "mtime": mtime });
         if let Some(sha) = hash_of(hashes, &format!("{ns}/{clean}"), &abs, md.len(), mtime) {
             meta["sha256"] = json!(sha);
         }
@@ -781,7 +829,7 @@ impl FileStore {
 
     async fn write(&self, ns: &str, rel: &str, len: u64, body: Body) -> Result<Value, FileError> {
         self.make_room(len).await;
-        write_in(&self.root, &self.ext, &self.hashes, &self.session, self.max_bytes, ns, rel, body).await
+        write_in(&self.root, &self.ext, &self.hashes, &self.gone, &self.session, self.max_bytes, ns, rel, body).await
     }
 
     /// The trash gives way to what is about to be written.
@@ -898,6 +946,7 @@ impl FileStore {
         let mut pulling: Vec<Pulled> = Vec::new();
         // What each folder's last pass left out for want of space: said once, and again when it changes.
         let mut short: std::collections::HashMap<String, Short> = std::collections::HashMap::new();
+        let mut ahead = Ahead::new();
         loop {
             // `every`: the whole of every folder; `changed`: only the folders with one of these paths.
             let (mut every, mut changed) = (false, Vec::<String>::new());
@@ -933,7 +982,7 @@ impl FileStore {
                 if !every && !changed.iter().any(|path| *path == pulled.folder || pulled.has(path)) {
                     continue;
                 }
-                let (now, waits) = self.pull_folder(&pulled, &changed).await;
+                let (now, waits) = self.pull_folder(&pulled, &changed, &mut ahead).await;
                 if waits {
                     tick.reset_after(STABLE + std::time::Duration::from_secs(1));
                 }
@@ -972,7 +1021,8 @@ impl FileStore {
             let agent = sample.key_expr().as_str().rsplit('/').next().unwrap_or_default().to_string();
             let Ok(v) = serde_json::from_slice::<Value>(&sample.payload().to_bytes()) else { continue };
             let gone = files_of(&v["gone"]).into_iter().map(|(path, at, mtime)| (path, Entry { at, mtime })).collect();
-            out.push(Theirs { agent, files: files_of(&v["files"]), gone });
+            let hashes = v["files"].as_array().into_iter().flatten().filter_map(|f| Some((f[0].as_str()?.to_string(), f[3].as_str()?.to_string()))).collect();
+            out.push(Theirs { agent, files: files_of(&v["files"]), hashes, gone });
         }
         out
     }
@@ -1025,38 +1075,103 @@ impl FileStore {
     }
 
     /// One pass over a pulled folder: what was deleted elsewhere goes, then every file another agent has in a newer
-    /// version than this one (or that this one lacks) is copied here, unless it would leave less than the reserve free on
-    /// this disk. A file changed in the last `STABLE` may still be written and waits for a later pass, unless `announced`
-    /// names it: an upload is announced once it is whole. Returns what did not fit, and whether a file waits.
-    async fn pull_folder(&self, pulled: &Pulled, announced: &[String]) -> (Short, bool) {
+    /// version than this one (or that this one lacks) is copied here, and then those that win a tie (`ties`). Returns what
+    /// did not fit, and whether a file waits.
+    async fn pull_folder(&self, pulled: &Pulled, announced: &[String], ahead: &mut Ahead) -> (Short, bool) {
         let (mut short, mut waits) = (Short::default(), false);
-        let folder = &pulled.folder;
-        let theirs = self.theirs(folder).await;
+        let theirs = self.theirs(&pulled.folder).await;
         self.take_deletions(pulled, &theirs);
-        let mut newest: std::collections::BTreeMap<String, (String, u64, u64)> = std::collections::BTreeMap::new();
-        for t in theirs {
-            for (path, size, mtime) in t.files {
-                if pulled.has(&path) && newest.get(&path).is_none_or(|b| mtime > b.2) {
-                    newest.insert(path, (t.agent.clone(), size, mtime));
+        let mut newest = Versions::new();
+        for t in &theirs {
+            for (path, size, mtime) in &t.files {
+                if pulled.has(path) && newest.get(path).is_none_or(|b| *mtime > b.2) {
+                    newest.insert(path.clone(), (t.agent.clone(), *size, *mtime));
                 }
             }
         }
+        waits |= self.pull_files(&pulled.folder, newest, false, announced, ahead, &mut short).await;
+        let ties = self.ties(pulled, &theirs).await;
+        waits |= self.pull_files(&pulled.folder, ties, true, announced, ahead, &mut short).await;
+        (short, waits)
+    }
+
+    /// Files another agent has with the time of the one here but with other content (copied in by hand on both, or saved
+    /// on both in the same millisecond), where that agent's is the one to keep: the larger one, or of one size the one
+    /// with the higher hash. Every agent decides the same way, so one version is left.
+    async fn ties(&self, pulled: &Pulled, theirs: &[Theirs]) -> Versions {
+        // The best so far that is not the one here, with its hash when known.
+        let mut best: std::collections::BTreeMap<String, (String, u64, u64, Option<String>)> = Default::default();
+        for t in theirs {
+            for (path, size, mtime) in t.files.iter().filter(|f| pulled.has(&f.0)) {
+                let (size, mtime) = (*size, *mtime);
+                let Some((abs, _)) = path.split_once('/').and_then(|(ns, rel)| self.resolve(ns, rel).ok()) else { continue };
+                let Some(md) = std::fs::metadata(&abs).ok().filter(|md| md.is_file() && mtime_ms(md) == mtime) else { continue };
+                let mut hash = t.hashes.get(path).cloned();
+                let held = best.get(path).map_or(md.len(), |b| b.1);
+                if size < held {
+                    continue;
+                }
+                if size == held {
+                    if hash.is_none() && size <= TIE_HASH_MAX {
+                        // An agent that is gone by now is asked only once.
+                        let Some(meta) = remote_meta(&self.session, &t.agent, path).await else { break };
+                        if meta["size"].as_u64() == Some(size) && meta["mtime"].as_u64() == Some(mtime) {
+                            hash = meta["sha256"].as_str().and_then(|sha| sha.get(..TIE_HASH_LEN)).map(str::to_string);
+                        }
+                    }
+                    let held = match best.get(path) {
+                        Some(b) => b.3.clone(),
+                        None if size <= TIE_HASH_MAX => {
+                            let (hashes, key) = (self.hashes.clone(), path.clone());
+                            tokio::task::spawn_blocking(move || hash_of(&hashes, &key, &abs, size, mtime)).await.ok().flatten()
+                        }
+                        None => known_hash(&self.hashes, path, size, mtime),
+                    };
+                    let (Some(hash), Some(held)) = (&hash, &held) else { continue };
+                    if hash.as_str() <= &held[..TIE_HASH_LEN] {
+                        continue;
+                    }
+                }
+                best.insert(path.clone(), (t.agent.clone(), size, mtime, hash));
+            }
+        }
+        best.into_iter().map(|(path, (agent, size, mtime, _))| (path, (agent, size, mtime))).collect()
+    }
+
+    /// Copies the `versions` that are newer than the ones here (`tie`: or as old), unless one would leave less than the
+    /// reserve free on this disk. A file changed in the last `STABLE` may still be written and waits for a later pass,
+    /// unless `announced` names it: an upload is announced once it is whole. Of a time ahead of the clock nothing can be
+    /// said, so such a file waits until it has been the same for `STABLE`. Returns whether a file waits.
+    async fn pull_files(&self, folder: &str, versions: Versions, tie: bool, announced: &[String], ahead: &mut Ahead, short: &mut Short) -> bool {
+        let mut waits = false;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        for (path, (agent, size, mtime)) in newest {
+        for (path, (agent, size, mtime)) in versions {
             let (ns, rel) = path.split_once('/').unwrap_or((&path, ""));
             let Ok((abs, clean)) = self.resolve(ns, rel) else {
                 warn!("pull {folder}: this agent has no file namespace {ns:?}");
-                return (short, waits);
+                return waits;
             };
             // Copied before, onto a disk that keeps times less exactly (exFAT): `pull_file` noted the source's.
             let copied = |md: &std::fs::Metadata| md.len() == size && self.hashes.lock().unwrap().get(&path).is_some_and(|(s, m, _)| (*s, *m) == (size, mtime));
-            if std::fs::metadata(&abs).is_ok_and(|md| md.is_dir() || mtime_ms(&md) >= mtime || copied(&md)) || self.gone.with(|log| log.covers(&path, mtime)) {
+            if std::fs::metadata(&abs).is_ok_and(|md| md.is_dir() || mtime_ms(&md) > mtime || (!tie && (mtime_ms(&md) == mtime || copied(&md)))) || self.gone.with(|log| log.covers(&path, mtime)) {
                 continue;
             }
-            if now.saturating_sub(mtime) < STABLE.as_millis() as u64 && !announced.contains(&path) {
-                waits = true;
-                continue;
+            if !announced.contains(&path) {
+                let settled = if mtime > now {
+                    let (s, m, since) = *ahead.entry(path.clone()).or_insert((size, mtime, std::time::Instant::now()));
+                    if (s, m) != (size, mtime) {
+                        ahead.remove(&path);
+                    }
+                    (s, m) == (size, mtime) && since.elapsed() >= STABLE
+                } else {
+                    now - mtime >= STABLE.as_millis() as u64
+                };
+                if !settled {
+                    waits = true;
+                    continue;
+                }
             }
+            ahead.remove(&path);
             // The copy is written beside the file before it replaces it, so it needs its whole size.
             self.make_room(size).await;
             if free_space(&self.root).is_some_and(|free| size.saturating_add(pull_reserve()) > free) {
@@ -1069,11 +1184,11 @@ impl FileStore {
                 Err(e) => warn!("pull {path} from {agent}: {e}"),
             }
         }
-        (short, waits)
+        waits
     }
 
     /// Copies one file from `agent` by ranges into a hidden file beside its place, checks it against the SHA-256 the
-    /// agent reports, gives it the source's time and renames it into place. An older version here goes to the trash: two
+    /// agent reports, gives it the source's time and renames it into place. The version here goes to the trash: two
     /// agents may have changed the file while they were apart.
     async fn pull_file(&self, agent: &str, ns: &str, clean: &str, abs: &Path, size: u64, mtime: u64) -> Result<(), String> {
         let path = format!("{ns}/{clean}");
@@ -1115,6 +1230,9 @@ impl FileStore {
             self.gone.with(|log| {
                 if log.covers(&path, mtime) {
                     return Err("it was deleted while it was copied".to_string());
+                }
+                if std::fs::metadata(abs).is_ok_and(|md| mtime_ms(&md) > mtime) {
+                    return Err("a newer version was saved here while it was copied".to_string());
                 }
                 if abs.exists() {
                     keep_old(&self.root, ns, clean, abs);
@@ -1199,14 +1317,13 @@ impl FileStore {
     pub async fn serve_bus(&self, agent: &str) -> anyhow::Result<()> {
         let _ = self.agent.set(agent.to_string());
         let (root, ext, hashes, gone, key) = (self.root.clone(), self.ext.clone(), self.hashes.clone(), self.gone.clone(), format!("@files/{agent}"));
-        let zid = self.session.zid().to_string();
         let session = self.session.clone();
         let own = key.clone();
         let q = self
             .session
             .declare_queryable(&key)
             .callback(move |query| {
-                let (root, ext, hashes, gone, own, zid, session) = (root.clone(), ext.clone(), hashes.clone(), gone.clone(), own.clone(), zid.clone(), session.clone());
+                let (root, ext, hashes, gone, own, session) = (root.clone(), ext.clone(), hashes.clone(), gone.clone(), own.clone(), session.clone());
                 tokio::spawn(async move {
                     let req = query.payload().and_then(|p| serde_json::from_slice::<Value>(&p.to_bytes()).ok()).unwrap_or(Value::Null);
                     if req.get("op").is_some() {
@@ -1222,7 +1339,7 @@ impl FileStore {
                         };
                         return;
                     }
-                    let answer = tokio::task::spawn_blocking(move || bus_answer(&root, &ext, &hashes, &gone, &zid, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
+                    let answer = tokio::task::spawn_blocking(move || bus_answer(&root, &ext, &hashes, &gone, &req)).await.unwrap_or_else(|e| Err(ferr(500, e.to_string())));
                     let _ = match answer {
                         Ok((bytes, true)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_JSON).await,
                         Ok((bytes, false)) => query.reply(&own, bytes).encoding(zenoh::bytes::Encoding::APPLICATION_OCTET_STREAM).await,
@@ -1508,6 +1625,18 @@ mod tests {
         assert_eq!(walk(&dir.join("a.txt"))[0].0, "");
         assert!(walk(&dir.join("none")).is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_upload_is_later_than_what_it_replaces() {
+        let file = std::env::temp_dir().join(format!("studio-later-{}", std::process::id()));
+        let f = std::fs::File::create(&file).unwrap();
+        let now = show_ms();
+        assert!((now..now + 5_000).contains(&set_later(&f, 0).unwrap()), "the show clock's time");
+        assert!((now..now + 5_000).contains(&set_later(&f, now - 3_600_000).unwrap()));
+        let ahead = now + 3_600_000;
+        assert!((ahead + 1..=ahead + 2_000).contains(&set_later(&f, ahead).unwrap()), "just after a time ahead of it");
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]

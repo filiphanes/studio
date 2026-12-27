@@ -41,7 +41,7 @@ use tokio::sync::watch;
 
 use crate::clock::{ClockSample, local_ms};
 use crate::kv::{Publish, Streams, send_stream};
-use crate::mirror;
+use crate::files;
 
 /// Columns of the waveform per second, and how many are sent (and handed to the encoders) at once.
 pub const COLUMNS_PER_SECOND: u32 = 10;
@@ -119,7 +119,7 @@ impl CaptureSpec {
         let Some(recording) = &self.recording else {
             return Ok(());
         };
-        mirror::check_rel(&recording.folder).map_err(|err| anyhow!("capture {:?}: {err}", self.id))?;
+        files::check_rel(&recording.folder).map_err(|err| anyhow!("capture {:?}: {err}", self.id))?;
         ensure!(!recording.tracks.is_empty(), "capture {:?}: a recording needs a track", self.id);
         let mut files = std::collections::BTreeSet::new();
         for track in &recording.tracks {
@@ -130,7 +130,7 @@ impl CaptureSpec {
             );
             ensure!(!track.encode.trim().is_empty(), "capture {:?}: {:?} has no encoder", self.id, track.file);
             ensure!(!track.file.contains('/'), "capture {:?}: {:?} is not a file name", self.id, track.file);
-            mirror::check_rel(&track.file).map_err(|err| anyhow!("capture {:?}: {err}", self.id))?;
+            files::check_rel(&track.file).map_err(|err| anyhow!("capture {:?}: {err}", self.id))?;
             ensure!(files.insert(track.file.to_lowercase()), "capture {:?}: two tracks are called {:?}", self.id, track.file);
         }
         Ok(())
@@ -505,7 +505,7 @@ impl Writing {
             .downcast::<gst::Pipeline>()
             .map_err(|_| anyhow!("the encoder is no pipeline"))?;
         let (folder, rel) = new_folder(&host.root, &spec.folder)?;
-        let free = mirror::free_space(&folder).unwrap_or(u64::MAX);
+        let free = files::free_space(&folder).unwrap_or(u64::MAX);
         if free < host.reserve {
             let _ = std::fs::remove_dir(&folder);
             return Err(anyhow!("{}", disk_full(free)));
@@ -669,7 +669,7 @@ impl Track {
 fn new_folder(root: &Path, rel: &str) -> anyhow::Result<(PathBuf, String)> {
     for n in 1..1000 {
         let rel = if n == 1 { rel.to_string() } else { format!("{rel} ({n})") };
-        let path = mirror::local_path(root, &rel);
+        let path = files::local_path(root, &rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot make {}", parent.display()))?;
         }
@@ -886,7 +886,7 @@ impl Keeper {
     /// Why the running recording cannot go on.
     fn trouble(&self) -> Option<String> {
         let sheet = self.sheet.as_ref()?;
-        let free = mirror::free_space(&sheet.folder).unwrap_or(u64::MAX);
+        let free = files::free_space(&sheet.folder).unwrap_or(u64::MAX);
         bus_error(&sheet.pipeline).or_else(|| (free < self.host.reserve).then(|| disk_full(free)))
     }
 

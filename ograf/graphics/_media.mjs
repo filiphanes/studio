@@ -1,15 +1,14 @@
 // ===============================================================
 // _media.mjs — shared engine for the still / video / audio cues
 //
-// One implementation of the operator media family: IMAGE, MEDIA IMAGE,
-// VIDEO, MEDIA VIDEO, AUDIO, MEDIA AUDIO, MEDIA LOWER CLIP and MEDIA FROM
-// URL are thin subclasses that only pick kind, box and fit. The engine owns:
+// One implementation of the operator media family: MEDIA and LOWER CLIP
+// are thin subclasses that only pick kind, box and fit. The engine owns:
 //   - source resolution  (`file`, then `url`; data before the item)
-//   - the picture surface (an inline card or a full-frame box)
+//   - the picture surface (a full-frame box or a lower band)
 //   - the media element (makeMedia, loop, volume; audio plays in a hidden <video>)
 //   - transport          (GO plays, PAUSE holds on air, STOP hides, currentTime seeks)
 //   - the lower-band geometry (width/height, rounding)
-//   - the auto type of the URL cue (extension → image / video / audio)
+//   - the auto type (extension → image / video / audio)
 //   - the way from one file to the next: `fileTransition` { style, duration },
 //     which a media channel's link brings along with the file. The new file is
 //     loaded unseen, then the two change places (_transition.mjs); without it
@@ -32,21 +31,13 @@ const LOAD_MS = 3000;
 // The root element class per graphic id. Kept stable so the modules
 // remain inspectable/testable by their long-standing class names.
 const ROOTS = {
-  image: 'ograf-MI',
-  'media-image': 'ograf-MI',
-  video: 'ograf-V',
-  'media-video': 'ograf-MV',
-  audio: 'ograf-MA',
-  'media-audio': 'ograf-MA',
   'media-lower-clip': 'ograf-ML',
   'media-url': 'ograf-MU',
 };
 
 const HINTS = {
-  video: 'MEDIA VIDEO — pick a file',
-  'media-video': 'MEDIA VIDEO — pick a file',
   'media-lower-clip': 'MEDIA LOWER — pick a file',
-  'media-url': 'MEDIA FROM URL — paste an image, video or audio address',
+  'media-url': 'MEDIA — pick a file or paste an address',
 };
 
 const HINT_CSS = `.ograf-media-hint { color: rgba(255,255,255,.5);
@@ -56,14 +47,14 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 export default class MediaGraphic extends BaseGraphic {
   // type   — the OGraf type id
-  // opts   — { kind: 'image'|'video'|'audio'|'auto', box: 'frame'|'lower'|'inline', fit }
+  // opts   — { kind: 'video'|'auto', box: 'frame'|'lower', fit }
   constructor(type, opts = {}) {
     super();
     const o = opts || {};
     this.type = String(type || 'media');
-    this.__kindOpt = o.kind === 'auto' || KINDS.includes(o.kind) ? o.kind : 'video';
-    this.__kind = this.__kindOpt === 'auto' ? 'video' : this.__kindOpt;
-    this.__box = o.box === 'inline' || o.box === 'lower' ? o.box : 'frame';
+    this.__auto = o.kind === 'auto';
+    this.__kind = 'video';
+    this.__box = o.box === 'lower' ? 'lower' : 'frame';
     this.__fit = FITS.includes(o.fit) ? o.fit : 'contain';
     this.__paused = false;
     this.__appliedCurrentTime = undefined; // last currentTime target actually applied
@@ -92,7 +83,7 @@ export default class MediaGraphic extends BaseGraphic {
   // fragments), and an unknown address is treated as video. The Type field is
   // there for extensionless image/audio URLs.
   kindOf(data) {
-    if (this.__kindOpt !== 'auto') return this.__kindOpt;
+    if (!this.__auto) return 'video';
     const d = data || {};
     const want = String(d.type !== undefined ? d.type : this.get('type', 'auto')).trim().toLowerCase();
     if (KINDS.includes(want)) return want;
@@ -222,10 +213,10 @@ export default class MediaGraphic extends BaseGraphic {
     const from = this.__shown();
     const way = this.get('fileTransition');
     const changes = this.__loaded && !!src && src !== (from?.getAttribute('src') ?? '');
-    const goes = changes && this.__box !== 'inline' && isTransition(way);
+    const goes = changes && isTransition(way);
     if (goes) this.__leave(from);
     else if (changes || !src) this.__endChange();
-    if (this.__kindOpt === 'auto') this.__setKind(this.kindOf(d));
+    if (this.__auto) this.__setKind(this.kindOf(d));
     if (this.__box === 'lower') this.__applyBand(d);
     if (this.__kind === 'image') this.__paintImage(d);
     else this.__syncMedia(d);
@@ -373,12 +364,9 @@ export default class MediaGraphic extends BaseGraphic {
     img.style.display = src ? 'block' : 'none';
     this.__showHint(!src);
     // The frame's image takes the whole surface and `fit` scales the picture in it, a small one up too, like a video.
-    // An inline card is as large as its picture while the whole picture is shown.
-    const fit = this.fitOf(d);
-    const fill = this.__box !== 'inline' || fit !== 'contain';
-    img.style.objectFit = fit;
-    img.style.width = fill ? '100%' : '';
-    img.style.height = fill ? '100%' : '';
+    img.style.objectFit = this.fitOf(d);
+    img.style.width = '100%';
+    img.style.height = '100%';
   }
 
   __syncMedia(d) {
@@ -449,12 +437,10 @@ export default class MediaGraphic extends BaseGraphic {
   }
 
   // ================================================================
-  // Position — frame and lower boxes fill the stage; only the inline
-  // card uses the base's position and margin.
+  // Position — both boxes fill the stage.
   // ================================================================
 
   applyPosition() {
-    if (this.__box === 'inline') { super.applyPosition(); return; }
     if (!this.stage) return;
     const st = this.stage.style;
     st.margin = '0';
@@ -519,15 +505,6 @@ export default class MediaGraphic extends BaseGraphic {
     const cls = this.__rootSel.slice(1);
     const hint = HINTS[this.type] || 'NO MEDIA';
 
-    if (this.__box === 'inline' && this.__kind === 'image') {
-      return `
-        <style>
-          .ograf-img { display: block; max-width: 100%; max-height: 100%;
-                       object-fit: contain; margin: auto; }
-        </style>
-        <div class="ograf-card"><img class="ograf-img" alt=""></div>`;
-    }
-
     if (this.__box === 'lower') {
       return `
         <style>
@@ -544,16 +521,6 @@ export default class MediaGraphic extends BaseGraphic {
         <div class="${cls}"><div class="ograf-media-hint">${hint}</div></div>`;
     }
 
-    if (this.__kind === 'audio') {
-      // Audio cues have no chrome: the element is parked in an inert box.
-      return `
-        <style>
-          .${cls} { position: absolute; inset: 0; pointer-events: none; }
-          .${cls} video { display: none; }
-        </style>
-        <div class="${cls}"></div>`;
-    }
-
     // The frame holds one element, an image or a video, and two over each other while they change places.
     return `
       <style>
@@ -562,7 +529,7 @@ export default class MediaGraphic extends BaseGraphic {
         .${cls} img, .${cls} video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
         ${HINT_CSS}
       </style>
-      <div class="${cls}">${this.__kindOpt === 'image' ? '' : `<div class="ograf-media-hint">${hint}</div>`}</div>`;
+      <div class="${cls}"><div class="ograf-media-hint">${hint}</div></div>`;
   }
 
   // ================================================================

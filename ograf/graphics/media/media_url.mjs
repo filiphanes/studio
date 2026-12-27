@@ -1,11 +1,9 @@
 // ===============================================================
-// media_url.mjs — MEDIA FROM URL
+// media_url.mjs — MEDIA
 //
-// One operator cue for a direct image, video or audio address. The
-// shared media engine (_media.mjs) does the work; this module only
-// turns on its auto type, so the same graphic can show a picture,
-// play a clip or stream sound without the operator choosing a
-// dedicated URL graphic first.
+// One operator cue for an image, a video or a sound: a file of the
+// media folder or a direct address. The shared media engine
+// (_media.mjs) does the work; this module only turns on its auto type.
 //
 // Fields: url, type (auto | image | video | audio), fit, loop,
 // volume, currentTime, speed, start, end. Auto reads the

@@ -25,11 +25,11 @@ const haystack = (e) => [e.id, e.name, e.description, ...e.commands, ...e.keys, 
 /** A one-of-our-codes failure: the MCP layer reports its message and code to the agent. */
 export const failure = (code, message) => Object.assign(new Error(message), { code });
 
-/** Whether a catalog record is one a station may see: admitted, with a resolved manifest. */
-const usable = (record) => record?.admitted === true && isObj(record.manifest);
+/** Whether a catalog record is one a station may see: it has a resolved manifest. */
+const usable = (record) => isObj(record?.manifest);
 
 export function createCatalog(ctx) {
-  /** Every admitted extension's catalog record, by id: one storage read for all of them. */
+  /** Every installed extension's catalog record, by id: one storage read for all of them. */
   async function records() {
     const found = await ctx.kv.getAll('catalog/*');
     return [...found.values()].filter(usable).sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -120,7 +120,7 @@ export function createCatalog(ctx) {
     async read({ ext, q, limit } = {}, max = 100) {
       if (typeof ext === 'string' && ext) {
         const found = await one(ext);
-        if (!found) throw failure('not-found', `no admitted extension "${ext}"`);
+        if (!found) throw failure('not-found', `no extension "${ext}"`);
         return detail(found.record, enabled(found.record, found.stored));
       }
       const [all, stored] = await Promise.all([records(), states()]);

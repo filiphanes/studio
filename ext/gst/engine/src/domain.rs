@@ -47,7 +47,7 @@ use crate::clock::{ClockSample, local_ms};
 use crate::consumer::Consumer;
 use crate::holds::{Holds, PropTarget};
 use crate::kv::{Change, Event, Publish, Streams, send_stream};
-use crate::mirror::Mirror;
+use crate::files::Files;
 use crate::owner::{self, Owners};
 use crate::producer::{DELIVERS, Producer};
 use crate::rtsp::{self, MountSpec};
@@ -87,12 +87,6 @@ pub enum Input {
     /// A pipeline handed to a retire thread is at NULL and dropped; a build of its key may start.
     Retired {
         unit: UnitKey,
-    },
-    /// The files a Producer names are current in the engine's files folder, or one cannot be had (mirror.rs).
-    Mirrored {
-        unit: UnitKey,
-        generation: u64,
-        result: Result<(), String>,
     },
     /// A Capture's status has news: the device's format, a recording that began, ended or failed (capture.rs).
     Captured {
@@ -135,7 +129,6 @@ impl Input {
             }
             Self::Retry { unit, .. } => format!("{} retry", unit.spec_key()),
             Self::Retired { unit } => format!("{} retired", unit.spec_key()),
-            Self::Mirrored { unit, .. } => format!("{} files", unit.spec_key()),
             Self::Captured { unit, .. } => format!("{} news", unit.spec_key()),
             Self::Tick { producer, .. } => format!("gst/producer/{producer} tick"),
             Self::InitialReplayComplete => "initial replay".into(),
@@ -319,9 +312,9 @@ fn ensure_spec_id(kind: &str, key_id: &str, spec_id: &str) -> anyhow::Result<()>
     Ok(())
 }
 
-/// A pipeline's `studio-file:` references must be well formed (mirror.rs).
+/// A pipeline's `studio-file:` references must be well formed (files.rs).
 fn check_files(pipeline: &str) -> anyhow::Result<()> {
-    crate::mirror::named(pipeline).map(|_| ()).map_err(invalid_spec)
+    crate::files::named(pipeline).map(|_| ()).map_err(invalid_spec)
 }
 
 fn parse_producer(key_id: &str, spec: &Json) -> anyhow::Result<crate::producer::ProducerSpec> {
@@ -383,12 +376,6 @@ fn validate_spec(key: &UnitKey, spec: &Json) -> anyhow::Result<()> {
 /// engine does before it builds anything, so a refusal is the reply. A pipeline that fails to build is still
 /// reported in the unit's status record. Other keys, a null and a deletion pass.
 pub fn check_set(key: &str, value: Option<&Json>) -> Result<(), String> {
-    if key == crate::prefetch::KEY {
-        return match value {
-            Some(v) if !v.is_null() => crate::prefetch::folders(v).map(|_| ()),
-            _ => Ok(()),
-        };
-    }
     match (UnitKey::parse(key), value) {
         (Some((unit, None)), Some(spec)) if !spec.is_null() => validate_spec(&unit, spec).map_err(|err| format!("{err:#}")),
         _ => Ok(()),
@@ -485,8 +472,6 @@ struct Unit {
     idle: bool,
     /// Built once the old pipeline of this key is at NULL (`Engine::retiring`).
     waiting: bool,
-    /// Built once the files it names are current (`Input::Mirrored`).
-    fetching: bool,
     /// A replaced Producer whose build waits: the Channels reading it re-plug when it starts.
     reset_dependents: bool,
     status: Option<Json>,
@@ -508,7 +493,6 @@ impl Unit {
             errored: false,
             idle: false,
             waiting: false,
-            fetching: false,
             reset_dependents: false,
             status: None,
         }
@@ -595,8 +579,8 @@ pub struct Engine {
     webrtc: Arc<webrtc::Registry>,
     /// Re-seek a producer whose pipeline drifts from its transport record (`config.transportDrift`).
     transport_drift: bool,
-    /// The files folder `studio-file:` references resolve to, and the agents it mirrors from.
-    mirror: Arc<Mirror>,
+    /// The files folder `studio-file:` references resolve to, and this machine's agent.
+    files: Files,
     /// The Captures that run, for who asks for a waveform.
     captures: Arc<capture::Registry>,
     /// The revision of each unit's spec: its status names the spec it describes (`revision`), which is what a set
@@ -634,14 +618,9 @@ impl Engine {
             owners,
             webrtc,
             transport_drift,
-            mirror: Arc::new(Mirror::new(Mirror::root_from_env(), None)),
+            files: Files::from_env(),
             captures: Arc::default(),
         }
-    }
-
-    /// Mirrors named files from the agents on the bus (main.rs); without it a local copy must exist.
-    pub fn set_mirror(&mut self, mirror: Arc<Mirror>) {
-        self.mirror = mirror;
     }
 
     /// The Captures that run (`capture::serve`).
@@ -763,11 +742,6 @@ impl Engine {
             } => self.pipeline_message(&unit, generation, message),
             Input::Retry { unit, generation } => self.retry(&unit, generation),
             Input::Retired { unit } => self.retired(&unit),
-            Input::Mirrored {
-                unit,
-                generation,
-                result,
-            } => self.mirrored(&unit, generation, result),
             Input::Captured { unit, generation } => self.captured(&unit, generation),
             Input::Tick { producer, epoch } => self.tick(&producer, epoch),
             Input::Shutdown { done } => {
@@ -797,7 +771,6 @@ impl Engine {
                         self.remove(&key);
                     }
                 }
-                self.pin_files();
             }
             Some("transport") => {
                 if let UnitKey::Producer(id) = &key {
@@ -867,7 +840,7 @@ impl Engine {
         self.start(key.clone(), spec, 0);
         if let Some(producer) = replaced {
             match self.units.get_mut(&key) {
-                Some(unit) if unit.waiting || unit.fetching => unit.reset_dependents = true,
+                Some(unit) if unit.waiting => unit.reset_dependents = true,
                 _ => self.reset_channels_for(&producer),
             }
         }
@@ -1059,77 +1032,10 @@ impl Engine {
             self.units.insert(key, unit);
             return;
         }
-        // A Producer reads the files it names: they are made current first, and it is built when they are.
-        let files = match &key {
-            UnitKey::Producer(_) => spec["pipeline"].as_str().and_then(|p| crate::mirror::named(p).ok()).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        if !files.is_empty() {
-            let owner = spec["owner"].as_str().map(str::to_string);
-            let mut unit = Unit::new(spec, owner, generation, failures);
-            unit.fetching = true;
-            self.units.insert(key.clone(), unit);
-            let mut status = state_status("loading", self.since(), false);
-            status["files"] = json!(files);
-            self.report(&key, status);
-            let (mirror, inputs) = (self.mirror.clone(), self.inputs.clone());
-            tokio::spawn(async move {
-                let result = mirror.ensure_all(&files).await;
-                let _ = inputs.send(Input::Mirrored { unit: key, generation, result });
-            });
-            return;
-        }
         self.build_unit(key, spec, failures, generation);
     }
 
-    /// Tells the mirror which files the Producers name, so it never evicts one of them.
-    fn pin_files(&self) {
-        let files = self
-            .units
-            .iter()
-            .filter(|(key, _)| matches!(key, UnitKey::Producer(_)))
-            .filter_map(|(_, unit)| unit.spec["pipeline"].as_str())
-            .flat_map(|pipeline| crate::mirror::named(pipeline).unwrap_or_default())
-            .collect();
-        self.mirror.pin(files);
-    }
-
-    /// The files of a Producer that waited for them are current (or one cannot be had: retried like a failed
-    /// build, since it may be uploaded later).
-    fn mirrored(&mut self, key: &UnitKey, generation: u64, result: Result<(), String>) {
-        let Some(unit) = self.units.get_mut(key) else {
-            return;
-        };
-        if unit.generation != generation || !unit.fetching {
-            return;
-        }
-        unit.fetching = false;
-        if unit.idle {
-            return; // its owner went idle meanwhile: it is built when the owner is back
-        }
-        let (spec, failures, reset) = (unit.spec.clone(), unit.failures, unit.reset_dependents);
-        match result {
-            Ok(()) => {
-                self.build_unit(key.clone(), spec, failures, generation);
-                if reset && let UnitKey::Producer(id) = key {
-                    self.reset_channels_for(id);
-                }
-            }
-            Err(message) => {
-                tracing::warn!(unit = %key.spec_key(), %message, failures, "a file the unit names cannot be had");
-                self.event(key, "error", Some(&message), None);
-                let since = self.since();
-                if let Some(unit) = self.units.get_mut(key) {
-                    unit.failures = failures + 1;
-                    unit.errored = true;
-                }
-                self.report(key, error_status(message, None, since));
-                self.schedule_retry(key, generation, failures + 1);
-            }
-        }
-    }
-
-    /// Builds and starts a unit whose old pipeline is gone and whose files are current.
+    /// Builds and starts a unit whose old pipeline is gone.
     fn build_unit(&mut self, key: UnitKey, spec: Json, failures: u32, generation: u64) {
         // A typed parse first: an invalid spec is reported once and never retried (only a new value fixes it);
         // a missing factory or a failed start is retried after 2, 5, then every 10 s.
@@ -1185,7 +1091,7 @@ impl Engine {
         match key {
             UnitKey::Producer(id) => {
                 let mut parsed = parse_producer(id, spec)?;
-                parsed.pipeline = crate::mirror::resolve(&parsed.pipeline, &self.mirror.root).map_err(invalid_spec)?;
+                parsed.pipeline = self.files.resolve(&parsed.pipeline).map_err(invalid_spec)?;
                 let producer = Producer::spawn(&parsed)?;
                 if let Some(volume) = self.volumes.get(id) {
                     producer.set_volume(*volume)?;
@@ -1248,13 +1154,13 @@ impl Engine {
                 let mut parsed = parse_consumer(id, spec)?;
                 // A Consumer writes the files it names (a recording): their folders are made, the paths resolved.
                 if let crate::consumer::ConsumerKind::Pipeline { pipeline, .. } = &mut parsed.kind {
-                    for rel in crate::mirror::named(pipeline).map_err(invalid_spec)? {
-                        let path = crate::mirror::local_path(&self.mirror.root, &rel);
+                    for rel in crate::files::named(pipeline).map_err(invalid_spec)? {
+                        let path = crate::files::local_path(&self.files.root, &rel);
                         if let Some(dir) = path.parent() {
                             std::fs::create_dir_all(dir).map_err(|err| anyhow::anyhow!("cannot make {}: {err}", dir.display()))?;
                         }
                     }
-                    *pipeline = crate::mirror::resolve(pipeline, &self.mirror.root).map_err(invalid_spec)?;
+                    *pipeline = self.files.resolve(pipeline).map_err(invalid_spec)?;
                 }
                 let consumer = Consumer::spawn(&parsed)?;
                 if let Some((path, pipeline)) = consumer.mount_pipeline() {
@@ -1302,8 +1208,8 @@ impl Engine {
             }
             UnitKey::Capture(id) => {
                 let host = capture::Host {
-                    root: self.mirror.root.clone(),
-                    reserve: self.mirror.reserve(),
+                    root: self.files.root.clone(),
+                    reserve: self.files.reserve,
                     streams: self.streams.clone(),
                     clock: self.clock.clone(),
                 };

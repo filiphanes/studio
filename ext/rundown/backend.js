@@ -723,12 +723,12 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   // extensions' manifests (the catalog, as stations read them) and their channels (for `{channel}`).
   const statuses = new Map(); // ext/<id>/<agent> → that agent's status record (enabled)
   const agents = followAgents((pattern, fn) => bus.alive(pattern, fn)); // only the live agents' records count
-  const records = new Map(); // ext id → catalog/<id> (admitted)
+  const records = new Map(); // ext id → catalog/<id>
   const channels = new Map(); // channel/<ext>/<id> → record
   const services = new Set(); // svc/<ext>/<zid>: the backends that answer
   const watched = [
     kv.watch('ext/*/*', (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value))),
-    kv.watch('catalog/*', (key, value) => (value?.admitted === true ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
+    kv.watch('catalog/*', (key, value) => (value ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
     kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
     bus.alive('svc/*/*', (token, up) => {
       if (up) services.add(token);

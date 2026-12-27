@@ -60,7 +60,7 @@ async function startAgent(t) {
   const port = await freePort();
   let log = '';
   const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: extDir, STUDIO_WATCH_MS: '0', STUDIO_NAMESPACE: NAMESPACE, STUDIO_NAME: 'agent' },
+    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: extDir, STUDIO_WATCH_MS: '0', STUDIO_DOMAINS: 'gst,dmx', STUDIO_NAMESPACE: NAMESPACE, STUDIO_NAME: 'agent' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stdout.on('data', (d) => (log += d));
@@ -82,7 +82,7 @@ async function startAgent(t) {
   return { base, home, bus, endpoint: `tcp/127.0.0.1:${info.zenoh.port}`, log: () => log };
 }
 
-/** An engine as a service beside the agent, admitted so its domain is stored. */
+/** An engine beside the agent, which stores its domain (STUDIO_DOMAINS). */
 async function startEngine(t, agent, id, extra = {}) {
   const env = { ...process.env, STUDIO_ZENOH_URL: agent.endpoint, STUDIO_NAMESPACE: NAMESPACE, STUDIO_RANK: '7', ...extra };
   delete env.STUDIO_EXTENSION;
@@ -98,8 +98,6 @@ async function startEngine(t, agent, id, extra = {}) {
       if (proc.exitCode == null) proc.kill('SIGKILL');
     }
   });
-  await until(async () => agent.bus.kv.fetch(`catalog/${id}`).catch(() => null), { timeout: 30_000, what: `catalog/${id}\n${log}` });
-  await agent.bus.request('hub/ext/admit', { id }, { timeout: 15_000 });
   return () => log;
 }
 
@@ -233,8 +231,8 @@ test('every owner keeps the node contract: Node, gst-host, dmx-host and the agen
     }));
 
   await t.test('the agent refuses with the same codes', async () => {
-    await refused(bus.request('hub/ext/admit', {}), 'invalid', 'hub/ext/admit without an id');
-    await refused(bus.request('hub/ext/admit', { id: 'nobody' }), 'not-found', 'hub/ext/admit of a node nobody runs');
+    await refused(bus.request('hub/ext/forget', {}), 'invalid', 'hub/ext/forget without an id');
+    await refused(bus.request('hub/ext/restart', { id: 'nobody' }), 'not-found', 'hub/ext/restart of an extension nobody has');
   });
 
   await t.test('each holds its leadership token lead/<address>/<rank>/<zid>', async () => {

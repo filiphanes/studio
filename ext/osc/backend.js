@@ -197,7 +197,7 @@ export async function activate(ctx) {
 
   const offCatalog = ctx.kv.watch('catalog/*', (key, value) => {
     const ext = key.slice('catalog/'.length);
-    if (value?.admitted === true) inputs.set(ext, value.manifest?.commands ?? {});
+    if (value) inputs.set(ext, value.manifest?.commands ?? {});
     else inputs.delete(ext);
   });
   await Promise.all([offDevices.ready, offCatalog.ready]);

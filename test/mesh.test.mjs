@@ -363,6 +363,93 @@ test('the library is on every hub unasked, and a hub that was away learns what w
   assert.ok(fs.existsSync(at(homeA, 'gone.txt')));
 });
 
+/** Two hubs that keep `files/songs/lib` copied, with what a file test needs. */
+async function twoLibraries(t, namespace) {
+  const withSongs = async () => {
+    const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
+    await fsp.mkdir(path.join(home, 'ext', 'songs'), { recursive: true });
+    await fsp.mkdir(path.join(home, 'files', 'songs', 'lib'), { recursive: true });
+    await fsp.writeFile(path.join(home, 'ext', 'songs', 'manifest.json'), JSON.stringify({ id: 'songs', name: 'Songs', files: { library: ['lib'] } }));
+    return home;
+  };
+  const [homeA, homeB] = [await withSongs(), await withSongs()];
+  const at = (home, name) => path.join(home, 'files', 'songs', 'lib', name);
+  const a = await startHub(t, { home: homeA, env: { STUDIO_NAMESPACE: namespace, STUDIO_NAME: 'a' } });
+  return {
+    homeA,
+    homeB,
+    a,
+    at,
+    startB: () => startHub(t, { home: homeB, env: { STUDIO_NAMESPACE: namespace, STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } }),
+    /** Copies a file in by hand, with the time `when` (ms). */
+    hand: async (home, name, text, when) => {
+      await fsp.writeFile(at(home, name), text);
+      await fsp.utimes(at(home, name), when / 1000, when / 1000);
+    },
+    read: (home, name) => fsp.readFile(at(home, name), 'utf8').catch(() => null),
+    /** What the trash of a hub holds of `name`. */
+    trashed: async (home, name) => {
+      const trash = path.join(home, 'files', 'songs', '.trash');
+      const ids = await fsp.readdir(trash).catch(() => []);
+      return (await Promise.all(ids.map((id) => fsp.readFile(path.join(trash, id, 'lib', name), 'utf8').catch(() => null)))).filter((text) => text != null);
+    },
+    pass: (hub) => hub.bus.kv.put('config/files', { at: Date.now() }), // a pass on every hub now, not at the next minute
+  };
+}
+
+test('an upload replaces a file whose time is ahead of the clock, on every agent, also one that was away', { timeout: 90_000 }, async (t) => {
+  const { homeA, homeB, a, at, startB, hand, read, trashed, pass } = await twoLibraries(t, 'show-ahead');
+  const send = async (name, method, body) => assert.ok((await fetch(`${a.base}/files/songs/lib/${name}`, { method, body })).ok, `${method} ${name}`);
+  const ahead = Math.floor(Date.now() / 1000 + 3600) * 1000; // from a camera or a laptop with a wrong clock
+  for (const home of [homeA, homeB]) for (const name of ['here.txt', 'away.txt', 'again.txt']) await hand(home, name, 'old words', ahead);
+  let b = await startB();
+  await pass(a);
+  await wait(1_500);
+
+  await send('here.txt', 'PUT', 'new words');
+  await until(async () => (await read(homeB, 'here.txt')) === 'new words', { what: `b has the upload\n${b.log()}`, timeout: 8_000 });
+  await pass(a);
+  await wait(2_000);
+  assert.deepEqual([await read(homeA, 'here.txt'), await read(homeB, 'here.txt')], ['new words', 'new words'], 'the old version does not come back');
+  assert.ok((await fsp.stat(at(homeA, 'here.txt'))).mtimeMs > ahead);
+  assert.deepEqual(await trashed(homeB, 'here.txt'), ['old words']);
+
+  // b misses these: one is replaced, one is deleted and uploaded again.
+  await b.stop();
+  await send('away.txt', 'PUT', 'new words');
+  await send('again.txt', 'DELETE');
+  await send('again.txt', 'PUT', 'new words');
+  b = await startB();
+  await pass(b);
+  const all = async (name) => [await read(homeA, name), await read(homeB, name)].join();
+  for (const name of ['away.txt', 'again.txt']) await until(async () => (await all(name)) === 'new words,new words', { what: `${name}: ${await all(name)}\n${b.log()}`, timeout: 40_000 });
+});
+
+test('of two files with one time and other content, every agent keeps the same one, and the other is in the trash', { timeout: 60_000 }, async (t) => {
+  const { homeA, homeB, a, startB, hand, read, trashed, pass } = await twoLibraries(t, 'show-tie');
+  const when = Math.floor(Date.now() / 1000 - 3600) * 1000;
+  // One size: the higher SHA-256 stays, whichever hub has it. Two sizes: the larger file.
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const [low, high] = ['text of A', 'TEXT OF B'].sort((x, y) => (sha(x) < sha(y) ? -1 : 1));
+  const files = { 'a-wins.txt': [high, low, high], 'b-wins.txt': [low, high, high], 'longer.txt': ['short', 'a longer text', 'a longer text'], 'same.txt': ['same', 'same', 'same'] };
+  for (const [name, [ofA, ofB]] of Object.entries(files)) {
+    await hand(homeA, name, ofA, when);
+    await hand(homeB, name, ofB, when);
+  }
+  const b = await startB();
+  await pass(a);
+  for (const [name, [, , stays]] of Object.entries(files)) {
+    await until(async () => (await read(homeA, name)) === stays && (await read(homeB, name)) === stays, { what: `${name}: ${await read(homeA, name)} | ${await read(homeB, name)}\n${a.log()}\n${b.log()}`, timeout: 20_000 });
+  }
+  await pass(a);
+  await wait(2_000);
+  const trash = async (name) => [await trashed(homeA, name), await trashed(homeB, name)];
+  assert.deepEqual(await trash('a-wins.txt'), [[], [low]]);
+  assert.deepEqual(await trash('b-wins.txt'), [[low], []]);
+  assert.deepEqual(await trash('longer.txt'), [['short'], []]);
+  assert.deepEqual(await trash('same.txt'), [[], []]);
+});
+
 test('a deleted file comes back from the trash, on every agent that had it', { timeout: 60_000 }, async (t) => {
   const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'a' } });
   const b = await startHub(t, { env: { STUDIO_NAMESPACE: 'show-trash', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint } });

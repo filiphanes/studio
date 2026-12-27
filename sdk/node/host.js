@@ -3,15 +3,13 @@
  * `activate(ctx)`, which may return a cleanup function. `ctx` services: bus, kv, params, channels, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
- * It describes itself from the start (sdk/node/describe.js: `<id>/@info`, `<id>/@manifest`, `<id>/@ui/**`) and holds
- * `node/<id>/<instance>` once activated, so an agent that does not have its folder can admit it and serve its UI.
  * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
  * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and are how it writes them; ctx.kv writes
  * are requests to other owners (a write of its own key there is refused).
  * The backend outlives its agent (docs/MESH.md "Local launch"): it holds run/<agent>/<id>/<pid> from the start, so the
  * agent's next run finds and adopts it instead of starting another; the bus reconnects on its own, and once a new
- * agent's storage is up (its service token svc/studio-agent/<zid>) the backend writes every key it holds again, since
- * the new KV holds only what was saved to disk.
+ * agent's storage is up (its service token svc/studio-agent/<zid>) the backend puts every key it holds there again, since
+ * the new KV holds only what was saved to disk; it starts over when that KV has newer writes ("Newest wins", below).
  * One instance of an extension leads in a show (lead/<id>/<rank>/<zid>, below); the others stand by until it goes.
  * An extension whose manifest says `"instances": "agent"` runs one active instance on every agent instead (an output
  * on each machine, such as browser windows): no election, and each owns only `<id>/<agent>/…` (ctx.instance).
@@ -30,7 +28,6 @@ import { createChannels } from './channels.js';
 import { createSchedule } from './schedule.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
-import { describe, serveDescription } from './describe.js';
 import { failure } from './values.js';
 import './names.js';
 
@@ -123,20 +120,19 @@ const ownerKv = {
   write: (k, v, o) => bus.kv.write(k, v, o),
   remove: (k, o) => bus.kv.remove(k, o),
   keys: (p) => bus.kv.keys(p),
+  stamps: (p) => bus.kv.stamps(p),
   watch: (p, fn) => bus.kv.watch(p, fn),
 };
 const events = createEvents(ctxBus, info.id);
 const properties = declared.properties ?? {};
-// What this node is (docs/MESH.md "Self-description"): served at once, so an agent can list it before it is ready.
-const backendEntry = path.relative(info.dir, info.backendPath ?? '').split(path.sep).join('/');
-const self = describe(info.dir, declared, { id: info.id, backendEntry });
-const description = serveDescription(bus, info.id, self);
 
-// Outliving the agent: when another agent's storage appears (a new svc/studio-agent/<zid> token, declared once it is
-// up), the activated instance writes every key it holds again. It is their only writer, so its values are the truth,
-// and the new storage may hold only what was saved to disk. A standby holds nothing and writes nothing: a rewrite
-// also removes stored keys the writer does not hold.
+// Newest wins (docs/MESH.md "Newest wins"): when another agent's storage appears (a svc/studio-agent/<zid> token, declared
+// once it is up), the activated instance puts what it holds there again, each key with the time it was written: the
+// storage may hold only what was saved to disk. It may also hold what another instance wrote later, while this one was
+// away: then this one ends, and its agent starts it again with that. Storages that meet exchange what they have within
+// Zenoh's 10 s interval, so it looks once more after that, and also after its own start. A standby holds nothing.
 let activated = false;
+const LOOK_AGAIN = 15_000;
 const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
@@ -145,22 +141,34 @@ params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serv
 // Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
 // id guard its reserved ids. An instance per agent has none: several of them would all own the same records.
 channels = perAgent ? null : createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve, schedule });
+let lookAgain = null;
+let looking = Promise.resolve();
+const look = (all) => {
+  looking = looking.then(async () => {
+    if (!activated || shuttingDown) return;
+    const { newer, wrote, removed, missing } = await params.reconcile({ all });
+    if (newer.length) {
+      const some = newer.slice(0, 5).join(', ');
+      console.warn(`${newer.length} key(s) changed elsewhere since (${some}${newer.length > 5 ? ', …' : ''}): starting over with them`);
+      return void shutdown(3); // an exit the agent did not ask for: it starts this backend again
+    }
+    if (all) console.log(`a new agent is up: wrote ${wrote} key(s) again, removed ${removed}`);
+    if (missing) setTimeout(() => look(false), 1000);
+  }).catch((err) => console.warn(`cannot compare the keys with the storage: ${err.message}`));
+};
+const lookLater = () => {
+  clearTimeout(lookAgain);
+  lookAgain = setTimeout(() => look(false), LOOK_AGAIN);
+};
 {
-  let hub = null;
-  bus.alive('svc/studio-agent/*', (key, alive) => {
+  let first = true;
+  bus.alive('svc/studio-agent/*', (_key, alive) => {
     if (!alive) return;
-    const restarted = hub !== null && key !== hub;
-    hub = key;
-    if (restarted && activated) params.rewriteAll().then((n) => console.log(`a new agent is up: wrote ${n} key(s) again`));
-  });
-  // Admitted while running (docs/MESH.md "Self-description"): what it wrote before any agent stored its domain was
-  // lost, so it is written again once its catalog record says admitted.
-  let admitted = false;
-  bus.kv.watch(`catalog/${info.id}`, (_key, value, meta) => {
-    const now = value?.admitted === true;
-    const newly = now && !admitted && !meta?.initial;
-    admitted = now;
-    if (newly && activated) params.rewriteAll().then((n) => console.log(`admitted: wrote ${n} key(s) again`));
+    if (!first && activated) {
+      look(true);
+      lookLater();
+    }
+    first = false;
   });
 }
 
@@ -242,7 +250,7 @@ bus.subscribe(`ext/${info.id}/@shutdown`, (target) => {
 
 // Leadership (docs/MESH.md "Controller leadership"): every instance of this extension in the show holds
 // lead/<id>/<rank>/<zid> (STUDIO_RANK, its agent's rank). The lowest rank, then the lowest zid, leads and is the only
-// one activated; the others stand by, connected and described but writing nothing, while their agents keep a
+// one activated; the others stand by, connected but writing nothing, while their agents keep a
 // replica of the extension's domain. When the leader's token goes, the next one activates from that replica. A
 // leader that sees a better one (the two sides of a split meeting again) stops, and its agent starts it again as a
 // standby. The leader's set requests carry lead=<zid>, which output nodes check against the token (fencing).
@@ -289,8 +297,8 @@ try {
   await channels?.ready(); // the channel records, then serve set/channel/<id>/*
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
-  description.up(bus._services.id);
   activated = true;
+  lookLater();
 } catch (err) {
   console.error(`activation failed: ${err?.stack ?? err}`);
   process.exit(1);

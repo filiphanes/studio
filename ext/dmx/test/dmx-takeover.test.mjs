@@ -70,7 +70,7 @@ async function show(t, namespace) {
       ...more,
       seed,
       setup: more.home ? undefined : (home) => copyExtension(path.join(home, 'ext')),
-      env: (home) => ({ STUDIO_NAMESPACE: namespace, STUDIO_WATCH_MS: '0', STUDIO_NAME: name, STUDIO_RANK: String(rank), STUDIO_EXT_DIR: path.join(home, 'ext'), ...(connect && { ZENOH_CONNECT: `tcp/127.0.0.1:${connect}` }) }),
+      env: (home) => ({ STUDIO_NAMESPACE: namespace, STUDIO_WATCH_MS: '0', STUDIO_NAME: name, STUDIO_RANK: String(rank), STUDIO_EXT_DIR: path.join(home, 'ext'), ...(connect && { ZENOH_CONNECT: `tcp/127.0.0.1:${connect}` }), ...(more.zenohPort && { ZENOH_PORT: String(more.zenohPort) }) }),
     });
     t.after(() => hub.stop());
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
@@ -151,7 +151,7 @@ test('A is frozen like a power cut: B takes over; A comes back to life: B steps 
   assert.equal(senders().size, 1, 'one engine sends');
 });
 
-test('a split: each side runs its lights; healed, the worse one steps down and the keys are A\'s; then B can take over again', { timeout: 180_000, skip }, async (t) => {
+test('a split: each side runs its lights; healed, the worse one steps down, and of each key the newer write stays; then B can take over again', { timeout: 180_000, skip }, async (t) => {
   const { a, b, link, senders, answers, gm } = await show(t, 'dmx-split');
   link.cut();
   const took = await answers(b, 0.4, Date.now(), 30_000).catch(async (err) => {
@@ -160,8 +160,9 @@ test('a split: each side runs its lights; healed, the worse one steps down and t
     return NaN;
   });
   t.diagnostic(`B took dmx/gm ${took.toFixed(1)} s after the cut`);
-  assert.ok(await gm(a, 0.7), 'A runs on');
+  assert.ok(await gm(a, 0.7), 'A runs on'); // later than B's
   await b.bus.kv.put('dmx/cue/1/2', { ...RIG['dmx/cue/1/1'], name: 'made at B' });
+  await b.bus.kv.put('dmx/cue/1/1', { ...RIG['dmx/cue/1/1'], name: 'renamed at B' });
   assert.equal(senders().size, 2, 'each side has its engine');
 
   link.heal();
@@ -169,13 +170,13 @@ test('a split: each side runs its lights; healed, the worse one steps down and t
   const healed = Date.now();
   await until(() => senders(300).size === 1, { what: 'one engine sends', timeout: 5000 });
   t.diagnostic(`one engine sends ${((Date.now() - healed) / 1000).toFixed(1)} s after B saw A again`);
-  assert.doesNotMatch(a.logs(), /stepping down/);
   for (const hub of [a, b]) {
     await until(async () => (await hub.bus.kv.fetch('dmx/gm')) === 0.7, { what: `A's grand master at ${hub.name}`, timeout: 30_000 });
-    await until(async () => (await hub.bus.kv.fetch('dmx/cue/1/2')) === undefined, { what: `the cue A never had is gone at ${hub.name}`, timeout: 30_000 });
+    for (const [key, name] of [['dmx/cue/1/1', 'renamed at B'], ['dmx/cue/1/2', 'made at B']]) await until(async () => (await hub.bus.kv.fetch(key))?.name === name, { what: `${key} at ${hub.name}\n${a.dmx()}`, timeout: 30_000 });
   }
-  await until(() => b.logs().match(/standing by: lead\/dmx\/10\//g)?.length === 2, { what: `B stands by again\n${b.dmx()}`, timeout: 20_000 });
-  await wait(2000);
+  await until(() => a.logs().match(/dmx-host .* up/g).length === 2, { what: `A starts over with them\n${a.dmx()}`, timeout: 30_000 });
+  await until(() => /leads$|leads\n/.test(b.dmx().split('standing by').at(-1)), { what: `B stands by again\n${b.dmx()}`, timeout: 20_000 });
+  await wait(4000);
   assert.equal(senders().size, 1, 'still one');
 
   await a.stop();
@@ -184,6 +185,7 @@ test('a split: each side runs its lights; healed, the worse one steps down and t
 
 test('only hub A crashes: its engine leaves the lights to B, and starts over from the show as it is when the hub is back', { timeout: 180_000, skip }, async (t) => {
   const { a, b, frames, senders, answers, start } = await show(t, 'dmx-crash');
+  const zenohPort = a.bus.server.zenoh.port;
   const t0 = Date.now();
   signal(a.pid, 'SIGKILL');
   const took = await answers(b, 0.4, t0, 30_000);
@@ -193,11 +195,62 @@ test('only hub A crashes: its engine leaves the lights to B, and starts over fro
 
   const mark = Date.now();
   // The port A's surviving engine reconnects to: the hub's own, given again.
-  const again = await start('a', 10, b.bus.server.zenoh.port, { home: a.home });
+  const again = await start('a', 10, b.bus.server.zenoh.port, { home: a.home, zenohPort });
   await until(() => /dmx-host .* up/.test(again.logs()), { what: `A runs again\n${again.dmx()}\n--- B\n${b.dmx()}`, timeout: 60_000 });
   await until(() => /stepping down/.test(b.logs()), { what: 'B steps down', timeout: 20_000 });
   await wait(2000);
   assert.equal(senders().size, 1, 'one engine sends');
   assert.deepEqual([...new Set(frames.filter((f) => f.at > mark).map((f) => f.dimmer))], [102], "B's look never went back");
   assert.ok((await answers(again, 0.6, Date.now(), 10_000)) < 5);
+});
+
+test("hub A crashes while B's machine is off; B comes up and runs the show; A's hub is back: what was changed at B stays", { timeout: 120_000, skip }, async (t) => {
+  const { a, b, link, senders, answers, start } = await show(t, 'dmx-crash-alone');
+  const engineA = await a.engine();
+  const zenohPort = a.bus.server.zenoh.port; // its engine reconnects there
+  await b.stop({ keep: true });
+  await wait(1000); // A's engine knows that no other one stands by
+  signal(a.pid, 'SIGKILL');
+  await wait(1000);
+  assert.equal(senders().size, 1, "A's engine, now the only one, keeps the lights");
+
+  const late = await start('b', 20, link.port, { home: b.home });
+  await until(() => /dmx-host .* up/.test(late.logs()), { what: `B runs\n${late.dmx()}`, timeout: 30_000 });
+  // A's engine has no link to anything, so both may send now: only what is on the bus tells what B took.
+  await until(() => late.bus.kv.put('dmx/gm', 0.4).then(() => true, () => false), { what: `B takes dmx/gm\n${late.dmx()}`, timeout: 10_000 });
+  await late.bus.kv.put('dmx/cue/1/2', { ...RIG['dmx/cue/1/1'], name: 'made at B' });
+  await wait(1000);
+  t.diagnostic(`${senders().size} engine(s) send while hub A is down`);
+
+  const again = await start('a', 10, late.bus.server.zenoh.port, { home: a.home, zenohPort });
+  await until(() => /stepping down/.test(late.logs()), { what: `B steps down\n${late.dmx()}\n--- A\n${again.dmx()}`, timeout: 40_000 });
+  await until(() => /standing by: lead\/dmx\/10\//.test(late.logs()), { what: `B stands by\n${late.dmx()}`, timeout: 20_000 });
+  await wait(3000);
+  const now = await again.engine();
+  t.diagnostic(`A's engine is ${now === engineA ? 'the same process' : 'a new process'}`);
+  assert.equal(senders().size, 1, 'one engine sends');
+  const kept = async (hub) => ({ gm: await hub.bus.kv.fetch('dmx/gm'), cue: (await hub.bus.kv.fetch('dmx/cue/1/2'))?.name });
+  for (const hub of [again, late]) assert.deepEqual(await kept(hub), { gm: 0.4, cue: 'made at B' }, `B's changes at ${hub.name}\n--- A\n${again.dmx()}\n--- B\n${late.dmx()}`);
+  await answers(again, 0.6, Date.now(), 10_000);
+});
+
+test('changes made at B while A is off stay when A is switched on first', { timeout: 120_000, skip }, async (t) => {
+  const { a, b, start, answers, senders } = await show(t, 'dmx-turns');
+  await a.stop({ keep: true });
+  await until(() => b.bus.kv.put('dmx/cue/1/2', { ...RIG['dmx/cue/1/1'], name: 'made at B' }).then(() => true, () => false), { what: `B takes a cue\n${b.dmx()}`, timeout: 20_000 });
+  await b.bus.kv.put('dmx/cue/1/1', { ...RIG['dmx/cue/1/1'], name: 'renamed at B' });
+  await wait(1000);
+  await b.stop({ keep: true });
+
+  const a2 = await start('a', 10, undefined, { home: a.home });
+  await until(() => /dmx-host .* up/.test(a2.logs()), { what: `A runs\n${a2.dmx()}`, timeout: 30_000 });
+  assert.equal(await a2.bus.kv.fetch('dmx/cue/1/2'), undefined, 'A cannot know yet');
+  const b2 = await start('b', 20, a2.bus.server.zenoh.port, { home: b.home });
+  for (const hub of [a2, b2])
+    for (const [key, name] of [['dmx/cue/1/1', 'renamed at B'], ['dmx/cue/1/2', 'made at B']])
+      await until(async () => (await hub.bus.kv.fetch(key))?.name === name, { what: `${key} at ${hub.name}\n${a2.dmx()}`, timeout: 30_000 });
+  await until(() => a2.logs().match(/dmx-host .* up/g).length === 2, { what: `A starts over with them\n${a2.dmx()}`, timeout: 30_000 });
+  await answers(a2, 0.6, Date.now(), 10_000);
+  assert.equal(senders().size, 1, 'one engine sends');
+  assert.equal((await a2.bus.kv.fetch('dmx/cue/1/2'))?.name, 'made at B');
 });

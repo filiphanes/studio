@@ -298,11 +298,11 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
   assert.equal((await bus.kv.fetch(`ext/gst/${bus.server.name}`))?.pid, engine.pid, 'the engine did not restart');
 });
 
-test('gst: run as a service, the engine is node video-a of the show and answers on gst/video-a/…', { timeout: 90_000, skip: SKIP }, async (t) => {
+test('gst: an engine named video-a is that node of the show and answers on gst/video-a/…', { timeout: 90_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const info = await (await fetch(`http://127.0.0.1:${hub.port}/api/info`)).json();
-  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-service-test' }).connect();
-  // What ext/gst/studio-gst.service starts: no agent parent (no STUDIO_NAME), the node named in the environment.
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'gst-node-test' }).connect();
+  // Started by hand: no agent parent (no STUDIO_NAME), the node named in the environment.
   const env = { ...process.env, STUDIO_ZENOH_URL: `tcp/127.0.0.1:${info.zenoh.port}`, STUDIO_GST_NODE: 'video-a' };
   delete env.STUDIO_EXTENSION;
   delete env.STUDIO_NAME;

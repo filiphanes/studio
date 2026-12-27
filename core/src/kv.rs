@@ -79,10 +79,6 @@ impl Kv {
         self.entry(key).await.map(|e| crate::payload::json(&e.value, &e.encoding))
     }
 
-    pub async fn keys(&self, pattern: &str) -> Vec<String> {
-        self.entries(pattern).await.into_iter().map(|e| e.key).collect()
-    }
-
     /// Writes a JSON value; returns its revision. The hub timestamps its own writes, so the revision is known.
     /// State is never dropped (QoS `state`): it waits for space instead.
     pub async fn put_raw(&self, key: &str, json: Vec<u8>) -> Result<String> {

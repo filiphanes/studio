@@ -656,7 +656,7 @@ export async function activate(ctx) {
     }
     const stat = await fs.promises.stat(abs).catch(() => null);
     if (stat?.isFile()) return rel;
-    // Not here: the agent's `/files` answers for a file another agent holds (the engine mirrors it from there).
+    // Not here: the agent's `/files` answers for a file another agent holds (the engine reads it through there).
     const url = !stat && agentFileUrl(rel);
     const there = url ? await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5000) }).catch(() => null) : null;
     if (there?.ok) return rel;

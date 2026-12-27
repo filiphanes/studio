@@ -9,7 +9,7 @@ Every show machine runs the same agent (`studio-agent`), and the agents of one s
 
 In the order a show would feel them:
 
-- **Security:** authentication in the native client, users and access control by role, the REST API off by default, the show lock, credentials at admission. See "Isolation and access".
+- **Security:** authentication in the native client, users and access control by role, the REST API off by default, the show lock. See "Isolation and access".
 - **Output nodes:** 1+1 output nodes in playout, a second lighting engine that takes over by itself, the zenoh-pico profile. See "Output nodes".
 - **Remote operators:** roles and identity, pending state in panels, stations that schedule GO and NEXT, longer leases, stream downsampling, the edge agent. See "Remote operators".
 - **Lifecycle leftovers:** see "Lifecycle".
@@ -132,7 +132,7 @@ Routers route among themselves by link state:
 - serves the UI and reads the venue's state;
 - takes no part in the clock election;
 - launches no backends (its records say `remote`);
-- stores no extension's or node's domain, so no replication of those crosses the internet link. It still stores the core domains.
+- stores no extension's domain, so no replication of those crosses the internet link. It still stores the core domains.
 
 ### Local launch
 
@@ -153,7 +153,7 @@ The **run token** is the only "already running" signal:
 
 **The launch list.** `config/ext/<id>` says whether an extension is on in the show; the document `config/agent/<name>` says which of the enabled backends this machine runs ([core/src/launch.rs](../core/src/launch.rs)): `{ "launch": ["gst"] }` only those, `{ "skip": ["gst"] }` all but those, no record all of them, so a one-machine show needs none. A change applies at once: a backend left out stops, and its agent's record says `elsewhere`; readers take `elsewhere` like `remote`, as no word on the extension. The agent still stores the extension's domain. The record's `config` sets an extension's configuration on that machine, over its manifest's (`{ "config": { "gst": { "node": "video-b" } } }`: the engine there is node `video-b`); a change restarts the backend. The Extensions panel's **This machine** switch edits the list of the station's agent.
 
-There are no pid files. A backend run as an operating-system service ([ext/gst](../ext/gst/README.md#running-as-a-service)) has no `STUDIO_NAME`, holds no run token, and is no agent's to stop. `test/local-launch.test.mjs`, `ext/playout/test/playout-survive.test.mjs` and `ext/dmx/test/dmx-survive.test.mjs` cover it.
+There are no pid files. A backend started by hand (no `STUDIO_NAME`) holds no run token, and is no agent's to stop. `test/local-launch.test.mjs`, `ext/playout/test/playout-survive.test.mjs` and `ext/dmx/test/dmx-survive.test.mjs` cover it.
 
 **Status records** are one per agent, `ext/<id>/<agent>`, and name the agent's session (`zid`). A record counts only while that agent's token `svc/studio-agent/<zid>` is up, so a departed agent's last word (a `running` from a machine that is gone) never speaks for the show. Readers merge the live ones: [public/extensions.js](../public/extensions.js) `extensionStatus`, gst's [owner.rs](../ext/gst/engine/src/owner.rs), playout and rundown, the backends through [public/agent-records.js](../public/agent-records.js). The agents that remain delete a departed agent's records after `STUDIO_DEPARTED_MS` (60 s: longer than a restart and its reconnect wait); the delete is stamped just after the record it removes, so an agent that came back and wrote again keeps its new one.
 
@@ -166,7 +166,7 @@ Every agent holds `clock/<rank>/<zid>` (`--rank`). The lowest rank, then the low
 Every Node controller runs once per show; the others stand by ([sdk/node/host.js](../sdk/node/host.js)):
 
 - **Election.** Each instance holds `lead/<id>/<rank>/<zid>`; the lowest rank, then the lowest zid, activates.
-- **Standby.** A standby is connected and describes itself, but runs no `activate`, serves no `set` and writes nothing. Its agent keeps a replica of the domain.
+- **Standby.** A standby is connected, but runs no `activate`, serves no `set` and writes nothing. Its agent keeps a replica of the domain.
 - **Takeover.** When the leader's token goes, the next instance activates from that replica. It takes milliseconds after the leader's agent stops (`test/leadership.test.mjs`).
 - **A healed split.** A leader that sees a better one exits, and its agent restarts it as a standby.
 - **Fencing.** The leader's set requests carry `lead=<zid>`. gst-host refuses (`not-leader`) a request on an owner's spec from anyone but the owner's elected leader ([ext/gst/engine/src/fence.rs](../ext/gst/engine/src/fence.rs)). An owner without leader tokens (a test, a script) is not fenced.
@@ -174,8 +174,8 @@ Every Node controller runs once per show; the others stand by ([sdk/node/host.js
 **The lighting engine is elected the same way** ([ext/dmx/engine/host/lead.c](../ext/dmx/engine/host/lead.c)), with `lead/dmx/<rank>/<zid>`. It also sends to the lights past the mesh, so it takes more care that only one runs:
 
 - **One after the other.** An engine that is elected waits until no other one holds `svc/dmx/<zid>`, which goes after the last frame.
-- **A healed split.** The worse one exits, and its agent restarts it as a standby. The better one keeps its show and writes every key again, so what was changed on the other side is lost.
-- **Its hub crashes, and it lives on.** A standby elsewhere takes over, so the engine stops sending as soon as its link is closed. When the hub is back it starts over from the stored show, which holds what the other one wrote. Without a standby it keeps sending.
+- **A healed split.** The worse one exits, and its agent restarts it as a standby. Of each key the newer write stays ("Newest wins").
+- **Its hub crashes, and it lives on.** A standby elsewhere takes over, so the engine stops sending as soon as its link is closed. When the hub is back it starts over from the stored show, which holds what the other one wrote. Without a standby it keeps sending, and keeps its show when the hub is back. An engine that comes up elsewhere meanwhile runs too, and both send, since neither can see the other; if that one still runs when the hub is back, the first one starts over from the stored show.
 
 `ext/dmx/test/dmx-takeover.test.mjs` covers these with two hubs, and counts the engines that send.
 
@@ -183,37 +183,18 @@ Every Node controller runs once per show; the others stand by ([sdk/node/host.js
 
 Promotion is automatic. It is not consensus: it relies on liveliness being accurate within the lease, and on fencing at the engines.
 
-### Self-description
+### The catalog
 
-A node answers:
-
-- `<id>/@info`: `{ contract, id, version, hash, kind, caps, urls }`;
-- `<id>/@manifest`: the resolved manifest;
-- `<id>/@ui/<path>`.
-
-Once active, it holds `node/<id>/<instance>`. `hash` is a fingerprint of the folder, computed the same way by [core/src/manifest.rs](../core/src/manifest.rs) `fingerprint`. A new hash is a new version.
-
-- **Node backends.** The Node SDK reads the folder ([sdk/node/describe.js](../sdk/node/describe.js)).
-- **Engines.** gst-host and dmx-host carry their description in the binary. Their builds run [sdk/node/describe-bundle.mjs](../sdk/node/describe-bundle.mjs): JSON for gst's `build.rs` (the info, the resolved manifest and the UI files), C for dmx's Makefile (the info and the manifest, no UI, so the engine stays small). The C form lists no panels, locales or layouts, and its `hash` is the manifest's, so editing dmx's UI needs no build. They answer `@info` and `@manifest` from the start, gst also `@ui/**`, and hold `node/<id>/<zid>` once ready. A service-run engine therefore needs no folder on any agent: an operator admits it. dmx's panels come from an agent that has ext/dmx installed. dmx-host started without `STUDIO_EXTENSION` reads its manifest from the copy it carries.
-- **Keys written before admission.** Until a node is admitted no agent stores its domain, so its writes are lost. The admitting agent creates the storage before it writes the admitted record, every agent stores an admitted node's domain when the record arrives, and the node writes its keys again when it sees its own record turn admitted (the Node SDK host, gst `kv::follow_admission`, dmx `hub_watch`).
-
-#### Catalog, cache and admission
-
-`catalog/<id>` is a core domain ([core/src/catalog.rs](../core/src/catalog.rs)):
-
-- **Installed extensions.** An agent writes the record of each extension in its folder whenever the fingerprint changes.
-- **Other nodes.** A node in no agent's folder is pending until `hub/ext/admit` `{ id }` (the Extensions panel). From then on its manifest is recorded and its domain is stored, and each of its UI files is cached when a station first loads it, so stations keep the panels they have used while it is offline. `hub/ext/forget` takes it out again.
-
-A panel runs with the full bus, so an unadmitted node's code never reaches an operator's browser.
+`catalog/<id>` is a core domain ([core/src/catalog.rs](../core/src/catalog.rs)): `{ id, hash, version, manifest, agent }`, one record per extension of the show, with its resolved manifest. An agent writes the record of each extension in its folder at every scan and whenever the folder's `hash` changes (a fingerprint, [core/src/manifest.rs](../core/src/manifest.rs) `fingerprint`): a new hash is a new version, which stations reload. The record of an extension that only a departed agent had stays, so its panels stay, until `hub/ext/forget` (the Extensions panel) takes it out.
 
 #### The HTTP gateway
 
-`/n/<id>/<path>` serves a node's UI files ([core/src/ui.rs](../core/src/ui.rs)):
+`/n/<id>/<path>` serves an extension's UI files ([core/src/ui.rs](../core/src/ui.rs)):
 
-- an installed extension's from its folder;
-- an admitted node's from `data/catalog/<id>/<hash>/`, fetched from `<id>/@ui/<path>` on first use.
+- one installed on this agent: from its folder;
+- one installed only on another agent: from `data/catalog/<id>/<hash>/`, fetched from that agent's `<id>/@ui/<path>` on first use.
 
-Every agent also serves `@ui/**` for what it installed, so any agent's gateway can load any installed extension.
+So any agent's gateway loads any extension of the show. `test/catalog.test.mjs` covers it.
 
 An HTTP mount (`"http"` in a manifest) is served by every agent that has the extension installed and enabled. The gateway forwards the request as a query on `ext/<id>/@http`, so it reaches the backend on whichever agent runs it, and answers 503 when no backend answers. An agent where the extension is disabled does not know the path (404). `test/mesh.test.mjs` covers it.
 
@@ -223,11 +204,8 @@ Everything a node does on the bus. The Node SDK ([sdk/node/](../sdk/node/)), gst
 
 ```
 run         liveliness  run/<agent>/<id>/<pid>             when launched by an agent: "this process runs"
-presence    liveliness  node/<address>/<instance>          online = a token exists
 leadership  liveliness  lead/<address>/<rank>/<zid>        the active instance of a controller or an engine
-info        queryable   <address>/@info
-manifest    queryable   <address>/@manifest
-ui          queryable   <address>/@ui/<path>
+ui          queryable   <id>/@ui/<path>                    every agent: the UI files of its extensions
 set         queryable   set/<address>/**                   Rule 1
 commands    queryable   <address>/@command/<id>
 services    queryable   <address>/@<op>
@@ -241,7 +219,7 @@ files       queryable   @files/<agent>                     every agent: its file
 
 Every node validates every `set`, never writes another node's keys, and writes its records again when a new agent appears.
 
-**Tokens.** Liveliness tokens say what runs, so nothing heartbeats: `run/…` and `node/…` above, `svc/<name>/<zid>` (a session that serves endpoints), `clock/<rank>/<zid>` (an agent), `presence/<layout>/<client>/~<name>` (a station), and `lead/<address>/<rank>/<zid>`. Under `lead/` and `clock/` the lowest rank, then the lowest zid, is elected; the rank is the agent's (`--rank`, `STUDIO_RANK` to what it launches). A controller's other instances stand by ("Controller leadership"). An engine that finds its address held stays inert until it is stopped: gst holds `lead/gst/<node>/<rank>/<zid>`, dmx `lead/dmx/<rank>/<zid>`.
+**Tokens.** Liveliness tokens say what runs, so nothing heartbeats: `run/…` above, `svc/<name>/<zid>` (a session that serves endpoints), `clock/<rank>/<zid>` (an agent), `presence/<layout>/<client>/~<name>` (a station), and `lead/<address>/<rank>/<zid>`. Under `lead/` and `clock/` the lowest rank, then the lowest zid, is elected; the rank is the agent's (`--rank`, `STUDIO_RANK` to what it launches). A controller's other instances stand by ("Controller leadership"). An engine that finds its address held stays inert until it is stopped: gst holds `lead/gst/<node>/<rank>/<zid>`, dmx `lead/dmx/<rank>/<zid>`.
 
 **Error codes.** An error reply is `{ message, code }`, and `code` is one of these strings ([public/codes.js](../public/codes.js), the same table in [core/src/services.rs](../core/src/services.rs)). Only the HTTP gateway speaks numbers: it answers a code with its status.
 
@@ -295,33 +273,46 @@ An engine holds `lead/gst/<node>/<rank>/<zid>`, and a second engine with the sam
 
 A Node extension whose manifest says `"instances": "agent"` runs one instance on every agent, with no leader election ([sdk/node/host.js](../sdk/node/host.js)). Each instance is named by its agent (`ctx.instance`) and owns only `<id>/<agent>/…`; it has no channel records, since every instance would own the same ones. What the instances share is documents (`config/<id>/…`), which any station writes. Commands reach every instance, and each acts on its own part. [ext/browser-windows](../ext/browser-windows/README.md) works this way: each window is a document `config/browser-windows/<id>` that names its machine, that machine's instance opens it, and each machine reports its displays and windows in `browser-windows/<agent>/status`.
 
+### Newest wins
+
+Machines that run a show in turns, or on both sides of a split, each have a saved copy of it. Of each key the write that was made last stays, a deletion too, whichever machine is switched on first and whichever one leads:
+
+- **A starting hub** puts its saved writes back with their original times, unless the show has a newer one of that key ([core/src/persist.rs](../core/src/persist.rs) `restore`).
+- **A running controller or lighting engine** compares what it holds with the storage when another hub appears, and once more 15 s after that and after its own start, since storages that meet exchange what they have within 10 s. It puts back what the storage lacks, with the time it was written. When the storage has something newer, it exits, and its agent starts it again with that ([sdk/node/values.js](../sdk/node/values.js) `reconcile`, [main.c](../ext/dmx/engine/host/main.c) `compare_stored`).
+
+So a machine with newer changes that is switched on during a show brings them in, and the backends concerned start over: the lights hold their last values for about a second. The times are the show clock's. The merge is by key: two changes to one cue do not mix, but changes to two cues both stay.
+
+`test/newest-wins.test.mjs` and `ext/dmx/test/dmx-takeover.test.mjs` cover it. [lighting.tla](lighting.tla) is a TLA+ model of the lighting engine's election with these rules.
+
 ### Files
 
-Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../core/src/files.rs) `serve_bus`). A query whose payload is `{ "path": "<ns>/<path>" }` gets `{ size, mtime, sha256, zid }` (`zid` is the agent's session, so an engine tells its own agent's answer from the others'); one that adds `offset` (and `length`, at most 4 MiB) gets those bytes. Only an agent that holds the file answers. With `"list": true` the path is a folder, and the answer is its entries as the HTTP listing gives them (empty when the agent has no such folder). With `"walk": true` it is every file below that folder, `[path, size, mtime]`, and what was deleted there ("Deletions"). With `op` (`delete` with `trash`, or `rename` with `name`), `at` (when, in show time) and `files` (the versions it was applied to: the file, or each file of a folder), the agent applies that change where it has exactly those versions and answers `{ done }`; anything else is left alone. `op: "restore"` with `trash` puts back what that delete took away.
+Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../core/src/files.rs) `serve_bus`). A query whose payload is `{ "path": "<ns>/<path>" }` gets `{ size, mtime, sha256 }`; one that adds `offset` (and `length`, at most 4 MiB) gets those bytes. Only an agent that holds the file answers. With `"list": true` the path is a folder, and the answer is its entries as the HTTP listing gives them (empty when the agent has no such folder). With `"walk": true` it is every file below that folder, `[path, size, mtime, hash?]` (the first 16 digits of the SHA-256, when known), and what was deleted there ("Deletions"). With `op` (`delete` with `trash`, or `rename` with `name`), `at` (when, in show time) and `files` (the versions it was applied to: the file, or each file of a folder), the agent applies that change where it has exactly those versions and answers `{ done }`; anything else is left alone. `op: "restore"` with `trash` puts back what that delete took away.
 
-- **Time.** An upload's time is the show clock's (the agent asks `clock/time` when it writes the file), so agents order copies the same way whatever their own clocks say. A file copied onto a disk by hand keeps that machine's time.
+- **Time.** An upload's time is the show clock's (the agent asks `clock/time` when it writes the file), so agents order copies the same way whatever their own clocks say. It is always later than the version it replaces here, or the deleted one the agent knows of: a file from a camera or a laptop whose clock was ahead does not come back over a newer upload. A file copied onto a disk by hand keeps that machine's time.
 - **Hash.** An upload's SHA-256 is kept from the upload. Any other file is hashed when first asked for: before the reply up to 256 MiB, in the background above that (the reply carries the hash once it is known). Hashes are cached by path, size and time, in memory.
 
 **Over HTTP from any agent.** A GET or HEAD of `/files/<ns>/<path>` that an agent cannot serve from its own folder is answered from the agent with the newest copy (`serve_remote`): the same headers that agent would give (ETag, Last-Modified, the type), Range and `If-None-Match`, and `x-studio-file-agent` naming the source. The body is streamed in 4 MiB range queries and nothing is kept, so it works only while that agent is up. This covers a namespace the agent does not have too. A folder's listing holds every agent's entries: an entry only another agent has carries `agent` (the one with the newest copy), so a recording made on a video machine is in every library. An upload stays on the agent it was sent to, unless its folder is copied (below). A delete or rename is applied there and sent to every agent (`op`), so each copy of that version follows, and a file only other agents have is deleted or renamed where it is; the reply's `agents` names them. A folder follows on an agent whose folder holds the same files and no others.
 
 **Trash.** A delete moves the file or folder to `files/<ns>/.trash/<id>/<path>`, a hidden folder that is neither listed, served nor pulled, on every agent that had that version, under one id. It takes no time and no space, and `restore` moves it back. An agent deletes it for good after a day, or sooner, the oldest first, when less than `STUDIO_FILES_RESERVE_MB` would be free. A folder on another disk than `files/<ns>` cannot be moved there and is deleted at once.
 
-**Namespaces.** Every agent has a namespace for each extension installed on it and for each node admitted to the show, so an engine with no folder on any agent still has its files (uploaded over HTTP, like any other).
+**Namespaces.** Every agent has a namespace for each extension installed on it, and `shared`.
 
 **The lighting engine reads no show files.** Show files, GDTF files and artwork (`files/dmx/`) are handled by a Node extension beside it, [ext/dmx-files](../ext/dmx-files/README.md), which writes the show through the engine's set requests like any client. So the engine fits a machine with too little memory for a GDTF file (an ESP32), and a cue can still load a show with no panel open (`dmx-files.load`).
 
 **The library.** The next machine to lead needs the songs too, so the folders a manifest names in `files.library` are copied between all agents that run the extension or stand by for it (`FileStore::follow_pulls`; the launch list decides, and an agent at a remote site copies nothing): songs and setlists, Bibles, graphics and media (without recordings by track), lighting shows. `config/files` = `{ "pull": [{ "folder": "<ns>/<path>", "hosts"?, "avoid"? }] }` adds a folder, or says for one of the library which agents have it: only `hosts`, or all but `avoid` (`*` is a wildcard), by each agent's `--name`. Playout records into `shared/recordings/` by default, so an entry for that folder puts every recording on every agent.
 
-- **What is copied.** An agent copies a file another agent has in a newer version, or that it lacks, by ranges, checked against the SHA-256 and given the source's time. The version it replaces goes to the trash: two agents may have changed the file while they were apart. The copies travel at Zenoh's lowest priority, so a new machine filling up does not hold back the show.
-- **When.** An upload is copied as soon as it is announced (`event/<ns>/file`). Any other file is found by a look once a minute, or when `config/files` changes, and one changed in the last 10 s waits, so a recording is copied when it is finished.
-- **Room.** A copy keeps `STUDIO_FILES_RESERVE_MB` (1024) free on the agent's disk, as the gst engine does for its own: a file that would take that space is left out, and the agent says so once, in its log and as a warning `event/<ns>/pull` (`code: "no-space"`, `data: { folder, agent, files, bytes, reserve }`), again only when the shortfall changes.
+- **What is copied.** An agent copies a file another agent has in a newer version, or that it lacks, by ranges, checked against the SHA-256 and given the source's time. The version it replaces goes to the trash: two agents may have changed the file while they were apart. Of two files with the same time and other content, every agent keeps the larger one, or of one size the one with the higher SHA-256 (over 16 MiB only when both hashes are known already, so that a start does not read the whole library). The copies travel at Zenoh's lowest priority, so a new machine filling up does not hold back the show.
+- **When.** An upload is copied as soon as it is announced (`event/<ns>/file`). Any other file is found by a look once a minute, or when `config/files` changes, and one changed in the last 10 s waits, so a recording is copied when it is finished. A file with a time ahead of the clock waits until it has stayed the same for 10 s.
+- **Room.** A copy keeps `STUDIO_FILES_RESERVE_MB` (1024) free on the agent's disk: a file that would take that space is left out, and the agent says so once, in its log and as a warning `event/<ns>/pull` (`code: "no-space"`, `data: { folder, agent, files, bytes, reserve }`), again only when the shortfall changes.
 - **A machine with a library of its own** that joins a show adds it to the show's, and of a file both have, the newer version stays.
 
 **Deletions.** Each agent keeps a log of what was deleted or renamed away, per path: when, and which version ([core/src/gone.rs](../core/src/gone.rs), `data/files-deleted.json`, for 90 days). In a copied folder the agents exchange these entries before they copy, and the newer entry of a path wins. So an agent that was off moves its own copy to the trash when it is back, instead of giving it to the others again. A file that is restored, or put back by hand as it was, gets a newer entry that says so, and is copied again. The log belongs to one show: what a laptop deleted in another show is not deleted in the one it joins.
 
-**References.** A gst spec names a file as `studio-file:<ns>/<path>`, with the segments percent-encoded, not as a path on some machine. Playout writes its media and recordings this way ([ext/playout/server/templates.js](../ext/playout/server/templates.js) `studioFile`); a malformed reference fails the set. The engine plays its own copies: how it brings them up to date, prefetches folders and makes room is in [ext/gst/README.md](../ext/gst/README.md) "Files".
+**References.** A gst spec names a file as `studio-file:<ns>/<path>`, with the segments percent-encoded, not as a path on some machine. Playout writes its media and recordings this way ([ext/playout/server/templates.js](../ext/playout/server/templates.js) `studioFile`); a malformed reference fails the set. The engine reads its machine's copy, else streams the file through its own agent, as over HTTP above ([ext/gst/README.md](../ext/gst/README.md) "Files"). What must play with every other machine gone belongs in a copied folder.
 
-`test/mesh.test.mjs` covers a file read over HTTP from the other agent: whole, by range, revalidated, listed, in a namespace the first agent lacks, and with the source gone. It also covers the library and pulled folders (settled files only, subfolders, the source's time), deletes and renames reaching the copies of that version and an agent that was off, another version left alone, and a pull that does not fit stopping at the reserve and saying so once.
+`test/mesh.test.mjs` covers a file read over HTTP from the other agent: whole, by range, revalidated, listed, in a namespace the first agent lacks, and with the source gone. It also covers the library and pulled folders (settled files only, subfolders, the source's time), deletes and renames reaching the copies of that version and an agent that was off, another version left alone, an upload over a file with a time ahead of the clock, two files with one time, and a pull that does not fit stopping at the reserve and saying so once.
+
+[files.tla](files.tla) is a TLA+ model of one file and its copies; [files.cfg](files.cfg) lists what can still go wrong: a file with a time ahead of the clock beats an upload made on an agent that has not copied that file yet, and a few changes made while agents are apart undo each other.
 
 ### Failure behaviour
 
@@ -334,7 +325,7 @@ Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../
 | The machine with the lighting engine | The lights hold their last values until a standby on another machine sends: under a second after its hub was stopped or crashed, after about 10 s when its power or cable went. |
 | The hub on an output machine | Its backends keep running and its next start adopts them. |
 | A hub bridging two networks | The networks are cut apart unless another path exists; each side keeps playing. |
-| A network split | Each side keeps playing; control works where the leader is; engines that see the old leader refuse a standby that promoted itself on the other side. Each side with a lighting engine sends light. After the split heals, each owned key merges safely (one writer); documents end last-writer-wins, and of a file changed on both sides the newer version stays, the other one in the trash. |
+| A network split | Each side keeps playing; control works where the leader is; engines that see the old leader refuse a standby that promoted itself on the other side. Each side with a lighting engine sends light. After the split heals, the write made last stays, of owned keys and documents alike ("Newest wins"), and of a file changed on both sides the newer version stays, the other one in the trash. |
 | The internet link | The venue keeps full local control; remote operators see "disconnected, read-only". |
 
 **A page that moves** goes as a whole, since its files and modules come from the hub's address too. While it is connected it reads what each hub of the show says of itself (`hub/agent/<zid>`, the same as `/api/info`), and it takes the first by rank that answers with that name. What the browser keeps for the studio (the storage keys `studio.…`: the operator's name and roles, the language, unsaved text) goes along in the address. A preview inside another page goes with that page. A page over HTTPS stays: it came through a proxy, which has to know the hubs itself. No page goes back by itself.
@@ -350,7 +341,7 @@ Every agent serves its files folder on `@files/<agent>` ([core/src/files.rs](../
 A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable. Venue networks carry guests, hired crews and streaming vendors. Today any of them can reach the REST API on `0.0.0.0:8000` and change any state or run any command. What Zenoh itself can restrict (its access control by interface or certificate) an agent already takes from a file (`--zenoh-config`); nothing is set up by default. Zenoh's own mechanisms carry the planned model:
 
 - **Namespace:** the show. This is the only isolation today.
-- **Authentication:** username and password on every link, one user per kind of participant (`agent`, `node`, `station`). Nodes receive theirs at admission.
+- **Authentication:** username and password on every link, one user per kind of participant (`agent`, `node`, `station`).
 - **Access control by role** (Zenoh ACL, matching username, interface, certificate name or protocol):
   - `station` users may put only documents and may query anything, including `set/**`. Rule 1 then holds even against a modified browser.
   - `node` users may put state, streams and events, and may declare queryables.
@@ -358,11 +349,11 @@ A mesh of self-describing nodes makes "trusted LAN, no authentication" untenable
   - No rule uses zids, which are not authenticated.
 - **Downsampling per interface:** meters leaving on Wi-Fi are limited (for example to 10 Hz).
 - **REST API off by default.**
-- **A show lock** that, while on, refuses launch changes, dev mode, new node versions and admission.
+- **A show lock** that, while on, refuses launch changes, dev mode, and new extension versions.
 
 Limits:
 
-- **No runtime ACL changes.** Zenoh 1.10.2 cannot change its ACL at runtime, so rules name roles, not admitted nodes. Each owner enforces ownership within the `node` role through the `set` request.
+- **No runtime ACL changes.** Zenoh 1.10.2 cannot change its ACL at runtime, so rules name roles, not nodes. Each owner enforces ownership within the `node` role through the `set` request.
 - **The native client** ([public/zenoh-native/](../public/zenoh-native/)) must implement Zenoh's user and password handshake.
 - **zenoh-pico 1.10.2 has none,** so pico nodes need another way in, still to be designed.
 
@@ -371,7 +362,7 @@ Limits:
 An output node keeps playing with nothing else alive:
 
 - **Local state.** Its agent hosts its domain, which is its desired state.
-- **Local media.** It mirrors the files its specs name from the agents and plays its own copies (built, see "Files"). A unit waits in `loading` while its files are copied, and a file no agent has is that unit's error; a `set` is not refused for it.
+- **Local media.** Its agent copies the library and the folders of `config/files`, and the engine plays those copies (built, see "Files"). A file outside them is streamed from the agent that has it, and one no agent has is that unit's error; a `set` is not refused for it.
 - **Its own clock.**
 
 What is missing:
@@ -379,12 +370,11 @@ What is missing:
 - **The rest of the files work** (see "Files"):
   - **Nothing weighs free disk space.** A copy that does not fit stops at the reserve and says so, but nothing moves it to an agent with room.
   - **A file copied onto a disk by hand** has that machine's time, which may not agree with the show clock; an upload is the reliable way to replace media.
-  - **Prefetch is per folder and set by hand.** Nothing derives it from rundowns or playlists, and a file outside the prefetched folders is still copied when a unit first names it.
-  - **Eviction knows only the engine's files.** Recordings and other files on that disk count against the free space but are never removed.
+  - **What is copied is set per folder.** Nothing derives it from rundowns or playlists.
 - **One lighting engine.** A show runs one dmx engine, and the others stand by ("Controller leadership"). There are no per-node dmx addresses and no fencing.
 - **The zenoh-pico profile** (an ESP32 dmx node):
-  - it answers `@info`, `@manifest`, `set` and its services, and keeps its records small; dmx-host does this today, and its show lists grow as they are used;
-  - it serves no UI (dmx-host carries none); the agents serve the UI of an installed ext/dmx. Still missing: a manifest that names a UI package (`"ui": { "from": "library", "package": "dmx", "contract": 2 }`), so an agent without the folder can serve it;
+  - it answers `set` and its services, and keeps its records small; dmx-host does this today, and its show lists grow as they are used;
+  - it starts without an agent, on the manifest built into it, and an agent with ext/dmx installed stores its keys and serves its UI (built);
   - not built: an ESP-IDF project. dmx-host keeps its OS calls behind zenoh-pico's platform layer (threads, locks, sleeps, random) and BSD sockets, which lwIP has, but it is built and tested on macOS and Linux only.
 - **1+1 redundancy in playout.** Designed, not built: see "1+1 output nodes".
 - **Separate releases.** gst and dmx ship in the agent's payload today; they should ship as their own releases.
@@ -401,7 +391,7 @@ Two gst nodes run the same channels, and either one carries the show alone. Losi
 
 | Input | What the pair needs |
 | --- | --- |
-| media, color, text | nothing: each node mirrors the files from the agents ("Files") |
+| media, color, text | nothing: each node's agent has the library's files ("Files") |
 | page | nothing: each node renders the page from the same keys |
 | stream: SRT caller, RTMP, RTSP, HTTP | a source that takes two receivers (an SRT listener, an RTSP server, an RTMP relay) |
 | stream: SRT listener | the sender calls both nodes, or a relay calls them |
@@ -425,12 +415,16 @@ The input side is only as redundant as its sources. A single camera cable into o
 **One at a time: the engines choose.** The controller is not needed to fail over, so the output survives the playout leader's loss too:
 
 - **The pair's tokens.** A consumer spec carries `standby: { group, rank }`. The group is playout's output id, and the rank is the node's place in `nodes`. While the consumer's chain plays up to its encoder, the engine holds `gst/@pair/<group>/<rank>/<zid>`.
-- **Who sends.** The node holding the lowest live rank sends, unless another node already holds `gst/@pair/<group>/active/<zid>`. The sender takes that `active` token, and keeps sending until it fails or leaves.
+- **Who sends.** The node holding the lowest live rank sends, unless another node already holds `gst/@pair/<group>/active/<since>/<rank>/<zid>`. The sender takes that `active` token, where `since` is the show time (ms) at which it began to send, and keeps sending until it fails, leaves or gives way.
+- **Two senders.** Tokens take time to arrive, so two nodes that start together may both begin to send, and after a split both do. A sender that sees another one's `active` token gives way when its own `since` is the later one, or, at the same `since`, when its rank is the worse one: it closes its sink and drops its `active` token. So the node that was on air first stays. The rank alone would not do: after a split it would move the output back to the preferred node.
+- **Starting.** A node waits for the tokens that exist before it decides, as the lighting engine does ([ext/dmx/engine/host/lead.c](../ext/dmx/engine/host/lead.c)). Otherwise one that returns could send for a moment beside the other.
 - **Hot standby.** A standby node builds and encodes the output. A valve in front of the network sink drops the stream, and the sink does not connect, so a destination never sees two senders.
 - **Taking over.** When the `active` token goes, the next live rank opens its sink and takes `active`. It forces a key unit upstream of its encoder, as WHEP does when a viewer joins (`webrtc.rs` `force_key_unit`), so the receiver locks on without waiting up to one keyframe interval. Its status says `active: true`.
 - **Failing.** A node whose consumer fails withdraws both tokens, so the next node takes over.
 - **No failback.** A node that returns stays standby: switching back would cost the audience a second glitch. A command `playout.failback { output }` moves the output to the preferred node when the operator chooses.
-- **A split between the two nodes.** Each may then send. Two senders are better than none: an SRT listener refuses the second caller, and the split ends when the network heals.
+- **A split between the two nodes.** Each may then send. Two senders are better than none: an SRT listener refuses the second caller, and when the network heals, the later one gives way ("Two senders").
+
+[pair.tla](pair.tla) is a TLA+ model of these rules, and its header says how to check it. For two nodes, TLC finds that every order of starts, failures, splits and failbacks it tries (up to 5 failures) ends with one sender while the network is whole. It relies on the show clock for who was first: with clocks that disagree one sender still remains, but maybe the wrong one.
 
 **How long a failover takes.** For outputs on every node, nothing switches in the mesh: the changeover switch or the receiver decides. For an output on one node at a time:
 
@@ -466,7 +460,7 @@ A node lost or back, and the active node moving, are each `event/playout/redunda
    Outputs on every node then work with no engine change.
 2. **gst:**
    - `standby` validated;
-   - the pair's tokens;
+   - the pair's tokens, and giving way to an earlier sender;
    - the valve and the sink connecting on activation;
    - the forced keyframe;
    - `active` in the status.
@@ -474,6 +468,7 @@ A node lost or back, and the active node moving, are each `event/playout/redunda
 4. **Tests.** Two engines on one machine under two node names:
    - `kill -9` the active one, and an SRT listener receives again within the handshake plus a second;
    - the returning engine stays standby;
+   - two engines started together, and two that sent apart in a split, end with one sender, after the split the one that was on air first;
    - the record goes `playing` → `degraded` → `playing`;
    - two recordings, each with its own path;
    - with the playout backend stopped, the failover still happens.
@@ -528,8 +523,7 @@ A remote laptop should still run its own agent (router and UI, core domains only
 - **Homebrew.** [Formula/studio-agent.rb](../Formula/studio-agent.rb) names archives that do not exist yet: the first `studio-agent` release publishes them and rewrites the formula. Homebrew users of `studio-hub` install `studio-agent` anew.
 - **Possibly removable:**
   - the `@studio-sync` barrier;
-  - client-side write timestamps for documents;
-  - separate engine caches for nodes that have a local agent.
+  - client-side write timestamps for documents.
 
 ## Phase 0 results
 
@@ -563,7 +557,6 @@ The time follows the number of keys, not the bytes, and grows much faster than l
 
 - **Automatic or confirmed promotion.** Automatic is faster; operator-confirmed is safer during a split. Should the choice be per show, per controller, or global?
 - **Lease length and replication interval.** Shorter means faster failover and repair, but more traffic and false positives. With Zenoh's default (10 s) a power cut costs control for about 10 s; a stopped hub costs none of it.
-- **Pending-node preview.** May stations load a pending node's UI to decide on admission? The design says no.
 - **Windows service packaging** for output nodes.
 - **VPN or edge agent first** for remote operators.
 - **Which roles may be remote.** A timing-critical GO cannot be, unless it is scheduled. Lyrics NEXT is in between.

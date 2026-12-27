@@ -36,8 +36,6 @@ zenoh = { version = "=1.10.2", default-features = false, features = ["transport_
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The mirror checks a copy against the SHA-256 its source agent reports (mirror.rs).
-sha2 = "0.10"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
@@ -45,7 +43,7 @@ tracing-subscriber = "0.3"
 gstreamer-base = "0.25"
 glib = "0.22"
 
-# The mirror's free-space check (statvfs, mirror.rs).
+# The free-space check of a recording (statvfs, files.rs).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

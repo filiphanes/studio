@@ -220,12 +220,6 @@ impl Manager {
         self.exts.lock().unwrap().contains_key(id)
     }
 
-    /// Whether `id` has a file namespace here: an extension installed here, or a node admitted to the show (an
-    /// engine on another machine keeps its files on the agents).
-    pub fn has_files(&self, id: &str) -> bool {
-        self.has_extension(id) || self.catalog.is_admitted(id)
-    }
-
     /// The first half of the start: follows what the manager reacts to, reads the extensions folder and puts every
     /// extension's saved state back, starting nothing. The hub announces its state only then (hub.rs).
     pub async fn prepare(&self) -> anyhow::Result<Vec<Arc<Ext>>> {

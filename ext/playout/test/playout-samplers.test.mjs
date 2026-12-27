@@ -68,8 +68,8 @@ test('it runs while its record is on, and changes with it', async () => {
   const samplers = createSamplers({ kv, onChange: () => changes++ });
   kv.put('dmx/effect/3', effect({ source: 'input/cam1' }));
   kv.put('dmx/effect/3/live', { running: true, cycles: 0, at: 0, speedHz: 1 });
-  kv.put('catalog/dmx', { id: 'dmx', admitted: true, manifest: DMX });
-  kv.put('catalog/other', { id: 'other', admitted: false });
+  kv.put('catalog/dmx', { id: 'dmx', manifest: DMX });
+  kv.put('catalog/other', { id: 'other' });
   const off = samplers.watch();
   await off.ready;
   assert.deepEqual(samplers.running().map((s) => s.id), ['px=dmx=effect=3'], 'what runs when playout starts is known at once');
@@ -91,7 +91,7 @@ test('it runs while its record is on, and changes with it', async () => {
   await put('catalog/dmx', undefined);
   assert.deepEqual(samplers.running(), [], 'gone with its extension');
   assert.deepEqual([...kv.watchers].map((w) => w.pattern), ['catalog/*']);
-  await put('catalog/dmx', { id: 'dmx', admitted: true, manifest: DMX });
+  await put('catalog/dmx', { id: 'dmx', manifest: DMX });
   assert.equal(samplers.running().length, 1);
   off();
   assert.equal(kv.watchers.size, 0);

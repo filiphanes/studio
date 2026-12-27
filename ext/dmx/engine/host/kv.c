@@ -184,11 +184,8 @@ static uint64_t ntp64_of_ms(double ms)
     return ((uint64_t)s << 32) | (frac & 0xffffffffu);
 }
 
-static z_timestamp_t stamp(void)
+static z_timestamp_t timestamp(uint64_t t)
 {
-    uint64_t t = ntp64_of_ms(hub_now_ms());
-    if (t <= g_hlc) t = g_hlc + 1;
-    g_hlc = t;
     z_timestamp_t ts;
     memset(&ts, 0, sizeof ts);
     ts.valid = true;
@@ -197,19 +194,26 @@ static z_timestamp_t stamp(void)
     return ts;
 }
 
+static z_timestamp_t stamp(void)
+{
+    uint64_t t = ntp64_of_ms(hub_now_ms());
+    if (t <= g_hlc) t = g_hlc + 1;
+    g_hlc = t;
+    return timestamp(t);
+}
+
 /* A KV key on the wire: the key itself, in the session namespace (the dmx domain has a storage of its own). */
 static void wire_key(char *out, size_t cap, const char *key)
 {
     ns_key(out, cap, key);
 }
 
-uint64_t kv_put_own(const char *key, const char *json)
+static uint64_t put_at(const char *key, const char *json, z_timestamp_t ts)
 {
     char wk[512];
     wire_key(wk, sizeof wk, key);
     z_view_keyexpr_t ke;
     if (z_view_keyexpr_from_str(&ke, wk) < 0) { LOG("bad key %s", wk); return 0; }
-    z_timestamp_t ts = stamp();
     z_owned_bytes_t payload;
     z_bytes_copy_from_str(&payload, json);
     z_owned_encoding_t enc;
@@ -224,20 +228,63 @@ uint64_t kv_put_own(const char *key, const char *json)
     return ts.time;
 }
 
-uint64_t kv_delete_own(const char *key)
+uint64_t kv_put_own(const char *key, const char *json) { return put_at(key, json, stamp()); }
+
+void kv_put_again(const entry_t *e)
+{
+    char *json = kv_json(e);
+    put_at(e->key, json, timestamp(e->rev));
+    free(json);
+}
+
+/* The keys not held, by hash as the cache is. One entry per key ever deleted: a show has few. */
+typedef struct gone { char *key; uint64_t rev; struct gone *next; } gone_t;
+static gone_t *g_gone[NBUCKETS];
+
+static gone_t *gone_find(const char *key)
+{
+    gone_t *g = g_gone[hash(key) % NBUCKETS];
+    while (g && strcmp(g->key, key)) g = g->next;
+    return g;
+}
+
+uint64_t kv_gone_rev(const char *key)
+{
+    gone_t *g = gone_find(key);
+    return g ? g->rev : 0;
+}
+
+void kv_gone(const char *key, uint64_t rev)
+{
+    gone_t *g = gone_find(key);
+    if (!g) {
+        g = calloc(1, sizeof *g);
+        g->key = strdup(key);
+        uint32_t b = hash(key) % NBUCKETS;
+        g->next = g_gone[b];
+        g_gone[b] = g;
+    }
+    if (rev > g->rev) g->rev = rev;
+}
+
+static uint64_t delete_at(const char *key, z_timestamp_t ts)
 {
     char wk[512];
     wire_key(wk, sizeof wk, key);
     z_view_keyexpr_t ke;
     if (z_view_keyexpr_from_str(&ke, wk) < 0) return 0;
-    z_timestamp_t ts = stamp();
     z_delete_options_t opts;
     z_delete_options_default(&opts);
     opts.timestamp = &ts;
     opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     if (z_delete(z_loan(H.session), z_loan(ke), &opts) < 0) LOG("delete %s failed", key);
+    kv_gone(key, ts.time);
     return ts.time;
 }
+
+uint64_t kv_delete_own(const char *key) { return delete_at(key, stamp()); }
+
+void kv_delete_again(const char *key, uint64_t rev) { delete_at(key, timestamp(rev)); }
 
 /* ── requests ───────────────────────────────────────────────────────── */
 int bus_request(const char *key, const char *json, int timeout_ms,

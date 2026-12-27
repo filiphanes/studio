@@ -8,11 +8,11 @@ graphics source once, and the panel (or a cue, or any client) switches what it p
 
 1. **Channels** are players with a name and a kind (**Image**, **Video**, **Audio** or **Mixed**), e.g. **Program** and **Background**, or one
    per screen: `channel/media/<channel>` = `{ name, kind, order? }`, managed in the panel's header. The first start makes `program`.
-2. **In OGraf,** add a source with a media graphic (Image, Video, Audio, Lower clip, Media from URL…) and link its media field to
+2. **In OGraf,** add a source with a media graphic (Media, Lower clip…) and link its media field to
    **Media · <channel> · File**. Link **Loop**, **Volume**, **Speed**, **Start**, **End** and **Position** too if those controls are wanted.
 
 - **The panel only drives the channel.** It never reads OGraf's state, so it does not say whether a source is connected.
-- **Several sources can follow one channel** (Program and Stage, or an image and a video source): they share the file and the transport,
+- **Several sources can follow one channel** (Program and Stage, or a Title card and a Lower clip): they share the file and the transport,
   and only those whose kind matches the item are shown. Play, pause and stop need no link of their own.
 - **Sources on different layers stay independent,** so a Background and a Program channel run together; the exclusive layer numbers of
   OGraf apply as always.

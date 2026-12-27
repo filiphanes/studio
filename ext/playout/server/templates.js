@@ -94,8 +94,8 @@ function pangoColor(color) {
 /**
  * A file the engine reads or writes, as its `studio-file:<ns>/<path>` reference (segments percent-encoded). `file` is
  * a path under the files folder (`ograf/media/clip.mp4`) or the agent URL of one (`/files/ograf/media/clip%20a.mp4`,
- * the form a `media/<ch>/live#file` holds). The engine resolves it under its own files folder, after mirroring a file
- * it reads from the agents (docs/MESH.md "Output nodes"), so the spec is right on any machine. Absolute paths, `..`,
+ * the form a `media/<ch>/live#file` holds). The engine resolves it under its own files folder, and reads
+ * a file that is not there through its agent (docs/MESH.md "Files"), so the spec is right on any machine. Absolute paths, `..`,
  * empty and hidden segments are refused.
  */
 export function studioFile(file) {

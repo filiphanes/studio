@@ -267,8 +267,8 @@ export function createParams({ id, kv, events, properties = {}, warn = console.w
     },
     /** Resolves once every queued request and own write's handlers have run. */
     idle,
-    /** The host's: a storage that restarted gets every key this process holds again (sdk/node/host.js). */
-    rewriteAll: () => state.rewriteAll([`${prefix}**`, ...(channels ? [`channel/${id}/*`] : [])]),
+    /** The host's: what this process holds against what the storage holds (values.js, sdk/node/host.js). */
+    reconcile: (opts) => state.reconcile([`${prefix}**`, ...(channels ? [`channel/${id}/*`] : [])], opts),
     start() {
       return (started ??= (async () => {
         await replay();

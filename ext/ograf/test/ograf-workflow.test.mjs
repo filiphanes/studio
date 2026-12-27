@@ -44,7 +44,7 @@ async function writeFixtures(dir) {
     await fsp.mkdir(path.join(dir, folder), { recursive: true });
     await fsp.writeFile(path.join(dir, folder, `${id}.ograf.json`), JSON.stringify({ id, name: id, ...manifest }));
     await fsp.writeFile(path.join(dir, folder, 'graphic.mjs'), 'export default class extends HTMLElement {}');
-    await fsp.copyFile(path.join(ROOT, 'ograf/graphics/media/thumbnails/image.webp'), path.join(dir, folder, 'thumbnail.webp'));
+    await fsp.copyFile(path.join(ROOT, 'ograf/graphics/media/thumbnails/media-url.webp'), path.join(dir, folder, 'thumbnail.webp'));
   }
 }
 
@@ -144,10 +144,7 @@ test('lyrics changes drive an OGraf source, survive move/rename, and keep source
   assert.equal(second.manifest.schema.properties.colors.type, 'string');
   // A graphic declares the media kind it plays; the media extension keeps no graphic-id list.
   for (const [id, kind] of [
-    ['image', 'image'],
-    ['video', 'video'],
     ['lower-clip', 'video'],
-    ['audio', 'audio'],
     ['media-url', 'any'],
     ['youtube', 'external'],
     ['title-card', 'image'],
@@ -547,7 +544,7 @@ test('parameter writes take a graphic, move and stop it', { timeout: 60_000 }, a
   await until(() => execs('updateAction').some((c) => c.instanceId === first.instanceId && c.params?.data?.text === 'RUNDOWN HELLO'), { what: 'field reaches the graphic' });
 
   // Another key is another source on its own layer.
-  await bus.kv.put('ograf/main/clip/graphic', 'video');
+  await bus.kv.put('ograf/main/clip/graphic', 'media-url');
   await bus.kv.put('ograf/main/clip/playing', true);
   await until(async () => (await byKey('clip'))?.playing === true, { what: 'video source playing' });
   const video = await byKey('clip');
@@ -612,12 +609,12 @@ test('media channels switch only the compatible linked sources and drive transpo
   const state = () => rendererState(bus, 'main');
   const source = async (key) => (await state())?.sources?.[key];
   await request('ograf/@clear', { renderer: 'main', filters: [] });
-  const image = await request('ograf/@load', { renderer: 'main', graphicId: 'image', layer: 1, label: 'Program image' });
-  const video = await request('ograf/@load', { renderer: 'main', graphicId: 'video', layer: 2, label: 'Program video' });
+  const image = await request('ograf/@load', { renderer: 'main', graphicId: 'title-card', layer: 1, label: 'Program image' });
+  const video = await request('ograf/@load', { renderer: 'main', graphicId: 'lower-clip', layer: 2, label: 'Program video' });
   await request('ograf/@rename', { renderer: 'main', graphicInstanceId: image.graphicInstanceId, label: 'Program image' });
   await request('ograf/@rename', { renderer: 'main', graphicInstanceId: video.graphicInstanceId, label: 'Program video' });
   for (const [key, field, value] of [
-    ['program-image', 'file', 'file'],
+    ['program-image', 'image', 'file'],
     ['program-video', 'file', 'file'],
     ['program-video', 'currentTime', 'position'],
     ['program-video', 'loop', 'loop'],

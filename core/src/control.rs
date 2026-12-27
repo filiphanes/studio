@@ -4,8 +4,7 @@
 //! payload, 404, 500).
 //!
 //!   hub/ext/reload     extension id, or no payload to rescan      hub/ext/restart, hub/ext/kill   extension id
-//!   hub/ext/admit      node id → its catalog record: a discovered node becomes loadable (catalog.rs)
-//!   hub/ext/forget     node id: its catalog record goes (a pending node refused, an admitted one retired)
+//!   hub/ext/forget     extension id: its catalog record goes (only an agent that is gone had it)
 //!   hub/show/export, hub/show/import   the show file (show.rs)
 //!   hub/agent/<zid>    what /api/info says of this hub (hub.rs)
 //!
@@ -58,23 +57,17 @@ pub async fn add_control_service(m: Arc<Manager>, catalog: Arc<crate::catalog::C
         }
     })
     .await?;
-    for op in ["admit", "forget"] {
+    svc.serve("hub/ext/forget", move |r: Request| {
         let c = catalog.clone();
-        svc.serve(&format!("hub/ext/{op}"), move |r: Request| {
-            let c = c.clone();
-            async move {
-                let id = id_of(&r);
-                if id.is_empty() {
-                    return Err(Failure::new("invalid", "the payload is the node id"));
-                }
-                if op == "admit" {
-                    return Ok(c.admit(&id).await?);
-                }
-                c.forget(&id).await?;
-                ok()
+        async move {
+            let id = id_of(&r);
+            if id.is_empty() {
+                return Err(Failure::new("invalid", "the payload is the extension id"));
             }
-        })
-        .await?;
-    }
+            c.forget(&id).await?;
+            ok()
+        }
+    })
+    .await?;
     Ok(svc)
 }

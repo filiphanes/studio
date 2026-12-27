@@ -315,30 +315,6 @@ pub async fn follow_hub(bus: Bus) {
     }
 }
 
-/// Writes the engine's keys again once its catalog record (`catalog/<id>`) turns admitted (docs/MESH.md
-/// "Self-description"): run as a service, it wrote them before any agent stored its domain, and those were lost.
-pub async fn follow_admission(bus: Bus, id: String) {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
-    let sub = bus
-        .session
-        .declare_subscriber(format!("catalog/{id}"))
-        .callback(move |s| {
-            let admitted = s.kind() == zenoh::sample::SampleKind::Put
-                && serde_json::from_slice::<serde_json::Value>(&s.payload().to_bytes()).is_ok_and(|v| v.get("admitted") == Some(&serde_json::Value::Bool(true)));
-            let _ = tx.send(admitted);
-        })
-        .await;
-    let Ok(_sub) = sub else { return tracing::warn!("could not follow catalog/{id}") };
-    let mut was = false;
-    while let Some(now) = rx.recv().await {
-        if now && !was {
-            let (n, gone) = rewrite_all(&bus).await;
-            tracing::info!(keys = n, removed = gone, "admitted: wrote the engine's keys again");
-        }
-        was = now;
-    }
-}
-
 /// A message the engine publishes on the bus: a JSON payload (`event/gst/error`), or raw bytes with the encoding
 /// `application/octet-stream` (a tap's JPEG, a meter frame), the way hub clients send a `Uint8Array`
 /// (`public/payload.js`). `subject` is the bus key (Zenoh key expression) it goes to.
@@ -432,11 +408,6 @@ async fn write_key(bus: &Bus, key: &str, value: Option<&serde_json::Value>) -> a
     }
 }
 
-/// Deletes one of the engine's own keys.
-pub async fn delete_key(bus: &Bus, key: &str) -> anyhow::Result<u64> {
-    write_key(bus, key, None).await
-}
-
 /// A refused request: its code (public/codes.js) and message.
 pub type Refusal = (&'static str, String);
 
@@ -486,9 +457,6 @@ pub fn settable(key: &str) -> Result<(), Refusal> {
     let valid = chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#')));
     if !valid || chunks.len() < 2 || chunks[0] != "gst" {
         return Err(("invalid", format!("{key:?} is not a gst key")));
-    }
-    if key == crate::prefetch::KEY {
-        return Ok(());
     }
     if !SET_ROOTS.contains(&chunks[1]) {
         return Err(("read-only", format!("{key} is read-only")));

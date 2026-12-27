@@ -183,6 +183,13 @@ export class Kv {
     return new Timestamp(this._zid, t);
   }
 
+  /** The timestamp of a write: a new one, or the one it had (`revision`), when a storage gets it again. */
+  _timestamp({ at, revision } = {}) {
+    if (revision == null) return this._stamp(at);
+    this._observeRevision(revision);
+    return new Timestamp(this._zid, BigInt(revision));
+  }
+
   _observe(ts) {
     const t = ts?.getNtp64();
     if (t > this._hlc) this._hlc = t;
@@ -238,21 +245,24 @@ export class Kv {
     return this._observed(key, undefined, opts, () => this._track(ownerOf(key) == null ? this._remove(key) : this._set(key, undefined, opts)));
   }
 
-  /** The owner's own write (and a document's): a put stamped by this writer. Never for another node's key. */
-  write(key, value, { at } = {}) {
+  /**
+   * The owner's own write (and a document's): a put stamped by this writer. Never for another node's key. With
+   * `revision` it is a write made before, put again as it was: a storage that has a newer one keeps that.
+   */
+  write(key, value, opts) {
     if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
-    return this._track(this._write(key, value, at));
+    return this._track(this._write(key, value, opts));
   }
 
   /** The owner's own delete (and a document's), stamped like a write. */
-  remove(key, { at } = {}) {
-    return this._track(this._remove(key, at));
+  remove(key, opts) {
+    return this._track(this._remove(key, opts));
   }
 
-  async _write(key, value, at) {
+  async _write(key, value, opts) {
     this._checkKey(key);
     const session = await this._online();
-    const timestamp = this._stamp(at);
+    const timestamp = this._timestamp(opts);
     const q = qos('state');
     // A value is JSON; raw bytes another client stored stay raw bytes when they are edited.
     const { data, encoding } = value instanceof Uint8Array ? encodePayload(value) : { data: encodeJSON(value), encoding: JSON_ENCODING };
@@ -260,12 +270,13 @@ export class Kv {
     return { ok: true, revision: revisionOf(timestamp) };
   }
 
-  async _remove(key, at) {
+  async _remove(key, opts) {
     this._checkKey(key);
     const session = await this._online();
     const q = qos('state');
-    await session.delete(this.wire(key), { timestamp: this._stamp(at), congestionControl: q.congestionControl, priority: q.priority });
-    return { ok: true };
+    const timestamp = this._timestamp(opts);
+    await session.delete(this.wire(key), { timestamp, congestionControl: q.congestionControl, priority: q.priority });
+    return { ok: true, revision: revisionOf(timestamp) };
   }
 
   /**
@@ -320,6 +331,18 @@ export class Kv {
   /** The storage's current keys matching a pattern, read from the hub (not the watch cache). */
   async keys(pattern = '**') {
     return [...new Set((await this._read(pattern)).map((e) => e.key))];
+  }
+
+  /** Who wrote what the storage holds, and when: Map key → { revision, own } (own: by this client), the newest per key. */
+  async stamps(pattern) {
+    const me = this._zid.toString();
+    const out = new Map();
+    for (const { key, sample } of await this._read(pattern)) {
+      const ts = sample.timestamp();
+      const revision = revisionOf(ts);
+      if (!out.has(key) || newerRevision(revision, out.get(key).revision)) out.set(key, { revision, own: ts?.getId().toString() === me });
+    }
+    return out;
   }
 
   async fetch(key) {

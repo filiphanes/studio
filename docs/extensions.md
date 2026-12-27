@@ -138,8 +138,9 @@ other examples, and [MESH.md](MESH.md) "What is built" has the reasons.
   says nothing about the agent. Under systemd, run the agent with `KillMode=process`, so its crash does not take the backends
   with it.
 - **After an agent's restart:** your Zenoh client reconnects on its own (same port), but the new agent's KV holds only what was
-  saved to disk. When a new `svc/studio-agent/<zid>` token appears, write every key you own again and remove the stored ones you
-  no longer hold. You are their only writer, so your values are the truth.
+  saved to disk. When a new `svc/studio-agent/<zid>` token appears, put every key you own there again, each with the timestamp it
+  was written with, and your deletions with theirs. If the storage holds a newer write than yours, another instance ran while you
+  were away: exit, and start over from the storage ([MESH.md](MESH.md) "Newest wins"). The Node host does all this.
 - **Logs:** stdout and stderr go to `data/run/<id>.out.log` and `.err.log`, which the agent follows into its log, stderr as
   errors (✖); a stderr line starting with `⚠ ` is a warning (the Node host's `console.warn` and `ctx.warn` write those). The last
   stderr lines become `lastError` when the process crashes.
@@ -634,18 +635,12 @@ backend on air; turning it on picks up files saved from then on, and it stays on
 absolute URL (`"panels": [{ "id": "console", "module": "http://device.local/ui.js", "icon": "panel" }]`) and its catalogs; the shell
 imports the module from there like any other panel.
 
-### Self-description and the catalog
+### The catalog
 
-Every Node backend describes itself over Zenoh from the start (`sdk/node/describe.js`): `<id>/@info`, `<id>/@manifest` (resolved, with
-`panels`, `locales` and `layouts`) and `<id>/@ui/<path>` (a file of its folder, never the backend's source). The engines answer from
-a copy their build puts in the binary (`sdk/node/describe-bundle.mjs`). So a backend can run on a machine whose agent does not have
-its folder: an operator admits it, and stations load its panels through any agent. [MESH.md](MESH.md) "Self-description" has the
-whole protocol.
-
-- `hash` fingerprints the folder: the paths, sizes and modification times of its files, leaving out hidden entries, `node_modules`
-  and the top-level `engine`, `bin`, `test`, `third_party` and `target` folders. The hub computes the same value for the folders it
-  installed.
-- Stations never read a folder: they read `catalog/<id>` = `{ id, hash, version, admitted, manifest, agent | info }`.
+Stations never read a folder: they read `catalog/<id>` = `{ id, hash, version, manifest, agent }`, which the agent that installed the
+extension writes, and load its files through any agent. [MESH.md](MESH.md) "The catalog" has the whole protocol. `hash` fingerprints the
+folder: the paths, sizes and modification times of its files, leaving out hidden entries, `node_modules` and the top-level `engine`,
+`bin`, `test`, `third_party` and `target` folders.
 
 ## The bus
 
@@ -738,7 +733,7 @@ extension's key is changed with a `set/<key>` request its owner answers, a docum
 | --- | --- |
 | `hub/ext/reload` | extension id, or `null` to rescan the extensions folder |
 | `hub/ext/restart`, `hub/ext/kill` | extension id (kill = SIGKILL, to test crash recovery) |
-| `hub/ext/admit`, `hub/ext/forget` | `{ id }`: let a node of no agent's folder into the show, take its record out |
+| `hub/ext/forget` | `{ id }`: take the record of an extension that only a departed agent had out of the catalog |
 | `hub/show/export` | none → the show file: the saved state of the whole show as one JSON document |
 | `hub/show/import` | that document → `{ ok, keys }` |
 | `clock/time` | none → `{ t, by }`: the elected clock's show time in ms (µs precision) and its zid |

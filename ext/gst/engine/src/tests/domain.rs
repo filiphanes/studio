@@ -544,47 +544,18 @@ fn shutdown_stops_every_pipeline_inline() {
 }
 
 #[tokio::test]
-async fn a_producer_naming_files_is_built_once_they_are_current() {
+async fn a_producer_reads_the_files_it_names_from_the_files_folder() {
     gst::init().unwrap();
     let root = std::env::temp_dir().join(format!("gst-domain-files-{}", std::process::id()));
     std::fs::create_dir_all(root.join("ograf")).unwrap();
     std::fs::write(root.join("ograf/still.png"), b"not really a png").unwrap();
-    let (mut engine, mut writes, mut inputs) = engine_with_inputs();
-    engine.set_mirror(Arc::new(Mirror::new(root.clone(), None)));
-    let mut ready = None;
+    let (mut engine, _writes, _inputs) = engine_with_inputs();
+    engine.files.root = root.clone();
 
-    // Present locally (no bus here): loading, then built on the files folder.
     let key = UnitKey::Producer("ly=a".into());
-    let spec = json!({ "id": "ly=a", "pipeline": r#"filesrc location="studio-file:ograf/still.png" ! fakesink"#, "has_video": false, "has_audio": false });
-    engine.set(key.clone(), spec);
-    let loading = drain(&mut writes);
-    assert!(
-        loading.iter().any(|w| matches!(w, Write::Put { key: k, value } if k == "gst/producer/ly=a/status" && value["state"] == "loading" && value["files"] == json!(["ograf/still.png"]))),
-        "{loading:?}"
-    );
-    assert!(engine.units[&key].fetching && engine.units[&key].live.is_none());
-    let mirrored = tokio::time::timeout(Duration::from_secs(5), inputs.recv()).await.unwrap().unwrap();
-    engine.handle(mirrored, &mut ready).await;
-    let unit = &engine.units[&key];
-    assert!(!unit.fetching && unit.live.is_some(), "built once its file is current");
+    engine.set(key.clone(), json!({ "id": "ly=a", "pipeline": r#"filesrc location="studio-file:ograf/still.png" ! fakesink"#, "has_video": false, "has_audio": false }));
+    assert!(engine.units[&key].live.is_some());
     engine.remove(&key);
-
-    // Missing everywhere: an error, retried later (it may be uploaded).
-    let gone = UnitKey::Producer("ly=b".into());
-    engine.set(gone.clone(), json!({ "id": "ly=b", "pipeline": r#"uridecodebin3 uri="studio-file:ograf/none.mp4""# }));
-    loop {
-        let input = tokio::time::timeout(Duration::from_secs(5), inputs.recv()).await.unwrap().unwrap();
-        let done = matches!(input, Input::Mirrored { .. });
-        engine.handle(input, &mut ready).await;
-        if done {
-            break;
-        }
-    }
-    assert_eq!(
-        status_message(&drain(&mut writes), "gst/producer/ly=b/status").as_deref(),
-        Some("file ograf/none.mp4: no agent has it")
-    );
-    assert!(engine.units[&gone].errored);
 
     // A malformed reference is refused before anything is built (and by a set request).
     assert!(check_set("gst/producer/ly=c", Some(&json!({ "id": "ly=c", "pipeline": r#"uridecodebin3 uri="studio-file:../x""# }))).is_err());

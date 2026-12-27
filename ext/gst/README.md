@@ -85,32 +85,8 @@ zid, runs.
 The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all four namespaces is
 in the engine.
 
-### Running as a service
-
-On a dedicated video machine the engine runs as an operating-system service instead of being started by the
-agent (docs/MESH.md "Local launch"). `studio-gst.service` (systemd, one instance per node name:
-`systemctl enable --now studio-gst@video-a`) and `studio.gst.plist` (a launchd user agent, so screen
-outputs can open windows) start `gst-host` with:
-
-| variable | value |
-| --- | --- |
-| `STUDIO_ZENOH_URL` | the agent on the same machine, `tcp/127.0.0.1:7447` |
-| `STUDIO_GST_NODE` | the node name, e.g. `video-a` |
-| `STUDIO_HTTP_URL` | the same agent's HTTP address, `http://127.0.0.1:8080` (relative page URLs load from it) |
-| `STUDIO_NAMESPACE` | the show's namespace, when the agents use one |
-| `STUDIO_FILES_DIR` | the same agent's files folder: `studio-file:` references resolve there, and the copies the engine mirrors are served by that agent too |
-| `STUDIO_FILES_RESERVE_MB` | free space the copies leave on that disk, 1024 when unset |
-| `STUDIO_FILES_CACHE_MB` | the most the copies may take together; unset, only the free space limits them |
-
-No agent needs the `gst` folder installed: the engine carries its manifest, panels and locales in its binary (`build.rs`
-runs `sdk/node/describe-bundle.mjs`; `src/describe.rs` answers `gst/@info`, `gst/@manifest` and `gst/@ui/**`), and an
-operator admits it (docs/MESH.md "Self-description"). An agent that does have the folder installed publishes the record from
-its folder instead: keep the extension disabled there, so it does not start a second engine.
-
-The engine writes its keys again when it is admitted (`kv::follow_admission`; what it wrote before was not stored) and when
-an agent's storage comes back (`kv::follow_hub`): every key it holds, the specs it only read at start included, and it
-deletes the stored keys of its node that it no longer holds. Its service manager stops it: a put to `ext/gst/@shutdown`
-names the pid and agent of the engine it stops (`{ pid, agent }`), and a service has no agent.
+The engine writes its keys again when an agent's storage comes back (`kv::follow_hub`): every key it holds, the specs it only
+read at start included, and it deletes the stored keys of its node that it no longer holds.
 
 ## Writes
 
@@ -123,14 +99,14 @@ too).
   refused (`unsupported`).
 - **Refused:** `invalid` for a bad key or JSON, or a spec that does not parse or validate (the checks the engine runs before
   it builds anything: its fields, its id against its key, its `studio-file:` references); `read-only` for a status record or
-  a key outside `producer`, `channel`, `consumer`, `capture`, `sampler` and `prefetch`; `exists` for a `create` of a key that holds a
+  a key outside `producer`, `channel`, `consumer`, `capture` and `sampler`; `exists` for a `create` of a key that holds a
   value; `not-leader` for a controller that does not lead. That is fencing (`fence.rs`): while the spec's `owner` has leader
   tokens `lead/<owner>/<rank>/<zid>`, the request must carry `lead=<zid>` of the elected one, which the Node SDK adds for its
   leader.
 - **A valid spec that cannot be built** (an unknown element, a device that is gone) is reported in its status record. A
   request that wants that in its reply adds `settle=<ms>` (at most 30000; `kv.put(key, spec, { settle })`): the reply waits
   until the unit's status for this write is `playing`, `paused`, `idle` or `error`, and adds `status` (that record) and
-  `settled` (false when the wait ran out, with the last status of the write so far, such as `loading`, or null). Other
+  `settled` (false when the wait ran out, with the last status of the write so far, or null). Other
   requests are not held up meanwhile. Each unit status names the spec revision it describes (`revision`), and a write of the
   same spec again gets a status with its revision too.
 - **Below a spec** a client may write `/transport` and `/volume` (producers) and the runtime records
@@ -142,30 +118,15 @@ too).
 A spec names a file as `studio-file:<ns>/<path>` (segments percent-encoded), e.g.
 `uridecodebin3 uri="studio-file:ograf/media/clip%20a.mp4"` or `filesink location="studio-file:recordings/main.ts"`.
 The engine resolves it under its own files folder (`STUDIO_FILES_DIR`, else `files` in its working folder): to a path for a
-`location` property, to a `file://` URI for any other (`mirror.rs`). How agents hold and serve files is in docs/MESH.md
+`location` property, to a `file://` URI for any other (`files.rs`). How agents hold and serve files is in docs/MESH.md
 "Files".
 
-- **Producers read** what they name. Before a Producer is built, its status is `loading` with the `files` it names, and
-  each file is brought up to date from the agents' `@files/<agent>` service: the agent with the newest copy answers, and a
-  local file of another size or time is replaced by it (copied by ranges, checked against the source's SHA-256, then
-  given the source's time, which for an upload is on the show clock).
-  - With no agent answering, the local copy is used.
-  - A file no agent has is an error in the unit's status, retried after 2, 5, then 10 s.
-- **Consumers write** what they name: the engine makes the folder.
-- **Prefetch.** `gst/<node>/prefetch` = `{ "folders": ["ograf/media", …] }` (set like a spec; `<ns>/<path>` folders, at
-  most 32) names folders the engine keeps copied ahead (`prefetch.rs`): every file under them on any agent, subfolders to
-  8 levels, again when an agent announces a change in them (`event/<ns>/file`) and once a minute. A clip taken to
-  program from there plays at once instead of waiting in `loading`. `gst/<node>/prefetch/status` is
-  `{ state: copying | current | error, folders, files, bytes, copied, failed, since }`.
-- **The copies are a cache** (`mirror.rs`), listed in `.studio-mirror.json` in the files folder. A file that is not on that
-  list is never evicted or removed.
-  - A copy follows its source: an agent's `event/<ns>/file` for it (or a check every 10 minutes) asks the agent it
-    came from, and a new version is copied again. A copy is removed only when that agent answers that the file is gone
-    and no other agent has that version. An agent that does not answer removes nothing, so a split never deletes media.
-  - Before a copy, the disk keeps `STUDIO_FILES_RESERVE_MB` (1024) free, and the copies stay within
-    `STUDIO_FILES_CACHE_MB` when it is set. The copies used longest ago are evicted
-    first, never one a unit names, one in a prefetched folder, or the last copy of its version. When nothing can go,
-    the unit's error is `not enough disk space: …`.
+- **Producers read** what they name: this machine's copy, else through the agent (`STUDIO_HTTP_URL` + `/files/<ns>/<path>`), which
+  streams it from the agent that has it and keeps nothing. A file no agent has is an error in the unit's status, retried
+  after 2, 5, then 10 s. The agents copy the library's folders and those of `config/files`, so what must play with every other
+  machine gone belongs there.
+- **Consumers write** what they name: the engine makes the folder. A recording by track stops when the disk has less than
+  `STUDIO_FILES_RESERVE_MB` (1024) free.
 
 ## How units run
 
@@ -387,7 +348,7 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   segment stop, on a first record and on any change of `paused`, `position`, `startedAt` or `speed`. A change
   of `loop`, `start`, `end` or `duration` is kept for the drift check and the limit, and does not seek by
   itself. A seek the Producer cannot take yet (no pipeline, a state change under way, no hub clock sample, spec
-  state `null`, a Producer still `loading` its files, a source that has not delivered) is pending: it runs when the
+  state `null`, a source that has not delivered) is pending: it runs when the
   pipeline settles in PAUSED or PLAYING, when the source delivers, or on the next tick. A seek the pipeline refuses is
   retried every 20 ms, up to 10 times, then on each tick: a live source refuses every seek.
 - **Building with a transport.** A Producer whose transport exists when it is built starts at PAUSED; once its source has
@@ -832,9 +793,7 @@ port, a temporary home; `HUB_BIN` names another) and are skipped when `bin/<goos
   replayed from KV (the test writes nothing after the kill), and frames flow again. It also opens a 640×360 window and then a
   full-screen one and checks them on screen with `test/windows.swift` (macOS; skipped without a window server). A run
   takes about 12 s.
-- **`gst-mirror`** runs two agents: a file only one of them has, a newer upload, a missing file, the first agent gone, a merged
-  listing, a prefetched folder kept copied through an upload, a copy evicted to make room, and a copy removed after its source
-  was deleted.
+- **`gst-files`** runs two agents: a file only the other one has, a missing file, and the machine's own copy with the other agent gone.
 - **`gst-survive`**: an engine that outlives its agent writes what it holds into the next agent's storage.
 - **`gst-health`**: the frame gauge, and frames that keep coming when every input is gone.
 - **`gst-latency`**: see [Delay](#delay).

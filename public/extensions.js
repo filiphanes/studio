@@ -1,18 +1,17 @@
 /**
  * Extensions in the browser and the one catalog of what they offer: the catalog domain (`catalog/<id>`: each
- * admitted node's resolved manifest and the `hash` of its UI, core/src/catalog.rs) merged with the live
+ * extension's resolved manifest and the `hash` of its UI, core/src/catalog.rs) merged with the live
  * `ext/<id>/<agent>` status each agent writes for its instance of the extension (extensionStatus merges those of the
  * live agents: public/agent-records.js). Panels, outputs and commands are derived, never copied into KV.
- * A node's UI loads through the agents' gateway (`/n/<id>/…`), cache-busted by its hash. A backend is online while
+ * An extension's UI loads through the agents' gateway (`/n/<id>/…`), cache-busted by its hash. A backend is online while
  * its service token `svc/<id>/<zid>` is (declared once it is activated; the token goes with its session); the
- * status record is its history (restarts, lastError). A node that is no extension of any agent has no status
- * record: it is `remote` while its token is up and `offline` otherwise. A discovered node that is not admitted yet
- * is only listed by pendingNodes(): nothing of it loads.
+ * status record is its history (restarts, lastError). Without a status record of
+ * a live agent an extension is `remote` while its token is up and `offline` otherwise.
  *
  *   extensionInfo(id) / extensionStatus(id) / extensionList() / extensionTitle(id) / extensionOnline(id) / stationAgent()
  *   extensionPanels() / extensionPanel(id) / extensionOutputs() / extensionCommands() / commandTitle(id)
  *   onExtensionsChange(fn) / contributions(point) / extensionsReady
- *   pendingNodes() → [{ id, info }]   admitNode(id) / forgetNode(id)
+ *   forgetExtension(id)
  *
  * The merged records and each function's fields: docs/extensions.md "The extension model".
  */
@@ -24,8 +23,7 @@ import { AGENT_TOKENS, agentZid, isLive } from './agent-records.js';
 const statuses = new Map(); // id → Map(agent → ext/<id>/<agent> KV value: that agent's launch status)
 const agents = new Set(); // the live agents' zids (svc/studio-agent/<zid>): only their records count
 const ready = new Map(); // service name → its live tokens (svc/<name>/<zid>); an extension's backend is svc/<id>/*
-const records = new Map(); // id → catalog/<id> (admitted)
-const pending = new Map(); // id → catalog/<id> (not admitted)
+const records = new Map(); // id → catalog/<id>
 const listeners = new Set();
 
 // The panel catalog is derived from records + statuses + the active locale + loaded catalogs; a render
@@ -278,19 +276,14 @@ export function contributions(point) {
   return out;
 }
 
-/** Discovered nodes not admitted yet: [{ id, info }] (the Extensions panel offers to admit them). */
-export const pendingNodes = () => [...pending.values()].map((r) => ({ id: r.id, info: isObj(r.info) ? r.info : {} })).sort((a, b) => a.id.localeCompare(b.id));
-/** Admits a discovered node (an agent fetches its manifest into the catalog) or forgets one. */
-export const admitNode = (id) => bus.request('hub/ext/admit', { id }, { timeout: 15_000 });
-export const forgetNode = (id) => bus.request('hub/ext/forget', { id }, { timeout: 10_000 });
+/** Removes the record of an extension that only an agent that is gone had installed. */
+export const forgetExtension = (id) => bus.request('hub/ext/forget', { id }, { timeout: 10_000 });
 
 const catalogWatch = bus.kv.watch('catalog/*', (key, value) => {
   const id = key.slice('catalog/'.length);
   const prev = records.get(id);
   records.delete(id);
-  pending.delete(id);
-  if (isObj(value) && value.admitted === true) records.set(id, value);
-  else if (isObj(value)) pending.set(id, { ...value, id });
+  if (isObj(value)) records.set(id, value);
   invalidatePanels();
   const rec = records.get(id);
   // Titles of everything the extension declares are in its catalogs: load them with the manifest.

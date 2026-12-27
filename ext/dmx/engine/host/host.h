@@ -19,9 +19,8 @@
  *               clock, events, requests
  *   lead.c      which of the show's engines runs: the liveliness tokens and the election
  *   schema.c    the manifest's property schemas: matching, validation
- *   records.c   KV keys ↔ tree paths: records, live keys, cascades, live/status outputs
+ *   records.c   KV keys ↔ the show model: records, live keys, cascades, live/status outputs
  *   commands.c  set/dmx/<key>, dmx/@program and dmx/@command/<id>
- *   describe.c  <id>/@info and <id>/@manifest (no UI: the agents serve it)
  */
 #ifndef DMX_HOST_H
 #define DMX_HOST_H
@@ -30,7 +29,8 @@
 #include <stddef.h>
 #include <zenoh-pico.h>
 
-#include "tree_priv.h"
+#include "tree.h"
+#include "dmx_show_internal.h"
 #include "yyjson.h"
 
 /* ── the KV cache: every dmx/ key this process knows ───────────────── */
@@ -39,6 +39,8 @@ typedef struct entry {
     yyjson_doc *doc;       /* the validated, normalized value (NULL: not JSON) */
     uint64_t    rev;       /* revision (NTP64) of the value                */
     int         output;    /* a read-only output this process writes       */
+    uint64_t    stored;    /* the storage's revision of it, 0 for none (compare_stored)   */
+    int         missed;    /* reads in a row that did not find it, though it had been put */
     struct entry *next;
 } entry_t;
 
@@ -61,6 +63,12 @@ void     kv_free_keys(char **keys, int n);
    Both return the write's revision. */
 uint64_t kv_put_own(const char *key, const char *json);
 uint64_t kv_delete_own(const char *key);
+/* The same with the time a write had (rev): a storage that has a newer one keeps that. */
+void     kv_put_again(const entry_t *e);
+void     kv_delete_again(const char *key, uint64_t rev);
+/* Keys not held: the revision up to which they are known not to be (deleted here, or not taken at the start); 0: unknown. */
+void     kv_gone(const char *key, uint64_t rev);
+uint64_t kv_gone_rev(const char *key);
 void     kv_note_rev(uint64_t rev);           /* advance the HLC */
 
 /* event/dmx/<name>: { level, message, code, address, time } */
@@ -91,6 +99,7 @@ typedef struct {
     char     best[96];         /* the elected engine's token */
     char     running[64];      /* another engine that runs (its service token), "" when there is none */
     unsigned drops;            /* grows when the link to the hub is lost */
+    unsigned ran;              /* grows when another engine is seen running */
     unsigned news;             /* grows when a hub appears or another engine that ran stops: time to write the keys again */
 } lead_t;
 /* Follows the tokens and declares this engine's own one. */
@@ -104,6 +113,8 @@ typedef struct {
     int         read_only;
     int         persist;       /* 0: "persist": false */
 } prop_t;
+/* manifest.json as the build found it (Makefile), for an engine that no agent started. */
+extern const char BUILTIN_MANIFEST[];
 /* The manifest's text (`path` names it in errors). */
 int  schema_load(const char *path, const char *json, size_t len, char *err, size_t errcap);
 prop_t schema_prop(const char *key);
@@ -164,7 +175,7 @@ const char *local_key(const char *key);
 typedef struct {
     z_owned_session_t session;
     char  ns[64];              /* STUDIO_NAMESPACE ("" when none) */
-    char  ext_dir[1024];       /* the extension folder (its manifest.json), "" for a service run */
+    char  ext_dir[1024];       /* the extension folder (its manifest.json), "" when no agent started it */
     char  version[32];
     char  svc_id[40];          /* the session's Zenoh id: the service token svc/dmx/<id> */
     tree_ctx_t *tree;

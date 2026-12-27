@@ -30,9 +30,9 @@ pub async fn serve_public(hub: &Hub, req: &HeaderMap, head: bool, path: &str) ->
     serve(hub, req, head, &public, &p, "").await
 }
 
-/// The gateway, /n/<id>/<rest> (docs/MESH.md "The HTTP gateway"): a node's UI files. An extension installed here is
-/// served from its folder (not its backend source); an admitted node from elsewhere from the catalog cache, which
-/// fetches a file from the node (`<id>/@ui/<rest>`) the first time (catalog.rs). Nothing of a pending node.
+/// The gateway, /n/<id>/<rest> (docs/MESH.md "The HTTP gateway"): an extension's UI files. One installed here is served
+/// from its folder (not its backend source), one that only another agent has from the catalog cache, which fetches a
+/// file from that agent (`<id>/@ui/<rest>`) the first time (catalog.rs).
 pub async fn serve_node(hub: &Hub, req: &HeaderMap, head: bool, id_and_rest: &str) -> Response<Body> {
     let decoded = decode_path(id_and_rest);
     let (id, rest) = decoded.split_once('/').unwrap_or((decoded.as_str(), ""));

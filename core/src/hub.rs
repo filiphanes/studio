@@ -77,7 +77,7 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     let domains = crate::router::Domains::new(&router, &cfg);
 
     let pers = Persist::new(cfg.data_dir.join("state"), cfg.save_every, crate::persist::Replicas { on: cfg.kv_replicate, retention: cfg.retention }, kv.clone());
-    let catalog = crate::catalog::Catalog::new(cfg.clone(), kv.clone(), domains.clone(), pers.clone());
+    let catalog = crate::catalog::Catalog::new(cfg.clone(), kv.clone());
     let ext = Manager::new(cfg.clone(), kv.clone(), pers.clone(), domains.clone(), catalog.clone());
     // A signal during startup (the reconnect wait after a crash can take seconds) cuts it short at once; the stop
     // itself runs when startup is over.
@@ -139,13 +139,13 @@ pub async fn run(mut cfg: Config, stop: impl std::future::Future<Output = ()> + 
     // which it already holds, so restoring arms no save.
     pers.start().await?;
     let found = ext.prepare().await?;
-    // Nodes on the mesh, and the admitted ones' storages: after the scan, which tells installed extensions apart.
-    catalog.start().await?;
+    // After the scan, which says what is installed.
+    catalog.start().await;
     // The hub's name says its state is back: every domain has its storage and its saved keys. A client takes this
     // storage's word for a missing key only from here on (public/bus-client.js), so nothing on air vanishes while a
     // crashed hub comes back, and a backend that outlived the last run writes its keys again.
     control.name("studio-agent").await?;
-    // The files folder on the bus, for the output nodes that mirror media from it.
+    // The files folder on the bus, for the agents that copy or stream media from it.
     hub.files.serve_bus(&cfg.name).await?;
     // What was deleted is kept for a day, or until its space is needed.
     tokio::spawn({

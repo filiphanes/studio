@@ -1,12 +1,12 @@
-/* records.c — KV keys ↔ tree paths (see host.h, ext/dmx/README.md).
+/* records.c — KV keys ↔ the show model (see host.h, ext/dmx/README.md).
  *
- * One record per show object (dmx/fixture/5 → /fixture/5/…), diffed
- * against the previous record so only changed fields reach the tree (a
- * renamed fixture does not recompile) and removed list items are deleted.
- * Live keys apply at once. A record the tree refuses is rolled back (the
- * previous record re-applied, or the new object deleted), reported as
- * event/dmx/error and put back in KV with compare-and-set. */
+ * One record per show object, compared with the previous one so only changed
+ * fields are written (a renamed fixture does not recompile). Live keys apply at
+ * once. A record that is refused is rolled back (the previous record re-applied,
+ * or the new object deleted), reported as event/dmx/error and put back in KV with
+ * compare-and-set. */
 #include "host.h"
+#include "artnet.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -135,7 +135,7 @@ int rec_rank(const char *key)
     }
 }
 
-/* ── tree application ───────────────────────────────────────────────── */
+/* ── records into the model ─────────────────────────────────────────── */
 static char g_err[256];
 static int g_failed;
 
@@ -149,26 +149,6 @@ static const char *P(const char *fmt, ...)
     vsnprintf(b, sizeof buf[0], fmt, ap);
     va_end(ap);
     return b;
-}
-
-static void ap(const char *path, tree_val_t v)
-{
-    if (g_failed) return;
-    char e[200];
-    if (tree_apply(H.tree, path, &v, e, sizeof e) < 0) {
-        g_failed = 1;
-        snprintf(g_err, sizeof g_err, "%s", e);
-    }
-}
-
-static void del(const char *path)
-{
-    if (g_failed) return;
-    char e[200];
-    if (tree_delete(H.tree, path, e, sizeof e) < 0) {
-        g_failed = 1;
-        snprintf(g_err, sizeof g_err, "%s", e);
-    }
 }
 
 static void failf(const char *fmt, ...)
@@ -193,14 +173,48 @@ static long long I(yyjson_val *o, const char *k) { return jint(o, k, 0); }
 static int B(yyjson_val *o, const char *k) { return jbool(o, k, 0); }
 static const char *S(yyjson_val *o, const char *k) { return jstr(o, k, ""); }
 
-#define AP_STR(path, k)  do { if (changed(o, n, k)) ap(path, tree_str(S(n, k))); } while (0)
-#define AP_NUM(path, k)  do { if (changed(o, n, k)) ap(path, tree_num(N(n, k))); } while (0)
-#define AP_INT(path, k)  do { if (changed(o, n, k)) ap(path, tree_int(I(n, k))); } while (0)
-#define AP_BOOL(path, k) do { if (changed(o, n, k)) ap(path, tree_bool(B(n, k))); } while (0)
+/* Take a field of `n` over where it differs from `o` (NULL: every field): 1 when it did. */
+#define NUM(dst, k)  (changed(o, n, k) ? ((dst) = (float)N(n, k), 1) : 0)
+#define INT(dst, k)  (changed(o, n, k) ? ((dst) = I(n, k), 1) : 0)
+#define BOOL(dst, k) (changed(o, n, k) ? ((dst) = B(n, k), 1) : 0)
+#define STR(dst, k)  (changed(o, n, k) ? (snprintf(dst, sizeof(dst), "%s", S(n, k)), 1) : 0)
+#define INT_IN(dst, k, lo, hi) (changed(o, n, k) && in_range(n, k, lo, hi) ? ((dst) = I(n, k), 1) : 0)
+#define NAME(k, names) name_at(names, sizeof names / sizeof *names, k, S(n, k))
+#define ENUM(dst, k, names) (changed(o, n, k) && NAME(k, names) >= 0 ? ((dst) = NAME(k, names), 1) : 0)
+
+/* The words of the records, each at the value of its enum in dmx_show.h / dmxe.h. */
+static const char *const BLENDS[] = { [DMX_BLEND_LTP] = "ltp", [DMX_BLEND_HTP] = "htp", [DMX_BLEND_MIN] = "min", [DMX_BLEND_MULT] = "mult" };
+static const char *const CL_MODES[] = { [DMX_CL_NORMAL] = "normal", [DMX_CL_CHASER] = "chaser", [DMX_CL_SOLO] = "solo", [DMX_CL_OVERRIDE] = "override" };
+static const char *const TRACKS[] = { [DMX_TRACK_NONE] = "none", [DMX_TRACK_CUELIST] = "cuelist", [DMX_TRACK_CALL] = "call" };
+static const char *const RESOLUTIONS[] = { [DMX_RES_8BIT] = "8bit", [DMX_RES_16BIT] = "16bit" };
+static const char *const TARGETS[] = { [DMX_SEL_FIXTURE] = "fixture", [DMX_SEL_GROUP] = "group" };
+static const char *const EFF_MODES[] = { [DMX_EFF_RELATIVE] = "relative", [DMX_EFF_ABSOLUTE] = "absolute", [DMX_EFF_ATTRACTED] = "attracted", [DMX_EFF_SCALE] = "scale" };
+static const char *const EFF_DIRS[] = { [DMX_EFF_FORWARD] = "forward", [DMX_EFF_BACKWARD] = "backward", [DMX_EFF_BOUNCE] = "bounce", [DMX_EFF_STILL] = "still" };
+static const char *const EFF_COLORS[] = { [DMX_EFF_NO_COLOR] = "none", [DMX_EFF_RED] = "red", [DMX_EFF_GREEN] = "green", [DMX_EFF_BLUE] = "blue", [DMX_EFF_WHITE] = "white", [DMX_EFF_LEVEL] = "level" };
+static const char *const CURVES[] = {
+    [DMXE_CURVE_SMOOTH] = "smooth", [DMXE_CURVE_SINE] = "sine", [DMXE_CURVE_TRIANGLE] = "triangle", [DMXE_CURVE_RAMP] = "ramp",
+    [DMXE_CURVE_SQUARE] = "square", [DMXE_CURVE_COSINE] = "cosine", [DMXE_CURVE_RAMP_DOWN] = "ramp-down", [DMXE_CURVE_BOUNCE] = "bounce",
+    [DMXE_CURVE_RANDOM] = "random", [DMXE_CURVE_NOISE] = "noise", [DMXE_CURVE_SQUARE_PWM] = "square-pwm",
+};
+static const char *const PROTOCOLS[] = { "artnet", "sacn", "both" };
+
+static int name_at(const char *const *names, size_t count, const char *k, const char *name)
+{
+    for (size_t i = 0; i < count; i++) if (names[i] && !strcmp(names[i], name)) return (int)i;
+    failf("%s: unknown value \"%s\"", k, name);
+    return -1;
+}
+
+static int in_range(yyjson_val *n, const char *k, long long lo, long long hi)
+{
+    long long v = I(n, k);
+    if (v < lo || v > hi) failf("%s %lld is out of range (%lld..%lld)", k, v, lo, hi);
+    return v >= lo && v <= hi;
+}
 
 static dmx_show_t *SHOW(void) { return tree_show(H.tree); }
 
-/* The fmt for a cue id in a path or a key ("2", "1.5"). */
+/* A cue id as it is in a key ("2", "1.5"). */
 static const char *cue_str(double c)
 {
     static char buf[4][32];
@@ -213,8 +227,7 @@ static const char *cue_str(double c)
 
 /* A cue's values: set what is new or changed, delete what the model has and
    the record no longer lists. Both lists sorted, so a full show's cue is one
-   walk over them. `model` is a copy; `base` is the caller's own buffer: P's
-   are used again in the loop. */
+   walk over them. `model` is a copy. */
 typedef struct { chan_val_t v; size_t at; } listed_t;
 
 static int cmp_channel(const chan_val_t *a, const chan_val_t *b)
@@ -231,8 +244,10 @@ static int cmp_listed(const void *a, const void *b)
     return c ? c : x->at < y->at ? -1 : 1;
 }
 
-static void apply_values(const char *base, yyjson_val *nv, const chan_val_t *model, int n_model)
+static void apply_values(dmx_id_t cl, float cue, yyjson_val *nv, const chan_val_t *model, int n_model)
 {
+    dmx_show_t *Sh = SHOW();
+    int edits = 0;
     size_t n = yyjson_arr_size(nv), i, cnt;
     listed_t *list = malloc(sizeof *list * (n + 1));
     if (!list) return failf("out of memory");
@@ -244,141 +259,183 @@ static void apply_values(const char *base, yyjson_val *nv, const chan_val_t *mod
     for (i = 0; i <= n; i++) {
         if (i + 1 < n && !cmp_channel(&list[i].v, &list[i + 1].v)) continue;   /* listed twice: the last one counts */
         const chan_val_t *want = i < n ? &list[i].v : NULL;
-        for (; k < n_model && (!want || cmp_channel(&model[k], want) < 0); k++)
-            del(P("%s/values/%u/%d/%u", base, model[k].fixture_id, model[k].sub_id, model[k].channel_type));
+        for (; k < n_model && (!want || cmp_channel(&model[k], want) < 0); k++, edits++)
+            if (dmx_show_cue_del_entry(Sh, cl, cue, model[k].fixture_id, model[k].sub_id, model[k].channel_type)) failf("%s", dmx_show_error(Sh));
         if (!want) break;
         int same = k < n_model && !cmp_channel(&model[k], want);
-        if (!same || model[k].value != want->value)
-            ap(P("%s/values/%u/%d/%u", base, want->fixture_id, want->sub_id, want->channel_type), tree_num(want->value));
+        if (!same || model[k].value != want->value) {
+            if (dmx_show_cue_set(Sh, cl, cue, want->fixture_id, want->sub_id, want->channel_type, want->value)) failf("%s", dmx_show_error(Sh));
+            edits++;
+        }
         k += same;
+    }
+    if (edits) {
+        dmx_show_refresh_cue_target(tree_engine(H.tree), cl, cue);   /* a cue that is current shows it at once */
+        tree_mark_dirty(H.tree);
     }
     free(list);
 }
 
-/* Each kind's record → leaves. `o` is the previous record (NULL: write
-   every field), `n` the new one. */
+/* Whether an object could be added (`id`: what its dmx_show_add_* gave). */
+static int added(dmx_id_t id)
+{
+    if (id == DMX_ID_NONE) { failf("%s", dmx_show_error(SHOW())); return 0; }
+    tree_mark_structural(H.tree);
+    return 1;
+}
+
+/* What an edit of an object did: `structural` ones recompile, `other` ones do not. */
+static void mark(int structural, int other)
+{
+    if (structural) tree_mark_structural(H.tree);
+    else if (other) tree_mark_dirty(H.tree);
+}
+
+/* Room for slot `i` of a list of the model (arr, n, cap): 1 when it is a new one, blank, -1 when there is none. */
+#define SLOT(arr, count, cap, max, i, what) slot_of((void **)&(arr), &(count), &(cap), (max), sizeof *(arr), (int)(i), what)
+static int slot_of(void **arr, int *count, int *cap, int max, size_t size, int i, const char *what)
+{
+    if (i < *count) return 0;
+    int rc = show_grow(arr, cap, *count, max, size);
+    if (rc) { failf(rc == -1 ? "at most %d %s" : "out of memory", max, what); return -1; }
+    ++*count;
+    return 1;
+}
+
+/* Each kind's record into the model. `o` is the previous record (NULL: write
+   every field), `n` the new one. A missing object is added first. */
 static void apply_family(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
-    AP_STR(P("/family/%u/name", id), "name");
-    AP_STR(P("/family/%u/blend", id), "blend");
-    AP_BOOL(P("/family/%u/react_gm", id), "reactGm");
+    dmx_show_t *Sh = SHOW();
+    if (find_fam(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_family(Sh, id, "", DMX_BLEND_HTP, 1))) return;
+    }
+    fam_t *f = &Sh->families[find_fam(Sh, id)];
+    /* its blend and react_gm are what a new channel type starts with: the engine reads the channel type's own */
+    mark(0, STR(f->name, "name") | ENUM(f->default_blend, "blend", BLENDS) | BOOL(f->react_gm, "reactGm"));
 }
 
 static void apply_ct(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
-    if (find_chtype(SHOW(), id) < 0) o = NULL;
-    AP_INT(P("/channel_type/%u/family", id), "family");   /* first: creates it */
-    AP_STR(P("/channel_type/%u/name", id), "name");
-    AP_STR(P("/channel_type/%u/blend", id), "blend");
-    AP_BOOL(P("/channel_type/%u/react_gm", id), "reactGm");
-    AP_NUM(P("/channel_type/%u/default_value", id), "defaultValue");
+    dmx_show_t *Sh = SHOW();
+    dmx_id_t family = (dmx_id_t)I(n, "family");
+    if (find_fam(Sh, family) < 0) return failf("unknown family %u", family);
+    if (find_chtype(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_channel_type(Sh, id, family, "", DMX_BLEND_HTP, 1, 0.0f))) return;
+    }
+    chtype_t *c = &Sh->chtypes[find_chtype(Sh, id)];
+    int other = INT(c->family, "family") | STR(c->name, "name");
+    mark(ENUM(c->blend, "blend", BLENDS) | BOOL(c->react_gm, "reactGm"), other);
+    if (NUM(c->default_value, "defaultValue")) dmx_show_set_channel_type_default(tree_engine(H.tree), id, c->default_value);   /* live */
 }
 
 static void apply_ft(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
-    if (find_ft(Sh, id) < 0) o = NULL;
-    ap(P("/fixture_type/%u/name", id), tree_str(S(n, "name")));   /* creates it; names are cheap */
-    AP_STR(P("/fixture_type/%u/image", id), "image");
-    int fi = find_ft(Sh, id);
-    if (fi < 0) return;
-    yyjson_val *og = F(o, "gobos"), *ng = F(n, "gobos");
+    if (find_ft(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_fixture_type(Sh, id, ""))) return;
+    }
+    ft_t *ft = &Sh->ftypes[find_ft(Sh, id)];
+    mark(0, STR(ft->name, "name") | STR(ft->image, "image"));
+    yyjson_val *og = F(o, "gobos"), *ng = F(n, "gobos"), *oc = F(o, "channels"), *nc = F(n, "channels");
     size_t i, cnt;
     yyjson_val *v;
     yyjson_arr_foreach(ng, i, cnt, v) {
-        yyjson_val *ov = (og && (int)i < Sh->ftypes[fi].n_gobos) ? yyjson_arr_get(og, i) : NULL;
-        yyjson_val *oo = o, *nn = n;
-        o = ov; n = v;
-        AP_STR(P("/fixture_type/%u/gobos/%zu/name", id, i), "name");
-        AP_STR(P("/fixture_type/%u/gobos/%zu/image", id, i), "image");
-        o = oo; n = nn;
+        int anew = SLOT(ft->gobos, ft->n_gobos, ft->cap_gobos, CAP_FT_GOBO, i, "gobos");
+        if (anew < 0) return;
+        ft_gobo_t *g = &ft->gobos[i];
+        if (anew) snprintf(g->name, sizeof g->name, "Gobo %d", (int)i + 1);
+        yyjson_val *o = anew ? NULL : yyjson_arr_get(og, i), *n = v;
+        mark(anew, STR(g->name, "name") | STR(g->image, "image"));
     }
-    for (int k = Sh->ftypes[fi].n_gobos - 1; k >= (int)yyjson_arr_size(ng) && !g_failed; k--)
-        del(P("/fixture_type/%u/gobos/%d", id, k));
-    yyjson_val *oc = F(o, "channels"), *nc = F(n, "channels");
+    while (ft->n_gobos > (int)yyjson_arr_size(ng) && !dmx_show_ft_del_gobo(Sh, id, ft->n_gobos - 1)) tree_mark_structural(H.tree);
     yyjson_arr_foreach(nc, i, cnt, v) {
-        yyjson_val *ov = (oc && (int)i < Sh->ftypes[fi].n_chans) ? yyjson_arr_get(oc, i) : NULL;
-        if ((int)i >= Sh->ftypes[fi].n_chans) ov = NULL;
-        yyjson_val *oo = o, *nn = n;
-        o = ov; n = v;
-        AP_INT(P("/fixture_type/%u/channels/%zu/channel_type", id, i), "channelType");
-        AP_INT(P("/fixture_type/%u/channels/%zu/sub", id, i), "subId");
-        AP_INT(P("/fixture_type/%u/channels/%zu/dmx_channel", id, i), "dmxChannel");
-        AP_STR(P("/fixture_type/%u/channels/%zu/resolution", id, i), "res");
-        AP_BOOL(P("/fixture_type/%u/channels/%zu/invert", id, i), "invert");
-        AP_NUM(P("/fixture_type/%u/channels/%zu/default_value", id, i), "defaultValue");
-        o = oo; n = nn;
+        dmx_id_t type = (dmx_id_t)I(v, "channelType");
+        if (find_chtype(Sh, type) < 0) return failf("unknown channel type %u", type);
+        int anew = SLOT(ft->chans, ft->n_chans, ft->cap_chans, CAP_FT_CH, i, "channels");
+        if (anew < 0) return;
+        ft_chan_t *c = &ft->chans[i];
+        if (anew) c->dmx_channel = 1;
+        yyjson_val *o = anew ? NULL : yyjson_arr_get(oc, i), *n = v;
+        mark(anew | INT(c->channel_type, "channelType") | INT(c->sub_id, "subId") | INT_IN(c->dmx_channel, "dmxChannel", 1, 512)
+             | ENUM(c->res, "res", RESOLUTIONS) | BOOL(c->invert, "invert"), 0);
+        if (NUM(c->default_value, "defaultValue")) dmx_show_set_ft_channel_default(tree_engine(H.tree), id, (int)i, c->default_value);   /* live */
+        if (g_failed) return;
     }
-    for (int k = Sh->ftypes[fi].n_chans - 1; k >= (int)yyjson_arr_size(nc) && !g_failed; k--)
-        del(P("/fixture_type/%u/channels/%d", id, k));
+    while (ft->n_chans > (int)yyjson_arr_size(nc) && !dmx_show_ft_del_channel(Sh, id, ft->n_chans - 1)) tree_mark_structural(H.tree);
 }
 
 /* Fixtures may share addresses (the panels warn): the one with the highest id drives them. */
 static void apply_fixture(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
-    if (find_fix(Sh, id) < 0) o = NULL;
     dmx_id_t ftid = (dmx_id_t)I(n, "fixtureType");
-    int uni = (int)I(n, "universe");
     if (find_ft(Sh, ftid) < 0) return failf("unknown fixture type %u", ftid);
-    if (uni < 1 || uni > DMX_MAX_UNIVERSES) return failf("universe %d is out of range (1..%d)", uni, DMX_MAX_UNIVERSES);
-    if (o && !changed(o, n, "fixtureType") && !changed(o, n, "universe") && !changed(o, n, "address")) {
-        AP_STR(P("/fixture/%u/name", id), "name");
-        return;
+    if (!in_range(n, "universe", 1, DMX_MAX_UNIVERSES) || !in_range(n, "address", 1, 512)) return;
+    if (find_fix(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_fixture(Sh, id, "", ftid, 1, 1))) return;
     }
-    AP_INT(P("/fixture/%u/fixture_type", id), "fixtureType");   /* first: creates it */
-    AP_STR(P("/fixture/%u/name", id), "name");
-    AP_INT(P("/fixture/%u/universe", id), "universe");
-    AP_INT(P("/fixture/%u/address", id), "address");
+    fixture_t *f = &Sh->fixtures[find_fix(Sh, id)];
+    int other = STR(f->name, "name");
+    mark(INT(f->ft_id, "fixtureType") | INT(f->universe, "universe") | INT(f->address, "address"), other);
 }
 
 static void apply_group(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
-    if (find_group(Sh, id) < 0) o = NULL;
-    ap(P("/group/%u/name", id), tree_str(S(n, "name")));   /* creates it */
-    int gi = find_group(Sh, id);
-    if (gi < 0) return;
-    yyjson_val *ol = F(o, "lines"), *nl = F(n, "lines");
-    size_t i, cnt;
-    yyjson_val *v;
-    yyjson_arr_foreach(nl, i, cnt, v) {
-        yyjson_val *ov = (ol && (int)i < Sh->groups[gi].n_lines) ? yyjson_arr_get(ol, i) : NULL;
-        if ((int)i >= Sh->groups[gi].n_lines) ov = NULL;
-        yyjson_val *oo = o, *nn = n;
-        o = ov; n = v;
-        AP_BOOL(P("/group/%u/lines/%zu/plus", id, i), "plus");
-        AP_STR(P("/group/%u/lines/%zu/target", id, i), "target");
-        AP_INT(P("/group/%u/lines/%zu/from", id, i), "from");
-        AP_BOOL(P("/group/%u/lines/%zu/thru", id, i), "thru");
-        AP_INT(P("/group/%u/lines/%zu/to", id, i), "to");
-        AP_INT(P("/group/%u/lines/%zu/subFrom", id, i), "subFrom");
-        AP_INT(P("/group/%u/lines/%zu/subTo", id, i), "subTo");
-        AP_INT(P("/group/%u/lines/%zu/every", id, i), "every");
-        o = oo; n = nn;
+    if (find_group(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_group(Sh, id, ""))) return;
     }
-    for (int k = Sh->groups[gi].n_lines - 1; k >= (int)yyjson_arr_size(nl) && !g_failed; k--)
-        del(P("/group/%u/lines/%d", id, k));
+    group_t *g = &Sh->groups[find_group(Sh, id)];
+    mark(0, STR(g->name, "name"));
+    yyjson_val *ol = F(o, "lines"), *nl = F(n, "lines"), *v;
+    size_t i, cnt;
+    yyjson_arr_foreach(nl, i, cnt, v) {
+        int anew = SLOT(g->lines, g->n_lines, g->cap_lines, CAP_GROUP_LINES, i, "lines");
+        if (anew < 0) return;
+        group_line_t *ln = &g->lines[i];
+        if (anew) *ln = (group_line_t){ .plus = 1, .target = DMX_SEL_FIXTURE, .every = 1 };
+        yyjson_val *o = anew ? NULL : yyjson_arr_get(ol, i), *n = v;
+        int edited = BOOL(ln->plus, "plus") | ENUM(ln->target, "target", TARGETS) | INT(ln->from, "from") | BOOL(ln->thru, "thru")
+                   | INT(ln->to, "to") | INT_IN(ln->sub_from, "subFrom", 0, 255) | INT_IN(ln->sub_to, "subTo", 0, 255)
+                   | INT_IN(ln->every, "every", 0, INT32_MAX);
+        if (ln->every < 1) ln->every = 1;
+        mark(anew | edited, 0);
+        if (g_failed) return;
+    }
+    while (g->n_lines > (int)yyjson_arr_size(nl) && !dmx_show_group_del_line(Sh, id, g->n_lines - 1)) tree_mark_structural(H.tree);
 }
 
 /* The engine only knows that a preset exists: its values name no fixture, and
    a panel writes them into the programmer. */
 static void apply_preset(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
-    (void)o;
-    ap(P("/preset/%u/name", id), tree_str(S(n, "name")));
+    dmx_show_t *Sh = SHOW();
+    if (find_preset(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_preset(Sh, id, "", DMX_PRESET_SUBFIXTURE))) return;
+    }
+    mark(0, STR(Sh->presets[find_preset(Sh, id)].name, "name"));
 }
 
 static void apply_cuelist(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
-    if (find_cuelist(SHOW(), id) < 0) o = NULL;
-    ap(P("/cuelist/%u/name", id), tree_str(S(n, "name")));
-    AP_STR(P("/cuelist/%u/mode", id), "mode");
-    AP_STR(P("/cuelist/%u/tracking", id), "tracking");
-    AP_NUM(P("/cuelist/%u/fade", id), "fadeSec");
-    AP_NUM(P("/cuelist/%u/off_fade", id), "offFadeSec");
-    AP_BOOL(P("/cuelist/%u/tc_en", id), "tcEnabled");
-    AP_NUM(P("/cuelist/%u/tc_offset", id), "tcOffset");
+    dmx_show_t *Sh = SHOW();
+    if (find_cuelist(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_cuelist(Sh, id, "", DMX_CL_NORMAL, DMX_TRACK_NONE, 1.0f, 1.0f))) return;
+    }
+    cuelist_t *cl = &Sh->cuelists[find_cuelist(Sh, id)];
+    int fade = NUM(cl->fade_sec, "fadeSec"), off_fade = NUM(cl->off_fade_sec, "offFadeSec");
+    if (fade) dmx_show_cuelist_set_fade(tree_engine(H.tree), id, cl->fade_sec);              /* from the next go or off */
+    if (off_fade) dmx_show_cuelist_set_off_fade(tree_engine(H.tree), id, cl->off_fade_sec);
+    mark(0, fade | off_fade | STR(cl->name, "name") | ENUM(cl->mode, "mode", CL_MODES) | ENUM(cl->tracking, "tracking", TRACKS)
+            | BOOL(cl->tc_enabled, "tcEnabled") | NUM(cl->tc_offset_sec, "tcOffset"));
 }
 
 /* The effects of a cue. A change of the current cue's starts and stops them at once. */
@@ -405,23 +462,20 @@ static void apply_cue(dmx_id_t cl, double cue, yyjson_val *o, yyjson_val *n)
     dmx_show_t *Sh = SHOW();
     int ci = find_cuelist(Sh, cl);
     if (ci < 0) return failf("unknown cuelist %u", cl);
-    if (find_cue(&Sh->cuelists[ci], (float)cue) < 0) o = NULL;
-    const char *base = P("/cuelist/%u/cues/%s", cl, cue_str(cue));
-    char b[96];
-    snprintf(b, sizeof b, "%s", base);
-    ap(P("%s/name", b), tree_str(S(n, "name")));   /* creates it */
-    AP_NUM(P("%s/fade", b), "fadeSec");
-    AP_NUM(P("%s/delay", b), "delaySec");
-    AP_NUM(P("%s/follow", b), "autoFollowSec");
-    AP_NUM(P("%s/time", b), "timeSec");
-    int qi = find_cue(&Sh->cuelists[ci], (float)cue);
-    if (qi < 0 || g_failed) return;
-    const cue_t *c = &Sh->cuelists[ci].cues[qi];
+    if (find_cue(&Sh->cuelists[ci], (float)cue) < 0) {
+        o = NULL;
+        if (!added(dmx_show_cuelist_add_cue(Sh, cl, (float)cue, "", 0.5f, 0, 0))) return;
+    }
+    cue_t *c = &Sh->cuelists[ci].cues[find_cue(&Sh->cuelists[ci], (float)cue)];
+    int edited = STR(c->name, "name") | NUM(c->fade_sec, "fadeSec") | NUM(c->delay_sec, "delaySec") | NUM(c->auto_follow_sec, "autoFollowSec")
+               | NUM(c->tc_time_sec, "timeSec");
+    if (c->tc_time_sec < 0) c->tc_time_sec = 0;
+    mark(0, edited);
     int nm = c->n_entries;
     chan_val_t *m = malloc(sizeof *m * (size_t)(nm + 1));
     if (!m) return failf("out of memory");
     if (nm) memcpy(m, c->entries, sizeof *m * (size_t)nm);
-    apply_values(b, F(n, "values"), m, nm);
+    apply_values(cl, (float)cue, F(n, "values"), m, nm);
     free(m);
     if (!g_failed) apply_cue_effects(cl, (float)cue, F(n, "effects"));
 }
@@ -482,60 +536,55 @@ static void apply_colors(dmx_id_t id, yyjson_val *colors)
 static void apply_effect(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
     dmx_show_t *Sh = SHOW();
-    if (find_effect(Sh, id) < 0) o = NULL;
-    ap(P("/effect/%u/name", id), tree_str(S(n, "name")));
-    AP_NUM(P("/effect/%u/speed", id), "speedHz");
-    AP_BOOL(P("/effect/%u/tempo", id), "tempo");
-    int ei = find_effect(Sh, id);
-    if (ei < 0) return;
-    yyjson_val *orows = F(o, "rows"), *nrows = F(n, "rows");
-    size_t i, cnt;
-    yyjson_val *v;
-    yyjson_arr_foreach(nrows, i, cnt, v) {
-        yyjson_val *ov = (orows && (int)i < Sh->effects[ei].n_rows) ? yyjson_arr_get(orows, i) : NULL;
-        if ((int)i >= Sh->effects[ei].n_rows) ov = NULL;
-        yyjson_val *oo = o, *nn = n;
-        o = ov; n = v;
-        AP_INT(P("/effect/%u/rows/%zu/group", id, i), "group");
-        AP_INT(P("/effect/%u/rows/%zu/channel_type", id, i), "channelType");
-        AP_STR(P("/effect/%u/rows/%zu/curve", id, i), "curve");
-        AP_NUM(P("/effect/%u/rows/%zu/origin", id, i), "curveOrigin");
-        AP_NUM(P("/effect/%u/rows/%zu/rate", id, i), "rate");
-        AP_NUM(P("/effect/%u/rows/%zu/phase", id, i), "phase");
-        AP_NUM(P("/effect/%u/rows/%zu/size", id, i), "size");
-        AP_STR(P("/effect/%u/rows/%zu/mode", id, i), "mode");
-        AP_STR(P("/effect/%u/rows/%zu/direction", id, i), "direction");
-        AP_INT(P("/effect/%u/rows/%zu/buddying", id, i), "buddying");
-        AP_INT(P("/effect/%u/rows/%zu/wings", id, i), "wings");
-        AP_NUM(P("/effect/%u/rows/%zu/offset", id, i), "offset");
-        AP_NUM(P("/effect/%u/rows/%zu/swing", id, i), "swing");
-        AP_NUM(P("/effect/%u/rows/%zu/seed", id, i), "seed");
-        AP_NUM(P("/effect/%u/rows/%zu/width", id, i), "width");
-        AP_INT(P("/effect/%u/rows/%zu/repeat", id, i), "repeat");
-        AP_BOOL(P("/effect/%u/rows/%zu/shuffle", id, i), "shuffle");
-        AP_BOOL(P("/effect/%u/rows/%zu/whole", id, i), "whole");
-        AP_STR(P("/effect/%u/rows/%zu/color", id, i), "color");
-        o = oo; n = nn;
+    if (find_effect(Sh, id) < 0) {
+        o = NULL;
+        if (!added(dmx_show_add_effect(Sh, id, "", 1.0f, DMX_ID_NONE, 0.0f))) return;
     }
-    for (int k = Sh->effects[ei].n_rows - 1; k >= (int)yyjson_arr_size(nrows) && !g_failed; k--)
-        del(P("/effect/%u/rows/%d", id, k));
+    effect_t *e = &Sh->effects[find_effect(Sh, id)];
+    if (!(N(n, "speedHz") >= 0)) return failf("speed must be >= 0 Hz");
+    mark(0, STR(e->name, "name"));
+    if (NUM(e->speed_hz, "speedHz") | BOOL(e->tempo, "tempo")) dmx_show_apply_effects(tree_engine(H.tree));   /* live */
+    yyjson_val *orows = F(o, "rows"), *nrows = F(n, "rows"), *v;
+    size_t i, cnt;
+    yyjson_arr_foreach(nrows, i, cnt, v) {
+        dmx_id_t type = (dmx_id_t)I(v, "channelType");
+        if (F(v, "channelType") && find_chtype(Sh, type) < 0) return failf("unknown channel type %u", type);
+        int anew = SLOT(e->rows, e->n_rows, e->cap_rows, CAP_EFF_ROWS, i, "rows");
+        if (anew < 0) return;
+        dmx_effect_row_t *r = &e->rows[i];
+        if (anew) *r = (dmx_effect_row_t){ .curve_id = DMXE_CURVE_SINE, .size = 1.0f, .origin = 0.5f, .rate = 1.0f, .buddying = 1, .wings = 1, .width = 0.5f };
+        const dmx_effect_row_t was = *r;
+        yyjson_val *o = anew ? NULL : yyjson_arr_get(orows, i), *n = v;
+        int edited = INT(r->group_id, "group") | INT(r->channel_type, "channelType") | ENUM(r->curve_id, "curve", CURVES)
+                   | NUM(r->origin, "curveOrigin") | NUM(r->rate, "rate") | NUM(r->phase, "phase") | NUM(r->size, "size")
+                   | ENUM(r->mode, "mode", EFF_MODES) | ENUM(r->direction, "direction", EFF_DIRS) | INT(r->buddying, "buddying")
+                   | INT(r->wings, "wings") | NUM(r->offset, "offset") | NUM(r->swing, "swing") | NUM(r->seed, "seed")
+                   | NUM(r->width, "width") | INT(r->repeat, "repeat") | BOOL(r->shuffle, "shuffle") | BOOL(r->whole, "whole")
+                   | ENUM(r->color, "color", EFF_COLORS);
+        if (g_failed) return;
+        if (anew || !dmx_show_row_live(&was, r)) tree_mark_structural(H.tree);
+        else if (edited) dmx_show_apply_effect(tree_engine(H.tree), id);
+    }
+    while (e->n_rows > (int)yyjson_arr_size(nrows) && !dmx_show_effect_del_row(Sh, id, e->n_rows - 1)) tree_mark_structural(H.tree);
     if (!g_failed) apply_colors(id, F(n, "colors"));
 }
 
 static void apply_iface(dmx_id_t id, yyjson_val *o, yyjson_val *n)
 {
-    if (find_iface(SHOW(), id) < 0) o = NULL;
-    long long u = I(n, "universe");
-    if (u < 1 || u > DMX_MAX_UNIVERSES) return failf("universe %lld is out of range (1..%d)", u, DMX_MAX_UNIVERSES);
-    ap(P("/interface/%u/name", id), tree_str(S(n, "name")));
-    AP_BOOL(P("/interface/%u/enabled", id), "enabled");
-    AP_STR(P("/interface/%u/protocol", id), "protocol");
-    AP_STR(P("/interface/%u/host", id), "host");
-    AP_INT(P("/interface/%u/port", id), "port");
-    AP_INT(P("/interface/%u/net", id), "net");
-    AP_INT(P("/interface/%u/subnet", id), "subnet");
-    AP_INT(P("/interface/%u/art_universe", id), "artUniverse");
-    AP_INT(P("/interface/%u/universe", id), "universe");
+    dmx_show_t *Sh = SHOW();
+    if (!in_range(n, "universe", 1, DMX_MAX_UNIVERSES)) return;
+    int anew = find_iface(Sh, id) < 0;
+    if (anew) {
+        o = NULL;
+        if (dmx_show_interface_add(Sh, id, "", "artnet", NULL, 0, 0, 0, 0, 1) == DMX_ID_NONE) return failf("%s", dmx_show_error(Sh));
+    }
+    iface_t *f = &Sh->interfaces[find_iface(Sh, id)];
+    if (changed(o, n, "host") && !artnet_parse_ip(S(n, "host"), 0)) return failf("host: not an IPv4 address");
+    if (changed(o, n, "protocol") && NAME("protocol", PROTOCOLS) < 0) return;
+    /* where the output goes is not the engine's: no recompile */
+    mark(0, anew | STR(f->name, "name") | BOOL(f->enabled, "enabled") | STR(f->protocol, "protocol") | STR(f->host, "host")
+            | INT_IN(f->dst_port, "port", 1, 65535) | INT_IN(f->net, "net", 0, 127) | INT_IN(f->subnet, "subnet", 0, 15)
+            | INT_IN(f->art_uni, "artUniverse", 0, 15) | INT(f->universe, "universe"));
 }
 
 /* ── takes: when each cuelist's current cue changed (for live records) ── */
@@ -659,51 +708,57 @@ static void apply_pending(kind_t kind, dmx_id_t id)
     }
 }
 
+static void set_bpm(float bpm)
+{
+    dmx_show_set_bpm(SHOW(), bpm);
+    dmx_show_apply_effects(tree_engine(H.tree));
+}
+
+static void set_group_master(dmx_id_t group, float level)
+{
+    if (tree_set_group_master(H.tree, group, level)) failf("too many group masters");
+}
+
 static void apply_live(const rkey_t *k, yyjson_val *v, int initial)
 {
     dmx_show_t *Sh = SHOW();
     switch (k->k) {
-    case K_GM: ap("/master/grand", tree_num(yyjson_get_num(v))); break;
-    case K_BLACKOUT: ap("/master/blackout", tree_bool(yyjson_get_bool(v))); break;
-    case K_BPM: ap("/master/bpm", tree_num(yyjson_get_num(v))); break;
-    case K_GROUP_MASTER: ap(P("/master/%u", k->id), tree_num(yyjson_get_num(v))); break;
+    case K_GM: tree_set_grand_master(H.tree, (float)yyjson_get_num(v)); break;
+    case K_BLACKOUT: tree_set_blackout(H.tree, yyjson_get_bool(v)); break;
+    case K_BPM: set_bpm((float)yyjson_get_num(v)); break;
+    case K_GROUP_MASTER: set_group_master(k->id, (float)yyjson_get_num(v)); break;
     case K_CL_LEVEL:
         if (find_cuelist(Sh, k->id) < 0) break;               /* applied when the cuelist arrives */
         if (!initial) engine_ready();
-        ap(P("/cuelist/%u/level", k->id), tree_num(yyjson_get_num(v)));
+        dmx_show_cuelist_level(tree_engine(H.tree), k->id, (float)yyjson_get_num(v));
         break;
     case K_CL_CURRENT: {
         if (find_cuelist(Sh, k->id) < 0) break;
         double cue = yyjson_get_num(v);
         if (!initial) engine_ready();
-        if (initial) {
-            /* restore, not act: snap to the cue (no engine yet: the fresh
-               compile re-applies it, see rec_on_compiled) */
-            int ci = find_cuelist(Sh, k->id);
-            if (cue > 0 && find_cue(&Sh->cuelists[ci], (float)cue) < 0) { failf("unknown cue %s", cue_str(cue)); break; }
-            if (tree_engine(H.tree)) {
-                if (cue > 0) dmx_show_cuelist_snap(tree_engine(H.tree), k->id, (float)cue);
-                else dmx_show_cuelist_off(tree_engine(H.tree), k->id);
-            }
-            break;
-        }
-        ap(P("/cuelist/%u/current", k->id), tree_num(cue));
-        if (!g_failed) note_take(k->id, cue);
+        if (cue > 0 && find_cue(&Sh->cuelists[find_cuelist(Sh, k->id)], (float)cue) < 0) { failf("unknown cue %s", cue_str(cue)); break; }
+        /* no engine yet: the fresh compile re-applies it, see rec_on_compiled */
+        if (cue <= 0) dmx_show_cuelist_off(tree_engine(H.tree), k->id);
+        else if (initial) dmx_show_cuelist_snap(tree_engine(H.tree), k->id, (float)cue);   /* restore, not act */
+        else dmx_show_cuelist_goto(tree_engine(H.tree), k->id, (float)cue);
+        if (!initial) note_take(k->id, cue);
         break;
     }
     case K_EFFECT_LEVEL:
         if (find_effect(Sh, k->id) < 0) break;
         if (!initial) engine_ready();
-        ap(P("/effect/%u/level", k->id), tree_num(yyjson_get_num(v)));
+        dmx_show_effect_level(tree_engine(H.tree), k->id, (float)yyjson_get_num(v));
         break;
     case K_PROG:
         if (!initial) engine_ready();
-        ap(P("/programmer/values/%u/%d/%u", k->id, k->sub, k->ct), tree_num(yyjson_get_num(v)));
+        /* it lives in the show model: a compile applies it too */
+        if (dmx_show_programmer_set(Sh, k->id, k->sub, k->ct, (float)yyjson_get_num(v), DMX_ID_NONE)) { failf("%s", dmx_show_error(Sh)); break; }
+        dmx_show_apply_programmer(tree_engine(H.tree));
         break;
-    case K_TC_SOURCE: ap("/timecode/source", tree_str(yyjson_get_str(v))); break;
-    case K_TC_FPS: ap("/timecode/fps", tree_num(yyjson_get_num(v))); break;
-    case K_TC_RUNNING: ap("/timecode/running", tree_bool(yyjson_get_bool(v))); break;
-    case K_TC_POSITION: ap("/timecode/position", tree_num(yyjson_get_num(v))); break;
+    case K_TC_SOURCE: tree_tc_source(H.tree, yyjson_get_str(v)); break;
+    case K_TC_FPS: tree_tc_fps(H.tree, (float)yyjson_get_num(v)); break;
+    case K_TC_RUNNING: if (tree_tc_run(H.tree, yyjson_get_bool(v))) failf("running requires timecode source manual"); break;
+    case K_TC_POSITION: tree_tc_seek(H.tree, (float)yyjson_get_num(v)); break;
     default: break;
     }
 }
@@ -729,21 +784,27 @@ static int object_exists(const rkey_t *k)
     }
 }
 
-static const char *object_path(const rkey_t *k)
+/* Deletes the object of a record from the model, if it is there. */
+static void delete_object(const rkey_t *k)
 {
+    dmx_show_t *Sh = SHOW();
+    int rc;
+    if (!object_exists(k)) return;
     switch (k->k) {
-    case K_FAMILY: return P("/family/%u", k->id);
-    case K_CT: return P("/channel_type/%u", k->id);
-    case K_FT: return P("/fixture_type/%u", k->id);
-    case K_FIX: return P("/fixture/%u", k->id);
-    case K_GROUP: return P("/group/%u", k->id);
-    case K_PRESET: return P("/preset/%u", k->id);
-    case K_EFFECT: return P("/effect/%u", k->id);
-    case K_CL: return P("/cuelist/%u", k->id);
-    case K_CUE: return P("/cuelist/%u/cues/%s", k->id, cue_str(k->cue));
-    case K_IFACE: return P("/interface/%u", k->id);
-    default: return NULL;
+    case K_FAMILY: rc = dmx_show_delete_family(Sh, k->id); break;
+    case K_CT: rc = dmx_show_delete_channel_type(Sh, k->id); break;
+    case K_FT: rc = dmx_show_delete_fixture_type(Sh, k->id); break;
+    case K_FIX: rc = dmx_show_delete_fixture(Sh, k->id); break;
+    case K_GROUP: rc = dmx_show_delete_group(Sh, k->id); break;
+    case K_PRESET: rc = dmx_show_delete_preset(Sh, k->id); break;
+    case K_EFFECT: rc = dmx_show_delete_effect(Sh, k->id); break;
+    case K_CL: rc = dmx_show_delete_cuelist(Sh, k->id); break;
+    case K_CUE: rc = dmx_show_cue_delete(Sh, k->id, (float)k->cue); break;
+    case K_IFACE: rc = dmx_show_delete_interface(Sh, k->id); break;
+    default: return;
     }
+    if (rc) return failf("%s", dmx_show_error(Sh));
+    mark(k->k != K_IFACE, 1);
 }
 
 /* Apply one value (o = previous normalized value or NULL). */
@@ -789,18 +850,11 @@ static void unapply(const rkey_t *k, const char *key)
         entry_t *e = kv_find(cur);
         if (e && e->doc && (float)yyjson_get_num(yyjson_doc_get_root(e->doc)) == (float)k->cue && rec_write(cur, "0", err, sizeof err) < 0) LOG("%s", err);
     }
-    const char *path = object_path(k);
-    switch (k->k) {
-    case K_FAMILY: case K_CT: case K_FT: case K_GROUP: case K_PRESET: case K_EFFECT:
-    case K_CUE: case K_IFACE: case K_FIX: case K_CL:
-        if (object_exists(k)) del(path);
-        break;
-    default: break;
-    }
+    delete_object(k);
     char **keys;
     int n = 0;
     switch (k->k) {
-    case K_GROUP: remove_key_cascade(P("dmx/group/%u/master", k->id)); ap(P("/master/%u", k->id), tree_num(1)); break;
+    case K_GROUP: remove_key_cascade(P("dmx/group/%u/master", k->id)); set_group_master(k->id, 1); break;
     case K_EFFECT:
         remove_key_cascade(P("dmx/effect/%u/level", k->id));
         remove_key_cascade(P("dmx/effect/%u/live", k->id));
@@ -823,22 +877,22 @@ static void unapply(const rkey_t *k, const char *key)
     }
     case K_CUE: rec_publish_live(k->id, 0); break;
     /* live keys go back to their defaults */
-    case K_GM: ap("/master/grand", tree_num(1)); break;
-    case K_BLACKOUT: ap("/master/blackout", tree_bool(0)); break;
-    case K_BPM: ap("/master/bpm", tree_num(120)); break;
-    case K_GROUP_MASTER: ap(P("/master/%u", k->id), tree_num(1)); break;
-    case K_CL_LEVEL: if (find_cuelist(SHOW(), k->id) >= 0) ap(P("/cuelist/%u/level", k->id), tree_num(1)); break;
+    case K_GM: tree_set_grand_master(H.tree, 1); break;
+    case K_BLACKOUT: tree_set_blackout(H.tree, 0); break;
+    case K_BPM: set_bpm(120); break;
+    case K_GROUP_MASTER: set_group_master(k->id, 1); break;
+    case K_CL_LEVEL: dmx_show_cuelist_level(tree_engine(H.tree), k->id, 1); break;
     case K_CL_CURRENT:
         if (find_cuelist(SHOW(), k->id) >= 0) {
-            ap(P("/cuelist/%u/current", k->id), tree_num(0));
+            dmx_show_cuelist_off(tree_engine(H.tree), k->id);
             note_take(k->id, 0);
         }
         break;
-    case K_EFFECT_LEVEL: if (find_effect(SHOW(), k->id) >= 0) ap(P("/effect/%u/level", k->id), tree_num(0)); break;
-    case K_PROG: del(P("/programmer/values/%u/%d/%u", k->id, k->sub, k->ct)); break;
-    case K_TC_SOURCE: ap("/timecode/source", tree_str("off")); break;
-    case K_TC_FPS: ap("/timecode/fps", tree_num(30)); break;
-    case K_TC_RUNNING: ap("/timecode/running", tree_bool(0)); break;
+    case K_EFFECT_LEVEL: dmx_show_effect_level(tree_engine(H.tree), k->id, 0); break;
+    case K_PROG: dmx_show_programmer_release(SHOW(), k->id, k->sub, k->ct); dmx_show_apply_programmer(tree_engine(H.tree)); break;
+    case K_TC_SOURCE: tree_tc_source(H.tree, "off"); break;
+    case K_TC_FPS: tree_tc_fps(H.tree, 30); break;
+    case K_TC_RUNNING: tree_tc_run(H.tree, 0); break;
     default: break;
     }
 }
@@ -866,8 +920,8 @@ static void rollback(const rkey_t *k, const char *key, yyjson_val *prev, yyjson_
 {
     begin();
     if (prev) apply(k, NULL, prev, 0);
-    else if (k->k <= K_IFACE && object_exists(k) && object_path(k)) del(object_path(k));
-    else if (k->k > K_IFACE) unapply(k, key);
+    else if (k->k <= K_IFACE) delete_object(k);
+    else unapply(k, key);
     (void)bad;
     if (g_failed) LOG("rollback of %s: %s", key, g_err);
     g_failed = 0;

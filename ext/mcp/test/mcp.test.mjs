@@ -7,7 +7,6 @@ import { createTools } from '../tools.js';
 
 const LYRICS = {
   id: 'lyrics',
-  admitted: true,
   version: '1.0.0',
   manifest: {
     name: 'Lyrics',
@@ -20,8 +19,7 @@ const LYRICS = {
     outputs: [{ id: 'lower', url: 'output.html?mode=lower' }],
   },
 };
-const CHAT = { id: 'chat', admitted: true, version: '1.0.0', manifest: { name: 'Chat' } };
-const PENDING = { id: 'pending', admitted: false, manifest: {} };
+const CHAT = { id: 'chat', version: '1.0.0', manifest: { name: 'Chat' } };
 
 /**
  * A stand-in for the hub: a KV map, a bus whose requests the test defines, and the handlers a backend
@@ -72,11 +70,10 @@ function harness({ state = new Map(), requests = {} } = {}) {
   return { ctx, served, puts, watches, state, reads };
 }
 
-test('the catalog lists admitted extensions, their state and their commands', async () => {
+test('the catalog lists the extensions, their state and their commands', async () => {
   const state = new Map([
     ['catalog/lyrics', LYRICS],
     ['catalog/chat', CHAT],
-    ['catalog/pending', PENDING],
     ['config/ext/chat', { enabled: false }],
   ]);
   const { ctx, reads } = harness({ state });
@@ -84,7 +81,7 @@ test('the catalog lists admitted extensions, their state and their commands', as
 
   const index = await handlers.studio_catalog({});
   assert.deepEqual(reads.map(([kind]) => kind), ['getAll', 'getAll'], 'the index is two reads, however many extensions');
-  assert.equal(index.count, 2); // the pending node is not a station's business
+  assert.equal(index.count, 2);
   assert.deepEqual(index.extensions.map((e) => e.id), ['chat', 'lyrics']);
   assert.equal(index.extensions.find((e) => e.id === 'chat').enabled, false);
   assert.equal(index.extensions.find((e) => e.id === 'lyrics').enabled, true);

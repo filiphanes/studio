@@ -2,24 +2,16 @@
 #define DMX_SERVER_TREE_H
 
 /*
- * tree — the path-addressed apply layer between a host transport and the
- * show model (dmx_show.h) + its compiled engine.
+ * tree — keeps a show model (dmx_show.h) and its compiled engine together.
  *
- * Every show attribute has a path ("/fixture/5/address",
- * "/cuelist/1/cues/2.5/values/<fixture>/<sub>/<channel type>",
- * "/master/grand", "/timecode/source", …). A host applies one typed value
- * per path (tree_apply) or removes an object/list item (tree_delete); the
- * layer creates missing objects with their defaults, keeps the compile
- * policy (structural edits recompile on a debounce), preserves the live
- * runtime across recompiles, owns the grand master, blackout and group
- * masters, and runs the timecode clock + its cue scheduler.
+ * The host edits the model itself (tree_show) and says what kind of edit it
+ * was: a structural one recompiles on the compile policy (a debounce) with
+ * the live runtime kept, any other only counts as a change. The masters
+ * (grand, blackout, per group) and the timecode clock with its cue scheduler
+ * live here, since they outlast a compiled engine.
  *
  * What the engine changes by itself (an auto-follow or a timecode-fired
- * cue) is reported through the `current` callback so the host can publish
- * it; a host write of /cuelist/<id>/current is NOT reported back.
- *
- * This was the OSC protocol layer of dmx-engine (osc_proto & co.); the OSC
- * wire, listeners, OSC Query and snapshots are gone.
+ * cue) is reported through the `current` callback so the host can publish it.
  */
 
 #include "dmx_show.h"
@@ -32,33 +24,8 @@ extern "C" {
 
 typedef struct tree_ctx tree_ctx_t;
 
-/* One typed value written to a path. */
-typedef enum { TREE_BOOL, TREE_INT, TREE_NUM, TREE_STR } tree_type_t;
-typedef struct {
-    tree_type_t t;
-    int         b;     /* TREE_BOOL */
-    long long   i;     /* TREE_INT  */
-    double      f;     /* TREE_NUM  */
-    const char *s;     /* TREE_STR (NUL-terminated) */
-} tree_val_t;
-
-static inline tree_val_t tree_bool(int b)          { tree_val_t v = { TREE_BOOL, b ? 1 : 0, 0, 0, NULL }; return v; }
-static inline tree_val_t tree_int(long long i)     { tree_val_t v = { TREE_INT, 0, i, (double)i, NULL }; return v; }
-static inline tree_val_t tree_num(double f)        { tree_val_t v = { TREE_NUM, 0, (long long)f, f, NULL }; return v; }
-static inline tree_val_t tree_str(const char *s)   { tree_val_t v = { TREE_STR, 0, 0, 0, s }; return v; }
-
 tree_ctx_t *tree_create(void);
 void        tree_destroy(tree_ctx_t *ctx);
-
-/* Replace the show with an empty one (engine, masters and timecode reset). */
-int  tree_reset(tree_ctx_t *ctx);
-
-/* Apply one value at `path`. 0 ok, -1 refused (reason in err). */
-int  tree_apply(tree_ctx_t *ctx, const char *path, const tree_val_t *v,
-                char *err, size_t errcap);
-/* Delete the object or list item at `path` (an object root, a list slot,
-   a value triple, a programmer value). 0 ok, -1 refused. */
-int  tree_delete(tree_ctx_t *ctx, const char *path, char *err, size_t errcap);
 
 /* Compile policy: ms debounce (> 0), 0 = eager (after the next frame),
    -1 = manual (tree_compile only). Default 50 ms. */
@@ -68,9 +35,11 @@ void tree_set_compile_policy(tree_ctx_t *ctx, int ms);
 int  tree_compile(tree_ctx_t *ctx);
 int  tree_dirty(tree_ctx_t *ctx);        /* a structural edit awaits a compile */
 int  tree_revision(tree_ctx_t *ctx);     /* bumped on every model change      */
-/* Structural edit made outside tree_apply (the GDTF import): recompile on
-   the policy, bump the revision. */
+/* A structural edit of the model: drops the engine (its runtime is kept) and
+   recompiles on the policy. */
 void tree_mark_structural(tree_ctx_t *ctx);
+/* An edit that the compiled engine does not read (names, cue times). */
+void tree_mark_dirty(tree_ctx_t *ctx);
 
 dmx_show_t        *tree_show(tree_ctx_t *ctx);
 dmx_show_engine_t *tree_engine(tree_ctx_t *ctx);
@@ -79,8 +48,6 @@ dmx_show_engine_t *tree_engine(tree_ctx_t *ctx);
    auto-follow reports and the compile-policy poll. `now_us` is a
    monotonic µs clock. */
 void tree_frame(tree_ctx_t *ctx, uint64_t delta_us, int64_t now_us);
-/* The compile-policy timer alone (no engine advance). */
-void tree_poll(tree_ctx_t *ctx, int64_t now_us);
 
 /* The engine moved a cuelist by itself (auto-follow, chaser, timecode):
    cue_id is the new active cue. */
@@ -91,10 +58,21 @@ typedef void (*tree_compiled_fn)(void *opaque, int fresh);
 void tree_set_callbacks(tree_ctx_t *ctx, tree_current_fn on_current,
                         tree_compiled_fn on_compiled, void *opaque);
 
-/* Grand master as the operator set it, and blackout (zero output without
-   moving the grand master). */
-float tree_grand_master(tree_ctx_t *ctx);
-int   tree_blackout(tree_ctx_t *ctx);
+/* The grand master as the operator set it, blackout (zero output without
+   moving the grand master) and the group masters (-1: too many). */
+void tree_set_grand_master(tree_ctx_t *ctx, float level);
+void tree_set_blackout(tree_ctx_t *ctx, int on);
+int  tree_blackout(tree_ctx_t *ctx);
+int  tree_set_group_master(tree_ctx_t *ctx, dmx_id_t group, float level);
+
+/* The timecode clock: its source ("off" | "mtc" | "manual"), rate, position in
+   seconds, whether it runs (-1: only a manual one is started), and one MTC
+   quarter-frame byte (which arms a clock that is off). */
+void tree_tc_source(tree_ctx_t *ctx, const char *source);
+void tree_tc_fps(tree_ctx_t *ctx, float fps);
+void tree_tc_seek(tree_ctx_t *ctx, float seconds);
+int  tree_tc_run(tree_ctx_t *ctx, int on);
+void tree_tc_qf(tree_ctx_t *ctx, uint8_t byte);
 
 /* Timecode readback for the host's live record. */
 typedef struct {
@@ -104,13 +82,6 @@ typedef struct {
     int64_t frame;          /* the displayed frame number (change detection) */
 } tree_tc_t;
 void tree_timecode(tree_ctx_t *ctx, tree_tc_t *out);
-
-/* Media attachment for the GDTF import: the fixture-type thumbnail and
-   appended gobo slots (display metadata, no recompile). 0 ok, -1 err. */
-int tree_ft_set_image(tree_ctx_t *ctx, dmx_id_t ft_id, const char *url,
-                      char *err, size_t errcap);
-int tree_ft_add_gobo(tree_ctx_t *ctx, dmx_id_t ft_id, const char *name,
-                     const char *url, char *err, size_t errcap);
 
 #ifdef __cplusplus
 }

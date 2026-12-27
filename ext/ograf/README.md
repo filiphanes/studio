@@ -69,22 +69,22 @@ linked and how a link behaves is in [docs/extensions.md](../../docs/extensions.m
 - **Text clears when the record goes off air,** unless the source has a `$visible` link: then the graphic animates out with its last
   text.
 - **Media channels:** link a media source's `file` or `url` to **Media · <channel> · File**, and that is the whole connection. The
-  source follows the channel's play, pause and stop, and is shown only when its graphic's kind matches the item (an image source for
-  images, a video source for videos). Link loop, volume, speed, start, end or position too if the source supports them.
+  source follows the channel's play, pause and stop, and is shown only when its graphic's kind matches the item (Lower clip shows only videos, Title card only
+  images, Media everything). Link loop, volume, speed, start, end or position too if the source supports them.
 
 ## Graphics
 
 The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ograf/paper-shaders/`, watched for changes (⟳ rescans
 on demand).
 
-**The graphics pack** is Studio's own 23 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
+**The graphics pack** is Studio's own 20 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
 they appear in the Graphics panel. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
 show a media channel, a verse or a title with, only your own. Its source is [ograf/](../../ograf/) in the repository; in a checkout,
 copy it in with `mkdir -p files && cp -R ograf files/`. In `graphics/`, by category:
 
-- `broadcast/`, `media/`, `scripture/`: 17 copied from SPX-GC, four transparent CSS-effect texts (neon, metallic, morphing, stacked),
-  **Liquid glass** (lyrics on a refracting glass card over an image or video) and **Media from URL** for direct image, video and audio
-  addresses.
+- `broadcast/`, `media/`, `scripture/`: 14 copied from SPX-GC, four transparent CSS-effect texts (neon, metallic, morphing, stacked),
+  **Liquid glass** (lyrics on a refracting glass card over an image or video) and **Media** for an image, a video or audio, from a file or a
+  direct address.
 
 Any other OGraf graphic works too, such as the [examples of the EBU](https://github.com/ebu/ograf/tree/main/v1/examples): copy its folder
 into `files/ograf/graphics/`.
@@ -111,8 +111,8 @@ of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_su
 - **Presets:** operators save a source's data as `ograf/presets/<id>` (`{ name, graphic, data, thumbnail?, updated }`): the Inspector's ★
   saves at once under the source's name, and the card's menu renames it and gives it a thumbnail. Fields that follow a link are left
   out when a preset is saved, and get their live values back when one is applied.
-- **Media from URL** shows a direct address without uploading anything. **Auto** takes the type from the address's extension; **Type**
-  overrides it for addresses without one. The Image, Video, Audio and Lower clip graphics accept a pasted address too.
+- **Media** also shows a direct address without uploading anything. **Auto** takes the type from the address's extension; **Type**
+  overrides it for addresses without one. The Lower clip graphic accepts a pasted address too.
 
 ## Server API
 

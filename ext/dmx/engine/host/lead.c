@@ -22,7 +22,7 @@ typedef struct tok { char *key; struct tok *next; } tok_t;
 static z_owned_mutex_t g_mu;    /* the tokens: Zenoh's thread writes them, the main thread and hub_watch read them */
 static tok_t *g_toks;
 static int64_t g_changed;
-static unsigned g_news, g_drops;
+static unsigned g_news, g_drops, g_ran;
 static char g_me[96], g_my_svc[64];
 
 static int is(const char *key, const char *prefix) { return !strncmp(key, prefix, strlen(prefix)); }
@@ -55,6 +55,7 @@ static void on_token(z_loaned_sample_t *s, void *arg)
         }
         g_changed = mono_us();
         if (!up && !strcmp(key, g_me)) g_drops++;
+        if (up && is(key, "svc/dmx/") && strcmp(key, g_my_svc)) g_ran++;
         /* a storage that may lack what this engine wrote, or one that another engine wrote to */
         if (up ? is(key, "svc/studio-agent/") : is(key, "svc/dmx/") && strcmp(key, g_my_svc)) g_news++;
     }
@@ -132,6 +133,7 @@ void lead_view(lead_t *v)
     v->settled = mono_us() - g_changed >= SETTLE_US;
     v->news = g_news;
     v->drops = g_drops;
+    v->ran = g_ran;
     z_mutex_unlock(z_loan_mut(g_mu));
 }
 

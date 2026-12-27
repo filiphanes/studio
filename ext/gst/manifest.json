@@ -157,7 +157,6 @@
             "playing",
             "paused",
             "null",
-            "loading",
             "idle",
             "error",
             null
@@ -203,14 +202,6 @@
         "eos": {
           "type": "boolean",
           "titleKey": "schemas.graphStatus.eos"
-        },
-        "files": {
-          "type": "array",
-          "titleKey": "schemas.graphStatus.files",
-          "descriptionKey": "schemas.graphStatus.files.description",
-          "items": {
-            "type": "string"
-          }
         },
         "revision": {
           "type": "string",
@@ -916,90 +907,6 @@
         "frames",
         "areas"
       ]
-    },
-    "prefetch": {
-      "type": "object",
-      "titleKey": "schemas.prefetch",
-      "descriptionKey": "schemas.prefetch.description",
-      "properties": {
-        "folders": {
-          "type": "array",
-          "titleKey": "schemas.prefetch.folders",
-          "descriptionKey": "schemas.prefetch.folders.description",
-          "maxItems": 32,
-          "items": {
-            "type": "string",
-            "pattern": "^[^/.\\\\][^\\\\]*$"
-          }
-        }
-      },
-      "required": [
-        "folders"
-      ],
-      "additionalProperties": false
-    },
-    "prefetchStatus": {
-      "type": "object",
-      "titleKey": "schemas.prefetchStatus",
-      "descriptionKey": "schemas.prefetchStatus.description",
-      "properties": {
-        "state": {
-          "type": "string",
-          "enum": [
-            "copying",
-            "current",
-            "error"
-          ],
-          "titleKey": "schemas.prefetchStatus.state",
-          "descriptionKey": "schemas.prefetchStatus.state.description"
-        },
-        "folders": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "titleKey": "schemas.prefetchStatus.folders"
-        },
-        "files": {
-          "type": "integer",
-          "titleKey": "schemas.prefetchStatus.files"
-        },
-        "bytes": {
-          "type": "integer",
-          "titleKey": "schemas.prefetchStatus.bytes"
-        },
-        "copied": {
-          "type": "integer",
-          "titleKey": "schemas.prefetchStatus.copied",
-          "descriptionKey": "schemas.prefetchStatus.copied.description"
-        },
-        "failed": {
-          "type": "array",
-          "titleKey": "schemas.prefetchStatus.failed",
-          "descriptionKey": "schemas.prefetchStatus.failed.description",
-          "items": {
-            "type": "object",
-            "properties": {
-              "file": {
-                "type": "string",
-                "titleKey": "schemas.prefetchStatus.failed.file"
-              },
-              "error": {
-                "type": "string",
-                "titleKey": "schemas.prefetchStatus.failed.error"
-              }
-            }
-          }
-        },
-        "since": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "titleKey": "schemas.prefetchStatus.since",
-          "descriptionKey": "schemas.prefetchStatus.since.description"
-        }
-      }
     }
   },
   "properties": {
@@ -1123,14 +1030,6 @@
           }
         }
       }
-    },
-    "gst/*/prefetch": {
-      "$ref": "#/$defs/prefetch"
-    },
-    "gst/*/prefetch/status": {
-      "$ref": "#/$defs/prefetchStatus",
-      "persist": false,
-      "readOnly": true
     }
   }
 }

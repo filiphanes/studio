@@ -1,6 +1,6 @@
 /**
- * Extensions panel: every extension's state and control (reload, restart, kill, enable), the nodes discovered on
- * the mesh that wait to be admitted (admit, forget; docs/MESH.md "Catalog, cache and admission"), and — the Services
+ * Extensions panel: every extension's state and control (reload, restart, kill, enable, and
+ * forget for one that only a departed agent had; docs/MESH.md "The catalog"), and — the Services
  * view toggle in the header — every service endpoint in the studio by the service that serves it (the
  * liveliness tokens svc/** joined with the router's admin space). One place for system health.
  */
@@ -8,7 +8,7 @@ import van from 'vanjs-core';
 import { confirmable, cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
-import { admitNode, extensionList, extensionOutputs, forgetNode, onExtensionsChange, pendingNodes, stationAgent } from '@studio/extensions';
+import { extensionList, extensionOutputs, forgetExtension, onExtensionsChange, stationAgent } from '@studio/extensions';
 import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -258,12 +258,11 @@ export function mount(el, ctx) {
         cell: (x) => {
           const name = localized(x, 'name');
           const done = (msg) => [() => ctx.toast?.(msg, 'ok', 2500), (err) => ctx.toast?.(err.message, 'error')];
-          if (x.status === 'pending' || !x.agentRun)
-            // A node from the mesh: admitted or not, no agent here runs it, so only the catalog entry is ours.
+          if (!x.agentRun)
+            // Only an agent that is gone had it: what is left of it here is its catalog record.
             return div(
               { class: 'sc-row-actions' },
-              x.status === 'pending' ? actBtn(t('ext.admit'), t('ext.admitTitle'), () => admitNode(x.id).then(...done(t('toast.admitted', { name })))) : null,
-              actBtn(t('ext.forget'), t('ext.forgetTitle'), () => forgetNode(x.id).then(...done(t('toast.forgotten', { name }))), { danger: true, confirm: true }),
+              actBtn(t('ext.forget'), t('ext.forgetTitle'), () => forgetExtension(x.id).then(...done(t('toast.forgotten', { name }))), { danger: true, confirm: true }),
             );
           return div(
             { class: 'sc-row-actions' },
@@ -360,12 +359,8 @@ export function mount(el, ctx) {
     summaryText.set(t('ext.summary', { n: list.length }) + (crashed ? ` · ${t('ext.crashedCount', { n: crashed })}` : ''));
   };
 
-  // Installed extensions have an agent's status record; a node from the mesh does not, and a pending one is not
-  // in the extension list at all.
-  const rows = () => [
-    ...extensionList().map((x) => ({ ...x, agentRun: x.agent != null })),
-    ...pendingNodes().map((p) => ({ id: p.id, name: p.id, version: p.info.version ?? '', status: 'pending', panels: [], hasBackend: true, enabled: false, agentRun: false })),
-  ];
+  // An installed extension has an agent's status record.
+  const rows = () => extensionList().map((x) => ({ ...x, agentRun: x.agent != null }));
   const refresh = () => {
     outputs = extensionOutputs();
     table.setRows(rows());

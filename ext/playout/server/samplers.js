@@ -84,7 +84,7 @@ export function samplerOf({ extension, entry, frames }, id, wants, cells = []) {
 }
 
 /**
- * Follows the entries of the admitted extensions and their records. `running()` are the samplers wanted now, `inputs()` the
+ * Follows the entries of the installed extensions and their records. `running()` are the samplers wanted now, `inputs()` the
  * inputs they read; `onChange()` is called when `running()` has changed.
  */
 export function createSamplers({ kv, onChange }) {
@@ -119,7 +119,7 @@ export function createSamplers({ kv, onChange }) {
 
   /** The entries of an extension as its catalog record has them now; its records are watched while there are any. */
   function follow(extension, record) {
-    const entries = record?.admitted === true ? entriesOf(extension, record.manifest) : [];
+    const entries = record ? entriesOf(extension, record.manifest) : [];
     const now = canon(entries);
     if (now === (followed.get(extension)?.text ?? '[]')) return Promise.resolve();
     drop(extension);

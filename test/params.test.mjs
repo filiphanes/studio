@@ -22,16 +22,23 @@ function fakeKv() {
       store.set(key, structuredClone(value));
       revs.set(key, String(++rev));
     },
-    async write(key, value) {
-      store.set(key, structuredClone(value));
-      const revision = String(++rev);
-      revs.set(key, revision);
+    // With `revision`, a write made before: like a storage, it keeps the newer one (deletions too).
+    async write(key, value, { revision = String(++rev) } = {}) {
+      if (!(Number(revision) < Number(revs.get(key) ?? 0))) {
+        store.set(key, structuredClone(value));
+        revs.set(key, revision);
+      }
       return { ok: true, revision };
     },
-    async remove(key) {
-      store.delete(key);
-      revs.delete(key);
-      return { ok: true, revision: String(++rev) };
+    async remove(key, { revision = String(++rev) } = {}) {
+      if (!(Number(revision) < Number(revs.get(key) ?? 0))) {
+        store.delete(key);
+        revs.set(key, revision);
+      }
+      return { ok: true, revision };
+    },
+    async stamps(pattern) {
+      return new Map([...store.keys()].filter((k) => matchKey(pattern, k)).map((k) => [k, { revision: revs.get(k), own: false }]));
     },
     async keys(pattern) {
       return [...store.keys()].filter((k) => matchKey(pattern, k));
@@ -241,16 +248,45 @@ test('params: the set queryable is declared after the replay, and parses its sel
   assert.equal(served, null);
 });
 
-test('params: rewriteAll puts back every held key and removes stored keys it no longer holds', async () => {
+test('params: reconcile puts back what a storage lacks, deletions too, each with its own time', async () => {
   const kv = fakeKv();
   kv.seed('demo/a', 1);
   const params = createParams({ id: 'demo', kv, properties: {} });
   await params.start();
   await params.set('demo/b', 2);
+  await params.set('demo/gone', 3);
+  const saved = kv.revs.get('demo/gone');
+  await params.delete('demo/gone');
+  const revs = new Map(kv.revs);
   kv.store.clear(); // a hub that restarted from an older save
+  kv.revs.clear();
   kv.store.set('demo/gone', 3);
-  assert.equal(await params.rewriteAll(), 2);
+  kv.revs.set('demo/gone', saved);
+  assert.deepEqual(await params.reconcile({ all: true }), { newer: [], wrote: 2, removed: 1, missing: 2 });
   assert.deepEqual(Object.fromEntries(kv.store), { 'demo/a': 1, 'demo/b': 2 });
+  assert.deepEqual(kv.revs, revs, 'nothing became newer');
+  assert.deepEqual(await params.reconcile(), { newer: [], wrote: 0, removed: 0, missing: 0 });
+});
+
+test('params: reconcile leaves what somebody else wrote or deleted later, and says so', async () => {
+  const kv = fakeKv();
+  for (const key of ['demo/a', 'demo/b', 'demo/c']) kv.seed(key, 1);
+  const params = createParams({ id: 'demo', kv, properties: {} });
+  await params.start();
+  await params.set('demo/c', 2);
+  await kv.write('demo/a', 'later');
+  await kv.write('demo/new', 'later');
+  const before = Object.fromEntries(kv.store);
+  assert.deepEqual((await params.reconcile({ all: true })).newer.sort(), ['demo/a', 'demo/new']);
+  assert.deepEqual(Object.fromEntries(kv.store), before);
+
+  // Deleted later: the storage only does not have it, so it is put again, twice, before that counts.
+  const other = createParams({ id: 'demo', kv, properties: {} });
+  await other.start();
+  await kv.remove('demo/b');
+  assert.deepEqual([await other.reconcile({ all: true }), await other.reconcile()].map((r) => [r.newer, r.missing]), [[[], 1], [[], 1]]);
+  assert.deepEqual((await other.reconcile()).newer, ['demo/b']);
+  assert.equal(kv.store.has('demo/b'), false);
 });
 
 test('channels: seed only when none exist, watch replays and follows', async () => {

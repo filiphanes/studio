@@ -404,8 +404,7 @@ pub const NOT_UI: [&str; 5] = ["engine", "bin", "test", "third_party", "target"]
 
 /// An extension folder's fingerprint, the `hash` of its catalog entry: SHA-256 over `<path>\0<size>\0<mtime ms>\n` of
 /// every file, sorted by path, leaving out hidden entries, node_modules and the top-level NOT_UI folders; its first
-/// 16 hex digits. sdk/node/describe.js `fingerprint` is the same function, so a node and the agent that installed
-/// its folder announce the same version.
+/// 16 hex digits.
 pub fn fingerprint(dir: &Path) -> String {
     fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir.join(rel)) else { return };
