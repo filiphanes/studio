@@ -56,13 +56,8 @@ export function stagePictures(ctx, show, { onPicture, onError }) {
     return p?.values === cue.values && p.rig === show.index() && p.home === home;
   };
 
-  const layouts = new Map();
-  const unwatch = ctx.kv.watch('layout/*', (key, layout) => {
-    if (layout) layouts.set(key.slice('layout/'.length), layout);
-    else layouts.delete(key.slice('layout/'.length));
-    if (home !== null) aim();
-  });
-  unwatch.ready.then(() => !gone && aim());
+  const layouts = ctx.kv.map('layout/*', () => home !== null && aim());
+  layouts.ready.then(() => !gone && aim());
   function aim() {
     const now = JSON.stringify(savedHome(layouts, ctx.shell.layoutId?.()));
     if (now === home) return;
@@ -141,7 +136,7 @@ export function stagePictures(ctx, show, { onPicture, onError }) {
     },
     dispose() {
       gone = true;
-      unwatch();
+      layouts.stop();
       queue.clear();
       viz?.dispose();
       viz = null;

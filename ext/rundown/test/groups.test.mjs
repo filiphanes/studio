@@ -1,7 +1,7 @@
-/** Groups without a hub (groups.js, store.js):  node --test ext/rundown/test/groups.test.mjs */
+/** Groups without a hub (groups.js, store.js):  node test/run.mjs ext/rundown/test/groups.test.mjs */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sequenceOf } from '../../../public/sequence.js';
+import { sequenceOf } from '@studio/sequence';
 import { lengthIn, nextIndex, seek, subcueFrom } from '../groups.js';
 import { nextPlanned } from '../planned.js';
 import { arrange, assemble, placeIn, split } from '../store.js';

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { followKey, isFollowKey } from '../../../public/keyexpr.js';
+import { followKey, isFollowKey } from '@studio/keyexpr';
 import { createLogicEngine } from '../backend.js';
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 5));

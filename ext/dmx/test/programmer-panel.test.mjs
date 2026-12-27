@@ -2,7 +2,7 @@
  * The Programmer in headless Chromium against a real hub and dmx-host: its rows are the Inspector's, they follow the
  * output until they are programmed, and a button in the header goes through how levels show and type; releasing, clearing,
  * a selection of parts, and the command line in the header.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/programmer-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/programmer-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

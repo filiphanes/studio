@@ -38,27 +38,22 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 2000,
-          "titleKey": "schemas.message.text"
+          "maxLength": 2000
         },
         "author": {
           "type": "string",
-          "maxLength": 80,
-          "titleKey": "schemas.message.author"
+          "maxLength": 80
         },
         "station": {
           "type": "string",
-          "maxLength": 80,
-          "titleKey": "schemas.message.station"
+          "maxLength": 80
         },
         "time": {
           "type": "number",
-          "minimum": 0,
-          "titleKey": "schemas.message.time"
+          "minimum": 0
         },
         "seen": {
           "type": "object",
-          "titleKey": "schemas.message.seen",
           "additionalProperties": {
             "type": "string",
             "maxLength": 80
@@ -66,8 +61,7 @@
         },
         "to": {
           "type": "string",
-          "maxLength": 40,
-          "titleKey": "schemas.message.to"
+          "maxLength": 40
         },
         "level": {
           "type": "string",
@@ -75,8 +69,7 @@
             "ok",
             "warn",
             "error"
-          ],
-          "titleKey": "schemas.message.level"
+          ]
         }
       },
       "additionalProperties": false

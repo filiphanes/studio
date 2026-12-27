@@ -3,7 +3,7 @@
  * the universes are not sent twice. A put on ext/dmx/@shutdown stops only the process it names ({ pid, agent }):
  * another machine's hub stopping its own engine leaves this one on air.
  *
- *   make -C ext/dmx/engine && node --test ext/dmx/test/dmx-one-engine.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node test/run.mjs ext/dmx/test/dmx-one-engine.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

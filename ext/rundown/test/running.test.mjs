@@ -1,10 +1,10 @@
-/** Which cues are running (running.js, cues.js onAirOf), without a hub:  node --test ext/rundown/test/running.test.mjs */
+/** Which cues are running (running.js, cues.js onAirOf), without a hub:  node test/run.mjs ext/rundown/test/running.test.mjs */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { cueItemsFrom, newActions, onAirOf, withTransition } from '../cues.js';
-import { wayInto } from '../../../public/rundown-format.js';
+import { wayInto } from '@studio/rundown-format';
 import { createRunning } from '../running.js';
 
 const EXT = new URL('../../', import.meta.url);

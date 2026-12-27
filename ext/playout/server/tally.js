@@ -3,7 +3,7 @@
  * I/O and no clock. `tallyOutputs` turns the playout state, as plain JSON, into the KV values; `diffOutputs` compares
  * them with the values last written, so the backend writes and deletes only what changed.
  *
- *   node --test ext/playout/test/playout-tally.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-tally.test.mjs
  *
  * The state is `{ channels, layers }`:
  * - `channels`: `{ <c>: <channel record> }` (`channel/playout/<c>`). Only `tally` (feeds the input tally when `=== true`)
@@ -28,7 +28,7 @@
 import { canon } from './canon.js';
 import { LAYER_RE } from './interface.js';
 import { stronglyConnected } from './routes.js';
-import { isObj, num } from '../../../public/util.js';
+import { isObj, num } from '@studio/util';
 
 /** The KV keys this module writes. */
 export const liveKey = (channel) => `playout/${channel}/live`;

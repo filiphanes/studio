@@ -2,7 +2,7 @@
  * A slideshow all the way to the screen: a group's pictures and a clip go through a media channel to an OGraf source linked to
  * it, whose output page fades from one to the next; and the Rundown and the Media library show the same thumbnails.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/rundown/test/slideshow.test.mjs     (SHOTS=<dir> for screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/slideshow.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

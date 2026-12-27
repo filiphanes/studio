@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { idFrom } from '../../../public/keyexpr.js';
+import { idFrom } from '@studio/keyexpr';
 import { slugify, uniqueKey } from '../keys.js';
 
 test('layer keys are stable slugs, never pure numbers', () => {
@@ -29,7 +29,7 @@ test('idFrom is the one name-to-id helper: slug, fallback, numeric prefix, dupli
 
 test('source links are KV key strings: "<key>" or "<key>#<path>"', async () => {
   const { assembleRenderer, linkKey, liveChannelOfLink } = await import('../state.js');
-  const { formatLink, parseLink, resolveLink } = await import('../../../public/link.js');
+  const { formatLink, parseLink, resolveLink } = await import('@studio/link');
   assert.deepEqual(parseLink('lyrics/live#text'), { key: 'lyrics/live', path: 'text' });
   assert.deepEqual(parseLink('media/program/volume'), { key: 'media/program/volume', path: '' });
   assert.deepEqual(parseLink('probe/rec#a.b'), { key: 'probe/rec', path: 'a.b' });

@@ -52,30 +52,25 @@
           "enum": [
             "ready",
             "error"
-          ],
-          "titleKey": "schemas.status.state"
+          ]
         },
         "error": {
-          "type": "string",
-          "titleKey": "schemas.status.error"
+          "type": "string"
         },
         "inputs": {
           "type": "array",
-          "titleKey": "schemas.status.inputs",
           "items": {
             "type": "string"
           }
         },
         "outputs": {
           "type": "array",
-          "titleKey": "schemas.status.outputs",
           "items": {
             "type": "string"
           }
         },
         "devices": {
           "type": "object",
-          "titleKey": "schemas.status.devices",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": {
@@ -153,16 +148,12 @@
           },
           "message": {
             "type": "string",
-            "minLength": 1,
-            "titleKey": "schemas.send.message",
-            "descriptionKey": "schemas.send.message.description"
+            "minLength": 1
           },
           "value": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 16383,
-            "titleKey": "schemas.send.value",
-            "descriptionKey": "schemas.send.value.description"
+            "maximum": 16383
           }
         },
         "required": [

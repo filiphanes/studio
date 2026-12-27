@@ -4,7 +4,7 @@
  * controls write the keys the manifest declares.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/playout/test/playout-panels.test.mjs
+ *     node test/run.mjs ext/playout/test/playout-panels.test.mjs
  *
  * The backend (it checks and stores writes, no layer state machine yet), so this test drives the
  * panels' parameter writes; command-driven AUTO/CUT and the live tally flip need the layer state machine and are covered by the

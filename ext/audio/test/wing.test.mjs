@@ -4,12 +4,12 @@
  * 127.0.0.1, and discovery is asked for that address. NEVER send `{ network: true }` from a test: it broadcasts, and a
  * live desk may be listening.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/wing.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/wing.test.mjs
  */
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import test, { after, before } from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { connect } from '../drivers/wing-link.js';
 import { DESK } from '../drivers/wing-tree.js';
@@ -105,7 +105,7 @@ test('a value the desk would not take is refused, and reaches neither the desk n
 
 test('a drag ends on its last value while the desk moves another fader', async () => {
   for (let i = 0; i <= 60; i++) {
-    bus.kv.set('audio/desk/ch/7/fader', -60 + i).catch(() => {});
+    bus.kv.put('audio/desk/ch/7/fader', -60 + i, { latest: true }).catch(() => {});
     if (i % 3 === 0) desk.change('/ch/8/fdr', -i);
     await wait(4);
   }
@@ -165,9 +165,9 @@ test('mute commands state or toggle, one at a time', async () => {
   await reads('audio/desk/mgrp/1/mute', true);
   await bus.request('audio/@command/muteGroup', { n: 1, mute: true });
   assert.equal(desk.get('/mgrp/1/mute'), 1);
-  await Promise.all([bus.request('audio/@command/dcaMute', { n: 2 }), bus.request('audio/@command/dcaMute', { n: 2 })]);
+  await Promise.all([bus.request('audio/@command/muteDca', { n: 2 }), bus.request('audio/@command/muteDca', { n: 2 })]);
   assert.equal(desk.get('/dca/2/mute'), 0, 'two presses are two changes');
-  await refused(bus.request('audio/@command/dcaMute', { n: 17 }), 'invalid');
+  await refused(bus.request('audio/@command/muteDca', { n: 17 }), 'invalid');
   assert.equal(desk.get('/dca/16/mute'), 0);
 });
 
@@ -177,7 +177,7 @@ test('scenes: recall by name or number, next, previous, and everything they chan
   await reads('audio/desk/ch/30/fader', -15); // the desk reported none of the levels
   await bus.request('audio/@command/sceneNext', null);
   await until(async () => (await get('audio/desk/scenes')).index === 4, { ...WAIT, what: 'the next scene' });
-  await bus.request('audio/@command/scenePrevious', null);
+  await bus.request('audio/@command/scenePrev', null);
   await reads('audio/desk/ch/30/fader', -15);
   await bus.request('audio/@command/sceneRecall', { index: 1 });
   await reads('audio/desk/ch/30/fader', -5);

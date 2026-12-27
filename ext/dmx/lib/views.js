@@ -11,8 +11,11 @@ export function pickView(saved, views = VIEWS, fallback = views[0]) {
   return views.includes(fallback) ? fallback : views[0];
 }
 
+/** The kind of record a field's number names (`x-ui.pick: "dmx/<kind>/*"`: a fixture, a channel type, a group…), or null. */
+export const refKind = (schema) => /^dmx\/([^/]+)\/\*$/.exec(schema?.['x-ui']?.pick ?? '')?.[1] ?? null;
+
 /**
- * The record kinds a schema references (`x-ui.ref`), in the shared definitions (`$defs`) it uses too. The others are left
+ * The record kinds a schema references (refKind), in the shared definitions (`$defs`) it uses too. The others are left
  * out: they are the fields of other records.
  */
 export function refKinds(schema) {
@@ -21,7 +24,8 @@ export function refKinds(schema) {
   const walk = (node) => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
-    if (typeof node['x-ui']?.ref === 'string') out.add(node['x-ui'].ref);
+    const kind = refKind(node);
+    if (kind) out.add(kind);
     if (typeof node.$ref === 'string' && !followed.has(node.$ref)) {
       followed.add(node.$ref);
       walk(schema.$defs?.[node.$ref.replace('#/$defs/', '')]);

@@ -3,7 +3,7 @@
  * panel share it.
  */
 export const CONFIG = 'config/playout/recording';
-/** Everything else is under one word, which is no channel's id then (sdk/node/channels.js). */
+/** Everything else is under one word, which is no channel's id then (sdk/node/params.js). */
 export const PREFIX = 'playout/recording/';
 export const TRACK = `${PREFIX}track/`;
 export const STATE = `${PREFIX}state`;

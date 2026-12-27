@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { assembleRenderer } from '../state.js';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
@@ -836,7 +836,8 @@ test('a stepCount 0 graphic is on air until stopped', { timeout: 60_000 }, async
   assert.equal((await src()).step, null);
   assert.equal((await src()).visible, true);
 
-  await bus.request('ograf/@command/stopAll', 'main');
+  await assert.rejects(bus.request('ograf/@command/stopAll', { renderer: 'main' }), (err) => err.code === 'invalid', 'an argument by its old name never means every channel');
+  await bus.request('ograf/@command/stopAll', { channel: 'main' });
   await until(async () => (await src())?.playing === false, { what: 'zero-step stop' });
   await until(async () => (await src())?.visible === false, { what: 'zero-step off air' });
 });

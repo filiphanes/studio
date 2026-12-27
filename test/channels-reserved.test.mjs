@@ -2,21 +2,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { matchKey } from '../public/keyexpr.js';
-import { createChannels, reservedChannelIds } from '../sdk/node/channels.js';
+import { createParams, reservedChannelIds } from '../sdk/node/params.js';
 
 /** An in-memory stand-in for the owner's KV (sdk/node/host.js `ownerKv`): direct writes, removes, keys, a replay watch. */
 function fakeKv() {
   const store = new Map();
   let rev = 0;
   return {
-    store,
+    stored: store,
     seed: (key, value) => store.set(key, structuredClone(value)),
-    async write(key, value) {
-      store.set(key, structuredClone(value));
-      return { ok: true, revision: String(++rev) };
-    },
-    async remove(key) {
-      store.delete(key);
+    async store(key, value) {
+      if (value === undefined) store.delete(key);
+      else store.set(key, structuredClone(value));
       return { ok: true, revision: String(++rev) };
     },
     async keys(pattern) {
@@ -89,17 +86,17 @@ test('reservedChannelIds: the real ograf manifest reserves presets', () => {
 test('channels: a request for channel/ograf/presets is refused and ograf/presets/* survives', async () => {
   const kv = fakeKv();
   kv.seed('ograf/presets/lower3', { name: 'Lower third' });
-  const inst = createChannels({ id: 'ograf', kv, properties: OGRAF.properties, warn: () => {} });
+  const inst = createParams({ id: 'ograf', kv, properties: OGRAF.properties, warn: () => {} });
   const seen = [];
-  inst.watch((id, config) => seen.push([id, config]));
-  await inst.ready();
+  inst.on('channel/ograf/*', (config, { key }) => seen.push([key.split('/')[2], config]));
+  await inst.start();
 
   await assert.rejects(inst.request('channel/ograf/presets', { name: 'Presets' }), (err) => err.code === 'invalid' && /reserved/.test(err.message));
   await assert.rejects(inst.request('channel/ograf/presets', undefined), (err) => err.code === 'invalid');
   assert.deepEqual(seen, []); // refused before any listener runs
-  assert.equal(kv.store.has('channel/ograf/presets'), false);
-  assert.deepEqual(kv.store.get('ograf/presets/lower3'), { name: 'Lower third' }); // the collection survives
-  await assert.rejects(inst.put('presets', { name: 'Presets' }), (err) => err.code === 'invalid'); // the owner too
+  assert.equal(kv.stored.has('channel/ograf/presets'), false);
+  assert.deepEqual(kv.stored.get('ograf/presets/lower3'), { name: 'Lower third' }); // the collection survives
+  await assert.rejects(inst.set('channel/ograf/presets', { name: 'Presets' }), (err) => err.code === 'invalid'); // the owner too
 });
 
 test('channels: a reserved record left in the storage is reported and removed, never purged with its collection', async () => {
@@ -107,13 +104,13 @@ test('channels: a reserved record left in the storage is reported and removed, n
   kv.seed('ograf/presets/lower3', { name: 'Lower third' });
   kv.seed('channel/ograf/presets', { name: 'Presets' });
   const [events, emit] = collector();
-  const inst = createChannels({ id: 'ograf', kv, properties: OGRAF.properties, events: emit, warn: () => {} });
+  const inst = createParams({ id: 'ograf', kv, properties: OGRAF.properties, events: emit, warn: () => {} });
   const seen = [];
-  inst.watch((id, config) => seen.push([id, config]));
-  await inst.ready();
+  inst.on('channel/ograf/*', (config, { key }) => seen.push([key.split('/')[2], config]));
+  await inst.start();
   assert.deepEqual(seen, []);
-  assert.equal(kv.store.has('channel/ograf/presets'), false);
-  assert.deepEqual(kv.store.get('ograf/presets/lower3'), { name: 'Lower third' }); // no purge of `<id>/<reserved>/**`
+  assert.equal(kv.stored.has('channel/ograf/presets'), false);
+  assert.deepEqual(kv.stored.get('ograf/presets/lower3'), { name: 'Lower third' }); // no purge of `<id>/<reserved>/**`
   assert.equal(events.length, 1);
   assert.equal(events[0].code, 'reserved');
   assert.equal(events[0].address, 'channel/ograf/presets');
@@ -124,22 +121,22 @@ test('channels: normal channels still work beside a reserved id', async () => {
   kv.seed('ograf/presets/lower3', { name: 'Lower third' });
   kv.seed('ograf/main/1/graphic', 'lower-third'); // a channel's parameters
   const [events, emit] = collector();
-  const inst = createChannels({ id: 'ograf', kv, properties: OGRAF.properties, events: emit, warn: () => {} });
+  const inst = createParams({ id: 'ograf', kv, properties: OGRAF.properties, events: emit, warn: () => {} });
   const seen = [];
-  inst.watch((id, config, meta) => seen.push([id, config?.name ?? null, meta.deleted]));
-  await inst.ready();
+  inst.on('channel/ograf/*', (config, { key, deleted }) => seen.push([key.split('/')[2], config?.name ?? null, deleted]));
+  await inst.start();
 
   await inst.request('channel/ograf/main', { name: 'Main' });
   await inst.request('channel/ograf/presets2', { name: 'Not presets' }); // only the exact reserved id is refused
-  assert.deepEqual(inst.list().map(([id]) => id).sort(), ['main', 'presets2']);
+  assert.deepEqual(inst.entries('channel/ograf/').map(([key]) => key.split('/')[2]).sort(), ['main', 'presets2']);
   assert.deepEqual(seen.slice(0, 2), [
     ['main', 'Main', false],
     ['presets2', 'Not presets', false],
   ]);
 
   await inst.request('channel/ograf/main', undefined);
-  assert.equal(kv.store.has('ograf/main/1/graphic'), false); // a removed channel takes its parameters with it
-  assert.deepEqual(kv.store.get('ograf/presets/lower3'), { name: 'Lower third' });
-  assert.equal(kv.store.has('channel/ograf/presets2'), true); // an id that merely starts with one is fine
+  assert.equal(kv.stored.has('ograf/main/1/graphic'), false); // a removed channel takes its parameters with it
+  assert.deepEqual(kv.stored.get('ograf/presets/lower3'), { name: 'Lower third' });
+  assert.equal(kv.stored.has('channel/ograf/presets2'), true); // an id that merely starts with one is fine
   assert.deepEqual(events, []);
 });

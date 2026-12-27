@@ -6,7 +6,7 @@
  * when the source changes layer. The numeric layer is a property of the source (its draw order), and
  * the OGraf Server API keeps using RenderTargets `{ "layer": n }` for specification compatibility.
  */
-import { idFrom } from '../../public/keyexpr.js';
+import { idFrom } from '@studio/keyexpr';
 
 const MAX = 48;
 const OPTIONS = { max: MAX, fallback: 'layer', numericPrefix: 'layer' };

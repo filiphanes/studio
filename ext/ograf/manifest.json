@@ -85,7 +85,6 @@
       "properties": {
         "name": {
           "type": "string",
-          "titleKey": "schemas.renderer.name",
           "maxLength": 80
         },
         "width": {
@@ -104,14 +103,12 @@
         },
         "frameRate": {
           "type": "integer",
-          "titleKey": "schemas.renderer.frameRate",
           "minimum": 1,
           "maximum": 120,
           "default": 50
         },
         "renderType": {
           "type": "string",
-          "titleKey": "schemas.renderer.renderType",
           "enum": [
             "realtime",
             "non-realtime"
@@ -126,12 +123,10 @@
         },
         "description": {
           "type": "string",
-          "titleKey": "schemas.renderer.description",
           "maxLength": 200
         },
         "order": {
           "type": "integer",
-          "titleKey": "schemas.renderer.order",
           "minimum": 0
         }
       }
@@ -179,36 +174,29 @@
       "titleKey": "schemas.source.transform",
       "properties": {
         "x": {
-          "type": "number",
-          "titleKey": "schemas.source.transform.x"
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "titleKey": "schemas.source.transform.y"
+          "type": "number"
         },
         "w": {
           "type": "number",
-          "minimum": 1,
-          "titleKey": "schemas.source.transform.w"
+          "minimum": 1
         },
         "h": {
           "type": "number",
-          "minimum": 1,
-          "titleKey": "schemas.source.transform.h"
+          "minimum": 1
         },
         "rotation": {
-          "type": "number",
-          "titleKey": "schemas.source.transform.rotation"
+          "type": "number"
         },
         "opacity": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1,
-          "titleKey": "schemas.source.transform.opacity"
+          "maximum": 1
         },
         "crop": {
-          "type": "object",
-          "titleKey": "schemas.source.transform.crop"
+          "type": "object"
         }
       }
     },
@@ -228,12 +216,10 @@
       "descriptionKey": "schemas.source.fileTransition.description",
       "properties": {
         "style": {
-          "type": "string",
-          "titleKey": "schemas.source.fileTransition.style"
+          "type": "string"
         },
         "duration": {
           "type": "number",
-          "titleKey": "schemas.source.fileTransition.duration",
           "minimum": 0,
           "x-ui": {
             "widget": "duration"
@@ -264,74 +250,60 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.source.state.instanceId"
+          ]
         },
         "name": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.source.state.name"
+          ]
         },
         "step": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.source.state.step"
+          ]
         },
         "stepAt": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.source.state.stepAt",
-          "descriptionKey": "schemas.source.state.stepAt.description"
+          ]
         },
         "action": {
           "type": [
             "object",
             "null"
           ],
-          "titleKey": "schemas.source.state.action",
-          "descriptionKey": "schemas.source.state.action.description",
           "properties": {
             "type": {
-              "type": "string",
-              "titleKey": "schemas.source.state.action.type"
+              "type": "string"
             },
             "id": {
-              "type": "string",
-              "titleKey": "schemas.source.state.action.id"
+              "type": "string"
             },
             "at": {
-              "type": "number",
-              "titleKey": "schemas.source.state.action.at"
+              "type": "number"
             },
             "duration": {
-              "type": "number",
-              "titleKey": "schemas.source.state.action.duration"
+              "type": "number"
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "loadedAt": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.source.state.loadedAt"
+          ]
         },
         "activeAt": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.source.state.activeAt",
-          "descriptionKey": "schemas.source.state.activeAt.description"
+          ]
         }
       }
     },
@@ -358,26 +330,21 @@
       "properties": {
         "name": {
           "type": "string",
-          "titleKey": "schemas.preset.name",
           "maxLength": 80
         },
         "graphic": {
           "type": "string",
-          "titleKey": "schemas.preset.graphic",
           "readOnly": true
         },
         "data": {
           "type": "object",
-          "titleKey": "schemas.preset.data",
           "additionalProperties": true
         },
         "thumbnail": {
-          "type": ["string", "null"],
-          "titleKey": "schemas.preset.thumbnail"
+          "type": ["string", "null"]
         },
         "updated": {
           "type": "integer",
-          "titleKey": "schemas.preset.updated",
           "readOnly": true
         }
       }
@@ -405,7 +372,7 @@
           "null"
         ],
         "properties": {
-          "renderer": {
+          "channel": {
             "type": "string",
             "titleKey": "schemas.renderer",
             "x-ui": {
@@ -432,7 +399,7 @@
           "null"
         ],
         "properties": {
-          "renderer": {
+          "channel": {
             "type": "string",
             "titleKey": "schemas.renderer",
             "x-ui": {
@@ -454,7 +421,7 @@
       "input": {
         "type": "object",
         "properties": {
-          "renderer": {
+          "channel": {
             "type": "string",
             "titleKey": "schemas.renderer",
             "x-ui": {
@@ -488,7 +455,7 @@
       "input": {
         "type": "object",
         "properties": {
-          "renderer": {
+          "channel": {
             "type": "string",
             "titleKey": "schemas.renderer",
             "x-ui": {
@@ -519,7 +486,7 @@
       "input": {
         "type": "object",
         "properties": {
-          "renderer": {
+          "channel": {
             "type": "string",
             "titleKey": "schemas.renderer",
             "x-ui": {

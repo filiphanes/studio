@@ -3,7 +3,7 @@
  * picture for the selected fixtures, the Inspector sets how the lights are placed in it and how its colors go into each other,
  * and the Pixels panel shows them by their shares. A list typed there shows on the lights, and goes to a picture and back.
  * With the gst engine: the most common colors of a playout channel go to the lights, on the wire (Art-Net).
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/palette-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/palette-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';

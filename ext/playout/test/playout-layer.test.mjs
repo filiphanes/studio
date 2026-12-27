@@ -5,11 +5,11 @@
  * rig runs the machine through derive.js, whose `gst/*` writes the fake engine answers after a delay the test
  * controls.
  *
- *   node --test ext/playout/test/playout-layer.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-layer.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchKey } from '../../../public/keyexpr.js';
+import { matchKey } from '@studio/keyexpr';
 import { createDerive } from '../server/derive.js';
 import { PRELOAD_TIMEOUT, startLayer, stepLayer, takeConfig } from '../server/layer.js';
 import { layerPad } from '../server/names.js';
@@ -449,17 +449,13 @@ function rig({ delay = 40, at = T } = {}) {
   const store = new Map(); // key → { value, updated }
   const put = (key, value) => store.set(key, { value: clone(value), updated: now });
   const kv = {
-    async get(key) {
+    async fetch(key) {
       return store.has(key) ? clone(store.get(key).value) : undefined;
     },
     async keys(pattern) {
       return [...store.keys()].filter((k) => matchKey(pattern, k)).sort();
     },
     async put(key, value) {
-      put(key, value);
-      return { ok: true };
-    },
-    async set(key, value) {
       put(key, value);
       return { ok: true };
     },

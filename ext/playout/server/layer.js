@@ -59,8 +59,8 @@ import { ease } from '../easing.js';
 import { OWN_GRAPH_TYPES } from './templates.js';
 import { MASTER_FX } from './master-fx.js';
 import { transportRecord } from './transport.js';
-import { mediaElapsed } from '../../../public/media-channel.js';
-import { isObj, clamp, num, clone } from '../../../public/util.js';
+import { mediaElapsed } from '@studio/media-channel';
+import { isObj, clamp, num, clone } from '@studio/util';
 
 /** How long a take waits for its preload before it takes anyway (3 s). */
 export const PRELOAD_TIMEOUT = 3000;

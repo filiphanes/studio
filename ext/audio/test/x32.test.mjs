@@ -1,11 +1,11 @@
 /**
- * The X32 driver against a desk on loopback (fake-osc.mjs), through a real hub.   HUB_BIN=dist/studio-agent node --test ext/audio/test/x32.test.mjs
+ * The X32 driver against a desk on loopback (fake-osc.mjs), through a real hub.   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/x32.test.mjs
  */
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { LAYOUTS } from '../drivers/osc-layout.js';
-import { decode, encode } from '../../../sdk/node/osc.js';
+import { decode, encode } from '@studio/node/osc';
 import { METERING, meterReader } from '../lib/model.js';
 import { startDesk } from './fake-osc.mjs';
 import { WAIT, near, startAudio } from './hub.mjs';
@@ -137,19 +137,19 @@ test('scenes by name, number, next and previous, over the empty slots', async ()
   await audio.run('sceneRecall', { name: 'Sermon' });
   await until(async () => (await audio.get('audio/desk/scenes')).index === 7, { ...WAIT, what: 'the scene' });
   await audio.reads('audio/desk/ch/20/fader', -10); // the desk reported none of the levels
-  await audio.run('scenePrevious');
+  await audio.run('scenePrev');
   await until(async () => (await audio.get('audio/desk/scenes')).active === 'Worship', { ...WAIT, what: 'the one before' });
   await audio.run('sceneRecall', { index: 0 });
   await until(async () => (await audio.get('audio/desk/scenes')).active === 'Default', { ...WAIT, what: 'scene 0' });
   await audio.refused(audio.run('sceneRecall', { index: 5 }), 'not-found');
-  await audio.refused(audio.run('scenePrevious'), 'not-found');
+  await audio.refused(audio.run('scenePrev'), 'not-found');
   assert.deepEqual(desk.sets.filter((s) => s.address === '/-action/goscene').map((s) => s.value), [7, 3, 0]);
 });
 
 test('mute groups and DCAs by command', async () => {
   await audio.run('muteGroup', { n: 2 });
   assert.equal(desk.get('/config/mute/2'), 1);
-  await audio.run('dcaMute', { n: 1, mute: true });
+  await audio.run('muteDca', { n: 1, mute: true });
   assert.equal(desk.get('/dca/1/on'), 0);
   await audio.refused(audio.run('muteGroup', { n: 7 }), 'not-found');
 });

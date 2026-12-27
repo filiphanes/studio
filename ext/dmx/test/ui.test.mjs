@@ -1,4 +1,4 @@
-// The panels' pure modules (node --test ext/dmx/test): the show model built from KV records and its mapping to the
+// The panels' pure modules (node test/run.mjs ext/dmx/test): the show model built from KV records and its mapping to the
 // engine manifest, the WASM mirror fed from it, the command-line parser and executor, patch math and the cue
 // sequencer; plus the catalogs (every result code, kind and manifest title translated in both languages).
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ import { colorIndex, colorRule } from '../lib/render.js';
 import { SETS, goboUrl, symbolOf } from '../lib/icons.js';
 import { colorsSpec, cueColors, cueThumb, cueWire, drawColors, drawWaves, effectSpec, effectThumb, mixLight, presetThumb, typeImage } from '../lib/thumbs.js';
 import { CHANNEL_TYPES, FAMILIES, FIXTURE_TYPES, mergeLibrary } from '../lib/library.js';
-import { coerce, emptyValue, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
+import { coerce, emptyValue, matchSchema, schemaEntries, withManifestKeys } from '@studio/schema-registry';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (f) => JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
@@ -577,7 +577,7 @@ test('object views: the remembered view, referenced kinds, swipe ranges', () => 
   assert.equal(pickView('table'), 'table');
   assert.equal(pickView('nope', ['tiles', 'table'], 'table'), 'table');
   assert.equal(pickView('nope', ['table'], 'tiles'), 'table', 'a fallback the panel does not offer is skipped');
-  assert.deepEqual([...refKinds({ a: { 'x-ui': { ref: 'group' } }, b: [{ items: { 'x-ui': { ref: 'fixture' } } }] })].sort(), ['fixture', 'group']);
+  assert.deepEqual([...refKinds({ a: { 'x-ui': { pick: 'dmx/group/*' } }, b: [{ items: { 'x-ui': { pick: 'dmx/fixture/*' } } }] })].sort(), ['fixture', 'group']);
   // The shared definitions count where a record uses them: no form lists its own kind, so none is built again for its own name.
   const { $defs, properties } = readJson('manifest.json');
   const refsOf = (kind) => [...refKinds({ ...properties[kind === 'cue' ? 'dmx/cue/*/*' : `dmx/${kind}/*`], $defs })].sort().join();
@@ -903,14 +903,14 @@ test('every result code, kind and manifest title is translated in both catalogs'
   for (const k of [...new Set(Object.values(KIND_WORDS)), 'cue']) keys.add(`kinds.${k}`);
   const walk = (n) => {
     if (Array.isArray(n)) return n.forEach(walk);
-    if (!n || typeof n !== 'object') return;
-    if (typeof n.titleKey === 'string') {
+    if (!n || typeof n !== 'object' || n.readOnly) return; // what only a program reads needs no words
+    if (typeof n.titleKey === 'string' && !(n.titleKeyDerived && n.title)) {
       keys.add(n.titleKey);
       if (Array.isArray(n.enum) && !n['x-ui']?.labels) for (const v of n.enum) keys.add(`${n.titleKey}.${v}`);
     }
     for (const v of Object.values(n)) walk(v);
   };
-  walk(manifest);
+  walk(withManifestKeys(manifest));
   for (const id of Object.keys(manifest.commands ?? {})) keys.add(`commands.${id}`);
   for (const [point, entries] of Object.entries(manifest.contributes ?? {})) if (point !== 'shell.inUse') for (const id of Object.keys(entries)) keys.add(`contributes.${point}.${id}`);
   for (const f of fs.readdirSync(path.join(DIR, 'panels'))) if (f.endsWith('.js')) keys.add(`panels.${f.slice(0, -3)}`);
@@ -972,7 +972,7 @@ test('pictures: every symbol and gobo has its drawing and both labels, and nothi
   // Every image field names a set the picker has.
   const sets = [];
   (function walk(o) {
-    if (o?.['x-ui']?.widget === 'dmxImage') sets.push(o['x-ui'].set);
+    if (o?.['x-ui']?.widget === 'dmxImage') sets.push(o['x-ui'].pictures);
     else if (o && typeof o === 'object') Object.values(o).forEach(walk);
   })(readJson('manifest.json'));
   assert.deepEqual(sets.sort(), ['effect', 'fixture', 'gobo', 'group', 'preset', 'preset']);

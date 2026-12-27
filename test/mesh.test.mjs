@@ -4,7 +4,7 @@
  * when another hub is up; the show file carries the saved key space from one hub to another; and an HTTP mount
  * reaches its backend on whichever agent runs it.
  *
- *   HUB_BIN=dist/studio-agent node --test test/mesh.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/mesh.test.mjs
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -65,7 +65,7 @@ async function startHub(t, { home, env = {} } = {}) {
 
 test('two hubs of one show replicate their KV: the second keeps the state when the first stops', { timeout: 120_000 }, async (t) => {
   const a = await startHub(t, { env: { STUDIO_NAMESPACE: 'show1', STUDIO_NAME: 'a' } });
-  await a.bus.kv.write('probe/r', { n: 1 });
+  await a.bus.kv.store('probe/r', { n: 1 });
   await a.bus.kv.put('layout/mesh', { id: 'mesh', name: 'Mesh' });
   const b = await startHub(t, {
     env: { STUDIO_NAMESPACE: 'show1', STUDIO_NAME: 'b', ZENOH_CONNECT: a.endpoint, RUST_LOG: 'info,zenoh_plugin_storage_manager::replication::core::aligner_reply=debug' },
@@ -79,7 +79,7 @@ test('two hubs of one show replicate their KV: the second keeps the state when t
   // Zenoh's 10 s interval. A read cannot tell: it may be answered by A's storage.
   await wait(14_000);
   // A write made while both are up reaches B's storage at once (both subscribe to the domain).
-  await a.bus.kv.write('probe/live', 2);
+  await a.bus.kv.store('probe/live', 2);
   await wait(500);
   await a.stop();
   assert.equal(await until(async () => b.bus.kv.fetch('probe/live').catch(() => undefined), { what: 'B holds probe/live' }), 2);
@@ -111,7 +111,7 @@ test('a hub past the retention window sets its state aside when another hub is u
 test('the show file carries the saved key space to another hub', { timeout: 60_000 }, async (t) => {
   const a = await startHub(t);
   await a.bus.kv.put('layout/show', { id: 'show', name: 'Show' });
-  await a.bus.kv.write('probe/cue/1', { go: true });
+  await a.bus.kv.store('probe/cue/1', { go: true });
   const file = await a.bus.request('hub/show/export', null);
   assert.equal(file['studio-show'], 1);
   assert.deepEqual(file.keys['layout/show'], { id: 'show', name: 'Show' });

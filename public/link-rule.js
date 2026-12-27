@@ -2,8 +2,8 @@
  * The rule format of a parameter link: a link is a Logic rule, `logic/rule/<id>`, applied by the
  * Logic engine (ext/logic; ext/logic/common.js is the rule format). Shared by the shell's link chrome (public/param-links.js) and the Logic extension.
  *
- * Pure (browser and Node): pages import it as `#link-rule` (public/importmap.json), Node code the
- * same way (package.json "imports"), and modules inside public/ by relative path.
+ * Pure (browser and Node): an extension imports it as `@studio/link-rule`, in a page and in a backend, and
+ * modules inside public/ by relative path.
  */
 import { parseLink } from './link.js';
 

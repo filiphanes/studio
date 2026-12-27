@@ -42,7 +42,7 @@ export async function activate({ bus, kv, params, events, config, files, log, wa
   params.on('recorder/journal', (value) => setJournal(value !== false)); // deleted: on, the default
 
   // The stored switch, read before the replay: a journal switched off records nothing at a restart either.
-  if ((await kv.get('recorder/journal').catch(() => undefined)) !== false) await setJournal(true);
+  if ((await kv.fetch('recorder/journal').catch(() => undefined)) !== false) await setJournal(true);
   else await publish(); // off is said too: a panel must never show it as on
 
   return async () => {

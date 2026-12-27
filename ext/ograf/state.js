@@ -23,7 +23,7 @@
  * <s> is the source key (a slug). Field names that are not key-safe are encoded: every character outside
  * [A-Za-z0-9_-] becomes `=` + its UTF-8 bytes in hex (`$visible` → `=24visible`).
  */
-import { parseLink } from '#link';
+import { parseLink } from '@studio/link';
 
 export const PARAMS = ['graphic', 'layer', 'playing', 'visible', 'label', 'transform'];
 
@@ -293,26 +293,20 @@ export const rendererList = (map) => [...map].map(([id, c]) => ({ ...c, id }));
 
 /** Follow every renderer: fn([{ id, …config }], complete) (coalesced); `complete`: these are all there are, not the first to arrive. */
 export function watchRenderers(kv, fn, { delay = 0 } = {}) {
-  const map = new Map();
   let timer = 0;
   let complete = false;
   let disposed = false;
   const report = () => {
     if (!timer && !disposed) timer = setTimeout(() => ((timer = 0), fn(rendererList(map), complete)), delay);
   };
-  const off = kv.watch('channel/ograf/*', (key, value) => {
-    const id = key.slice('channel/ograf/'.length);
-    if (value === undefined) map.delete(id);
-    else map.set(id, value);
-    report();
-  });
-  Promise.resolve(off.ready).then(() => {
+  const map = kv.map('channel/ograf/*', report);
+  Promise.resolve(map.ready).then(() => {
     complete = true;
     report();
   }, () => {});
   return () => {
     disposed = true;
     clearTimeout(timer);
-    off();
+    map.stop();
   };
 }

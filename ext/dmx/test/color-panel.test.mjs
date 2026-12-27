@@ -1,7 +1,7 @@
 /**
  * The Color panel in headless Chromium against a real hub and dmx-host: the studio's picker programs the selected fixtures, and
  * a reload of the page finds them selected again.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/color-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/color-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

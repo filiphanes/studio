@@ -8,7 +8,7 @@ import van from 'vanjs-core';
 import { confirmable, cx, iconEl } from '@studio/ui-kit';
 import { createTable } from '@studio/table';
 import { t, localized, ownText } from '@studio/i18n';
-import { extensionList, extensionOutputs, forgetExtension, onExtensionsChange, stationAgent } from '@studio/extensions';
+import { extensionList, extensionOutputs, forgetExtension, stationAgent } from '@studio/extensions';
 import { STATUS_RANK, statusInfo, useStyle } from '../common.js';
 
 export const icon = 'extensions'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -368,11 +368,10 @@ export function mount(el, ctx) {
 
   updateSummary();
   refresh();
-  const offExts = onExtensionsChange(() => {
+  ctx.onExtensionsChange(() => {
     refresh();
     updateSummary();
   });
-  ctx.addDisposer(offExts);
   const timer = setInterval(refresh, 1000);
   showServices(!!ctx.state.get().services);
   return () => {

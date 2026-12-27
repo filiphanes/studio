@@ -1,4 +1,4 @@
-/** Cue items and their targets (cues.js), without a hub:  node --test ext/rundown/test/cues.test.mjs */
+/** Cue items and their targets (cues.js), without a hub:  node test/run.mjs ext/rundown/test/cues.test.mjs */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';

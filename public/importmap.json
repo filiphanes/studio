@@ -1,7 +1,5 @@
 {
   "imports": {
-    "#keyexpr": "/keyexpr.js",
-    "#link": "/link.js",
     "@studio/link": "/link.js",
     "@studio/link-rule": "/link-rule.js",
     "@studio/agent-records": "/agent-records.js",

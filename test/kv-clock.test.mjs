@@ -18,7 +18,7 @@ function kvWithClock(clock) {
 test('a write is stamped with the show clock and returns that revision', async () => {
   const clock = { now: 1_765_000_000_250 }; // ms since the epoch
   const { kv, puts } = kvWithClock(clock);
-  const { revision } = await kv.write('a', 1);
+  const { revision } = await kv.store('a', 1);
   assert.equal(puts.length, 1);
   assert.equal(puts[0].key, 'a');
   assert.equal(revision, puts[0].ts.getNtp64().toString());
@@ -28,10 +28,10 @@ test('a write is stamped with the show clock and returns that revision', async (
 test('timestamps strictly increase even when the clock stands still or steps back', async () => {
   const clock = { now: 1_765_000_000_000 };
   const { kv } = kvWithClock(clock);
-  const a = (await kv.write('k', 1)).revision;
-  const b = (await kv.write('k', 2)).revision; // same clock reading
+  const a = (await kv.store('k', 1)).revision;
+  const b = (await kv.store('k', 2)).revision; // same clock reading
   clock.now -= 50; // the estimate stepped back (a better clock sample)
-  const c = (await kv.write('k', 3)).revision;
+  const c = (await kv.store('k', 3)).revision;
   assert.ok(newerRevision(b, a));
   assert.ok(newerRevision(c, b));
 });
@@ -41,14 +41,14 @@ test('a write after seeing a revision is newer than it, whatever the local clock
   const { kv } = kvWithClock(clock);
   const seen = ((BigInt(Math.floor(clock.now / 1000)) + 2n) << 32n).toString(); // a write 2 s ahead of us
   kv._observeRevision(seen);
-  const { revision } = await kv.write('k', 1);
+  const { revision } = await kv.store('k', 1);
   assert.ok(newerRevision(revision, seen));
 });
 
 test('a write can be stamped at a given show time (a request applied at its arrival)', async () => {
   const clock = { now: 1_765_000_000_500 };
   const { kv, puts } = kvWithClock(clock);
-  await kv.write('k', 1, { at: 1_765_000_000_100 });
+  await kv.store('k', 1, { at: 1_765_000_000_100 });
   assert.ok(Math.abs(puts[0].ts.getMsSinceUnixEpoch() - 1_765_000_000_100) < 1);
 });
 
@@ -56,8 +56,8 @@ test('two clients never produce the same revision, even in the same millisecond'
   const clock = { now: 1_765_000_000_000 };
   const one = kvWithClock(clock);
   const two = kvWithClock(clock);
-  await one.kv.write('k', 1);
-  await two.kv.write('k', 2);
+  await one.kv.store('k', 1);
+  await two.kv.store('k', 2);
   // The NTP64 differs by a per-client tie-breaker (a watch takes an equal revision for a repeat and
   // would miss the second write) …
   assert.notEqual(one.puts[0].ts.getNtp64(), two.puts[0].ts.getNtp64());

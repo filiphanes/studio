@@ -2,14 +2,14 @@
  * What the MIDI extension sends, on a real hub with virtual ports: a rule's lights and faders, a hand on a fader, a cue,
  * what is refused, a cable that comes back, and timecode for the lighting engine.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/midi/test/midi-out.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/midi/test/midi-out.test.mjs
  *
  * The timecode part needs the engine too, built from these sources (make -C ext/dmx/engine).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { BIN, startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 import { noPorts, plugIn } from './device.mjs';

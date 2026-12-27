@@ -7,7 +7,7 @@
  * No browser is ever started: STUDIO_BROWSER names a file that does not exist, so an instance reports
  * `browser-missing`, and a window it opens fails with an error in its own status (url-missing or browser-missing).
  *
- *   HUB_BIN=dist/studio-agent node --test ext/browser-windows/test/browser-windows-agents.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/browser-windows/test/browser-windows-agents.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));

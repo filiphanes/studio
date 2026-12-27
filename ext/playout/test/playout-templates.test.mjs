@@ -2,7 +2,7 @@
  * The playout templates: the pure builders that turn playout records into ProducerSpec,
  * ChannelSpec and ConsumerSpec values, plus the input/output validators the UI and the backend share.
  *
- *   node --test ext/playout/test/playout-templates.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-templates.test.mjs
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

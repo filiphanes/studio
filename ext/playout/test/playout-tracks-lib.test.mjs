@@ -1,4 +1,4 @@
-/** What a recording by track is made of, and the bars of its waveform, without an engine: node --test ext/playout/test/playout-tracks-lib.test.mjs */
+/** What a recording by track is made of, and the bars of its waveform, without an engine: node test/run.mjs ext/playout/test/playout-tracks-lib.test.mjs */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';

@@ -17,7 +17,7 @@
  * Pure: `desiredKeys`, `inputStatus`, `outputStatus` and `statusEvent`. Everything else is `createDerive(kv)`,
  * which writes through an injected KV-like object:
  *   get(key) → value | undefined · keys(pattern) → [key] (a key expression pattern, as the KV's keys takes)
- *   put(key, value) · set(key, value) (latest-wins: the fast layer groups) · delete(key)
+ *   put(key, value, { latest }) (latest: the fast layer groups, where the newest wins) · delete(key)
  *
  * The snapshot is the keys the step reads: `channel/playout/<c>`, `playout/*`, `gst/status`, `gst/devices`, the
  * status of a producer (its media duration) and the `media/<ch>/live` record each media input follows. Mixer state comes in
@@ -43,7 +43,7 @@ import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
 import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
 import { canon } from './canon.js';
-import { isObj, num } from '../../../public/util.js';
+import { isObj, num } from '@studio/util';
 
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
 
@@ -430,7 +430,7 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
     for (const key of stored) {
       const want = entries.get(key);
       if (!want || !owned(key)) continue;
-      if (canon(await kv.get(key)) === want.text) written.set(key, want.text);
+      if (canon(await kv.fetch(key)) === want.text) written.set(key, want.text);
     }
     for (const [key, e] of entries) {
       if (!key.startsWith('gst/') && canon(snapshot.get(key)?.value) === e.text) written.set(key, e.text);
@@ -447,7 +447,7 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
       await Promise.all(
         [...stored]
           .filter((key) => derivedKey(key) && primitiveKey(key)?.rest === '')
-          .map(async (key) => owners.set(key, (await kv.get(key))?.owner)),
+          .map(async (key) => owners.set(key, (await kv.fetch(key))?.owner)),
       );
     }
     const baseOf = (key) => {
@@ -496,7 +496,7 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
 
     const jobs = [
       ...puts.map(([key, e]) => attempt('put', key, () => kv.put(key, e.value), () => written.set(key, e.text))),
-      ...sets.map(([key, e]) => attempt('set', key, () => kv.set(key, e.value), () => written.set(key, e.text))),
+      ...sets.map(([key, e]) => attempt('set', key, () => kv.put(key, e.value, { latest: true }), () => written.set(key, e.text))),
       ...[...dels].map((key) => attempt('delete', key, () => kv.delete(key), () => written.delete(key))),
     ];
     const results = await Promise.all(jobs);

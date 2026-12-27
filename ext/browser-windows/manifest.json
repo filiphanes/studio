@@ -30,12 +30,10 @@
       "titleKey": "schemas.status",
       "properties": {
         "running": {
-          "type": "boolean",
-          "titleKey": "schemas.status.running"
+          "type": "boolean"
         },
         "browsers": {
           "type": "array",
-          "titleKey": "schemas.status.browsers",
           "items": {
             "type": "object",
             "properties": {
@@ -58,12 +56,10 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.status.browserError"
+          ]
         },
         "screens": {
           "type": "array",
-          "titleKey": "schemas.status.screens",
           "items": {
             "type": "object",
             "properties": {
@@ -126,27 +122,23 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.status.screenError"
+          ]
         },
         "items": {
           "type": "object",
-          "titleKey": "schemas.status.items",
           "additionalProperties": {
             "type": "object",
             "properties": {
               "state": {
-                "type": "string",
-                "titleKey": "schemas.status.state"
+                "type": "string"
               },
               "error": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "titleKey": "schemas.status.error",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "item": {
@@ -169,7 +161,7 @@
                   }
                 },
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "browser": {
@@ -187,66 +179,59 @@
                     "type": "string",
                     "titleKey": "schemas.item.name",
                     "x-ui": {
-                      "whenSet": true
+                      "visibleWhen": "set"
                     }
                   },
                   "kind": {
                     "type": "string",
                     "titleKey": "schemas.status.kind",
                     "x-ui": {
-                      "whenSet": true
+                      "visibleWhen": "set"
                     }
                   },
                   "fallback": {
-                    "type": "boolean",
-                    "titleKey": "schemas.status.fallback"
+                    "type": "boolean"
                   }
                 },
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "runner": {
                 "type": "string",
-                "titleKey": "schemas.status.runner",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "placement": {
                 "type": "string",
-                "titleKey": "schemas.status.placement",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "startedAt": {
                 "type": "number",
-                "titleKey": "schemas.status.startedAt",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "pid": {
                 "type": "number",
-                "titleKey": "schemas.status.pid",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "windowId": {
                 "type": "number",
-                "titleKey": "schemas.status.windowId",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               }
             }
           }
         },
         "updatedAt": {
-          "type": "number",
-          "titleKey": "schemas.status.updatedAt"
+          "type": "number"
         }
       }
     },
@@ -262,12 +247,10 @@
         },
         "machine": {
           "type": "string",
-          "titleKey": "schemas.item.machine",
           "maxLength": 64
         },
         "order": {
-          "type": "number",
-          "titleKey": "schemas.item.order"
+          "type": "number"
         },
         "url": {
           "type": "string",
@@ -279,7 +262,6 @@
         },
         "mode": {
           "type": "string",
-          "titleKey": "schemas.item.mode",
           "enum": [
             "fullscreen",
             "kiosk",
@@ -321,7 +303,6 @@
         },
         "auto": {
           "type": "boolean",
-          "titleKey": "schemas.item.auto",
           "default": true
         }
       },

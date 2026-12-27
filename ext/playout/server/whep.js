@@ -23,8 +23,8 @@
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
 import { LAYER_RE } from './interface.js';
-import { httpStatus } from '../../../public/codes.js';
-import { isId } from '../../../public/util.js';
+import { httpStatus } from '@studio/codes';
+import { isId } from '@studio/util';
 import { chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
 /** The hub mount the manifest declares. */

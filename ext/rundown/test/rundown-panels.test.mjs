@@ -4,7 +4,7 @@
  * a real bus client asserts what the DOM shows and what the GO button did to KV.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/rundown/test/rundown-panels.test.mjs
+ *     node test/run.mjs ext/rundown/test/rundown-panels.test.mjs
  *
  * SHOTS=<dir> also saves PNG screenshots of every state the test drives through (plus a best-effort
  * OGraf Inspector shot on the standard /graphics layout — the schema-form extraction's visual parity),
@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../store.js';

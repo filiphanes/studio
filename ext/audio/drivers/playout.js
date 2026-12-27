@@ -7,7 +7,7 @@
  *
  * Ranges and defaults are Playout's, read from its manifest in the catalog. Here is only what its fields are called on a desk.
  */
-import { newerRevision } from '../../../public/revision.js';
+import { newerRevision } from '@studio/revision';
 import { LEVEL, MAKES, OFF_DB } from '../lib/model.js';
 
 const TOKENS = 'svc/playout/*'; // alive while its backend runs
@@ -142,7 +142,7 @@ export default {
     const backend = followBackend(bus, () => {});
     try {
       if (!(await backend.ready)) return [];
-      const mixes = [...(await kv.getAll(`${MIXES}*`))].map(([key, mix]) => ({ address: key.slice(MIXES.length), ...mix }));
+      const mixes = [...(await kv.fetchAll(`${MIXES}*`))].map(([key, mix]) => ({ address: key.slice(MIXES.length), ...mix }));
       return mixes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(({ address, name }) => ({ type: 'playout', name: name ?? address, model: MAKES.playout, firmware: '', serial: '', address }));
     } finally {
       backend.off();
@@ -224,7 +224,7 @@ export default {
       const backend = followBackend(bus, () => close('Playout is not running'));
       offs.push(backend.off);
       if (!(await backend.ready)) throw fail('offline', 'Playout is not running');
-      const properties = (await kv.get('catalog/playout'))?.manifest?.properties;
+      const properties = (await kv.fetch('catalog/playout'))?.manifest?.properties;
       if (!properties) throw fail('offline', 'Playout is not in the catalog');
       specs = describe(properties);
       const watches = [mixKey, `${prefix}*`, `${prefix}layer/**`].map((pattern) => kv.watch(pattern, (key, value, meta) => hear(key, value, meta?.revision)));

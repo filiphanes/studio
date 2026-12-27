@@ -2,7 +2,7 @@
  * A rig of 16 LED bars (18 RGBWAUV cells each, 1728 channels) in headless Chromium against a real hub and dmx-host: a
  * preset recalled and stored as a cue holds every cell, an effect runs along the cells, a group outlives the ends of
  * its range, and many values are one request with one message.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/large-rig.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/large-rig.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

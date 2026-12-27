@@ -19,9 +19,10 @@ const DEVICES = 'config/osc/';
 export function mount(el, ctx) {
   ctx.ui.injectCss('osc-panel', CSS);
   const t = ctx.t;
-  const devices = new Map(); // id → record
-  const statuses = new Map(); // machine → osc/<machine>/status
-  let backend = ctx.backend.status;
+  const devices = ctx.kv.map(`${DEVICES}*`, () => renderDevices()); // id → record
+  const statuses = ctx.kv.map('osc/*/status', () => {
+    renderNotice();
+  }); // machine → osc/<machine>/status
 
   const notice = div();
   const list = div({ class: 'sc-list' });
@@ -29,11 +30,7 @@ export function mount(el, ctx) {
   van.add(el, div({ class: 'sc-view' }, notice, div({ class: 'sc-scroll' }, Section({ title: t('osc.devices') }, list), Section({ title: t('osc.incoming') }, received))));
 
   // ── the machines ──
-  const machines = () =>
-    Object.entries(backend?.agents ?? {})
-      .filter(([, rec]) => rec?.status === 'running')
-      .map(([agent]) => agent)
-      .sort();
+  const machines = () => ctx.backend.machines;
 
   function renderNotice() {
     const lines = machines().flatMap((machine) => {
@@ -141,27 +138,9 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'plus', label: t('osc.add'), title: t('osc.addTitle'), onClick: add });
 
   // ── wiring ──
-  const offDevices = ctx.kv.watch(`${DEVICES}*`, (key, value) => {
-    const id = key.slice(DEVICES.length);
-    if (value === undefined) devices.delete(id);
-    else devices.set(id, value);
-    renderDevices();
-  });
-  const offStatus = ctx.kv.watch('osc/*/status', (key, value) => {
-    const machine = key.split('/')[1];
-    if (value === undefined) statuses.delete(machine);
-    else statuses.set(machine, value);
-    renderNotice();
-  });
-  const offBackend = ctx.backend.onChange((_up, record) => {
-    backend = record;
+  ctx.backend.onChange(() => {
     renderNotice();
     renderDevices();
-  });
-  ctx.addDisposer(() => {
-    offDevices();
-    offStatus();
-    offBackend?.();
   });
   renderNotice();
   renderDevices();

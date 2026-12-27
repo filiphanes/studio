@@ -7,7 +7,7 @@
  * A problem is { code, … }: a code with a text in the catalog of who reports it (`check.<code>`, the rest its
  * parameters), or an owner's refusal with its own `message`.
  */
-import { commandIdOf, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
+import { commandIdOf, isStateKey, ownerOf, setKey } from '@studio/keyexpr';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, opOf } from './address.js';
 import { isActionIncomplete } from './cues.js';
 

@@ -2,7 +2,7 @@
  * Two desks on one screen, in Chromium: a WING on loopback and a mix of the real Playout backend, each in its own Mixer panel; and a
  * WING with an X32 in panels that share an area.
  *
- *   HUB_BIN=dist/studio-agent [CHROME_BIN=…] [SHOTS=<dir>] node --test ext/audio/test/several-desks-panels.test.mjs
+ *   HUB_BIN=dist/studio-agent [CHROME_BIN=…] [SHOTS=<dir>] node test/run.mjs ext/audio/test/several-desks-panels.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

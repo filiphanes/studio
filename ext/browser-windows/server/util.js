@@ -19,7 +19,7 @@ export const exists = (file) => {
   }
 };
 
-import { isObj } from '../../../public/util.js';
+import { isObj } from '@studio/util';
 
 export const tail = (lines, n = 12) => lines.slice(-n).join('\n');
 export const fileId = (id) => String(id ?? '').replace(/[^a-z0-9_-]/gi, '-').slice(0, 40) || 'window';

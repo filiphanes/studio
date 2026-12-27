@@ -2,7 +2,7 @@
  * The show clock election (core/src/clock.rs): every hub holds clock/<rank>/<zid>, the lowest rank serves
  * clock/time, and when it goes the next takes over; clients follow the master (public/bus-client.js).
  *
- *   HUB_BIN=dist/studio-agent node --test test/clock-election.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/clock-election.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

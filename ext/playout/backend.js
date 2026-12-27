@@ -20,13 +20,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { codeOf } from '../../public/codes.js';
-import { isReadOnly } from '../../public/schema-registry.js';
-import { handle } from '../../sdk/node/ext-http.js';
-import { filesUrlPath, resolveWithin } from '../../sdk/node/files.js';
-import { mediaElapsed, mediaKindOfFile, mediaLimit } from '../../public/media-channel.js';
-import { clone, hubNow, isId } from '../../public/util.js';
-import { liveAgents, liveRecords } from '../../public/agent-records.js';
+import { codeOf } from '@studio/codes';
+import { isReadOnly } from '@studio/schema-registry';
+import { handle } from '@studio/node/ext-http';
+import { filesUrlPath, resolveWithin } from '@studio/node/files';
+import { mediaElapsed, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
+import { clone, hubNow, isId } from '@studio/util';
+import { liveAgents, liveRecords } from '@studio/agent-records';
 import { ease } from './easing.js';
 import { createDerive } from './server/derive.js';
 import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
@@ -39,7 +39,7 @@ import { createSamplers } from './server/samplers.js';
 import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
-import { isObj } from '../../public/util.js';
+import { isObj } from '@studio/util';
 import { CONFIG_KEY, nodeKv, nodeOf, wireKey } from './node.js';
 import { isListening } from './stream-address.js';
 
@@ -79,7 +79,7 @@ export async function activate(ctx) {
   const { params, bus, config, log, warn } = ctx;
   // The engine node this backend drives (node.js): its keys are `gst/<node>/…`; here they are node-relative `gst/…`,
   // mapped at this edge. Read once: a changed `config/playout/node` takes effect when the backend restarts.
-  const node = nodeOf(await Promise.resolve(ctx.kv.get(CONFIG_KEY)).catch(() => null));
+  const node = nodeOf(await Promise.resolve(ctx.kv.fetch(CONFIG_KEY)).catch(() => null));
   const kv = nodeKv(ctx.kv, node);
   const events = ctx.events;
   const now = () => hubNow(bus);
@@ -96,7 +96,7 @@ export async function activate(ctx) {
   };
   const snapshotValue = (key) => snapshot.get(key)?.value;
 
-  const channels = new Map(); // channel id → record (ctx.channels, checked against channel/playout/*)
+  const channels = new Map(); // channel id → its record channel/playout/<id>
   const machines = new Map(); // `<c>.<n>` → { channel, layer, state, mixer }
   const graphStates = new Map(); // `<c>.<n>.<side>` → `{ state, duration }` from statuses that arrived before the machine
   const mediaAudio = new Map(); // file (under the files root) → true when it carries audio, false for a silent clip
@@ -140,7 +140,7 @@ export async function activate(ctx) {
   /** A write of this owner: playout keys go through params (read-only records are the owner's), the rest raw. */
   function writeOwn(key, value, { latest = false } = {}) {
     if (key.startsWith('playout/')) return params.set(key, value);
-    return latest ? kv.set(key, value) : kv.put(key, value);
+    return kv.put(key, value, { latest });
   }
   function deleteOwn(key) {
     return key.startsWith('playout/') ? params.delete(key) : kv.delete(key);
@@ -159,10 +159,9 @@ export async function activate(ctx) {
 
   // The derive step writes `gst/*` raw and playout's own records through params (see server/derive.js).
   const deriveKv = {
-    get: (key) => (key.startsWith('playout/') ? Promise.resolve(snapshotValue(key)) : kv.get(key)),
+    fetch: (key) => (key.startsWith('playout/') ? Promise.resolve(snapshotValue(key)) : kv.fetch(key)),
     keys: (pattern) => kv.keys(pattern),
-    put: (key, value) => writeOwn(key, value),
-    set: (key, value) => writeOwn(key, value, { latest: true }),
+    put: writeOwn,
     delete: (key) => deleteOwn(key),
   };
 
@@ -237,9 +236,9 @@ export async function activate(ctx) {
   });
 
   // ── channels: seed `main`, follow the rest (a deleted channel's playout/<c>/** keys are purged by the SDK) ──
-  await ctx.channels.ready();
-  await ctx.channels.seed(seedChannels(config.channels));
-  const offChannels = ctx.channels.watch((id, rec) => {
+  params.seedChannels(seedChannels(config.channels));
+  params.on('channel/playout/*', (rec, { key: channelKey }) => {
+    const id = channelKey.split('/')[2];
     if (rec === undefined) {
       channels.delete(id);
       setSnapshot(`channel/playout/${id}`, undefined);
@@ -252,7 +251,6 @@ export async function activate(ctx) {
     }
     scheduleSync();
   });
-  await offChannels.ready;
 
   // ── the layer machines: start from the stored keys, then one event at a time ──
   function storedOf(c, n) {
@@ -794,7 +792,7 @@ export async function activate(ctx) {
     stingerGenerations.set(c, generation);
     const current = () => stingerGenerations.get(c) === generation;
     // Read the record from KV, not the snapshot: a cue may write the preset and run the command back to back.
-    const record = await kv.get(`playout/${c}/stinger`);
+    const record = await kv.fetch(`playout/${c}/stinger`);
     if (!isObj(record)) throw Object.assign(new Error(`channel ${c} has no stinger preset`), { code: 'not-found' });
     const bad = stingerRecordProblem(record);
     if (bad) throw Object.assign(new Error(`playout/${c}/stinger: ${bad}`), { code: 'invalid' });
@@ -816,7 +814,7 @@ export async function activate(ctx) {
     // with its `play`, the same path as the PLAY command, so the machine's current next is what airs.
     let beneath = plan.beneath;
     if (beneath === null) {
-      const next = await kv.get(`playout/${c}/layer/${plan.layer}/next`);
+      const next = await kv.fetch(`playout/${c}/layer/${plan.layer}/next`);
       if (!isObj(next)) {
         const e = new StingerError('invalid', `layer ${c}/${plan.layer} has no next producer to take`);
         stingerEvent({ channel: c, file: plan.file, plan }, 'failed', { message: e.message, code: 'stinger-failed' });
@@ -1073,8 +1071,8 @@ export async function activate(ctx) {
       overlay: typeof arg?.overlay === 'boolean' ? arg.overlay : (base.overlay ?? true),
     };
     if (!isDeepStrictEqual(record, current)) {
-      await ctx.channels.put(c, record);
-      // The command may run before the channel watch has delivered the record; the watch later confirms it.
+      await params.set(`channel/playout/${c}`, record);
+      // The handler above runs in its turn, and this command goes on at once.
       channels.set(c, record);
       setSnapshot(`channel/playout/${c}`, record);
     }
@@ -1251,8 +1249,8 @@ export async function activate(ctx) {
   }, 2000);
   staleTimer.unref?.();
 
-  // The replay (the host's own later params.start() is then a no-op): it restarts the layer machines from the saved
-  // keys; the first derive follows, on the whole snapshot, and adopts what the engine already runs.
+  // The replay (the host's own later params.start() is then a no-op): the channels first, then the saved keys, which
+  // restart the layer machines; the first derive follows, on the whole snapshot, and adopts what the engine already runs.
   await params.start();
   const begin = () => {
     if (replayed || stopped) return;
@@ -1262,7 +1260,7 @@ export async function activate(ctx) {
   };
   // Is an engine on its way? Any live agent's ext/gst/<agent> record that says so.
   const [records, zids] = await Promise.all([
-    kv.keys('ext/gst/*').catch(() => []).then((keys) => Promise.all(keys.map((key) => kv.get(key).catch(() => null)))),
+    kv.keys('ext/gst/*').catch(() => []).then((keys) => Promise.all(keys.map((key) => kv.fetch(key).catch(() => null)))),
     liveAgents((pattern, fn) => bus.alive(pattern, fn)),
   ]);
   const engines = liveRecords(records, zids);
@@ -1274,10 +1272,6 @@ export async function activate(ctx) {
 
   await tracks.start();
 
-  const stopChannels = () => {
-    offChannels();
-    for (const off of offs) off?.();
-  };
   log(`playout channels: ${[...channels.keys()].join(', ') || 'none'} (engine node ${node})`);
 
   return () => {
@@ -1287,7 +1281,7 @@ export async function activate(ctx) {
     if (staleTimer) clearTimeout(staleTimer);
     for (const token of stingers.values()) clearStingerTimers(token);
     stingers.clear();
-    stopChannels();
+    for (const off of offs) off?.();
     stopSchema?.();
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.

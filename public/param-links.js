@@ -67,7 +67,7 @@ function declaredTargets(ctx) {
 export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = null } = {}) {
   const declared = targets ? null : declaredTargets(ctx);
   if (!targets) targets = declared.targets;
-  const rules = new Map(); // id → rule record
+  const rules = ctx.kv.map(`${RULE_PREFIX}**`, () => notify()); // id → rule record
   const listeners = new Set(); // { fn, el, seen }
   let queued = false;
   const notify = () => {
@@ -87,13 +87,6 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
       }
     });
   };
-  const off = ctx.kv.watch(`${RULE_PREFIX}**`, (key, value) => {
-    const id = key.slice(RULE_PREFIX.length);
-    if (value === undefined) rules.delete(id);
-    else rules.set(id, value);
-    notify();
-  });
-
   const linkOf = (target) => {
     const r = rules.get(linkRuleId(target));
     return r?.link?.target === target && typeof r.link.source === 'string' ? r : null;
@@ -160,5 +153,5 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
     };
   }
 
-  return { bag, dispose: () => (off?.(), declared?.dispose(), listeners.clear()) };
+  return { bag, dispose: () => (rules.stop(), declared?.dispose(), listeners.clear()) };
 }

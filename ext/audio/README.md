@@ -257,7 +257,7 @@ First session, with the main outputs off or amplifiers down:
 ## Tests
 
 ```bash
-HUB_BIN=dist/studio-agent node --test ext/audio/test/*.test.mjs
+HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/*.test.mjs
 ```
 
 `audio-lib` is the pure modules and the WING codec against the document's byte examples; `wing`, `x32`, `xair` and `sq` the backend on a real hub, one per make; `desks` and `several-desks-panels` a WING, an X32 and a mix of Playout at the same time; `vca` the VCAs; `audio-panels`, `desks-panels`, `effects-panels`, `spectrum-panels`, `routing-panel` and `vca-panels` the panels in Chromium. These use simulated desks on 127.0.0.1. `playout` and `playout-panels` use the real Playout backend, and `playout-engine` test tones through the real engine; it is skipped where the engine is not built. No test may ask for `{ "network": true }` or press **Find**: both broadcast.

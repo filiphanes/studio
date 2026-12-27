@@ -4,29 +4,35 @@
  * verbatim `@` chunk or under a bus root (set/, event/, svc/…) is not state (keyexpr.js keyKind) and is refused.
  * A watch names one domain: `lyrics/**`, never `**`.
  *
+ * The same names everywhere (this client, a panel's ctx.bus.kv and ctx.kv, a backend's ctx.kv): `fetch…` and `keys` ask the
+ * storage and are promises, `get`, `entry` and `entries` read what the watches of the page hold (a backend has none of these:
+ * its own values are in ctx.params), and a change is a `put` or a `delete`.
+ *
  *   kv.watch(pattern, (key, value, { operation, revision, updated, initial }) => …) → unwatch()  (unwatch.ready: Promise)
  *   kv.watch(pattern, fn, { active })   `active()` false: no delivery (the cache still updates); unwatch.refresh()
  *                                       then delivers what changed while it was inactive (a suspended panel);
  *                                       unwatch.ready waits for the first such delivery
+ *   kv.map(pattern, (id, value | undefined, meta) => …) → Map id → value, kept in step with the KV   .ready  .stop()
+ *                                           `id` is what the wildcards stand for: `main` of `channel/media/*`, `a/b` of `channel/**`
  *   kv.put(key, value, { merge, create, settle, startAt }) → { ok, revision, value }   kv.delete(key, { startAt }) → { ok }
- *   kv.set(key, value) → { ok, revision, value }   latest-wins put for a parameter that changes fast (a fader drag):
- *                                           one write per key in flight, only the newest waiting value follows
+ *   kv.put(key, value, { latest: true })    for a parameter that changes fast (a fader drag): the latest wins, with one write
+ *                                           per key in flight, and only the newest waiting value follows
  *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]
  *   kv.fetchAll(pattern) → Map key → value   read from the hub (fetchAll: one query for every match)
  *   kv.fetchEntries(pattern) → Map key → { value, revision }
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache; kv.watched(key): whether it follows that key now
- *   kv.write(key, value, { at }) → { ok, revision }   kv.remove(key, { at }) → { ok }   the owner's own writes
- *                                           (below); `at`: the show-clock ms to stamp instead of now
+ *   kv.store(key, value | undefined, { at }) → { ok, revision }   the owner's own write (below), undefined deletes;
+ *                                           `at`: the show-clock ms to stamp instead of now
  *
  * One writer per key (docs/MESH.md "Rule 1"; keyexpr.js ownerOf):
- * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put, set and delete are a request
+ * - An owned key (`<ext>/…`, `channel/<ext>/…`) is written only by its owner. put and delete are a request
  *   on `set/<key>` (the value as payload, no payload for null; `?delete`; `?merge`: the payload's fields are merged
  *   into the current value, RFC 7386; `?create`: refused with `exists` when the key is there; `lead=<zid>` from a
  *   controller's leader; `startAt=<show ms>`: applied at that instant of the show clock, answered then;
  *   `settle=<ms>` where the owner offers it; any other parameter is refused, `unsupported`),
  *   which the owner validates, applies and writes before it answers { ok, value, revision }: the value as applied
  *   (merged, coerced, clamped). A refusal rejects with its code (codes.js: invalid, read-only, exists, …; offline when
- *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `write` and `remove`.
+ *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `store`.
  * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins, and
  *   `merge` and `create` do not apply.
  *
@@ -82,6 +88,25 @@ function checkPattern(pattern) {
   if (!isValidKey(pattern, true) || root.includes('*') || !isStateKey(pattern)) throw new TypeError(`invalid watch pattern "${pattern}"`);
 }
 
+/** The values under `pattern` as a Map that follows the KV (`kv.map` above), over one `watch(pattern, fn)`. */
+export function followMap(watch, pattern, onChange) {
+  const parts = chunks(pattern);
+  if (!parts.some((c) => c === '*' || c === '**')) throw new TypeError(`"${pattern}" is one key: a map takes a pattern`);
+  const idOf = (key) => {
+    const rest = [...chunks(key)]; // a copy: that list is shared
+    const many = rest.length - parts.length + 1; // how many chunks its `**` stands for
+    return parts.flatMap((c) => (c === '**' ? rest.splice(0, many) : c === '*' ? rest.splice(0, 1) : (rest.shift(), []))).join('/');
+  };
+  const map = new Map();
+  const stop = watch(pattern, (key, value, meta) => {
+    const id = idOf(key);
+    if (value === undefined) map.delete(id);
+    else map.set(id, value);
+    onChange?.(id, value, meta);
+  });
+  return Object.assign(map, { ready: stop.ready, stop });
+}
+
 export class Kv {
   /**
    * @param {{ whenOnline: () => Promise<void>, request: (key, data, opts) => Promise<any>, clock?: () => number }} opts
@@ -106,7 +131,7 @@ export class Kv {
     this.lead = null;
     this._session = null;
     this._hub = null; // the hub process last attached to (its router's zid)
-    this._sets = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
+    this._latest = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
     this.observer = null; // (key, value | undefined, opts, send) → send(), its promise
   }
@@ -204,10 +229,12 @@ export class Kv {
 
   /**
    * Change a key: a set/<key> request to its owner, or a direct put of a document. Owned keys only: `merge` sends
-   * only the fields to change, `create` fails with `exists` when the key is there, `settle`: see `_set`.
+   * only the fields to change, `create` fails with `exists` when the key is there, `settle`: see `_set`. `latest`: while a
+   * put of this key is in flight, newer values replace each other and only the last is written.
    */
   put(key, value, opts) {
     if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
+    if (opts?.latest) return this._putLatest(key, value);
     return this._observed(key, value, opts, () => this._track(ownerOf(key) == null ? this._write(key, value) : this._set(key, value, opts)));
   }
 
@@ -215,9 +242,8 @@ export class Kv {
     return this.observer && opts?.undo !== false ? this.observer(key, value, opts ?? {}, send) : send();
   }
 
-  /** Latest-wins write: while a put of this key is in flight, newer values replace each other and only the last is written. */
-  set(key, value) {
-    const pending = this._sets.get(key);
+  _putLatest(key, value) {
+    const pending = this._latest.get(key);
     if (pending) {
       pending.value = value;
       pending.dirty = true;
@@ -233,10 +259,10 @@ export class Kv {
         } while (st.dirty);
         return res;
       } finally {
-        this._sets.delete(key);
+        this._latest.delete(key);
       }
     })();
-    this._sets.set(key, st);
+    this._latest.set(key, st);
     return st.promise;
   }
 
@@ -246,17 +272,11 @@ export class Kv {
   }
 
   /**
-   * The owner's own write (and a document's): a put stamped by this writer. Never for another node's key. With
+   * The owner's own write (and a document's), stamped by this writer; undefined deletes. Never for another node's key. With
    * `revision` it is a write made before, put again as it was: a storage that has a newer one keeps that.
    */
-  write(key, value, opts) {
-    if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
-    return this._track(this._write(key, value, opts));
-  }
-
-  /** The owner's own delete (and a document's), stamped like a write. */
-  remove(key, opts) {
-    return this._track(this._remove(key, opts));
+  store(key, value, opts) {
+    return this._track(value === undefined ? this._remove(key, opts) : this._write(key, value, opts));
   }
 
   async _write(key, value, opts) {
@@ -438,6 +458,10 @@ export class Kv {
     };
     off.ready = ready;
     return off;
+  }
+
+  map(pattern, onChange) {
+    return followMap((p, fn) => this.watch(p, fn), pattern, onChange);
   }
 
   _notify(l, key, value, meta) {

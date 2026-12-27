@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchKey } from '../../../public/keyexpr.js';
+import { matchKey } from '@studio/keyexpr';
 import { activate } from '../backend.js';
 import { createHttp } from '../http.js';
 import { createTools } from '../tools.js';
@@ -37,9 +37,9 @@ function harness({ state = new Map(), requests = {} } = {}) {
     log() {},
     warn() {},
     kv: {
-      get: async (key) => (reads.push(['get', key]), state.get(key)),
+      fetch: async (key) => (reads.push(['fetch', key]), state.get(key)),
       keys: async (pattern) => (reads.push(['keys', pattern]), match(pattern)),
-      getAll: async (pattern) => (reads.push(['getAll', pattern]), new Map(match(pattern).map((key) => [key, state.get(key)]))),
+      fetchAll: async (pattern) => (reads.push(['fetchAll', pattern]), new Map(match(pattern).map((key) => [key, state.get(key)]))),
       put: async (key, value, opts) => {
         puts.push({ key, value, opts });
         state.set(key, value);
@@ -80,7 +80,7 @@ test('the catalog lists the extensions, their state and their commands', async (
   const { handlers } = createTools(ctx);
 
   const index = await handlers.studio_catalog({});
-  assert.deepEqual(reads.map(([kind]) => kind), ['getAll', 'getAll'], 'the index is two reads, however many extensions');
+  assert.deepEqual(reads.map(([kind]) => kind), ['fetchAll', 'fetchAll'], 'the index is two reads, however many extensions');
   assert.equal(index.count, 2);
   assert.deepEqual(index.extensions.map((e) => e.id), ['chat', 'lyrics']);
   assert.equal(index.extensions.find((e) => e.id === 'chat').enabled, false);
@@ -93,7 +93,7 @@ test('the catalog lists the extensions, their state and their commands', async (
 
   reads.length = 0;
   const one = await handlers.studio_catalog({ ext: 'lyrics' });
-  assert.deepEqual(reads, [['get', 'catalog/lyrics'], ['get', 'config/ext/lyrics']], 'one extension is two gets');
+  assert.deepEqual(reads, [['fetch', 'catalog/lyrics'], ['fetch', 'config/ext/lyrics']], 'one extension is two gets');
   assert.equal(one.id, 'lyrics');
   assert.equal(one.commands[0].key, 'lyrics/@command/next');
   assert.deepEqual(one.keys.map((k) => [k.address, k.readOnly]), [['lyrics/index', false], ['lyrics/live', true]]);
@@ -121,7 +121,7 @@ test('get reads one key or a pattern, and refuses a bad key', async () => {
   reads.length = 0;
   const capped = await handlers.studio_get({ key: 'lyrics/**', limit: 1 });
   assert.deepEqual([capped.count, capped.truncated, Object.keys(capped.values)], [2, true, ['lyrics/index']]);
-  assert.deepEqual(reads, [['getAll', 'lyrics/**']], 'a pattern is one read');
+  assert.deepEqual(reads, [['fetchAll', 'lyrics/**']], 'a pattern is one read');
   await assert.rejects(handlers.studio_get({ key: 'not a key' }), (err) => err.code === 'invalid');
 });
 

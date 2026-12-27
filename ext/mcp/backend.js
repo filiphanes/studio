@@ -11,7 +11,7 @@
  * Anything else would be a copy of the manifests, which are already the declaration and would go stale
  * here the day an extension changes.
  */
-import { handle } from '../../sdk/node/ext-http.js';
+import { handle } from '@studio/node/ext-http';
 import { createHttp } from './http.js';
 import { createProtocol } from './mcp.js';
 import { createTools } from './tools.js';

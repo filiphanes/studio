@@ -42,11 +42,11 @@ import { mediaElapsed, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/m
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { mediaThumb } from '@studio/media-thumb';
 import { DEFAULT_TRANSITION_MS } from '@studio/rundown-format';
-import { formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
+import { formatLength, formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { onAirOf } from '../cues.js';
 import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
 import { cueValue } from '../store.js';
-import { addressOfAction, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatDuration, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
+import { addressOfAction, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
 
 const SIZES = ['compact', 'normal', 'large']; // the heights of a row (common.js CSS)
 
@@ -582,7 +582,7 @@ export function mount(el, ctx) {
   const followOf = (c) => {
     if (c.continue === 'end' && isGroup(c)) return { wait: '', title: t('group.followEnd') };
     if (c.continue === 'end') {
-      const time = ownDuration(c) ? formatDuration(ownDuration(c)) : '';
+      const time = ownDuration(c) ? formatLength(ownDuration(c)) : '';
       return { wait: time, title: time ? t('cue.followEnd', { time }) : t('cue.followEndUnknown') };
     }
     const wait = formatWait(c.postWait);
@@ -721,7 +721,7 @@ export function mount(el, ctx) {
     stopBtn.hidden = true;
     // A group that plays by itself is driven from its own row, also while the show is somewhere else.
     const steer = (command, icon, title) => ctx.ui.IconBtn({ class: 'rd-act steer', icon, title: t(title), onClick: (e) => (e.stopPropagation(), ctx.commands.run(`rundown.${command}`, c.id)) });
-    const steers = c.group === 'playlist' ? [steer('previous', 'chevronLeft', 'group.previous'), steer('next', 'chevronRight', 'group.next')] : [];
+    const steers = c.group === 'playlist' ? [steer('prev', 'chevronLeft', 'group.previous'), steer('next', 'chevronRight', 'group.next')] : [];
     for (const b of steers) b.hidden = true;
     const addBtn = group && ctx.ui.IconBtn({ class: 'rd-act', icon: 'plus', title: t('group.add'), onClick: (e) => (e.stopPropagation(), openMenu(e.currentTarget, addItems(), { fromKeyboard: e.detail === 0 })) });
     let does = 'fire'; // what the button shows, and so does
@@ -797,7 +797,7 @@ export function mount(el, ctx) {
       for (const b of steers) b.hidden = !play;
       if (play) runFlag.textContent = `${subs.findIndex((x) => x.id === play.cue) + 1}/${subs.length}`;
       const secs = c.group === 'playlist' ? subs.filter((x) => x.enabled !== false).reduce((sum, x) => sum + lengthOf(x), 0) : 0;
-      durFlag.textContent = [t('group.count', { n: subs.length }), formatDuration(secs)].filter(Boolean).join(' · ');
+      durFlag.textContent = [t('group.count', { n: subs.length }), formatLength(secs)].filter(Boolean).join(' · ');
       rowLabel(row, numberOf(c));
     }
     /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
@@ -810,10 +810,10 @@ export function mount(el, ctx) {
       const secs = own || known || (isPlayed(c) && !noLength() ? holdOf(groupIn(c)) : 0);
       // A cue whose file is gone says so before it is fired, not when nothing comes on air.
       const gone = !!url && known !== undefined && mediaMissing(url);
-      durFlag.textContent = gone ? t('cue.mediaMissing') : formatDuration(secs);
+      durFlag.textContent = gone ? t('cue.mediaMissing') : formatLength(secs);
       durFlag.classList.toggle('auto', !own && !gone);
       durFlag.classList.toggle('missing', gone);
-      durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : known ? 'cue.durationRowAuto' : 'group.durationRow', { time: formatDuration(secs) }) : '';
+      durFlag.title = gone ? t('cue.mediaMissingTitle', { url }) : secs ? t(own ? 'cue.durationRow' : known ? 'cue.durationRowAuto' : 'group.durationRow', { time: formatLength(secs) }) : '';
     }
     function refresh() {
       if (!row) return;
@@ -1130,39 +1130,19 @@ export function mount(el, ctx) {
   const renameList = () => {
     const list = active();
     if (!list) return;
-    const el = picker.el;
-    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: list.name ?? '', spellcheck: false, 'aria-label': t('rundown.nameLabel') });
-    el.before(input);
-    el.hidden = true;
-    input.focus();
-    input.select();
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim();
-      input.remove();
-      el.hidden = false;
-      el.focus();
-      if (!commit || !name || name === list.name) return;
-      if (activeId.val !== list.id) return; // the active rundown changed while the input was open
-      list.name = name; // local: the echo is then identical and skips re-rendering
-      syncHeader();
-      R.list.patch(list.id, { name });
-    };
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        finish(true);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        finish(false);
-      }
+    inlineEdit(picker.el, {
+      instead: 'sc-input grow',
+      value: list.name ?? '',
+      label: t('rundown.nameLabel'),
+      onCommit: (name) => {
+        if (activeId.val !== list.id) return; // the active rundown changed while the field was open
+        list.name = name; // local: the echo is then identical and skips re-rendering
+        syncHeader();
+        R.list.patch(list.id, { name });
+      },
     });
-    input.addEventListener('blur', () => finish(true));
   };
-  /** Loop: after the last cue, GO and an automatic continue go on with the first (the engine reads `loop`). */
+
   const toggleLoop = () => {
     const list = active();
     if (!list) return;

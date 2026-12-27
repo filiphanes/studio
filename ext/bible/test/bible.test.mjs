@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../../rundown/store.js';

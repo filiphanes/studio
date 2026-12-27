@@ -2,7 +2,7 @@
  * The Cues panel in headless Chromium against a real hub and dmx-host: every cuelist with its own header, tiles in the
  * colors of their cues, a click takes the cue, an image of its own instead, pictures of the stage, the table; the choice
  * stays with the panel.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/cue-grid.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/cue-grid.test.mjs        SHOTS=<folder> writes screenshots
  * WebGL needs a GPU or SwiftShader: CHROME_ARGS replaces the graphics switches (default: SwiftShader on Linux).
  */
 import assert from 'node:assert/strict';

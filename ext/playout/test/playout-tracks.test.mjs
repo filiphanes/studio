@@ -1,6 +1,6 @@
 /**
  * Recording by track with the real engine and a device made of tones: the files, a restart, and the Tracks panel.
- *   make -C ext/gst/engine && HUB_BIN=dist/studio-agent node --test ext/playout/test/playout-tracks.test.mjs        SHOTS=<folder> writes screenshots
+ *   make -C ext/gst/engine && HUB_BIN=dist/studio-agent node test/run.mjs ext/playout/test/playout-tracks.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -38,7 +38,7 @@ const reader = (bus, log = () => '') => {
 /** The engine lists what the machine has; the test's device takes that place once the engine has said its own. */
 async function plug(bus, ...devices) {
   await until(async () => Array.isArray(await bus.kv.fetch('gst/main/devices').catch(() => null)), { ...WAIT, what: 'the engine’s devices' });
-  await bus.kv.write('gst/main/devices', devices);
+  await bus.kv.store('gst/main/devices', devices);
 }
 const seconds = (file) => Number(/Duration: \d+:(\d+):(\d+\.\d+)/.exec(execFileSync('gst-discoverer-1.0', [file], { encoding: 'utf8' }))?.slice(1).reduce((m, s) => Number(m) * 60 + Number(s)));
 
@@ -53,7 +53,7 @@ test('a recording: a file per track, going on after the hub was gone, and a refu
   bus = await hub.connect();
   const log = () => hub.log().split('\n').filter((line) => /playout|gst/.test(line)).slice(-40).join('\n');
   let { get, state, run } = reader(bus, log);
-  await bus.kv.write('config/playout/recording', SEED['config/playout/recording']);
+  await bus.kv.store('config/playout/recording', SEED['config/playout/recording']);
   await bus.kv.put('config/ext/playout', { enabled: true });
   await bus.kv.put('config/ext/media', { enabled: true });
   await state((s) => s.state === 'engine', 'no engine yet');
@@ -121,7 +121,7 @@ test('a device that goes away while it is recorded: the files are closed, and it
   await hub.start();
   bus = await hub.connect();
   const { state, run } = reader(bus, () => hub.log().slice(-4000));
-  for (const [key, value] of Object.entries(SEED)) await (key.startsWith('config/ext/') ? bus.kv.put(key, value) : bus.kv.write(key, value));
+  for (const [key, value] of Object.entries(SEED)) await (key.startsWith('config/ext/') ? bus.kv.put(key, value) : bus.kv.store(key, value));
   const once = device(SOUNDS.slice(0, 2));
   await plug(bus, { ...once, element: `${once.element} ! identity error-after=150` }); // it fails 1.5 s after each time it is opened
   await state((s) => s.state === 'idle', 'the device');

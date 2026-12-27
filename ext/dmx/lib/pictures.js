@@ -1,7 +1,7 @@
 /**
  * The image fields of the show (`x-ui.widget: "dmxImage"`): what a value shows, and the picker that chooses one. A value
  * is `icon:<name>` or `gobo:<name>` (lib/icons.js), a file uploaded into files/dmx/media/, or a URL.
- * `x-ui.set` names the set the picker lists first; a gobo wheel (`gobo`) takes gobos and files only.
+ * `x-ui.pictures` names the set the picker lists first; a gobo wheel (`gobo`) takes gobos and files only.
  * Every function takes the panel's ctx; nothing here keeps state of its own.
  */
 import { icon, markPickerDismissed, pickerDismissed, placePicker } from '@studio/ui-kit';
@@ -144,7 +144,7 @@ export function imageWidget(ctx) {
         pickerDismissed(el) || // a click on the button of the open picker closes it
         openPictures(ctx, el, {
           value: current ?? '',
-          set: schema?.['x-ui']?.set,
+          set: schema?.['x-ui']?.pictures,
           onPick: (v) => {
             set(v);
             emit(v);

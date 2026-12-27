@@ -4,7 +4,7 @@
  * background pad, so deleting the last Producer (and then every layer) must not stop the frames; the gauge
  * measures the intervals from outside the pipeline and is what a station can watch.
  *
- *   node --test ext/gst/test/gst-health.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   node test/run.mjs ext/gst/test/gst-health.test.mjs   (HUB_BIN=dist/studio-agent by default)
  *
  * Skipped when the hub is missing (`cargo dist`) or the engine binary for this platform is not built
  * (`make -C ext/gst/engine`). GST_HOST_BIN overrides the engine path; HUB_BIN the hub executable.

@@ -5,7 +5,7 @@
  * press, off by a second click). Zero console errors is part of the acceptance.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/playout/test/playout-io-panels.test.mjs
+ *     node test/run.mjs ext/playout/test/playout-io-panels.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -280,7 +280,7 @@ test(
       },
     });
     const screens = (...names) => names.map((name, i) => ({ index: i, name, x: i * 1920, y: 0, width: 1920, height: 1080, scale: 1, primary: i === 0 }));
-    const engine = (list) => bus.kv.write('gst/main/status', { elements: {}, display: { available: true, placement: 'native', screens: list } });
+    const engine = (list) => bus.kv.store('gst/main/status', { elements: {}, display: { available: true, placement: 'native', screens: list } });
     const row = `[...document.querySelectorAll('.po-tbl .sc-tbl-row')].find((r) => r.textContent.includes('Screen 1'))`;
     const form = `document.querySelector('.px [data-inspector-record="playout/main/output/screen-1"]')`;
     // The Outputs panel follows the engine's status, so the editor finds it in the cache as it mounts.

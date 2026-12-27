@@ -16,7 +16,7 @@
  *
  * Keys are checked with `public/keyexpr.js`, the one JavaScript implementation of the key rules.
  */
-import { isValidKey } from '../../public/keyexpr.js';
+import { isValidKey } from '@studio/keyexpr';
 import { createCatalog, failure } from './catalog.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -127,11 +127,11 @@ export function createTools(ctx) {
       const pattern = typeof key === 'string' && key.includes('*');
       checkKey(key, pattern);
       if (!pattern) {
-        const value = await ctx.kv.get(key);
+        const value = await ctx.kv.fetch(key);
         return { key, found: value !== undefined, value: value === undefined ? null : value };
       }
       // One storage read brings every match with its value; only the first `limit` are answered.
-      const found = await ctx.kv.getAll(key);
+      const found = await ctx.kv.fetchAll(key);
       const max = cap(limit, 1, 500, defaultLimit());
       const values = {};
       let n = 0;

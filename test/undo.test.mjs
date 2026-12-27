@@ -25,7 +25,7 @@ function fakeKv({ watch = true, delay = 1, refuse = () => null, cascade = () => 
     entries: (p) => (watch ? [...store].filter(([k]) => matchKey(p, k)).map(([key, e]) => ({ key, ...e })) : []),
     fetchEntry: async (key) => clone(store.get(key)),
     fetchEntries: async (p) => new Map([...store].filter(([k]) => matchKey(p, k)).map(([k, e]) => [k, clone(e)])),
-    async write(key, value, opts) {
+    async send(key, value, opts) {
       kv.sent.push({ key, value: clone(value), ...opts });
       await tick(delay);
       const err = refuse(key, value);
@@ -36,7 +36,7 @@ function fakeKv({ watch = true, delay = 1, refuse = () => null, cascade = () => 
       put(key, next);
       return { ok: true, value: next ?? null, revision: String(rev) };
     },
-    put: (key, value, opts) => (kv.observer && opts?.undo !== false ? kv.observer(key, value, opts ?? {}, () => kv.write(key, value, opts)) : kv.write(key, value, opts)),
+    put: (key, value, opts) => (kv.observer && opts?.undo !== false ? kv.observer(key, value, opts ?? {}, () => kv.send(key, value, opts)) : kv.send(key, value, opts)),
     delete: (key, opts) => kv.put(key, undefined, opts),
     get: (key) => clone(store.get(key)?.value),
   };

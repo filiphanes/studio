@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { BIN, ROOT, startHub, until } from '../../../test/helpers/browser-harness.mjs';
 
 test('chat hub: messages are read-only records, and the commands send and clear', { timeout: 60_000, skip: !fs.existsSync(BIN) && 'dist/studio-agent not built (cargo dist)' }, async (t) => {

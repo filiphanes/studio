@@ -2,7 +2,7 @@
  * The Inspector's song editor in the Worship layout: opened from Songs and Song, saved with the keyboard, unsaved
  * text kept over another selection and a reload, a song changed elsewhere, one in another format and a new one.
  *
- *   node --test ext/lyrics/test/song-editor.test.mjs     (SHOTS=<dir> for screenshots)
+ *   node test/run.mjs ext/lyrics/test/song-editor.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';

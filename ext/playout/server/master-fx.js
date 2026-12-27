@@ -15,7 +15,7 @@
  * derive.js writes from the layer machine's transition. Pure: no I/O, no clock.
  */
 
-import { isObj, clamp } from '../../../public/util.js';
+import { isObj, clamp } from '@studio/util';
 
 
 /**

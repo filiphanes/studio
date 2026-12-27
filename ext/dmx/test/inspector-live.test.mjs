@@ -2,7 +2,7 @@
  * The Inspector's live controls in headless Chromium against a real hub and dmx-host: above the form, in its rows and bars,
  * they write the live parameters and follow whoever else writes them. A fixture has none, only the end of its address range.
  * Several fixtures share one form.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/inspector-live.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/inspector-live.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

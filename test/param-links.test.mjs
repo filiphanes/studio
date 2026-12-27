@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { followMap } from '../public/kv.js';
 import { createParamLinks, parseParamLink } from '../public/param-links.js';
 import { compileRule, ruleProblems } from '../ext/logic/common.js';
 import { drives, linkRule, linkRuleId } from '../public/link-rule.js';
@@ -54,7 +55,7 @@ test('the bag writes and reads the generated rule and lists other rules as drive
     watch: (pattern, fn) => {
       watchers.push(fn);
       for (const [k, v] of store) fn(k, v);
-      return () => {};
+      return Object.assign(() => {}, { ready: Promise.resolve() });
     },
     put: async (k, v) => {
       store.set(k, v);
@@ -65,6 +66,7 @@ test('the bag writes and reads the generated rule and lists other rules as drive
       for (const fn of watchers) fn(k, undefined);
     },
     entries: () => [],
+    map: (pattern, fn) => followMap(kv.watch, pattern, fn),
   };
   const links = createParamLinks({ kv }, { targets: () => [] });
   const target = 'probe/rec#gate.open'; // the state key of the record and the field's path in it

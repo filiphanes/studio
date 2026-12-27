@@ -5,6 +5,7 @@
  * The Server API is mounted at `/ograf/v1`; owner requests are `ograf/<op>`.
  * Keys, links, modules and the API: ext/ograf/README.md.
  */
+import { fail } from '@studio/codes';
 import { assembleRenderer } from './state.js';
 import { createLibrary } from './server/library.js';
 import { createComposition } from './server/composition.js';
@@ -25,22 +26,26 @@ export async function activate(ctx) {
 
   // ───────────────────────── commands ─────────────────────────
   // Named state changes an operator triggers; each runs the operations, which write the parameters.
-  const renderersFor = (value) => (typeof value === 'string' && renderers.has(value) ? [renderers.get(value)] : [...renderers.values()]);
+  /** The channels a command for all sources is for: the one it names (`{ channel }`, or its id alone), else every one. */
+  const renderersFor = (arg) => {
+    if (arg?.renderer) throw fail('invalid', 'the channel is named by "channel"'); // its name before: never taken for "all channels"
+    const id = typeof arg === 'string' ? arg : arg?.channel;
+    return renderers.has(id) ? [renderers.get(id)] : [...renderers.values()];
+  };
   const report = (what) => (err) => {
     warn(`${what}: ${err.message}`);
     ctx.events.error('error', err);
   };
-  /** The source a selection-taking command addresses ({ renderer, key | layer | graphicInstanceId }). */
-  /** The source a command is for; null when the panel has none selected: the command then does nothing. */
+  /** The source a command is for ({ channel, key | layer | graphicInstanceId }); null when the panel has none selected: the command then does nothing. */
   const selected = (arg) => {
-    if (!arg?.renderer) return null;
-    const r = getRenderer(arg.renderer);
+    if (!arg?.channel) return null;
+    const r = getRenderer(arg.channel);
     return { r, l: findSource(r, { key: arg.key, layer: arg.layer, graphicInstanceId: arg.graphicInstanceId }) };
   };
   const commandRuns = {
     stopAll: (arg) => {
       let n = 0;
-      for (const r of renderersFor(typeof arg === 'string' ? arg : arg?.renderer)) {
+      for (const r of renderersFor(arg)) {
         for (const l of r.layers.filter((x) => x.playing)) {
           n++;
           stop(r.id, { key: l.key }).catch(report('stopAll'));
@@ -50,7 +55,7 @@ export async function activate(ctx) {
     },
     clearAll: async (arg) => {
       let n = 0;
-      for (const r of renderersFor(typeof arg === 'string' ? arg : arg?.renderer)) n += (await clear(r.id, [])).graphicInstances.length;
+      for (const r of renderersFor(arg)) n += (await clear(r.id, [])).graphicInstances.length;
       return { cleared: n };
     },
     playSelected: (arg) => {
@@ -82,12 +87,12 @@ export async function activate(ctx) {
   await og.startLibrary();
   unsubs.push(og.stopLibrary);
 
-  // Renderers are channel/ograf/<id> records; the manifest seeds the first. seed() returns the current list,
-  // including the defaults it just wrote (the channel watch may not have delivered them yet).
+  // Renderers are channel/ograf/<id> records; the manifest seeds the first.
   const defs = normalizeDefs(Array.isArray(config.renderers) && config.renderers.length ? config.renderers : [{ id: 'main', name: 'Program' }]);
-  const instanceList = await ctx.channels.seed(Object.fromEntries(defs.map((d, i) => [d.id, instanceConfig(d, i)])));
+  ctx.params.seedChannels(Object.fromEntries(defs.map((d, i) => [d.id, instanceConfig(d, i)])));
   // The parameter replay is the composition: restore it, then apply every write.
   await ctx.params.start();
+  const instanceList = ctx.params.entries('channel/ograf/').map(([key, cfg]) => [key.split('/')[2], cfg]);
   // Source keys of a renderer that no longer exists (its channel was deleted while this backend was down) are
   // stale: delete them. Presets are the only other persisted namespace under ograf/
   const rendererIds = new Set(instanceList.map(([id]) => id));
@@ -120,9 +125,9 @@ export async function activate(ctx) {
   og.startLinks();
   unsubs.push(og.stopLinks);
 
-  // Channels follow their instance records live (the Sources panel's Channels menu, or any client); ctx.channels
-  // applies one change at a time and refuses one that applyInstance throws on.
-  unsubs.push(ctx.channels.watch((id, cfg, meta) => (meta?.initial ? undefined : applyInstance(id, cfg))));
+  // Channels follow their instance records live (the Sources panel's Channels menu, or any client), one
+  // change at a time; one that applyInstance throws on is refused.
+  unsubs.push(ctx.params.on('channel/ograf/*', (cfg, { key }) => applyInstance(key.split('/')[2], cfg)));
 
   unsubs.push(ctx.bus.subscribe('ograf/renderer/*/@hello', (_d, key) => og.lastSeen.set(key.split('/')[2], Date.now())));
 

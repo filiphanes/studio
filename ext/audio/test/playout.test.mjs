@@ -1,7 +1,7 @@
 /**
  * A mix of Playout as a desk: the names and numbers by themselves, then the real Playout backend on a real hub.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/playout.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/playout.test.mjs
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -169,7 +169,7 @@ test('a set the mix has no place for is refused and changes nothing', async () =
   await refused(set('audio/desk/ch/10/gate/threshold', 3), 'invalid');
   await refused(audio.run('sceneNext'), 'unsupported');
   await refused(audio.run('sceneRecall', { name: 'Intro' }), 'unsupported');
-  await refused(audio.run('dcaMute', { n: 1 }), 'not-found');
+  await refused(audio.run('muteDca', { n: 1 }), 'not-found');
   assert.equal(await get('playout/main/layer/30/volume'), undefined, 'a set never makes a layer');
 });
 

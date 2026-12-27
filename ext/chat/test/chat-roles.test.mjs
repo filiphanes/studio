@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePresenceKey, presenceKey } from '../../../public/presence.js';
+import { parsePresenceKey, presenceKey } from '@studio/presence';
 import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { openStation, skip } from './station.mjs';
 

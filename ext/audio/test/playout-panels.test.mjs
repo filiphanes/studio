@@ -2,7 +2,7 @@
  * A mix of Playout on the Mixer and Channel panels, in headless Chromium against the real Playout backend; Playout's own Audio panel
  * stands beside them. The Find button is never pressed here: it broadcasts.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/playout-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/playout-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

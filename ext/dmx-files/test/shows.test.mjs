@@ -1,7 +1,7 @@
 /**
  * shows.js against DMX Lighting's real manifest: which keys a show holds, and the order a load writes in.
  *
- *   node --test ext/dmx-files/test/shows.test.mjs
+ *   node test/run.mjs ext/dmx-files/test/shows.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

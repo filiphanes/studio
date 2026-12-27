@@ -1,7 +1,7 @@
 /** What Learn takes for the gesture an operator made (ext/logic/learn.js), on a simulated clock. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchKey } from '../../../public/keyexpr.js';
+import { matchKey } from '@studio/keyexpr';
 import { LIMIT_MS, SETTLE_MS, learn } from '../learn.js';
 
 const OFFERS = [

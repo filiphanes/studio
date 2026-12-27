@@ -12,32 +12,30 @@
  * reads which keys a show holds from DMX Lighting's manifest in the catalog (shows.js). Files are read
  * through the agent's gateway, which answers from any agent that has them.
  */
-import { createFiles } from '../../public/files.js';
 import { importGdtf } from './gdtf.js';
 import { plan, recordsOf, showPath, snapshot, validName } from './shows.js';
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
 export async function activate(ctx) {
-  const hub = process.env.STUDIO_HTTP_URL ?? '';
-  const files = createFiles('dmx', { bus: ctx.bus, base: hub });
+  const files = ctx.files.in('dmx');
 
   async function manifest() {
-    const rec = await ctx.kv.get('catalog/dmx').catch(() => null);
+    const rec = await ctx.kv.fetch('catalog/dmx').catch(() => null);
     if (!rec?.manifest?.properties) throw fail('unavailable', 'DMX Lighting is not in the catalog');
     return rec.manifest;
   }
 
   /** The bytes at a gateway path, or null when no agent has them. */
   async function fetchBytes(urlPath) {
-    const res = await fetch(`${hub}${urlPath}`, { cache: 'no-store' });
+    const res = await fetch(`${process.env.STUDIO_HTTP_URL}${urlPath}`, { cache: 'no-store' });
     if (res.status === 404) return null;
     if (!res.ok) throw fail('unavailable', `${urlPath}: HTTP ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
 
   async function readShow(name) {
-    const url = name === 'demo' ? '/n/dmx/demo.show.json' : files.url(showPath(name)).slice(hub.length);
+    const url = name === 'demo' ? '/n/dmx/demo.show.json' : files.url(showPath(name));
     const bytes = await fetchBytes(url);
     if (!bytes) throw fail('not-found', name === 'demo' ? 'the demo show is not available' : `no agent has ${showPath(name)}`);
     let doc;
@@ -51,7 +49,7 @@ export async function activate(ctx) {
 
   async function save({ name }) {
     if (!validName(name)) throw fail('invalid', `invalid show name ${JSON.stringify(name)}`);
-    const doc = snapshot(await ctx.kv.getAll('dmx/**'), await manifest());
+    const doc = snapshot(await ctx.kv.fetchAll('dmx/**'), await manifest());
     await files.put(showPath(name), JSON.stringify(doc, null, 2) + '\n', { type: 'application/json' });
     ctx.log(`saved ${showPath(name)} (${Object.keys(doc.records).length} records)`);
   }
@@ -59,7 +57,7 @@ export async function activate(ctx) {
   async function load({ name }) {
     if (!validName(name)) throw fail('invalid', `invalid show name ${JSON.stringify(name)}`);
     const records = await readShow(name);
-    const { deletes, puts, skipped } = plan(await ctx.kv.getAll('dmx/**'), records, await manifest());
+    const { deletes, puts, skipped } = plan(await ctx.kv.fetchAll('dmx/**'), records, await manifest());
     for (const key of deletes) {
       // A delete cascades in the engine: a dependent may be gone already.
       await ctx.kv.delete(key).catch((err) => {
@@ -76,7 +74,7 @@ export async function activate(ctx) {
   }
 
   async function shows() {
-    const entries = await files.list('shows').catch((err) => (err.status === 404 || /404/.test(err.message) ? [] : Promise.reject(err)));
+    const entries = await files.list('shows').catch((err) => (err.status === 404 ? [] : Promise.reject(err)));
     const newest = new Map();
     for (const e of entries) {
       if (e.type !== 'file' || !e.name.endsWith('.show.json')) continue;
@@ -95,10 +93,10 @@ export async function activate(ctx) {
     if (!file || file.includes('/') || file.includes('\\') || file.split('.').every((s) => s === '') || file.includes('..')) {
       throw fail('invalid', `invalid GDTF file ${JSON.stringify(arg?.file)}`);
     }
-    const bytes = await fetchBytes(files.url(`gdtf/${file}`).slice(hub.length));
+    const bytes = await fetchBytes(files.url(`gdtf/${file}`));
     if (!bytes) throw fail('not-found', `no agent has gdtf/${file}`);
     const byId = (all, kind) => new Map([...all].filter(([k]) => k.startsWith(`dmx/${kind}/`) && k.split('/').length === 3).map(([k, v]) => [Number(k.split('/')[2]), v]));
-    const stored = await ctx.kv.getAll('dmx/**');
+    const stored = await ctx.kv.fetchAll('dmx/**');
     const out = importGdtf(bytes, {
       families: byId(stored, 'family'),
       channelTypes: byId(stored, 'channel-type'),

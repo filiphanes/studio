@@ -2,11 +2,11 @@
  * The layer mapping: layer keys → the channel layer runtime record (`layers.js`) and
  * the clip transport → the engine's Transport record (transport.js). Pure functions, no hub.
  *
- *   node --test ext/playout/test/playout-layers.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-layers.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mediaElapsed } from '../../../public/media-channel.js';
+import { mediaElapsed } from '@studio/media-channel';
 import {
   colorToUint,
   layerRuntime,

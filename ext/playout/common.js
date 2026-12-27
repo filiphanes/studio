@@ -3,7 +3,7 @@
  * the names, ids and defaults of a record the operator adds. Every function takes what it needs; nothing here keeps
  * state of its own.
  */
-import { extensionStatus, onExtensionsChange } from '@studio/extensions';
+import { extensionStatus } from '@studio/extensions';
 import { idFrom } from '@studio/keyexpr';
 import { defaultsFor } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
@@ -64,7 +64,7 @@ export function engineBanner(ctx, className) {
     text.textContent = notice;
     el.hidden = !notice;
   };
-  ctx.addDisposer(onExtensionsChange((id, change) => id === 'gst' && change.status && update()));
+  ctx.onExtensionsChange((id, change) => id === 'gst' && change.status && update());
   watchNode(ctx.kv, 'status', (value) => {
     status = value;
     update();

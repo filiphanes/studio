@@ -164,7 +164,7 @@ export async function activate({ params, commands, createPresenter }) {
     stored at once; when a handler of one throws, the previous value is put back, with an `event/<id>/error`.
   - `get(key)` is the last value of any key under the extension's id, and `entries(prefix)` the keys under a prefix as
     `[[key, value]]`. They hold the stored values once `start()` has replayed them, which the host does after `activate()`
-    returns: inside `activate`, read a stored value with `kv.get`, or call `params.start()` first.
+    returns: inside `activate`, read a stored value with `kv.fetch`, or call `params.start()` first.
   - `lanes((key) => <device>)`, before `start()`: requests then wait only for others of their lane, so a device that does not
     answer holds up no other (audio's desks).
 - **What the host does with a request** on `set/<id>/**`, once `activate()` is done ([MESH.md](MESH.md) "Rule 1"): it holds one
@@ -173,20 +173,19 @@ export async function activate({ params, commands, createPresenter }) {
   it with its message, and its `code` when it is one of [public/codes.js](../public/codes.js), else `invalid`), and only then
   writes and answers `{ ok, value, revision }`. Every accepted request is a write, the same value again too. Nothing refused
   reaches the KV.
-- **`channels`**: the records `channel/<id>/<name>`, owned by this backend: `watch(fn)` (listeners run one change at a time;
-  `off.ready` once it has seen the current channels), `ready()`, `put(name, config)` (`undefined` deletes) and `seed(defaults)`
-  (writes the defaults when no channel exists and returns the channels known afterwards, `[[id, config]]`). Requests on
-  `set/channel/<id>/*` are checked against the manifest's `channel/<id>/*` schema, and a listener that throws refuses one (OGraf
-  refuses to remove a renderer that still has sources). Removing a channel also deletes its parameters `<id>/<name>/…`; a refused
-  removal keeps them. Null with `"instances": "agent"`.
+- **Channels are parameters too:** the records `channel/<id>/<name>`. `params.on('channel/<id>/*', async (record, { key }) => …)`
+  brings one up or down (`undefined`: it is removed), one change at a time and the stored ones first; it refuses a change by throwing (OGraf
+  refuses to remove a renderer that still has sources). `params.seedChannels({ <name>: record })`, before `start()`, is what to begin
+  with when there is none. Removing a channel also deletes its parameters `<id>/<name>/…`; a refused removal keeps them.
 - **`commands.registerAll({ <id>: run })`** serves the commands the manifest declares until the backend stops. `run(arg)` changes
   parameters; its result is the reply when the manifest declares an `output` for the command, otherwise the reply is `null`.
 - **`events.emit(name, fields)`**, `events.warn(name, message | Error, fields)` and `events.error(…)`.
-- **`kv`** asks other owners and reads any key. `put`, `set` and `delete` are `set/<key>` requests (`set` is latest-wins: while
-  one is in flight only the newest value follows). A key of the backend's own is refused (`invalid`): it writes those with
-  `params` or `channels`, so there is one way to write each key. `get(key)`, `keys(pattern)`, `getAll(pattern)` (a Map of every
-  value, in one query) and `watch(pattern, fn)` read the storage.
-- **`bus`**: `publish`, `subscribe`, `serve`, `request`, `now`, `alive`.
+- **`kv`** asks other owners and reads any key. `put(key, value, { merge, create, latest })` and `delete(key)` are `set/<key>` requests
+  (`latest`: while one is in flight only the newest value follows). A key of the backend's own is refused (`invalid`): it writes
+  those with `params`, so there is one way to write each key. `fetch(key)`, `keys(pattern)` and `fetchAll(pattern)` (a Map of every value,
+  in one query) read the storage; `watch(pattern, fn)` follows it, and `map(pattern, fn)` keeps what is there as a Map
+  ([The bus](#the-bus)).
+- **`bus`**: `publish`, `subscribe`, `serve`, `request`, `requestAll`, `now`, `alive`.
 - **The rest:** `extension`, `config`, `env`, `instance` (the agent's name with `"instances": "agent"`, else null), `files` (see
   [Files](#files)), `log`, `warn`, `createPresenter`, and `session()` / `onSession(fn)`, the Zenoh session itself for a hot path
   that skips the KV layer (ext/logic).
@@ -214,12 +213,12 @@ An extension imports what it shares with the hub by name, never by the path of a
   without a browser in them work in a backend: `agent-records`, `codes`, `files`, `keyexpr`, `link`, `link-rule`, `m3u`,
   `media-channel`, `payload`, `revision`, `rundown-format`, `schema-registry`, `sequence`, `util`, `zenoh`.
 - **`@studio/node/<name>`**, in backends only: `ext-http` (HTTP endpoints), `files` (paths inside a folder), `osc` (OSC packets),
-  `pace` (rate limits), `values` (patches).
+  `pace` (rate limits), `values` (patches); and for the tests of a backend `params`, `commands` and `zenoh`, which its `ctx` gives
+  it when it runs.
 
-[sdk/node/names.js](../sdk/node/names.js) gives a backend these names; a test of your extension loads it with
-`node --import <hub>/sdk/node/names.js --test`. The bundled extensions use the paths of the checkout (`../../public/…`,
-`../../sdk/…`), so that their tests run without it. In the user's folder these paths lead to the hub's files too, so a copy of a
-bundled extension runs there as it is.
+The bundled extensions do the same, so a copy of one runs in the user's folder as it is. [sdk/node/names.js](../sdk/node/names.js)
+gives Node.js these names: the hub loads it for a backend, `node test/run.mjs [files]` for the tests of a checkout, and a test of
+your own extension runs with `node --import <hub>/sdk/node/names.js --test`.
 
 ### Properties, commands, events
 
@@ -233,8 +232,8 @@ renders forms from it instead of raw JSON:
   "lyrics/song":      { "type": ["string", "null"], "titleKey": "schemas.song", "x-ui": { "widget": "song" } },
   "lyrics/index":     { "type": "integer", "minimum": 0, "titleKey": "schemas.index" },
   "lyrics/live":      { "type": "object", "readOnly": true, "properties": {
-                        "text":    { "type": "string", "titleKey": "schemas.live.text", "x-ui": { "link": true } },
-                        "visible": { "type": "boolean", "titleKey": "schemas.live.visible", "x-ui": { "visibility": true } } } },
+                        "text":    { "type": "string", "x-ui": { "link": true } },
+                        "visible": { "type": "boolean", "x-ui": { "link": "visible" } } } },
   "channel/lyrics/*": { "type": "object", "properties": { "name": { "type": "string", "maxLength": 60 } } }
 },
 "commands": {
@@ -265,7 +264,8 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 
 - **Titles:** `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party
   GDD graphics). A property that leaves them out gets `schemas.<base>.<property>` (the base is the address without the extension
-  and wildcards, or the `$defs` name) and `.description` after it. An enum value's label is `<titleKey>.<value>`.
+  and wildcards, `channel` for a channel record, or the `$defs` name) and `.description` after it, so a manifest names a key only where
+  it is another one (`test/ui-conventions.test.mjs`). An enum value's label is `<titleKey>.<value>`.
 - A text with `"format": "uri"` is an address: the form writes it on Enter or on leaving the field.
 - **Writes from a form send only the field that changed** (`kv.put(key, { field: value }, { merge: true })`), and the owner merges
   it into the record it holds, so two stations that edit different fields never undo each other. A field that breaks a type,
@@ -276,23 +276,22 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 | `x-ui` | Meaning |
 | --- | --- |
 | `widget` | `duration`: a number of ms or s as its non-zero units (`1h2m3s`, `500ms`, nothing for zero). `segmented`: a toggle, which an enum of 2–4 short options gets anyway. `search`: a long enum as a field to type in (a click lists all of it, only a picked option is written). `textarea`, `color`, `file`. Any other name is a control the panel supplies (with a `column`, a grid track, it also fits the rows of a list); an unknown one falls back to the JSON type |
-| `order`, `readOnly`, `labels` | the field's place; shown, not edited; locale keys for enum values |
+| `order`, `labels` | the field's place; locale keys for enum values (a field that is shown and not edited has the schema's own `readOnly`) |
 | `section` | a locale key: neighbouring fields that name the same one stand under it as their heading |
 | `block`, `expanded`, `table` | the label above a full-width control; every item of a list with its form open; a list item of more than 6 plain fields as a table row all the same |
 | `all`, `own` | a table that begins with a row for all its items, or for those picked in a picture of them: a field in which they differ shows its range or ≠, and setting it sets them all; a field that belongs to one record (a name, an address), left out where several are edited |
-| `rangeEnd`, `xy`, `pairTitleKey` | pairs shown as one row: `rangeEnd: "<key>"` on the low end of a range, `xy: "<key>"` on the x of a point |
+| `pair` | two fields shown as one row: `{ "range": "<key>" }` on the low end of a range, `{ "xy": "<key>" }` on the x of a point; `titleKey` names the row |
 | `unique` | on a choice in a table: each option once. Add is a menu of those that are not in the list yet, and a row does not offer what another one has |
 | `span`, `reset` | the part of the range that a bar or a knob covers, `[0, 300]` of a tempo up to 1000 (typing takes all of it); what a double-click sets where that is not the `default` |
 | `none`, `drag` | the text of 0 where it means no number of its own (`"auto"`), a locale key; `"step"`: a drag moves one step a pixel, for a range so wide that a pixel would skip some |
 | `unit`, `scale`, `origin`, `factor`, `step` | how a number shows: a unit (else a known one the title ends with, such as `(ms)`), `"log"` for a positive range such as frequency, the value a bar fills from (0 when the range holds it, so −24…24 fills from the centre), a factor (0…1 with `factor: 100` and `unit: "%"` shows 50 %) |
 | `meter` | a live level drawn under a threshold where the form has one (the playout layer gate and compressor) |
 | `alpha`, `extensions` | `false` leaves out a color's transparency; the file types a file field takes (`["m3u"]`) |
-| `whenSet` | `true`: the field is drawn only while the value has it, for a part that most records lack |
-| `visibleWhen` | shows a field only while its siblings hold given values: `{ "kind": "stream", "uri": { "pattern": "^srt:" } }`, each a value, a list of them, or a pattern in any case; a list of such objects asks for any one of them |
+| `visibleWhen` | shows a field only while its siblings hold given values: `{ "kind": "stream", "uri": { "pattern": "^srt:" } }`, each a value, a list of them, or a pattern in any case; a list of such objects asks for any one of them. `"set"`: only while the value has the field, for a part that most records lack |
 | `suggest` | `"<ext>/@<op>"`: the field autocompletes from the value's owner, `{ q, limit, address? }` → `{ items: [{ value, label?, hint?, title?, icon? }] }`. `q` is empty for an empty field, which may offer what there is; `address` is the key the value is for, when the form knows it. A key pattern instead (`"channel/media/*"`) offers the records that exist, by their `name` |
-| `pick` | beside `suggest`: typing is only a search. The value changes when a result is picked or a full path (with a `pattern`: a text it accepts) is entered, and leaving the field brings the old one back. Leave it out where any typed name is a value, such as an audio scene |
+| `pick` | what `suggest` takes, where only a result will do: typing is only a search. The value changes when a result is picked or a full path (with a `pattern`: a text it accepts) is entered, and leaving the field brings the old one back. Use `suggest` where any typed name is a value, such as an audio scene. A DMX record names another by its number the same way (`"dmx/fixture/*"`), and its forms offer those |
 | `remote` | the owner answers `<ext>/@schema { address, actions }` for this dynamic address: `{ schema, root?, dependsOn? }`, and for a value that brings its own fields, such as a graphic, `fields: [{ address, value?, schema? }]` that a cue may set beside it, with `actionsPrefix`, the addresses that belong to the value and go with it |
-| `link`, `visibility` | on a read-only record: a field another extension may follow, and the value a `$visible` link reads ([Source links](#source-links)) |
+| `link` | on a read-only record: `true` for a field another extension may follow, `"visible"` for the value a `$visible` link reads ([Source links](#source-links)) |
 
 **Live parameters** are single values with keys of their own beside a record, for what changes at fader speed:
 `dmx/group/*/master` beside `dmx/group/*`. `parametersOf(key)` in `@studio/schemas` gives those of a record as one form schema,
@@ -315,7 +314,7 @@ Each page keeps a history of what was edited on it, for Ctrl/Cmd+Z and the butto
 
 - **Mark what people prepare** (cues, fixtures, inputs, rules, channels), never what operates the show: taking back a take, a
   fader or BLANK would be another take. Such a property is writable and saved.
-- **A panel does nothing for it.** Every `kv.put`, `kv.set`, `kv.delete` and `ctx.kv.write` of the page is seen. What one gesture writes is
+- **A panel does nothing for it.** Every `kv.put`, `kv.delete` and `ctx.kv.write` of the page is seen. What one gesture writes is
   one step, and so are a drag and typing in one field.
 - **Only the changed fields go back,** and of those only the ones nobody changed since. An undo is an ordinary set request: the
   owner checks it, and may refuse it.
@@ -356,7 +355,7 @@ in [Control and HTTP](#control-and-http).
   ctx.files.in('shared').url('logo.png');                                       // another namespace
   ```
 - **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `put(p, body)`,
-  `remove(p)`, `restore(p, trash)`, `rename(p, name)`, `onChange(fn)`. Reads are local disk I/O; writes and deletions go through the hub's `/files` API,
+  `remove(p)`, `restore(p, trash)`, `rename(p, name)`, `list(dir)`, `onChange(fn)`, and `in(ns)` for another namespace. Reads are local disk I/O; writes and deletions go through the hub's `/files` API,
   so its rules hold for them too.
 - **Managed folders.** With `"files": { "managed": ["media"] }` in the manifest, clients may rename and delete only inside those
   folders of the namespace (403 elsewhere; nowhere with `[]`, as for the song library and the Bibles), while the backend may change
@@ -599,6 +598,8 @@ Panels keep no module-level state: two instances of the same panel can be mounte
   error strip instead of breaking the shell. `kv.write(key, value, { latest, merge, create, message })` is the way a panel changes a
   parameter: it toasts a failed write and resolves with the owner's reply, or null when the write failed (`latest` coalesces a fast
   control, and `undefined` deletes the key).
+- `backend`: `online`, `status`, `machines` (the names of those where an instance runs) and `onChange(fn)`; `onExtensionsChange(fn)`: an
+  extension was installed, turned on or off, or has other channels. Both are released with the panel, like its watches.
 - `suspended` / `onSuspend(fn)`: a hidden tab (or a pane hidden by Solo) is suspended. Its bus subscriptions and KV watches go quiet
   and resume with a replay of what changed (a KV watch's listener also accepts `{ active }`, and its `off.refresh()` triggers the
   replay by hand); streams are not replayed, a resumed panel takes the next frame. `off.ready` of a watch made while hidden resolves
@@ -650,9 +651,14 @@ requests are its "Rule 1". What a client and a backend add to it:
 - **The client API:** `bus.request(key, data)`, `bus.requestAll(pattern)` (every answer, a Map), `bus.serve(key, fn, { reads })`, `bus.publish(key, data, { qos })`; `bus.token(key)` holds a
   liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. A panel whose
   backend works only while somebody looks (meters, waveforms) holds one while it is visible: `ctx.ui.holdToken(ctx, () => key)`, with
-  `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, startAt })`, `kv.set` and
+  `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, latest, startAt })` and
   `kv.delete` send set requests (`undo` and `along` in their options: [Undo](#undo)); `kv.watch(pattern)` replays and follows a domain, one call for each record, so a list renders
   through `ctx.ui.rafThrottle(render)`, or it is built once per record. A rejection carries the reply's `message` and `code`.
+- **Reading KV has one set of names**, in a panel and in a backend: `fetch(key)`, `fetchEntry`, `fetchAll(pattern)`, `fetchEntries` and `keys` ask
+  the storage and return a promise; in a panel `get(key)`, `entry` and `entries(pattern)` answer at once from what its watches hold.
+  `kv.map(pattern, fn)` is a watch that keeps a Map: `const channels = ctx.kv.map('channel/media/*', () => render())` holds the records by
+  what the wildcards stand for (`main`; `a/b` for `channel/**`), up to date when `fn(id, value, meta)` runs. `.ready` and `.stop()` are the
+  watch's.
 - **The show clock:** every client samples `clock/time` on connect (a burst of 4) and every 15 s and keeps the lowest-round-trip
   estimate, so `bus.now()` is the same instant on every machine to about a millisecond on a LAN. Every time origin stored in KV (a
   media item's `startedAt`, the on-air timer) is show time.
@@ -806,7 +812,8 @@ adds only domain modifiers on top, never a second button, card or field.
   the optional add/rename/remove menu and the order-then-name sort, while the panel keeps its own KV watch and `ctx.state`.
 - A list that scrolls with its live row uses `ctx.ui.followLive(scroller, liveRow)`, which pauses while the operator scrolls by hand.
 - **Panels open no modal dialogs,** and never call `window.prompt` or `window.confirm`, which block the tab.
-  `ctx.ui.inlineEdit(host, { value, onCommit })` renames in place (Enter or leaving it commits, Escape cancels); `ctx.ui.promptPopover(anchor, { label, value })` returns a promise
+  `ctx.ui.inlineEdit(host, { value, onCommit })` renames in place (Enter or leaving it commits, Escape cancels), and with `instead: 'sc-input grow'`
+  in the place of a control, such as a header select; `ctx.ui.promptPopover(anchor, { label, value })` returns a promise
   for one field in a popover (Enter submits, Escape or a light dismiss cancels).
 - **A destructive control asks for a second click:** `confirmable(el, { onConfirm })`, or `confirm: true` on a button, a menu item or a row action.
   The first click turns it red and says "Click again to confirm"; the second one runs it. A press elsewhere, Escape or 4 s without

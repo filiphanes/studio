@@ -11,7 +11,7 @@
  *   song                           the song, 0 to 127
  *   start, continue, stop          no value
  */
-import { fail } from '../../public/codes.js';
+import { fail } from '@studio/codes';
 
 const NOTE_OFF = 0x80;
 const NOTE_ON = 0x90;

@@ -4,7 +4,7 @@
  * as the normal input producer. Removing the record removes the source.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/playout/test/playout-colors.test.mjs
+ *     node test/run.mjs ext/playout/test/playout-colors.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

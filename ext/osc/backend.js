@@ -16,10 +16,10 @@ import dgram from 'node:dgram';
 import { lookup } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { commandKey, isStateKey } from '../../public/keyexpr.js';
-import { fail } from '../../public/codes.js';
-import { decodePacket, encode } from '../../sdk/node/osc.js';
-import { createPacer } from '../../sdk/node/pace.js';
+import { commandKey, isStateKey } from '@studio/keyexpr';
+import { fail } from '@studio/codes';
+import { decodePacket, encode } from '@studio/node/osc';
+import { createPacer } from '@studio/node/pace';
 import { argsOf, commandArg, isPosition, keyOf, valueOf } from './values.js';
 
 const DEVICES = 'config/osc/';
@@ -43,7 +43,7 @@ export async function activate(ctx) {
   const machine = ctx.instance;
   const port = Number(ctx.config.port);
   const devices = new Map(); // id → { id, record, ip, fresh, looking, unsubscribe }
-  const inputs = new Map(); // ext → its commands' declarations (catalog/<ext>)
+  const catalog = ctx.kv.map('catalog/*'); // ext → its record, with its commands' declarations
   const heard = new Map(); // "<ip> <address>" → when it was last received
   let closed = false;
 
@@ -129,12 +129,12 @@ export async function activate(ctx) {
   function setValue(address, key, value) {
     if (!isStateKey(key)) return refused(address, fail('invalid', 'not the key of a value'));
     if (value === null || value instanceof Uint8Array) return refused(address, fail('invalid', 'needs a value'), key);
-    ctx.kv.set(key, value).catch((err) => refused(address, err, key)); // the newest value wins while one is on its way
+    ctx.kv.put(key, value, { latest: true }).catch((err) => refused(address, err, key)); // the newest value wins while one is on its way
   }
 
   function runCommand(address, [ext, id, ...more], value) {
     if (!id || more.length) return refused(address, fail('invalid', 'a command is /command/<extension>/<command>'));
-    const arg = commandArg(value, inputs.get(ext)?.[id]?.input);
+    const arg = commandArg(value, catalog.get(ext)?.manifest?.commands?.[id]?.input);
     if (arg === undefined) return;
     const key = commandKey(`${ext}.${id}`);
     ctx.bus.request(key, arg, { timeout: COMMAND_TIMEOUT_MS }).catch((err) => refused(address, err, key));
@@ -195,12 +195,7 @@ export async function activate(ctx) {
     if (record.host && !isIPv4(record.host)) Promise.resolve(ipOf(device)).catch(() => {}); // known before it is needed
   });
 
-  const offCatalog = ctx.kv.watch('catalog/*', (key, value) => {
-    const ext = key.slice('catalog/'.length);
-    if (value) inputs.set(ext, value.manifest?.commands ?? {});
-    else inputs.delete(ext);
-  });
-  await Promise.all([offDevices.ready, offCatalog.ready]);
+  await Promise.all([offDevices.ready, catalog.ready]);
 
   await ctx.commands.registerAll({
     send: async ({ device: id, address, args, types }) => {
@@ -234,7 +229,7 @@ export async function activate(ctx) {
     closed = true;
     clearTimeout(retry);
     offDevices();
-    offCatalog();
+    catalog.stop();
     for (const id of [...devices.keys()]) drop(id);
     incoming.close();
     outgoing.close();

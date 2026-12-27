@@ -7,7 +7,7 @@
  * subtest in ext/dmx/test/host.test.mjs as committed (its GDTF_XML and PNG, against its rig),
  * and the behaviour the C had and this port keeps or fixes on purpose.
  *
- * Run: node --test ext/dmx-files/test
+ * Run: node test/run.mjs ext/dmx-files/test
  */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';

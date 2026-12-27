@@ -3,7 +3,7 @@
  * deleted key stays deleted, and without replication state older than the retention window is restored anyway
  * (test/mesh.test.mjs covers setting it aside when another hub is up).
  *
- *   HUB_BIN=dist/studio-agent node --test test/kv-persist.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/kv-persist.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -82,9 +82,9 @@ for (const replicate of [false, true]) {
     t.after(() => fsp.rm(home, { recursive: true, force: true }));
     const env = replicate ? {} : { STUDIO_KV_REPLICATE: '0' };
     const written = await withHub(home, env, async (bus) => {
-      const { revision } = await bus.kv.write('keep/a', { n: 1 });
-      await bus.kv.write('keep/gone', true);
-      await bus.kv.remove('keep/gone');
+      const { revision } = await bus.kv.store('keep/a', { n: 1 });
+      await bus.kv.store('keep/gone', true);
+      await bus.kv.store('keep/gone', undefined);
       await until(async () => (await bus.kv.keys('keep/**')).length === 1, { what: 'the deletion' });
       return revision;
     });

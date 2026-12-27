@@ -40,7 +40,7 @@ import { list, nextId, recordKey } from './model.js';
 import { incrementName } from './patch-math.js';
 import { dmxSelection, formSchema, injectStyles, kindTitle, nameOf, newRecord, patchRecord, putRecord, removeRecord, thumbCanvas } from './ui.js';
 import { imageWidget, openPictures, picture } from './pictures.js';
-import { VIEWS, pickView, refKinds, swipeIds } from './views.js';
+import { VIEWS, pickView, refKind, refKinds, swipeIds } from './views.js';
 
 // The pure view math lives in ./views.js (Node-testable); re-exported so consumers keep importing it here.
 export { VIEWS, pickView, refKinds, swipeIds };
@@ -72,7 +72,7 @@ export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.i
     value: () => '',
     cell: (r) => (({ image, thumb }) => picture(ctx, image) ?? thumbCanvas(thumb, { w: 96, h: 60, cls: '' }) ?? '')(look(r)),
     version: (r) => JSON.stringify([r.image, look(r)]),
-    edit: (r) => ({ open: (cell) => openPictures(ctx, cell, { value: r.image ?? '', set: props.image?.['x-ui']?.set, onPick: (image) => patchRecord(ctx, keyOf(r), { image }) }) }),
+    edit: (r) => ({ open: (cell) => openPictures(ctx, cell, { value: r.image ?? '', set: props.image?.['x-ui']?.pictures, onPick: (image) => patchRecord(ctx, keyOf(r), { image }) }) }),
   };
   return recordTable(ctx, {
     keyOf,
@@ -81,13 +81,14 @@ export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.i
     hide: look ? [...hide, 'image'] : hide,
     cells: { ...cells, ...Object.fromEntries(pictures.map(([prop]) => [prop, { ...PICTURE, cell: (r) => ctx.ui.h('span', { class: 'dmx-pic-cell' }, picture(ctx, r[prop])), ...cells[prop] }])) },
     text(s, value) {
-      const { ref, none } = s['x-ui'] ?? {};
+      const ref = refKind(s);
       if (!ref || value == null) return undefined;
+      const { none } = s['x-ui'];
       return none && !value ? ctx.t(none) : nameOf(model, ref, value);
     },
     edit(e) {
       const ui = e.schema['x-ui'];
-      if (ui?.widget === 'dmxImage') return { open: (cell) => openPictures(ctx, cell, { value: e.value ?? '', set: ui.set, onPick: e.onCommit }) };
+      if (ui?.widget === 'dmxImage') return { open: (cell) => openPictures(ctx, cell, { value: e.value ?? '', set: ui.pictures, onPick: e.onCommit }) };
       return { ...e, widgets: { dmxImage: imageWidget(ctx) } };
     },
     ...options,

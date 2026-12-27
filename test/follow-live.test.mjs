@@ -2,7 +2,7 @@
  * The verse lists of Lyrics and the Bible scroll with the live verse (`followLive`, public/ui-kit.js): a step brings it
  * near the top, a scroll by hand pauses that, and taking a verse goes on.
  *
- *   node --test test/follow-live.test.mjs
+ *   node test/run.mjs test/follow-live.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

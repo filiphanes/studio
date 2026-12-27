@@ -4,7 +4,7 @@
  * restarted by its agent replays them from the storage and never writes them, yet after the agent crashes they
  * must be back.
  *
- *   make -C ext/gst/engine && node --test ext/gst/test/gst-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/gst/engine && node test/run.mjs ext/gst/test/gst-survive.test.mjs   (HUB_BIN=dist/studio-agent by default)
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

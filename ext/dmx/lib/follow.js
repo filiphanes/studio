@@ -9,7 +9,7 @@
  *
  * The engine has the same list (FOLLOW in engine/src/dmx_show.c).
  */
-import { followKey, isFollowKey } from '#keyexpr';
+import { followKey, isFollowKey } from '@studio/keyexpr';
 
 /** The fields that follow: of the effect, and of its rows. */
 export const FOLLOWED = { effect: ['speedHz'], row: ['size', 'curveOrigin', 'rate', 'phase', 'offset', 'swing', 'seed', 'width'] };

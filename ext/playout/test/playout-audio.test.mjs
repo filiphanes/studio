@@ -3,12 +3,12 @@
  * scale, the meter frame, the neutral records against the manifest's defaults and schemas, the loudness stream's
  * shape, and the dB → element-property mapping.
  *
- *   node --test ext/playout/test/playout-audio.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-audio.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { defaultsFor, validate } from '../../../public/schema-registry.js';
+import { defaultsFor, validate } from '@studio/schema-registry';
 import {
   byteToDb,
   clampDb,

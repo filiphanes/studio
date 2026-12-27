@@ -2,9 +2,5 @@
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
-  "engines": { "node": ">=22.15" },
-  "imports": {
-    "#link": "./public/link.js",
-    "#keyexpr": "./public/keyexpr.js"
-  }
+  "engines": { "node": ">=22.15" }
 }

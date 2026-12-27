@@ -10,7 +10,7 @@ import {
   mediaSync,
   mediaTitle,
   mediaVisible,
-} from '../../../public/media-channel.js';
+} from '@studio/media-channel';
 
 test('media files map to the channel kinds', () => {
   assert.equal(mediaKindOfFile('/files/ograf/media/loop.MP4?x=1'), 'video');

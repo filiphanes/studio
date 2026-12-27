@@ -15,13 +15,13 @@
  * Files written before Rule 2 (docs/MESH.md) name state `kv/<key>` and commands `command/<ext>/<id>`: read as
  * `<key>` and `<ext>/@command/<id>`.
  *
- * The key rules are public/keyexpr.js (`#keyexpr`, the same module in the browser and in Node).
+ * The key rules are public/keyexpr.js (`@studio/keyexpr`, the same module in the browser and in Node).
  *
  * Records and files written before the wire addresses hold `address` strings in a dotted or sugar form
  * (`lyrics.song`, `$command.lyrics.clear`, `$bus.event.x`): normalizeAddress and normalizeList read them. New
  * writes always use `{ op, key, value }`.
  */
-import { chunks, commandKey, isValidKey, keyKind, keyOfSet, ownerOf } from '#keyexpr';
+import { chunks, commandKey, isValidKey, keyKind, keyOfSet, ownerOf } from '@studio/keyexpr';
 
 /** 'note' (no address yet) | 'param' (state) | 'command' | 'bus' (a stream or another bus key). */
 export function addressKind(address) {

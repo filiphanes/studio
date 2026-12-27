@@ -1,11 +1,11 @@
 /**
  * Several desks at once on a real hub: a WING and an X32 on loopback and a mix of the real Playout backend.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/desks.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/desks.test.mjs
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { startDesk as startOsc } from './fake-osc.mjs';
 import { startDesk as startWing } from './fake-wing.mjs';
@@ -105,7 +105,7 @@ test('commands and searches go to the desk they name, else to the first', async 
 test('a desk that does not answer holds up no other', async () => {
   wing.freeze();
   const stuck = set('audio/foh/ch/3/fader', -3).then(() => 'took it', (err) => err.code);
-  const command = run('dcaMute', { n: 1, mute: true }).catch((err) => err.code);
+  const command = run('muteDca', { n: 1, mute: true }).catch((err) => err.code);
   const began = Date.now();
   for (let i = 0; i < 20; i++) await set('audio/mix/ch/10/fader', -i);
   const took = Date.now() - began;

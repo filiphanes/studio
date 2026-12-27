@@ -6,8 +6,8 @@
  * at link-write time, `linkChanged`), and one flush per frame applies the latest values once per source. A fader
  * drag at 60/s therefore costs one pass and one update per source per frame instead of one per delivery.
  */
-import { isMediaTransport, mediaItemKind, mediaVisible } from '../../../public/media-channel.js';
-import { parseLink, resolveLink } from '../../../public/link.js';
+import { isMediaTransport, mediaItemKind, mediaVisible } from '@studio/media-channel';
+import { parseLink, resolveLink } from '@studio/link';
 import { liveChannelOfLink } from '../state.js';
 import { sameValue } from './library.js';
 

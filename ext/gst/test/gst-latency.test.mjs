@@ -6,7 +6,7 @@
  *   mixed    Producer → Channel → Consumer   what a screen in the room shows
  *   direct   Producer → Consumer             one input alone, as in a preview
  *
- *   node --test ext/gst/test/gst-latency.test.mjs
+ *   node test/run.mjs ext/gst/test/gst-latency.test.mjs
  *
  * The camera has no sound, so the engine's own silence runs beside it, and the Consumer's sink does not wait for the
  * clock, as a screen output without sound does not. A clip that has ended keeps its last picture on the layer below: the

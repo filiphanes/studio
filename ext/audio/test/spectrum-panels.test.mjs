@@ -1,6 +1,6 @@
 /**
  * The spectrum in its panel and behind the equalisers, and tapping a delay, in headless Chromium against desks on loopback.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/spectrum-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/spectrum-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

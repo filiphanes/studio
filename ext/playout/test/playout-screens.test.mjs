@@ -3,7 +3,7 @@
  * channel with glimagesink in a window it places on a monitor (ext/gst/engine/src/screen.rs). Here: the record
  * check, the consumer spec, and the derive step writing it (or reporting the output unavailable).
  *
- *   node --test ext/playout/test/playout-screens.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-screens.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

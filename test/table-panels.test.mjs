@@ -3,7 +3,7 @@
  * titles instead of ellipsis, and the setup saved in the workspace layout's tab state.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test test/table-panels.test.mjs
+ *     node test/run.mjs test/table-panels.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

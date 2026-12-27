@@ -39,5 +39,5 @@ cuelist's `current`), skipping values already stored. A cue that the file makes 
   (`importGdtf(bytes, existing)` → the records it creates, the artwork, the warnings), with its streaming XML
   reader and a ZIP reader over `node:zlib`.
 
-Tests: `node --test ext/dmx-files/test/` (`files.test.mjs` runs both extensions on `dist/studio-agent`; build
+Tests: `node test/run.mjs ext/dmx-files/test/` (`files.test.mjs` runs both extensions on `dist/studio-agent`; build
 dmx-host first with `make -C ext/dmx/engine`).

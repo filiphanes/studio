@@ -4,7 +4,7 @@
  *
  * GO, BACK and OFF run the backend's commands (dmx.go/back/off; Space and ← while the panel has focus). With no
  * backend they take the cue by writing `dmx/cuelist/<id>/current`, so the local mirror still previews it, and a
- * banner says the output is not running. The level and the grand master are fast parameters (`kv.set`); BLACKOUT
+ * banner says the output is not running. The level and the grand master are fast parameters (`latest`); BLACKOUT
  * writes `dmx/blackout` and stays instant (a panic control). The body shows the live cue (red bar) and the next
  * one (green bar); clicking a row takes that cue.
  *

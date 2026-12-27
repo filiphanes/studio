@@ -1,7 +1,7 @@
 /**
  * dmx-files beside dmx-host on a real hub: save, list and load show files (the demo too), and GDTF import.
  *
- *   make -C ext/dmx/engine && node --test ext/dmx-files/test/files.test.mjs        (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node test/run.mjs ext/dmx-files/test/files.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * The hub runs on spare ports with a temporary home and an extensions folder holding copies of ext/dmx (without
  * its engine sources) and ext/dmx-files; public/ and sdk/ are linked beside it, as the backend imports them.
@@ -14,8 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-import { NativeSession } from '../../../sdk/node/zenoh.js';
+import { BusClient } from '@studio/bus';
+import { NativeSession } from '@studio/node/zenoh';
 import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
 import { GDTF_XML, PNG, zip } from './gdtf-fixture.mjs';
 

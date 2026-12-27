@@ -1,7 +1,7 @@
 /** Planned cues in the running engine: they fire at their time, jump the playhead, wait on hold and never fire twice. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const clock = (ms) => new Date(ms).toTimeString().slice(0, 8);

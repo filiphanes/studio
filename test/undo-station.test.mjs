@@ -3,7 +3,7 @@
  * with its subcues, a whole list, a channel with its parameters, a cuelist with its cues, the layout and the keys. What is on air
  * and what another station edits meanwhile stays as it is.
  *
- *   HUB_BIN=dist/studio-agent node --test test/undo-station.test.mjs     (SHOTS=<dir> for screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/undo-station.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

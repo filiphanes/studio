@@ -39,7 +39,7 @@
  */
 import { commandIdOf, commandKey, matchKey } from '@studio/keyexpr';
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, fieldKind, formatDuration as formatTyped, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
+import { createFilePicker, fieldKind, formatDuration, formatLength, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
@@ -48,7 +48,7 @@ import { mediaKindOfFile } from '@studio/media-channel';
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { isUnchosen, normalizeAction } from './address.js';
 import { groupOf, holdOf, isGroup, subcuesOf } from './groups.js';
-import { addressOfAction, cueItemFor, cueSelection, formatDuration, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress } from './common.js';
+import { addressOfAction, cueItemFor, cueSelection, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress } from './common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -347,7 +347,7 @@ export function mount(el, ctx) {
       const kind = (it) => pattern.indexOf(it.value.split('/')[0]); // channels before buses: the pattern's own order
       return found.length || !q ? found.sort((a, b) => kind(a) - kind(b)) : [{ label: t('common.noMatches'), disabled: true }];
     };
-    const schema = { type: 'string', title: item.targetTitle(target.name), pattern, 'x-ui': { suggest: target.name, pick: true } };
+    const schema = { type: 'string', title: item.targetTitle(target.name), pattern, 'x-ui': { pick: target.name } };
     return recordForm(schema, target.value, {
       t,
       idPrefix: id,
@@ -548,11 +548,11 @@ export function mount(el, ctx) {
         class: 'sc-input rd-dur-in',
         spellcheck: false,
         autocomplete: 'off',
-        value: formatTyped(ownDuration(c)),
+        value: formatDuration(ownDuration(c)),
         onkeydown: (e) => {
           if (e.key === 'Enter') e.target.blur();
           else if (e.key === 'Escape') {
-            e.target.value = formatTyped(ownDuration(now()));
+            e.target.value = formatDuration(ownDuration(now()));
             e.target.blur();
           }
         },
@@ -561,11 +561,11 @@ export function mount(el, ctx) {
           const secs = parseDuration(text);
           if (Number.isNaN(secs) || secs < 0) {
             ctx.toast?.(t('cue.durationBad', { text: text.trim() }), 'warn');
-            e.target.value = formatTyped(ownDuration(now()));
+            e.target.value = formatDuration(ownDuration(now()));
             return;
           }
           const rounded = Math.round(secs * 1000) / 1000;
-          e.target.value = formatTyped(rounded);
+          e.target.value = formatDuration(rounded);
           mutateCue((x) => {
             if (rounded > 0) {
               if (Number(x.duration) === rounded) return false;
@@ -577,12 +577,12 @@ export function mount(el, ctx) {
       });
       const sync = () => {
         const cc = now();
-        if (document.activeElement !== durIn) durIn.value = formatTyped(ownDuration(cc));
+        if (document.activeElement !== durIn) durIn.value = formatDuration(ownDuration(cc));
         const url = mediaOfCue(cc, R.cues.list());
         const known = url ? knownDuration(url) : undefined;
         if (url && known === undefined) probeDuration(url).then(() => durIn.isConnected && sync());
         const hold = !url || mediaKindOfFile(url) === 'image' ? inPlaylist(cc) && holdOf(groupOf(record.val.items, cc)) : 0;
-        durIn.placeholder = hold ? t('cue.durationHold', { time: formatDuration(hold) }) : known ? t('cue.durationAuto', { time: formatDuration(known) }) : t('cue.durationPlaceholder');
+        durIn.placeholder = hold ? t('cue.durationHold', { time: formatLength(hold) }) : known ? t('cue.durationAuto', { time: formatLength(known) }) : t('cue.durationPlaceholder');
       };
       sync();
       return { el: durIn, set: sync };

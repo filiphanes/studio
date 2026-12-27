@@ -1,7 +1,7 @@
 /** OSC packets (sdk/node/osc.js) and what they are on the bus (ext/osc/values.js). No sockets. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decode, decodePacket, encode } from '../../../sdk/node/osc.js';
+import { decode, decodePacket, encode } from '@studio/node/osc';
 import { argsOf, commandArg, isPosition, keyOf, valueOf } from '../values.js';
 
 test('osc: the messages the specification prints', () => {

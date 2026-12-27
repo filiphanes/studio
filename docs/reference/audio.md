@@ -44,9 +44,9 @@ Run a command with a query on its wire key; the reply is the `run` result. The a
 
 | Command | Argument | Default keys | Description |
 | --- | --- | --- | --- |
-| `audio.dcaMute` (`audio/@command/dcaMute`) | object: `channel`: string; `mute`: boolean; `n`: integer (required; 1–16) | — | **DCA mute.** Mutes, unmutes or toggles a DCA. |
+| `audio.muteDca` (`audio/@command/muteDca`) | object: `channel`: string; `mute`: boolean; `n`: integer (required; 1–16) | — | **DCA mute.** Mutes, unmutes or toggles a DCA. |
 | `audio.muteGroup` (`audio/@command/muteGroup`) | object: `channel`: string; `mute`: boolean; `n`: integer (required; 1–16) | — | **Mute group.** Mutes, unmutes or toggles one of the desk's mute groups. |
 | `audio.presetApply` (`audio/@command/presetApply`) | object: `channel`: string; `preset`: string (required; at least 1 char); `strip`: string (required; pattern `^(ch\|aux\|fx\|grp\|bus\|fxs\|main\|mtx\|rack)/[1-9][0-9]*$`) | — | **Desk preset.** Puts a saved preset's settings on a strip or an effect. |
 | `audio.sceneNext` (`audio/@command/sceneNext`) | object or null: `channel`: string | — | **Next scene.** Loads the next stored scene. |
-| `audio.scenePrevious` (`audio/@command/scenePrevious`) | object or null: `channel`: string | — | **Previous scene.** Loads the previous stored scene. |
+| `audio.scenePrev` (`audio/@command/scenePrev`) | object or null: `channel`: string | — | **Previous scene.** Loads the previous stored scene. |
 | `audio.sceneRecall` (`audio/@command/sceneRecall`) | object: `channel`: string; `index`: integer (≥ 0); `name`: string | — | **Recall scene.** Loads a scene (a snapshot) stored on the desk. |

@@ -22,8 +22,8 @@
  * Without `once`, the targets follow the sources while the conditions hold. With it, they are written once each time
  * the conditions become true (without conditions: each time a source changes).
  */
-import { keyKind } from '#keyexpr';
-import { fieldAt, parseLink } from '#link';
+import { keyKind } from '@studio/keyexpr';
+import { fieldAt, parseLink } from '@studio/link';
 import { compileFormula, compileText, contains, equal, isReserved, order, renameIn, renameInText, round, scale } from './formula.js';
 
 /** A fresh, disabled rule. */

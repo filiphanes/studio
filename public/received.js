@@ -47,7 +47,7 @@ export function receivedList(ctx, { prefix, lead = '', hint = '' }) {
     if (await copyText(key)) ctx.toast?.(t('received.copied', { key }), 'info');
   };
 
-  const off = ctx.bus.subscribe(`${prefix}**`, (value, key) => {
+  ctx.bus.subscribe(`${prefix}**`, (value, key) => {
     let entry = rows.get(key);
     if (!entry) {
       const text = span({ class: 'recv-val mono' });
@@ -69,6 +69,5 @@ export function receivedList(ctx, { prefix, lead = '', hint = '' }) {
     if (list.firstElementChild !== entry.row) list.prepend(entry.row);
     nothing.hidden = true;
   });
-  ctx.addDisposer(off);
   return div(list, nothing);
 }

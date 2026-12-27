@@ -1,7 +1,7 @@
 /**
  * The values of a cue in the Inspector (`dmxValues`, inspect-values.js) in headless Chromium against a real
  * hub and dmx-host: the sheet, its edits, what it records and takes out.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/inspector-values.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/inspector-values.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

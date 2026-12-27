@@ -1,11 +1,11 @@
 /**
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
- * `activate(ctx)`, which may return a cleanup function. `ctx` services: bus, kv, params, channels, events, files,
+ * `activate(ctx)`, which may return a cleanup function. `ctx` services: bus, kv, params, events, files,
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
- * The backend owns the keys under its id and its channels (docs/MESH.md "Rule 1"): ctx.params and ctx.channels
- * serve `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and are how it writes them; ctx.kv writes
- * are requests to other owners (a write of its own key there is refused).
+ * The backend owns the keys under its id and its channel records (docs/MESH.md "Rule 1"): ctx.params serves
+ * `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and is how it writes them; ctx.kv writes are requests to
+ * other owners (a write of its own key there is refused).
  * The backend outlives its agent (docs/MESH.md "Local launch"): it holds run/<agent>/<id>/<pid> from the start, so the
  * agent's next run finds and adopts it instead of starting another; the bus reconnects on its own, and once a new
  * agent's storage is up (its service token svc/studio-agent/<zid>) the backend puts every key it holds there again, since
@@ -24,11 +24,10 @@ import { NativeSession } from './zenoh.js';
 import { createCommands } from './commands.js';
 import { createEvents } from '../../public/events.js';
 import { backendFiles } from './files.js';
-import { createChannels } from './channels.js';
 import { createSchedule } from './schedule.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
-import { failure } from './values.js';
+import { fail } from '../../public/codes.js';
 import './names.js';
 
 // The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
@@ -78,33 +77,28 @@ try {
 const perAgent = declared.instances === 'agent';
 /** This instance's name: its agent's, for an extension that runs on every agent; null for one per show. */
 const instance = perAgent ? process.env.STUDIO_NAME || 'local' : null;
-// The backend's own keys: its parameters and its channel records, written through ctx.params / ctx.channels. An
-// instance per agent owns `<id>/<agent>/…` and no channel records.
+// The backend's own keys: its parameters and its channel records, written through ctx.params. An instance per agent
+// owns `<id>/<agent>/…` and no channel records: several of them would all own the same ones.
 const ownPrefix = perAgent ? `${info.id}/${instance}/` : `${info.id}/`;
-const ownKey = (key) => key.startsWith(ownPrefix);
-const ownChannel = (key) => (!perAgent && key.startsWith(`channel/${info.id}/`) ? key.slice(`channel/${info.id}/`.length) : null);
-let params = null;
-let channels = null;
+const ownKey = (key) => key.startsWith(ownPrefix) || (!perAgent && key.startsWith(`channel/${info.id}/`));
 /**
  * ctx.kv writes are requests to the key's owner (docs/MESH.md "Rule 1"). This backend owns its own keys and writes
- * them itself, with ctx.params (its channel records with ctx.channels): through ctx.kv they are refused.
+ * them itself, with ctx.params: through ctx.kv they are refused.
  */
 const request = (key, write) => {
-  const door = ownKey(key) ? 'params' : ownChannel(key) != null ? 'channels' : null;
-  const done = door ? Promise.reject(failure('invalid', `${key} is ${info.id}'s own key: write it with ctx.${door}`)) : write();
+  const done = ownKey(key) ? Promise.reject(fail('invalid', `${key} is ${info.id}'s own key: write it with ctx.params`)) : write();
   return handled(done, `kv ${key}`);
 };
 const kv = {
   put: (key, value, opts) => request(key, () => bus.kv.put(key, value, opts)),
-  /** A fast control (a fader): the latest value wins, one request per key in flight. */
-  set: (key, value) => request(key, () => bus.kv.set(key, value)),
   delete: (key, opts) => request(key, () => bus.kv.delete(key, opts)),
   // Reads are the storage's, of any key (the backend's own keys too: ctx.params.get reads what it holds in memory).
-  get: (key) => bus.kv.fetch(key),
+  fetch: (key) => bus.kv.fetch(key),
+  fetchEntry: (key) => bus.kv.fetchEntry(key),
+  fetchAll: (pattern) => bus.kv.fetchAll(pattern),
   keys: (pattern) => bus.kv.keys(pattern),
-  /** Every value under a pattern in one read: Map key → value. */
-  getAll: (pattern) => bus.kv.fetchAll(pattern),
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
+  map: (pattern, fn) => bus.kv.map(pattern, fn),
 };
 const ctxBus = {
   now: () => bus.now(),
@@ -112,13 +106,13 @@ const ctxBus = {
   subscribe: (key, fn) => bus.subscribe(key, fn),
   serve: (key, fn, opts) => bus.serve(key, fn, opts),
   request: (key, data, opts) => bus.request(key, data, opts),
+  requestAll: (pattern, opts) => bus.requestAll(pattern, opts),
   alive: (pattern, fn) => bus.alive(pattern, fn),
 };
 
 // The pipelines write the backend's keys directly (they are the owner) and report failures themselves.
 const ownerKv = {
-  write: (k, v, o) => bus.kv.write(k, v, o),
-  remove: (k, o) => bus.kv.remove(k, o),
+  store: (k, v, o) => bus.kv.store(k, v, o),
   keys: (p) => bus.kv.keys(p),
   stamps: (p) => bus.kv.stamps(p),
   watch: (p, fn) => bus.kv.watch(p, fn),
@@ -137,10 +131,7 @@ const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
 const schedule = createSchedule(now); // the requests held for their startAt: one order for sets and commands
-params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
-// Channels share the params' manifest schema and writer (sdk/node/channels.js). The properties give the channel
-// id guard its reserved ids. An instance per agent has none: several of them would all own the same records.
-channels = perAgent ? null : createChannels({ id: info.id, kv: ownerKv, params, properties, events, warn, serve, schedule });
+const params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
 let lookAgain = null;
 let looking = Promise.resolve();
 const look = (all) => {
@@ -198,8 +189,7 @@ const ctx = Object.freeze({
   onSession,
   kv,
   // The owner's view of its keys (the host keeps start/stop, the request pipeline and the rewrites).
-  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, lanes: params.lanes, start: params.start }),
-  channels: channels && Object.freeze({ seed: channels.seed, watch: channels.watch, ready: channels.ready, put: channels.put }),
+  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, lanes: params.lanes, seedChannels: params.seedChannels, start: params.start }),
   /** The agent this instance runs for (manifest "instances": "agent"), else null. */
   instance,
   events,
@@ -231,7 +221,6 @@ async function shutdown(code = 0) {
   }
   commands.dispose();
   params.stop();
-  channels?.stop();
   await settle(); // what cleanup published goes out first
   bus.close();
   clearTimeout(force);
@@ -293,8 +282,8 @@ try {
   if (typeof mod.activate !== 'function') throw new TypeError(`${info.backendPath} must export activate(ctx)`);
   const ret = await mod.activate(ctx);
   cleanup = typeof ret === 'function' ? ret : null;
-  await params.start(); // replay the parameters (initial), then serve set/<id>/** (set/<id>/<agent>/** per agent)
-  await channels?.ready(); // the channel records, then serve set/channel/<id>/*
+  // Replay the channels and the parameters (initial), then serve set/<id>/** and set/channel/<id>/* (set/<id>/<agent>/** per agent).
+  await params.start();
   await settle(); // everything activate() published goes out before "ready"
   bus.announce();
   activated = true;

@@ -3,7 +3,7 @@
  * `playing`, a prop group changes the mixer pad (the JPEG frames shrink to black), and after `gst-host` is killed
  * with SIGKILL the hub restarts it and the primitives are replayed from KV with no client writing anything.
  *
- *   node --test ext/gst/test/gst-workflow.test.mjs
+ *   node test/run.mjs ext/gst/test/gst-workflow.test.mjs
  *
  * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  * GST_HOST_BIN overrides the path checked for it; HUB_BIN overrides the hub executable.
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));

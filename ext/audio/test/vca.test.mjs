@@ -1,5 +1,5 @@
 /**
- * VCAs and linked faders: the balance by itself, then on a desk on loopback through a real hub.   HUB_BIN=dist/studio-agent node --test ext/audio/test/vca.test.mjs
+ * VCAs and linked faders: the balance by itself, then on a desk on loopback through a real hub.   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/vca.test.mjs
  */
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';

@@ -3,7 +3,7 @@
  * lower rank runs, the other one stands by and takes over when it goes, without a restart. Of two that ran apart, the
  * worse one steps down. The stage is one Art-Net receiver, which tells the engines apart by the port they send from.
  *
- *   node --test ext/dmx/test/dmx-takeover.test.mjs   (HUB_BIN and DMX_HOST_BIN override the installed programs)
+ *   node test/run.mjs ext/dmx/test/dmx-takeover.test.mjs   (HUB_BIN and DMX_HOST_BIN override the installed programs)
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
@@ -12,7 +12,7 @@ import fsp from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { SKIP, copyExtension } from './dmx-host-bin.mjs';
 

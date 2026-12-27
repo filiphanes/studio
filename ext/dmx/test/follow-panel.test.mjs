@@ -2,7 +2,7 @@
  * Fields of an effect that follow another value, in headless Chromium against a real hub, Logic and dmx-host: the ⇠ menu of
  * a field links it for all channels or for one, the output and the locked field show what it follows, the record stays as
  * it is, and the links go with their channel and their effect.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/follow-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/follow-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

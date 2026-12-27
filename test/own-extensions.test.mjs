@@ -3,7 +3,7 @@
  * beside the bundled extensions, one of them with a bundled id takes its place, and in dev mode the hub follows both
  * folders. Its backends have the hub's modules by name (sdk/node/names.js), and one for other versions of the hub stays off.
  *
- *   HUB_BIN=dist/studio-agent node --test test/own-extensions.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/own-extensions.test.mjs
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
@@ -51,16 +51,15 @@ test("the user's extensions are read beside the bundled ones and take their plac
   await from('plain', 'bundled');
 });
 
-/** By name, and by the paths that a bundled extension uses; both are the hub's one copy. */
-const IMPORTS = `import { fail } from '@studio/codes';
-import { fold } from '@studio/util';
+/** Two names of one module's exports are the hub's one copy. */
+const IMPORTS = `import { fold, formatDuration } from '@studio/util';
 import { decode, encode } from '@studio/node/osc';
-import { fail as same } from '../../public/codes.js';
-import { resolveWithin } from '../../sdk/node/files.js';
+import { formatDuration as same } from '@studio/schema-form';
+import { resolveWithin } from '@studio/node/files';
 export async function activate(ctx) {
   const unknown = await import('@studio/nothing').catch((err) => err.message);
   const dirs = Object.keys(JSON.parse(process.env.STUDIO_EXTENSION_DIRS)).sort();
-  const parts = [fold('Žalm'), fail === same, typeof resolveWithin, decode(encode('/a', [])).address, /no module @studio.nothing/.test(unknown), dirs];
+  const parts = [fold('Žalm'), formatDuration === same, typeof resolveWithin, decode(encode('/a', [])).address, /no module @studio.nothing/.test(unknown), dirs];
   await ctx.params.set(\`\${ctx.extension.id}/from\`, JSON.stringify(parts));
 }
 `;

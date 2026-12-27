@@ -12,11 +12,11 @@ export function standIn(bus, root) {
   return bus.serve(`set/${root}/**`, async (data, key, { parameters = '' } = {}) => {
     const k = keyOfSet(key);
     if (parameters.split(';').includes('delete')) {
-      await bus.kv.remove(k);
+      await bus.kv.store(k, undefined);
       return { ok: true, value: null };
     }
     const value = parameters.split(';').includes('merge') ? mergePatch(await bus.kv.fetch(k), data) : (data ?? null);
-    const { revision } = await bus.kv.write(k, value);
+    const { revision } = await bus.kv.store(k, value);
     return { ok: true, value, revision };
   });
 }

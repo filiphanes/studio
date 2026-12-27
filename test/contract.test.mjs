@@ -5,7 +5,7 @@
  * `delete`, `merge`, `create`, `check`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
  * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
  *
- *   cargo dist && make -C ext/gst/engine && make -C ext/dmx/engine && node --test test/contract.test.mjs
+ *   cargo dist && make -C ext/gst/engine && make -C ext/dmx/engine && node test/run.mjs test/contract.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

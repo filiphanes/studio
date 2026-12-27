@@ -6,7 +6,7 @@
  * the panel must survive.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/playout/test/playout-multiview-panel.test.mjs
+ *     node test/run.mjs ext/playout/test/playout-multiview-panel.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 
@@ -221,7 +221,7 @@ test(
     })()`), true, 'the clicked region stays');
 
     // The engine gets a browser source: the overlay page joins the picture by itself, and the panel's names give way.
-    await bus.kv.write('gst/main/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
+    await bus.kv.store('gst/main/status', { browser: 'cef', elements: { x264enc: true, opusenc: true } });
     await until(async () => (await bus.kv.fetch('playout/multiview/layer/17/producer'))?.url === '/n/playout/overlay.html?channel=multiview', { timeout: 8000, what: 'the overlay page layer' });
     await until(() => page.eval(`!document.querySelector('.mv-hit').classList.contains('labels')`), { what: 'the panel names to give way to the engine overlay' });
 

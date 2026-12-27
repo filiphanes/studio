@@ -11,7 +11,7 @@
  * that says more (`program/1/5`, not `program/1`), then the first. Letting go (0, false) is no gesture: it would be the
  * end of one from before.
  */
-import { matchKey } from '#keyexpr';
+import { matchKey } from '@studio/keyexpr';
 
 /** From the first message to the choice: long enough for a fader to have moved. */
 export const SETTLE_MS = 400;

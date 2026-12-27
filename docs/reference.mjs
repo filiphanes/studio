@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withManifestKeys } from '../public/schema-registry.js';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join('docs', 'reference');
@@ -332,7 +333,8 @@ function eventsSection(id, manifest, catalog, manifestDefs) {
 // ---- Files ----------------------------------------------------------------------------------------------------
 
 /** The reference of one extension: `{ id, name, description, markdown }`. */
-export function renderExtension(id, manifest, catalog = {}) {
+export function renderExtension(id, declared, catalog = {}) {
+  const manifest = withManifestKeys({ id, ...declared });
   const manifestDefs = isObj(manifest.$defs) ? manifest.$defs : {};
   const name = typeof manifest.name === 'string' ? manifest.name : id;
   const head = [

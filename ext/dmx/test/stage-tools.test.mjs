@@ -2,7 +2,7 @@
  * The Stage panel's tools in headless Chromium against a real hub and dmx-host: scenery is added, dragged, copied and
  * deleted, stops the beams, and the ring turns it; a rectangle selects fixtures, Align lines them up, and Aim points the
  * heads through the programmer.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/stage-tools.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/stage-tools.test.mjs        SHOTS=<folder> writes screenshots
  * WebGL needs a GPU or SwiftShader: CHROME_ARGS replaces the graphics switches (default: SwiftShader on Linux).
  */
 import assert from 'node:assert/strict';

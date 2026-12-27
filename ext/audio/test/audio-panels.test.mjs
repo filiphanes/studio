@@ -2,7 +2,7 @@
  * The three panels in headless Chromium against the desk on loopback: what the operator sees and touches is asserted on the
  * page and on the desk itself. Real touch points, several at once. The Find button is never pressed here: it broadcasts.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/audio-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/audio-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

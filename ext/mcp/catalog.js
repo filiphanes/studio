@@ -15,7 +15,7 @@
  * Pending nodes are not listed: nothing of a pending node reaches a station (docs/extensions.md).
  */
 
-import { isValidKey } from '../../public/keyexpr.js';
+import { isValidKey } from '@studio/keyexpr';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -31,13 +31,13 @@ const usable = (record) => isObj(record?.manifest);
 export function createCatalog(ctx) {
   /** Every installed extension's catalog record, by id: one storage read for all of them. */
   async function records() {
-    const found = await ctx.kv.getAll('catalog/*');
+    const found = await ctx.kv.fetchAll('catalog/*');
     return [...found.values()].filter(usable).sort((a, b) => String(a.id).localeCompare(String(b.id)));
   }
 
   /** Every stored enable state, by id (config/ext/<id>): one read; a failed one leaves the manifests' defaults. */
   async function states() {
-    const found = await ctx.kv.getAll('config/ext/*').catch(() => new Map());
+    const found = await ctx.kv.fetchAll('config/ext/*').catch(() => new Map());
     const out = new Map();
     for (const [key, value] of found) out.set(key.slice('config/ext/'.length), value);
     return out;
@@ -53,8 +53,8 @@ export function createCatalog(ctx) {
   async function one(ext) {
     if (ext.includes('/') || !isValidKey(`catalog/${ext}`)) return null;
     const [record, stored] = await Promise.all([
-      ctx.kv.get(`catalog/${ext}`).catch(() => undefined),
-      ctx.kv.get(`config/ext/${ext}`).catch(() => undefined),
+      ctx.kv.fetch(`catalog/${ext}`).catch(() => undefined),
+      ctx.kv.fetch(`config/ext/${ext}`).catch(() => undefined),
     ]);
     return usable(record) ? { record, stored } : null;
   }

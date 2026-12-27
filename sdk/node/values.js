@@ -1,5 +1,5 @@
 /**
- * The owner's state, shared by ctx.params and ctx.channels: one extension's manifest property schemas and the
+ * The owner's state, held by ctx.params (params.js): one extension's manifest property schemas and the
  * value and revision of every key it owns. Only this process writes those keys (docs/MESH.md "Rule 1"): its own
  * changes directly, every other client's through a `set/<key>` request that the pipelines answer.
  *
@@ -19,9 +19,6 @@ export { mergePatch } from '../../public/util.js';
 const RESOLVED_MAX = 10_000;
 // Deletions remembered, so that a storage that missed one gets it with its own time.
 const GONE_MAX = 10_000;
-
-/** An Error with a code (public/codes.js): the error reply of a set request ({ message, code }). */
-export const failure = fail;
 
 /**
  * A handler's error as a set request's refusal: a handler that throws refuses the value, so its error keeps its
@@ -52,7 +49,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   const check = (key, value, it = info(key)) => {
     if (!it.schema || value === undefined) return value;
     const checked = coerce(value, it.schema);
-    if (checked.errors.length) throw failure('invalid', `${key}: invalid value (${errorsText(checked.errors)})`);
+    if (checked.errors.length) throw fail('invalid', `${key}: invalid value (${errorsText(checked.errors)})`);
     return checked.value;
   };
 
@@ -76,7 +73,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   const write = async (key, value, at) => {
     commit(key, value);
     const opts = at == null ? undefined : { at };
-    const res = value === undefined ? await kv.remove(key, opts) : await kv.write(key, value, opts);
+    const res = await kv.store(key, value, opts);
     const held = last.get(key);
     if (held && held.value === value && res?.revision) held.revision = res.revision;
     if (value === undefined) forgotten(key, res?.revision);
@@ -137,10 +134,10 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
       const drop = [...stored].filter(([key, e]) => !last.has(key) && gone.has(key) && newerRevision(gone.get(key), e.revision)).map(([key]) => key);
       const failed = (key) => (err) => warn(`${key}: ${err.message}`);
       await Promise.all([
-        ...put.map(([key, value, revision]) => kv.write(key, value, { revision }).catch(failed(key))),
-        ...drop.map((key) => kv.remove(key, { revision: gone.get(key) }).catch(failed(key))),
+        ...put.map(([key, value, revision]) => kv.store(key, value, { revision }).catch(failed(key))),
+        ...drop.map((key) => kv.store(key, undefined, { revision: gone.get(key) }).catch(failed(key))),
         // Deleted elsewhere: who follows the key has just seen it put again.
-        ...newer.map((key) => kv.remove(key).catch(failed(key))),
+        ...newer.map((key) => kv.store(key, undefined).catch(failed(key))),
       ]);
       return { newer, wrote: put.length, removed: drop.length, missing: missed.size };
     },

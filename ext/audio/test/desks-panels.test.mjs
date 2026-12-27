@@ -1,6 +1,6 @@
 /**
  * The same three panels on other desks, and the operator's own layers, in headless Chromium against desks on loopback.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/desks-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/desks-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

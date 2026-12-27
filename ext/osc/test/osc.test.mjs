@@ -3,14 +3,14 @@
  * rules), messages out (streams, the command, a cue, a control in somebody's hand), a port that is taken, and two
  * machines.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/osc/test/osc.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/osc/test/osc.test.mjs
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
-import { decode, encode } from '../../../sdk/node/osc.js';
+import { BusClient } from '@studio/bus';
+import { decode, encode } from '@studio/node/osc';
 import { BIN, startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 

@@ -147,7 +147,7 @@ export function ograf(ctx) {
   syncRecordWatches();
   ctx.addDisposer?.(onSchemasChange(() => (syncRecordWatches(), notifySources())));
   /** Write one parameter (a plain value change: the backend applies it). */
-  const put = (key, value) => (value === undefined ? ctx.kv.delete(key) : ctx.kv.put(key, value)).catch((err) => (fail(err), null));
+  const put = (key, value, opts) => ctx.kv.write(key, value, { ...opts, message: (err) => ctx.t('error', { error: err.message }) });
 
   return {
     presenters: allPresenters,
@@ -201,7 +201,7 @@ export function ograf(ctx) {
     setTransform(renderer, l, patch) {
       const value = patch === null ? null : { ...(l.transform ?? {}), ...patch, crop: { ...(l.transform?.crop ?? {}), ...(patch.crop ?? {}) } };
       // A drag writes many times a second: latest-wins (one write in flight per key).
-      return (ctx.kv.set ?? ctx.kv.put)(paramKey(renderer, l.key, 'transform'), value).catch((err) => (fail(err), null));
+      return put(paramKey(renderer, l.key, 'transform'), value, { latest: true });
     },
     /** The link string feeding one source field ("<key>" or "<key>#<path>"), or null. */
     linkOf(state, key, field) {

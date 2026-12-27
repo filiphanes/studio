@@ -47,7 +47,7 @@
           "minimum": 1,
           "titleKey": "schemas.fixture",
           "x-ui": {
-            "ref": "fixture"
+            "pick": "dmx/fixture/*"
           }
         },
         "subId": {
@@ -62,7 +62,7 @@
           "minimum": 1,
           "titleKey": "schemas.channelType",
           "x-ui": {
-            "ref": "channel-type"
+            "pick": "dmx/channel-type/*"
           }
         },
         "value": {
@@ -153,7 +153,7 @@
           "minimum": 1,
           "titleKey": "schemas.family",
           "x-ui": {
-            "ref": "family"
+            "pick": "dmx/family/*"
           }
         },
         "blend": {
@@ -197,12 +197,11 @@
           "titleKey": "schemas.image",
           "x-ui": {
             "widget": "dmxImage",
-            "set": "fixture"
+            "pictures": "fixture"
           }
         },
         "gobos": {
           "type": "array",
-          "titleKey": "schemas.gobos",
           "items": {
             "type": "object",
             "properties": {
@@ -218,7 +217,7 @@
                 "titleKey": "schemas.image",
                 "x-ui": {
                   "widget": "dmxImage",
-                  "set": "gobo"
+                  "pictures": "gobo"
                 }
               }
             },
@@ -233,8 +232,6 @@
           "minimum": 1,
           "maximum": 1080,
           "default": 540,
-          "titleKey": "schemas.panRange",
-          "descriptionKey": "schemas.panRange.description",
           "x-ui": {
             "unit": "°"
           }
@@ -244,8 +241,6 @@
           "minimum": 1,
           "maximum": 1080,
           "default": 270,
-          "titleKey": "schemas.tiltRange",
-          "descriptionKey": "schemas.tiltRange.description",
           "x-ui": {
             "unit": "°"
           }
@@ -264,7 +259,7 @@
                 "minimum": 1,
                 "titleKey": "schemas.channelType",
                 "x-ui": {
-                  "ref": "channel-type"
+                  "pick": "dmx/channel-type/*"
                 }
               },
               "subId": {
@@ -276,7 +271,6 @@
               },
               "dmxChannel": {
                 "type": "integer",
-                "titleKey": "schemas.dmxChannel",
                 "minimum": 1,
                 "maximum": 512,
                 "default": 1
@@ -287,13 +281,11 @@
                   "8bit",
                   "16bit"
                 ],
-                "default": "8bit",
-                "titleKey": "schemas.res"
+                "default": "8bit"
               },
               "invert": {
                 "type": "boolean",
-                "default": false,
-                "titleKey": "schemas.invert"
+                "default": false
               },
               "defaultValue": {
                 "type": "number",
@@ -340,7 +332,7 @@
           "minimum": 1,
           "titleKey": "schemas.fixtureType",
           "x-ui": {
-            "ref": "fixture-type"
+            "pick": "dmx/fixture-type/*"
           }
         },
         "universe": {
@@ -352,7 +344,6 @@
         },
         "address": {
           "type": "integer",
-          "titleKey": "schemas.address",
           "minimum": 1,
           "maximum": 512,
           "default": 1,
@@ -460,7 +451,6 @@
             "person"
           ],
           "default": "box",
-          "titleKey": "schemas.scenery.shape",
           "x-ui": {
             "labels": {
               "box": "schemas.scenery.shape.box",
@@ -474,7 +464,6 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
           "default": "#c0c0c0",
-          "titleKey": "schemas.scenery.color",
           "x-ui": {
             "widget": "color",
             "alpha": false
@@ -482,7 +471,6 @@
         },
         "size": {
           "type": "object",
-          "titleKey": "schemas.scenery.size",
           "properties": {
             "x": {
               "type": "number",
@@ -491,8 +479,7 @@
               "default": 1,
               "x-ui": {
                 "unit": "m"
-              },
-              "titleKey": "schemas.scenery.width"
+              }
             },
             "y": {
               "type": "number",
@@ -501,8 +488,7 @@
               "default": 1,
               "x-ui": {
                 "unit": "m"
-              },
-              "titleKey": "schemas.scenery.depth"
+              }
             },
             "z": {
               "type": "number",
@@ -511,8 +497,7 @@
               "default": 1,
               "x-ui": {
                 "unit": "m"
-              },
-              "titleKey": "schemas.scenery.height"
+              }
             }
           }
         },
@@ -615,13 +600,11 @@
           "titleKey": "schemas.image",
           "x-ui": {
             "widget": "dmxImage",
-            "set": "group"
+            "pictures": "group"
           }
         },
         "lines": {
           "type": "array",
-          "titleKey": "schemas.lines",
-          "descriptionKey": "schemas.lines.description",
           "x-ui": {
             "block": true,
             "expanded": true
@@ -631,8 +614,7 @@
             "properties": {
               "plus": {
                 "type": "boolean",
-                "default": true,
-                "titleKey": "schemas.plus"
+                "default": true
               },
               "target": {
                 "type": "string",
@@ -641,25 +623,21 @@
                   "group"
                 ],
                 "default": "fixture",
-                "titleKey": "schemas.target",
                 "x-ui": {
                   "widget": "select"
                 }
               },
               "from": {
                 "type": "integer",
-                "titleKey": "schemas.from",
                 "minimum": 1,
                 "default": 1
               },
               "thru": {
                 "type": "boolean",
-                "default": false,
-                "titleKey": "schemas.thru"
+                "default": false
               },
               "to": {
                 "type": "integer",
-                "titleKey": "schemas.to",
                 "minimum": 1,
                 "default": 1,
                 "x-ui": {
@@ -670,16 +648,12 @@
               },
               "subFrom": {
                 "type": "integer",
-                "titleKey": "schemas.subFrom",
-                "descriptionKey": "schemas.subFrom.description",
                 "minimum": 0,
                 "maximum": 255,
                 "default": 0
               },
               "subTo": {
                 "type": "integer",
-                "titleKey": "schemas.subTo",
-                "descriptionKey": "schemas.subTo.description",
                 "minimum": 0,
                 "maximum": 255,
                 "default": 0,
@@ -693,8 +667,6 @@
               },
               "every": {
                 "type": "integer",
-                "titleKey": "schemas.every",
-                "descriptionKey": "schemas.every.description",
                 "minimum": 1,
                 "maximum": 2048,
                 "default": 1
@@ -743,7 +715,7 @@
           "titleKey": "schemas.image",
           "x-ui": {
             "widget": "dmxImage",
-            "set": "preset"
+            "pictures": "preset"
           }
         },
         "values": {
@@ -757,7 +729,7 @@
                 "minimum": 1,
                 "titleKey": "schemas.channelType",
                 "x-ui": {
-                  "ref": "channel-type",
+                  "pick": "dmx/channel-type/*",
                   "unique": true
                 }
               },
@@ -807,8 +779,7 @@
             "solo",
             "override"
           ],
-          "default": "normal",
-          "titleKey": "schemas.mode"
+          "default": "normal"
         },
         "tracking": {
           "type": "string",
@@ -817,8 +788,7 @@
             "cuelist",
             "call"
           ],
-          "default": "none",
-          "titleKey": "schemas.tracking"
+          "default": "none"
         },
         "fadeSec": {
           "type": "number",
@@ -832,7 +802,6 @@
         },
         "offFadeSec": {
           "type": "number",
-          "titleKey": "schemas.offFadeSec",
           "minimum": 0,
           "maximum": 3600,
           "default": 1,
@@ -842,12 +811,10 @@
         },
         "tcEnabled": {
           "type": "boolean",
-          "default": false,
-          "titleKey": "schemas.tcEnabled"
+          "default": false
         },
         "tcOffset": {
           "type": "number",
-          "titleKey": "schemas.tcOffset",
           "minimum": -86400,
           "maximum": 86400,
           "default": 0,
@@ -902,26 +869,22 @@
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.next"
+          ]
         },
         "previous": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.previous"
+          ]
         },
         "fading": {
-          "type": "boolean",
-          "titleKey": "schemas.fading"
+          "type": "boolean"
         },
         "startedAt": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.startedAt"
+          ]
         }
       }
     },
@@ -942,7 +905,7 @@
           "titleKey": "schemas.image",
           "x-ui": {
             "widget": "dmxImage",
-            "set": "preset"
+            "pictures": "preset"
           }
         },
         "fadeSec": {
@@ -957,7 +920,6 @@
         },
         "delaySec": {
           "type": "number",
-          "titleKey": "schemas.delaySec",
           "minimum": 0,
           "maximum": 3600,
           "default": 0,
@@ -967,7 +929,6 @@
         },
         "autoFollowSec": {
           "type": "number",
-          "titleKey": "schemas.autoFollowSec",
           "minimum": 0,
           "maximum": 3600,
           "default": 0,
@@ -977,7 +938,6 @@
         },
         "timeSec": {
           "type": "number",
-          "titleKey": "schemas.timeSec",
           "minimum": 0,
           "maximum": 86400,
           "default": 0,
@@ -987,8 +947,6 @@
         },
         "effects": {
           "type": "array",
-          "titleKey": "schemas.effects",
-          "descriptionKey": "schemas.effects.description",
           "maxItems": 64,
           "items": {
             "type": "object",
@@ -998,7 +956,7 @@
                 "minimum": 1,
                 "titleKey": "schemas.effect",
                 "x-ui": {
-                  "ref": "effect",
+                  "pick": "dmx/effect/*",
                   "unique": true
                 }
               },
@@ -1053,19 +1011,16 @@
           "titleKey": "schemas.image",
           "x-ui": {
             "widget": "dmxImage",
-            "set": "effect"
+            "pictures": "effect"
           }
         },
         "tempo": {
           "type": "boolean",
-          "titleKey": "schemas.tempo",
-          "descriptionKey": "schemas.tempo.description",
           "default": false
         },
         "speedHz": {
           "type": "number",
           "titleKey": "schemas.speedHz",
-          "descriptionKey": "schemas.speedHz.description",
           "minimum": 0.01,
           "maximum": 20,
           "default": 0.5,
@@ -1080,12 +1035,10 @@
         "colors": {
           "type": "object",
           "titleKey": "schemas.colors",
-          "descriptionKey": "schemas.colors.description",
           "properties": {
             "source": {
               "type": "string",
               "titleKey": "schemas.colors.source",
-              "descriptionKey": "schemas.colors.source.description",
               "default": "",
               "maxLength": 160,
               "x-ui": {
@@ -1094,7 +1047,6 @@
             },
             "list": {
               "type": "array",
-              "titleKey": "schemas.colors.list",
               "items": {
                 "type": "string",
                 "pattern": "^#[0-9a-fA-F]{6}$",
@@ -1115,8 +1067,6 @@
             },
             "tones": {
               "type": "integer",
-              "titleKey": "schemas.colors.tones",
-              "descriptionKey": "schemas.colors.tones.description",
               "minimum": 0,
               "maximum": 16,
               "default": 0,
@@ -1137,14 +1087,10 @@
                 "smooth",
                 "ring"
               ],
-              "default": "even",
-              "titleKey": "schemas.colors.steps",
-              "descriptionKey": "schemas.colors.steps.description"
+              "default": "even"
             },
             "gamma": {
               "type": "number",
-              "titleKey": "schemas.colors.gamma",
-              "descriptionKey": "schemas.colors.gamma.description",
               "minimum": 1,
               "maximum": 3,
               "default": 1,
@@ -1154,7 +1100,6 @@
             },
             "frameRate": {
               "type": "integer",
-              "titleKey": "schemas.colors.frameRate",
               "minimum": 1,
               "maximum": 60,
               "default": 30,
@@ -1169,8 +1114,6 @@
             },
             "fade": {
               "type": "number",
-              "titleKey": "schemas.colors.fade",
-              "descriptionKey": "schemas.colors.fade.description",
               "minimum": 0,
               "maximum": 10,
               "default": 0,
@@ -1186,32 +1129,27 @@
             },
             "areas": {
               "type": "array",
-              "titleKey": "schemas.colors.areas",
-              "descriptionKey": "schemas.colors.areas.description",
               "items": {
                 "type": "object",
                 "properties": {
                   "fixture": {
                     "type": "integer",
-                    "titleKey": "schemas.colors.target",
                     "minimum": 1,
                     "x-ui": {
-                      "ref": "fixture",
+                      "pick": "dmx/fixture/*",
                       "widget": "dmxTarget"
                     }
                   },
                   "group": {
                     "type": "integer",
                     "titleKey": "schemas.group",
-                    "descriptionKey": "schemas.colors.group.description",
                     "minimum": 1,
                     "x-ui": {
-                      "ref": "group"
+                      "pick": "dmx/group/*"
                     }
                   },
                   "x": {
                     "type": "number",
-                    "titleKey": "schemas.colors.x",
                     "minimum": 0,
                     "maximum": 1,
                     "default": 0,
@@ -1223,7 +1161,6 @@
                   },
                   "y": {
                     "type": "number",
-                    "titleKey": "schemas.colors.y",
                     "minimum": 0,
                     "maximum": 1,
                     "default": 0,
@@ -1235,7 +1172,6 @@
                   },
                   "width": {
                     "type": "number",
-                    "titleKey": "schemas.colors.width",
                     "minimum": 0,
                     "maximum": 1,
                     "default": 0,
@@ -1247,7 +1183,6 @@
                   },
                   "height": {
                     "type": "number",
-                    "titleKey": "schemas.colors.height",
                     "minimum": 0,
                     "maximum": 1,
                     "default": 0,
@@ -1259,8 +1194,6 @@
                   },
                   "columns": {
                     "type": "integer",
-                    "titleKey": "schemas.colors.columns",
-                    "descriptionKey": "schemas.colors.columns.description",
                     "minimum": 0,
                     "maximum": 512,
                     "default": 0,
@@ -1271,8 +1204,6 @@
                   },
                   "rows": {
                     "type": "integer",
-                    "titleKey": "schemas.colors.rows",
-                    "descriptionKey": "schemas.colors.rows.description",
                     "minimum": 0,
                     "maximum": 512,
                     "default": 1,
@@ -1329,7 +1260,7 @@
                 "default": 0,
                 "titleKey": "schemas.group",
                 "x-ui": {
-                  "ref": "group",
+                  "pick": "dmx/group/*",
                   "none": "effects.areas"
                 }
               },
@@ -1338,14 +1269,12 @@
                 "minimum": 1,
                 "titleKey": "schemas.channelType",
                 "x-ui": {
-                  "ref": "channel-type",
+                  "pick": "dmx/channel-type/*",
                   "own": true
                 }
               },
               "offset": {
                 "type": "number",
-                "titleKey": "schemas.offset",
-                "descriptionKey": "schemas.offset.description",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0,
@@ -1358,8 +1287,6 @@
               },
               "wings": {
                 "type": "integer",
-                "titleKey": "schemas.wings",
-                "descriptionKey": "schemas.wings.description",
                 "minimum": 1,
                 "maximum": 512,
                 "default": 1,
@@ -1370,8 +1297,6 @@
               },
               "buddying": {
                 "type": "integer",
-                "titleKey": "schemas.buddying",
-                "descriptionKey": "schemas.buddying.description",
                 "minimum": 1,
                 "maximum": 512,
                 "default": 1,
@@ -1382,8 +1307,6 @@
               },
               "repeat": {
                 "type": "integer",
-                "titleKey": "schemas.repeat",
-                "descriptionKey": "schemas.repeat.description",
                 "minimum": 0,
                 "maximum": 512,
                 "default": 0,
@@ -1395,8 +1318,6 @@
               },
               "shuffle": {
                 "type": "boolean",
-                "titleKey": "schemas.shuffle",
-                "descriptionKey": "schemas.shuffle.description",
                 "default": false,
                 "x-ui": {
                   "section": "effects.step.place"
@@ -1404,8 +1325,6 @@
               },
               "whole": {
                 "type": "boolean",
-                "titleKey": "schemas.whole",
-                "descriptionKey": "schemas.whole.description",
                 "default": false,
                 "x-ui": {
                   "section": "effects.step.place"
@@ -1413,8 +1332,6 @@
               },
               "rate": {
                 "type": "number",
-                "titleKey": "schemas.rate",
-                "descriptionKey": "schemas.rate.description",
                 "minimum": 0.25,
                 "maximum": 16,
                 "default": 1,
@@ -1433,8 +1350,6 @@
               },
               "phase": {
                 "type": "number",
-                "titleKey": "schemas.phase",
-                "descriptionKey": "schemas.phase.description",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0,
@@ -1455,15 +1370,12 @@
                   "still"
                 ],
                 "default": "forward",
-                "titleKey": "schemas.direction",
                 "x-ui": {
                   "section": "effects.step.time"
                 }
               },
               "swing": {
                 "type": "number",
-                "titleKey": "schemas.swing",
-                "descriptionKey": "schemas.swing.description",
                 "minimum": 0,
                 "maximum": 0.95,
                 "default": 0,
@@ -1489,15 +1401,12 @@
                   "square-pwm"
                 ],
                 "default": "sine",
-                "titleKey": "schemas.curve",
                 "x-ui": {
                   "section": "effects.step.curve"
                 }
               },
               "width": {
                 "type": "number",
-                "titleKey": "schemas.width",
-                "descriptionKey": "schemas.width.description",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0.5,
@@ -1512,8 +1421,6 @@
               },
               "seed": {
                 "type": "number",
-                "titleKey": "schemas.seed",
-                "descriptionKey": "schemas.seed.description",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0,
@@ -1537,8 +1444,6 @@
                   "white",
                   "level"
                 ],
-                "titleKey": "schemas.effectColor",
-                "descriptionKey": "schemas.effectColor.description",
                 "default": "none",
                 "x-ui": {
                   "section": "effects.step.colors",
@@ -1554,19 +1459,15 @@
                   "scale"
                 ],
                 "default": "relative",
-                "titleKey": "schemas.effectMode",
-                "descriptionKey": "schemas.effectMode.description",
                 "x-ui": {
                   "section": "effects.step.mix"
                 }
               },
               "size": {
                 "type": "number",
-                "titleKey": "schemas.size",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 1,
-                "descriptionKey": "schemas.size.description",
                 "x-ui": {
                   "section": "effects.step.mix",
                   "unit": "%",
@@ -1575,8 +1476,6 @@
               },
               "curveOrigin": {
                 "type": "number",
-                "titleKey": "schemas.curveOrigin",
-                "descriptionKey": "schemas.curveOrigin.description",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0.5,
@@ -1638,16 +1537,13 @@
       "titleKey": "schemas.effectLive",
       "properties": {
         "running": {
-          "type": "boolean",
-          "titleKey": "schemas.running"
+          "type": "boolean"
         },
         "cycles": {
-          "type": "number",
-          "titleKey": "schemas.cycles"
+          "type": "number"
         },
         "at": {
-          "type": "number",
-          "titleKey": "schemas.at"
+          "type": "number"
         },
         "speedHz": {
           "type": "number",
@@ -1658,8 +1554,6 @@
         },
         "cells": {
           "type": "array",
-          "titleKey": "schemas.colors.cells",
-          "descriptionKey": "schemas.colors.cells.description",
           "items": {
             "type": "integer"
           }
@@ -1679,8 +1573,7 @@
         },
         "enabled": {
           "type": "boolean",
-          "default": true,
-          "titleKey": "schemas.enabled"
+          "default": true
         },
         "protocol": {
           "type": "string",
@@ -1689,39 +1582,33 @@
             "sacn",
             "both"
           ],
-          "default": "artnet",
-          "titleKey": "schemas.protocol"
+          "default": "artnet"
         },
         "host": {
           "type": "string",
           "default": "2.255.255.255",
-          "maxLength": 64,
-          "titleKey": "schemas.host"
+          "maxLength": 64
         },
         "port": {
           "type": "integer",
-          "titleKey": "schemas.port",
           "minimum": 1,
           "maximum": 65535,
           "default": 6454
         },
         "net": {
           "type": "integer",
-          "titleKey": "schemas.net",
           "minimum": 0,
           "maximum": 127,
           "default": 0
         },
         "subnet": {
           "type": "integer",
-          "titleKey": "schemas.subnet",
           "minimum": 0,
           "maximum": 15,
           "default": 0
         },
         "artUniverse": {
           "type": "integer",
-          "titleKey": "schemas.artUniverse",
           "minimum": 0,
           "maximum": 15,
           "default": 0

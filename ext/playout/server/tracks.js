@@ -19,8 +19,8 @@
  * `RESUME_MS`: then the show is over.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { fail } from '../../../public/codes.js';
-import { RECORDINGS } from '../../../public/media-channel.js';
+import { fail } from '@studio/codes';
+import { RECORDINGS } from '@studio/media-channel';
 import { CONFIG, DEFAULT_FORMAT, DEVICES, FORMATS, PREFIX, STATE, TRACK, WANTED, WATCH, WAVEFORM, channelsOf, fileOf, sourceOf, tracksOf, two } from '../tracks.js';
 
 const ID = 'tracks';

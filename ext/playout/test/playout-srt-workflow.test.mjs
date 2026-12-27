@@ -4,7 +4,7 @@
  * pipeline), a passphrase-protected stream connects with the right passphrase and not with a wrong one, and an
  * unreachable RTMP server reaches the output's `retry` status through the engine's own rebuild.
  *
- *   node --test ext/playout/test/playout-srt-workflow.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-srt-workflow.test.mjs
  *
  * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it) or when
  * `gst-launch-1.0` (with the SRT plugin) is not installed. The local listeners are `srtsrc` in listener mode
@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));

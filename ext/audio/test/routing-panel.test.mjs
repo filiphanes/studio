@@ -1,6 +1,6 @@
 /**
  * The Routing panel in headless Chromium against desks on loopback: nothing goes to a desk before the second click.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/routing-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/routing-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

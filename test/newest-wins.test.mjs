@@ -2,7 +2,7 @@
  * Two hubs that run the show in turns (docs/MESH.md "Newest wins"): what was changed at B while A was off stays, whichever
  * is switched on first, for a backend's keys (rundown) and for a domain that no backend runs.
  *
- *   HUB_BIN=dist/studio-agent node --test test/newest-wins.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/newest-wins.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -26,7 +26,7 @@ async function turns(t, { backend, first }) {
     await until(() => bus.status === 'online', { what: 'bus', timeout: 30_000 });
     return { ...hub, name, bus };
   };
-  const put = (hub, key, value) => until(() => (backend ? hub.bus.kv.put(key, value) : hub.bus.kv.write(key, value)).then(() => true, () => false), { what: `${key} at ${hub.name}\n${hub.logs()}`, timeout: 20_000 });
+  const put = (hub, key, value) => until(() => (backend ? hub.bus.kv.put(key, value) : hub.bus.kv.store(key, value)).then(() => true, () => false), { what: `${key} at ${hub.name}\n${hub.logs()}`, timeout: 20_000 });
   const cues = async (hub) => Object.fromEntries([...(await hub.bus.kv.fetchAll(`${CUES}*`))].map(([key, cue]) => [key.slice(CUES.length), cue.title]).sort());
 
   const a = await start('a');
@@ -39,7 +39,7 @@ async function turns(t, { backend, first }) {
   await a.stop({ keep: true });
   await put(b, `${CUES}renamed`, { order: 1, title: 'at B' });
   await put(b, `${CUES}added`, { order: 3, title: 'at B' });
-  await (backend ? b.bus.kv.delete(`${CUES}deleted`) : b.bus.kv.remove(`${CUES}deleted`));
+  await (backend ? b.bus.kv.delete(`${CUES}deleted`) : b.bus.kv.store(`${CUES}deleted`, undefined));
   const want = { added: 'at B', kept: 'at A', renamed: 'at B' };
   await wait(1000);
   assert.deepEqual(await cues(b), want);

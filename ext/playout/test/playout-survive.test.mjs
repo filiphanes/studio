@@ -5,7 +5,7 @@
  * seconds), every record written must be what was on air, and the engine, which ignores a record it already runs,
  * changes nothing.
  *
- *   node --test ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-agent by default)
+ *   node test/run.mjs ext/playout/test/playout-survive.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  */

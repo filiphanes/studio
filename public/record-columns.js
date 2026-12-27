@@ -20,12 +20,12 @@ export function orderFields(properties, fields = []) {
 }
 
 /**
- * Grid track and alignment of a field's column: names and references (`x-ui.ref`) stretch, numbers are narrow and right.
+ * Grid track and alignment of a field's column: names and references (`x-ui.pick`) stretch, numbers are narrow and right.
  * The low end of a track is what the values need, and the small share keeps the numbers there until the names have room.
  */
 export function columnShape(prop, schema) {
   const s = schema ?? {};
-  const ref = !!s['x-ui']?.ref;
+  const ref = !!s['x-ui']?.pick;
   const numeric = !ref && (s.type === 'number' || s.type === 'integer' || s.type === 'array');
   const width = prop === 'name' || ref ? 'minmax(80px, 1fr)' : numeric ? `minmax(${s['x-ui']?.unit ? 56 : 44}px, .25fr)` : s.type === 'boolean' ? 'minmax(36px, .2fr)' : 'minmax(56px, .7fr)';
   return { width, align: numeric ? 'right' : 'left', mono: numeric, sortable: s.type !== 'array' };

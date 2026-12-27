@@ -1,6 +1,6 @@
 /**
  * The Effects panel, and the graphic equaliser wherever a desk has one, in headless Chromium against desks on loopback.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/effects-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/effects-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

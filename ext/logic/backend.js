@@ -29,8 +29,8 @@
  */
 import { createRequire } from 'node:module';
 import { compileRule, isOldRule, ruleProblems, valueIn } from './common.js';
-import { isStateKey } from '../../public/keyexpr.js';
-import { linkRule, ruleKey, RULE_PREFIX } from '../../public/link-rule.js';
+import { isStateKey } from '@studio/keyexpr';
+import { linkRule, ruleKey, RULE_PREFIX } from '@studio/link-rule';
 import { zenohTransport } from './transport.js';
 
 const TEXTS = createRequire(import.meta.url)('./locales/en.json');

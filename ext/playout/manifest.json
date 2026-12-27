@@ -138,16 +138,13 @@
       "titleKey": "schemas.recording",
       "properties": {
         "node": {
-          "type": "string",
-          "titleKey": "schemas.recording.node"
+          "type": "string"
         },
         "device": {
-          "type": "string",
-          "titleKey": "schemas.recording.device"
+          "type": "string"
         },
         "name": {
-          "type": "string",
-          "titleKey": "schemas.recording.name"
+          "type": "string"
         },
         "format": {
           "type": "string",
@@ -165,7 +162,6 @@
             "aac256"
           ],
           "default": "flac24",
-          "titleKey": "schemas.recording.format",
           "gddOptions": {
             "labels": {
               "wav24": "WAV 24 bit",
@@ -224,7 +220,6 @@
         },
         "sampleRate": {
           "type": "integer",
-          "titleKey": "schemas.channel.sampleRate",
           "enum": [
             44100,
             48000,
@@ -234,7 +229,6 @@
         },
         "audioChannels": {
           "type": "integer",
-          "titleKey": "schemas.channel.audioChannels",
           "enum": [
             2,
             8,
@@ -244,7 +238,6 @@
         },
         "background": {
           "type": "string",
-          "titleKey": "schemas.channel.background",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
             "widget": "color"
@@ -253,14 +246,10 @@
         },
         "tally": {
           "type": "boolean",
-          "titleKey": "schemas.channel.tally",
-          "descriptionKey": "schemas.channel.tally.description",
           "default": false
         },
         "multiview": {
           "type": "string",
-          "titleKey": "schemas.channel.multiview",
-          "descriptionKey": "schemas.channel.multiview.description",
           "enum": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"],
           "x-ui": {
             "labels": { "auto": "schemas.channel.multiview.auto" },
@@ -369,13 +358,11 @@
       "properties": {
         "x": {
           "type": "number",
-          "titleKey": "schemas.transform.x",
-          "x-ui": { "xy": "y", "pairTitleKey": "schemas.transform.position" },
+          "x-ui": { "pair": { "xy": "y", "titleKey": "schemas.transform.position" } },
           "default": 0
         },
         "y": {
           "type": "number",
-          "titleKey": "schemas.transform.y",
           "default": 0
         },
         "width": {
@@ -392,29 +379,22 @@
         },
         "anchorX": {
           "type": "number",
-          "titleKey": "schemas.transform.anchorX",
-          "x-ui": { "xy": "anchorY", "pairTitleKey": "schemas.transform.anchor" },
+          "x-ui": { "pair": { "xy": "anchorY", "titleKey": "schemas.transform.anchor" } },
           "default": 0
         },
         "anchorY": {
           "type": "number",
-          "titleKey": "schemas.transform.anchorY",
           "default": 0
         },
         "rotation": {
           "type": "number",
-          "titleKey": "schemas.transform.rotation",
-          "descriptionKey": "schemas.transform.rotation.description",
           "default": 0
         },
         "crop": {
           "type": "object",
-          "titleKey": "schemas.transform.crop",
-          "descriptionKey": "schemas.transform.crop.description",
           "properties": {
             "left": {
               "type": "number",
-              "titleKey": "schemas.transform.left",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
@@ -422,7 +402,6 @@
             },
             "top": {
               "type": "number",
-              "titleKey": "schemas.transform.top",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
@@ -430,7 +409,6 @@
             },
             "right": {
               "type": "number",
-              "titleKey": "schemas.transform.right",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
@@ -438,7 +416,6 @@
             },
             "bottom": {
               "type": "number",
-              "titleKey": "schemas.transform.bottom",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1,
@@ -448,7 +425,6 @@
         },
         "opacity": {
           "type": "number",
-          "titleKey": "schemas.transform.opacity",
           "x-ui": { "unit": "%", "factor": 100 },
           "minimum": 0,
           "maximum": 1,
@@ -498,12 +474,10 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "titleKey": "schemas.gate.enabled",
           "default": false
         },
         "mode": {
           "type": "string",
-          "titleKey": "schemas.gate.mode",
           "enum": [
             "gate",
             "expander"
@@ -518,7 +492,6 @@
         },
         "openThreshold": {
           "type": "number",
-          "titleKey": "schemas.gate.openThreshold",
           "x-ui": { "meter": true },
           "minimum": -120,
           "maximum": 0,
@@ -526,46 +499,37 @@
         },
         "closeThreshold": {
           "type": "number",
-          "titleKey": "schemas.gate.closeThreshold",
-          "x-ui": { "unit": "dB", "rangeEnd": "openThreshold", "pairTitleKey": "schemas.gate.thresholds", "meter": true },
-          "descriptionKey": "schemas.gate.closeThreshold.description",
+          "x-ui": { "unit": "dB", "pair": { "range": "openThreshold", "titleKey": "schemas.gate.thresholds" }, "meter": true },
           "minimum": -120,
           "maximum": 0,
           "default": -50
         },
         "attack": {
           "type": "number",
-          "titleKey": "schemas.gate.attack",
           "minimum": 0,
           "maximum": 500,
           "default": 5
         },
         "hold": {
           "type": "number",
-          "titleKey": "schemas.gate.hold",
           "minimum": 0,
           "maximum": 5000,
           "default": 50
         },
         "release": {
           "type": "number",
-          "titleKey": "schemas.gate.release",
           "minimum": 0,
           "maximum": 5000,
           "default": 150
         },
         "reduction": {
           "type": "number",
-          "titleKey": "schemas.gate.reduction",
-          "descriptionKey": "schemas.gate.reduction.description",
           "minimum": -120,
           "maximum": 0,
           "default": 0
         },
         "ratio": {
           "type": "number",
-          "titleKey": "schemas.gate.ratio",
-          "descriptionKey": "schemas.gate.ratio.description",
           "minimum": 1,
           "maximum": 20,
           "default": 1
@@ -590,50 +554,41 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "titleKey": "schemas.comp.enabled",
           "default": false
         },
         "threshold": {
           "type": "number",
-          "titleKey": "schemas.comp.threshold",
           "x-ui": { "meter": true },
-          "descriptionKey": "schemas.comp.threshold.description",
           "minimum": -60,
           "maximum": 0,
           "default": 0
         },
         "ratio": {
           "type": "number",
-          "titleKey": "schemas.comp.ratio",
           "minimum": 1,
           "maximum": 20,
           "default": 1
         },
         "attack": {
           "type": "number",
-          "titleKey": "schemas.comp.attack",
           "minimum": 0,
           "maximum": 500,
           "default": 10
         },
         "release": {
           "type": "number",
-          "titleKey": "schemas.comp.release",
           "minimum": 0,
           "maximum": 5000,
           "default": 100
         },
         "makeupGain": {
           "type": "number",
-          "titleKey": "schemas.comp.makeupGain",
-          "descriptionKey": "schemas.comp.makeupGain.description",
           "minimum": 0,
           "maximum": 24,
           "default": 0
         },
         "knee": {
           "type": "number",
-          "titleKey": "schemas.comp.knee",
           "minimum": 0,
           "maximum": 12,
           "default": 0
@@ -656,13 +611,10 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "titleKey": "schemas.eq.enabled",
           "default": false
         },
         "bands": {
           "type": "array",
-          "titleKey": "schemas.eq.bands",
-          "descriptionKey": "schemas.eq.bands.description",
           "minItems": 4,
           "maxItems": 4,
           "items": {
@@ -671,12 +623,10 @@
             "properties": {
               "enabled": {
                 "type": "boolean",
-                "titleKey": "schemas.eq.band.enabled",
                 "default": false
               },
               "type": {
                 "type": "string",
-                "titleKey": "schemas.eq.band.type",
                 "enum": [
                   "off",
                   "lowPass",
@@ -707,7 +657,6 @@
               },
               "frequency": {
                 "type": "number",
-                "titleKey": "schemas.eq.band.frequency",
                 "x-ui": { "scale": "log" },
                 "minimum": 20,
                 "maximum": 20000,
@@ -715,14 +664,12 @@
               },
               "gain": {
                 "type": "number",
-                "titleKey": "schemas.eq.band.gain",
                 "minimum": -24,
                 "maximum": 24,
                 "default": 0
               },
               "q": {
                 "type": "number",
-                "titleKey": "schemas.eq.band.q",
                 "x-ui": { "scale": "log" },
                 "minimum": 0.1,
                 "maximum": 10,
@@ -812,23 +759,18 @@
           "enum": [
             "a",
             "b"
-          ],
-          "titleKey": "schemas.live.front"
+          ]
         },
         "visible": {
-          "type": "boolean",
-          "titleKey": "schemas.live.visible"
+          "type": "boolean"
         },
         "inputs": {
           "type": "array",
-          "titleKey": "schemas.live.inputs",
           "items": {
             "type": "string"
           }
         },
         "transition": {
-          "titleKey": "schemas.live.transition",
-          "descriptionKey": "schemas.live.transition.description",
           "properties": {
             "style": {
               "type": "string",
@@ -847,13 +789,11 @@
               "$ref": "#/$defs/easing"
             },
             "manual": {
-              "type": "boolean",
-              "titleKey": "schemas.live.manual"
+              "type": "boolean"
             }
           }
         },
         "fade": {
-          "titleKey": "schemas.live.fade",
           "properties": {
             "from": {
               "titleKey": "schemas.live.from"
@@ -877,7 +817,6 @@
         },
         "tweens": {
           "type": "object",
-          "titleKey": "schemas.live.tweens",
           "properties": {
             "transform": {
               "titleKey": "schemas.layer.transform",
@@ -941,7 +880,6 @@
         },
         "duration": {
           "type": "number",
-          "titleKey": "schemas.live.duration",
           "minimum": 0
         }
       },
@@ -964,26 +902,19 @@
         "file": {
           "type": "string",
           "titleKey": "schemas.producer.file",
-          "descriptionKey": "schemas.stinger.file.description",
           "minLength": 1
         },
         "cutPoint": {
           "type": "integer",
-          "titleKey": "schemas.stinger.cutPoint",
-          "descriptionKey": "schemas.stinger.cutPoint.description",
           "minimum": 0
         },
         "mix": {
           "type": "number",
-          "titleKey": "schemas.stinger.mix",
-          "descriptionKey": "schemas.stinger.mix.description",
           "minimum": 0,
           "default": 0
         },
         "layer": {
           "type": "integer",
-          "titleKey": "schemas.stinger.layer",
-          "descriptionKey": "schemas.stinger.layer.description",
           "minimum": 1,
           "maximum": 1999,
           "default": 10
@@ -1018,12 +949,10 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "titleKey": "schemas.masterProcessor.enabled",
           "default": false
         },
         "preset": {
           "type": "string",
-          "titleKey": "schemas.masterProcessor.preset",
           "enum": [
             "ebu-r128",
             "atsc-a85",
@@ -1042,7 +971,6 @@
         },
         "inputGain": {
           "type": "number",
-          "titleKey": "schemas.masterProcessor.inputGain",
           "minimum": -24,
           "maximum": 24,
           "default": 0
@@ -1062,7 +990,6 @@
       "properties": {
         "layers": {
           "type": "array",
-          "titleKey": "schemas.channelLive.layers",
           "items": {
             "type": "integer",
             "minimum": 1
@@ -1070,14 +997,12 @@
         },
         "onAir": {
           "type": "array",
-          "titleKey": "schemas.channelLive.onAir",
           "items": {
             "type": "string"
           }
         },
         "next": {
           "type": "array",
-          "titleKey": "schemas.channelLive.next",
           "items": {
             "type": "string"
           }
@@ -1124,7 +1049,6 @@
         "uri": {
           "type": "string",
           "titleKey": "schemas.input.uri",
-          "descriptionKey": "schemas.output.uri.description",
           "format": "uri",
           "x-ui": {
             "visibleWhen": {
@@ -1134,8 +1058,6 @@
         },
         "key": {
           "type": "string",
-          "titleKey": "schemas.output.key",
-          "descriptionKey": "schemas.output.key.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "stream",
@@ -1186,8 +1108,6 @@
         },
         "passphrase": {
           "type": "string",
-          "titleKey": "schemas.output.passphrase",
-          "descriptionKey": "schemas.output.passphrase.description",
           "maxLength": 79,
           "x-ui": {
             "visibleWhen": {
@@ -1219,8 +1139,6 @@
         "autoReconnect": {
           "type": "boolean",
           "default": true,
-          "titleKey": "schemas.output.autoReconnect",
-          "descriptionKey": "schemas.output.autoReconnect.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "stream",
@@ -1232,8 +1150,6 @@
         },
         "waitForConnection": {
           "type": "boolean",
-          "titleKey": "schemas.output.waitForConnection",
-          "descriptionKey": "schemas.output.waitForConnection.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "stream",
@@ -1245,8 +1161,6 @@
         },
         "file": {
           "type": "string",
-          "titleKey": "schemas.output.file",
-          "descriptionKey": "schemas.output.file.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "record"
@@ -1255,8 +1169,6 @@
         },
         "pipeline": {
           "type": "string",
-          "titleKey": "schemas.output.pipeline",
-          "descriptionKey": "schemas.output.pipeline.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "custom"
@@ -1283,7 +1195,6 @@
         },
         "video": {
           "type": "object",
-          "titleKey": "schemas.output.video",
           "properties": {
             "bitrate": {
               "type": "integer",
@@ -1293,8 +1204,6 @@
             },
             "keyint": {
               "type": "integer",
-              "titleKey": "schemas.output.keyint",
-              "descriptionKey": "schemas.output.keyint.description",
               "minimum": 1,
               "default": 60
             }
@@ -1319,7 +1228,6 @@
         },
         "audio": {
           "type": "object",
-          "titleKey": "schemas.output.audio",
           "properties": {
             "bitrate": {
               "type": "integer",
@@ -1383,7 +1291,6 @@
         "audioChannels": {
           "type": "integer",
           "titleKey": "schemas.channel.audioChannels",
-          "descriptionKey": "schemas.output.audioChannels.description",
           "enum": [
             2,
             8,
@@ -1397,8 +1304,6 @@
         },
         "keyer": {
           "type": "string",
-          "titleKey": "schemas.keyer",
-          "descriptionKey": "schemas.keyer.description",
           "enum": [
             "off",
             "internal",
@@ -1417,8 +1322,6 @@
         },
         "display": {
           "type": "integer",
-          "titleKey": "schemas.output.display",
-          "descriptionKey": "schemas.output.display.description",
           "minimum": 0,
           "x-ui": {
             "visibleWhen": {
@@ -1428,8 +1331,6 @@
         },
         "screenMode": {
           "type": "string",
-          "titleKey": "schemas.output.screenMode",
-          "descriptionKey": "schemas.output.screenMode.description",
           "enum": [
             "fullscreen",
             "window"
@@ -1447,8 +1348,6 @@
         },
         "width": {
           "type": "integer",
-          "titleKey": "schemas.output.width",
-          "descriptionKey": "schemas.output.width.description",
           "minimum": 16,
           "maximum": 7680,
           "default": 1280,
@@ -1461,7 +1360,6 @@
         },
         "height": {
           "type": "integer",
-          "titleKey": "schemas.output.height",
           "minimum": 16,
           "maximum": 7680,
           "default": 720,
@@ -1474,8 +1372,6 @@
         },
         "sound": {
           "type": "boolean",
-          "titleKey": "schemas.output.sound",
-          "descriptionKey": "schemas.output.sound.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "screen"
@@ -1538,7 +1434,6 @@
         },
         "kbps": {
           "type": "number",
-          "titleKey": "schemas.kbps",
           "minimum": 0
         },
         "error": {
@@ -1605,8 +1500,6 @@
         },
         "uri": {
           "type": "string",
-          "titleKey": "schemas.input.uri",
-          "descriptionKey": "schemas.input.uri.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "stream"
@@ -1643,7 +1536,6 @@
         "latency": {
           "type": "integer",
           "titleKey": "schemas.latency",
-          "descriptionKey": "schemas.input.latency.description",
           "minimum": 0,
           "x-ui": {
             "visibleWhen": {
@@ -1656,8 +1548,6 @@
         },
         "passphrase": {
           "type": "string",
-          "titleKey": "schemas.input.passphrase",
-          "descriptionKey": "schemas.input.passphrase.description",
           "maxLength": 79,
           "x-ui": {
             "visibleWhen": {
@@ -1688,7 +1578,6 @@
         },
         "streamid": {
           "type": "string",
-          "titleKey": "schemas.input.streamid",
           "maxLength": 512,
           "x-ui": {
             "visibleWhen": {
@@ -1701,7 +1590,6 @@
         },
         "transport": {
           "type": "string",
-          "titleKey": "schemas.input.transport",
           "enum": [
             "udp",
             "tcp"
@@ -1721,8 +1609,6 @@
         },
         "bandwidth": {
           "type": "integer",
-          "titleKey": "schemas.bandwidth",
-          "descriptionKey": "schemas.bandwidth.description",
           "minimum": -10,
           "maximum": 100,
           "x-ui": {
@@ -1736,8 +1622,6 @@
         },
         "pipeline": {
           "type": "string",
-          "titleKey": "schemas.input.pipeline",
-          "descriptionKey": "schemas.input.pipeline.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "custom"
@@ -1746,8 +1630,6 @@
         },
         "hasVideo": {
           "type": "boolean",
-          "titleKey": "schemas.input.hasVideo",
-          "descriptionKey": "schemas.input.hasVideo.description",
           "default": true,
           "x-ui": {
             "visibleWhen": {
@@ -1757,8 +1639,6 @@
         },
         "hasAudio": {
           "type": "boolean",
-          "titleKey": "schemas.input.hasAudio",
-          "descriptionKey": "schemas.input.hasAudio.description",
           "default": false,
           "x-ui": {
             "visibleWhen": {
@@ -1768,8 +1648,6 @@
         },
         "color": {
           "type": "string",
-          "titleKey": "schemas.input.color",
-          "descriptionKey": "schemas.input.color.description",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
             "widget": "color",
@@ -1783,8 +1661,6 @@
         },
         "text": {
           "type": "string",
-          "titleKey": "schemas.input.text",
-          "descriptionKey": "schemas.input.text.description",
           "maxLength": 2000,
           "x-ui": {
             "widget": "textarea",
@@ -1795,8 +1671,6 @@
         },
         "font": {
           "type": "string",
-          "titleKey": "schemas.input.font",
-          "descriptionKey": "schemas.input.font.description",
           "default": "Sans Bold 72",
           "maxLength": 200,
           "x-ui": {
@@ -1807,8 +1681,6 @@
         },
         "align": {
           "type": "string",
-          "titleKey": "schemas.input.align",
-          "descriptionKey": "schemas.input.align.description",
           "default": "center",
           "enum": [
             "left",
@@ -1828,8 +1700,6 @@
         },
         "channel": {
           "type": "string",
-          "titleKey": "schemas.input.mediaChannel",
-          "descriptionKey": "schemas.input.mediaChannel.description",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "x-ui": {
             "visibleWhen": {
@@ -1839,8 +1709,6 @@
         },
         "device": {
           "type": "string",
-          "titleKey": "schemas.input.device",
-          "descriptionKey": "schemas.input.device.description",
           "x-ui": {
             "remote": true,
             "visibleWhen": {
@@ -1850,8 +1718,6 @@
         },
         "deviceMode": {
           "type": "string",
-          "titleKey": "schemas.input.deviceMode",
-          "descriptionKey": "schemas.input.deviceMode.description",
           "pattern": "^[0-9]{2,4}x[0-9]{2,4}(@[0-9]{1,3})?$",
           "maxLength": 32,
           "x-ui": {
@@ -1862,8 +1728,6 @@
         },
         "pageUrl": {
           "type": "string",
-          "titleKey": "schemas.input.pageUrl",
-          "descriptionKey": "schemas.input.pageUrl.description",
           "x-ui": {
             "visibleWhen": {
               "kind": "page"
@@ -1954,7 +1818,6 @@
         "audioChannels": {
           "type": "integer",
           "titleKey": "schemas.channel.audioChannels",
-          "descriptionKey": "schemas.input.audioChannels.description",
           "enum": [
             2,
             8,
@@ -1984,8 +1847,6 @@
         },
         "aspect": {
           "type": "number",
-          "titleKey": "schemas.input.aspect",
-          "descriptionKey": "schemas.input.aspect.description",
           "minimum": 0.1,
           "maximum": 10,
           "x-ui": {
@@ -2000,25 +1861,18 @@
           }
         },
         "always": {
-          "type": "boolean",
-          "titleKey": "schemas.input.always",
-          "descriptionKey": "schemas.input.always.description"
+          "type": "boolean"
         },
         "audio": {
           "type": "object",
-          "titleKey": "schemas.input.audio",
           "properties": {
             "gain": {
               "type": "number",
-              "titleKey": "schemas.input.gain",
-              "descriptionKey": "schemas.input.gain.description",
               "maximum": 24,
               "default": 0
             },
             "delay": {
               "type": "number",
-              "titleKey": "schemas.input.delay",
-              "descriptionKey": "schemas.input.delay.description",
               "minimum": 0,
               "default": 0
             }
@@ -2065,7 +1919,6 @@
           }
         },
         "video": {
-          "titleKey": "schemas.input.status.video",
           "properties": {
             "width": {
               "type": "integer",
@@ -2080,13 +1933,11 @@
               "titleKey": "schemas.frameRate"
             },
             "format": {
-              "type": "string",
-              "titleKey": "schemas.input.status.format"
+              "type": "string"
             }
           }
         },
         "audio": {
-          "titleKey": "schemas.input.status.audio",
           "properties": {
             "sampleRate": {
               "type": "integer",
@@ -2137,14 +1988,12 @@
       "properties": {
         "program": {
           "type": "array",
-          "titleKey": "schemas.input.tally.program",
           "items": {
             "type": "string"
           }
         },
         "preview": {
           "type": "array",
-          "titleKey": "schemas.input.tally.preview",
           "items": {
             "type": "string"
           }
@@ -2162,17 +2011,14 @@
       "properties": {
         "name": {
           "type": "string",
-          "titleKey": "schemas.track.name",
           "maxLength": 60
         },
         "on": {
           "type": "boolean",
-          "titleKey": "schemas.track.on",
           "default": true
         },
         "stereo": {
           "type": "boolean",
-          "titleKey": "schemas.track.stereo",
           "default": false
         }
       }
@@ -2213,8 +2059,7 @@
           "type": [
             "object",
             "null"
-          ],
-          "titleKey": "schemas.recording.now"
+          ]
         }
       }
     },
@@ -2472,7 +2317,6 @@
       "properties": {
         "style": {
           "type": "string",
-          "titleKey": "schemas.transition.style",
           "default": "mix",
           "enum": [
             "cut",
@@ -2529,72 +2373,56 @@
         },
         "color": {
           "type": "string",
-          "titleKey": "schemas.transition.color",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
             "widget": "color",
             "alpha": false
-          },
-          "descriptionKey": "schemas.transition.color.description"
+          }
         },
         "wipe": {
           "type": "object",
-          "titleKey": "schemas.transition.wipe",
-          "descriptionKey": "schemas.transition.wipe.description",
           "properties": {
             "pattern": {
               "type": "integer",
-              "titleKey": "schemas.transition.wipe.pattern",
-              "descriptionKey": "schemas.transition.wipe.pattern.description",
               "minimum": 0,
               "default": 1
             },
             "softness": {
               "type": "number",
-              "titleKey": "schemas.transition.wipe.softness",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1
             },
             "border": {
               "type": "number",
-              "titleKey": "schemas.transition.wipe.border",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
               "maximum": 1
             },
             "borderColor": {
               "type": "string",
-              "titleKey": "schemas.transition.wipe.borderColor",
               "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
               "x-ui": {
                 "widget": "color"
               }
             },
             "reverse": {
-              "type": "boolean",
-              "titleKey": "schemas.transition.wipe.reverse"
+              "type": "boolean"
             }
           }
         },
         "sting": {
           "type": "object",
-          "titleKey": "schemas.transition.sting",
-          "descriptionKey": "schemas.transition.sting.description",
           "properties": {
             "mask": {
               "type": "string",
-              "titleKey": "schemas.transition.sting.mask",
               "minLength": 1
             },
             "overlay": {
-              "type": "string",
-              "titleKey": "schemas.transition.sting.overlay"
+              "type": "string"
             },
             "trigger": {
               "type": "number",
-              "titleKey": "schemas.transition.sting.trigger",
-              "descriptionKey": "schemas.transition.sting.trigger.description",
               "minimum": 0
             }
           },
@@ -2603,9 +2431,7 @@
           ]
         },
         "swap": {
-          "type": "boolean",
-          "titleKey": "schemas.transition.swap",
-          "descriptionKey": "schemas.transition.swap.description"
+          "type": "boolean"
         }
       },
       "required": [
@@ -2620,7 +2446,6 @@
       "properties": {
         "type": {
           "type": "string",
-          "titleKey": "schemas.producer.type",
           "default": "color",
           "enum": [
             "color",
@@ -2641,23 +2466,17 @@
         },
         "color": {
           "type": "string",
-          "titleKey": "schemas.producer.color",
           "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
           "x-ui": {
             "widget": "color"
-          },
-          "descriptionKey": "schemas.producer.color.description"
+          }
         },
         "file": {
           "type": "string",
-          "titleKey": "schemas.producer.file",
-          "descriptionKey": "schemas.producer.file.description",
           "minLength": 1
         },
         "url": {
           "type": "string",
-          "titleKey": "schemas.producer.url",
-          "descriptionKey": "schemas.producer.url.description",
           "minLength": 1
         },
         "width": {
@@ -2680,8 +2499,6 @@
         },
         "input": {
           "type": "string",
-          "titleKey": "schemas.producer.input",
-          "descriptionKey": "schemas.producer.input.description",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "x-ui": {
             "remote": true
@@ -2689,28 +2506,20 @@
         },
         "channel": {
           "type": "string",
-          "titleKey": "schemas.producer.channel",
-          "descriptionKey": "schemas.producer.channel.description",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
         },
         "layer": {
           "type": "integer",
-          "titleKey": "schemas.producer.layer",
-          "descriptionKey": "schemas.producer.layer.description",
           "minimum": 1
         },
         "background": {
-          "type": "boolean",
-          "titleKey": "schemas.producer.background",
-          "descriptionKey": "schemas.producer.background.description"
+          "type": "boolean"
         },
         "transition": {
           "$ref": "#/$defs/transition"
         },
         "auto": {
-          "type": "boolean",
-          "titleKey": "schemas.producer.auto",
-          "descriptionKey": "schemas.producer.auto.description"
+          "type": "boolean"
         }
       },
       "required": [
@@ -2723,14 +2532,11 @@
       "properties": {
         "channel": {
           "type": "string",
-          "titleKey": "schemas.layerArg.channel",
-          "descriptionKey": "schemas.layerArg.channel.description",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "x-ui": { "suggest": "channel/playout/*" }
         },
         "layer": {
           "type": "integer",
-          "titleKey": "schemas.layerArg.layer",
           "minimum": 1
         }
       },
@@ -2814,13 +2620,11 @@
           "channel": {
             "type": "string",
             "titleKey": "schemas.layerArg.channel",
-            "descriptionKey": "schemas.multiview.channel.description",
             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
             "x-ui": { "suggest": "channel/playout/*" }
           },
           "layout": {
             "type": "string",
-            "titleKey": "schemas.multiview.layout",
             "descriptionKey": "schemas.channel.multiview.description",
             "enum": [
               "auto",
@@ -2834,9 +2638,7 @@
             "x-ui": { "labels": { "auto": "schemas.channel.multiview.auto" } }
           },
           "overlay": {
-            "type": "boolean",
-            "titleKey": "schemas.multiview.overlay",
-            "descriptionKey": "schemas.multiview.overlay.description"
+            "type": "boolean"
           }
         }
       },
@@ -3017,33 +2819,26 @@
         "descriptionKey": "events.loudness.description",
         "properties": {
           "momentary": {
-            "type": "number",
-            "titleKey": "schemas.loudness.momentary"
+            "type": "number"
           },
           "shortTerm": {
-            "type": "number",
-            "titleKey": "schemas.loudness.shortTerm"
+            "type": "number"
           },
           "integrated": {
-            "type": "number",
-            "titleKey": "schemas.loudness.integrated"
+            "type": "number"
           },
           "range": {
             "type": "number",
-            "titleKey": "schemas.loudness.range",
             "minimum": 0
           },
           "truePeak": {
-            "type": "number",
-            "titleKey": "schemas.loudness.truePeak"
+            "type": "number"
           },
           "samplePeak": {
-            "type": "number",
-            "titleKey": "schemas.loudness.samplePeak"
+            "type": "number"
           },
           "rms": {
             "type": "array",
-            "titleKey": "schemas.loudness.rms",
             "items": {
               "type": "number"
             },
@@ -3052,19 +2847,16 @@
           },
           "correlation": {
             "type": "number",
-            "titleKey": "schemas.loudness.correlation",
             "minimum": -1,
             "maximum": 1
           },
           "channels": {
             "type": "integer",
-            "titleKey": "schemas.loudness.channels",
             "minimum": 1,
             "maximum": 16
           },
           "time": {
             "type": "integer",
-            "titleKey": "schemas.loudness.time",
             "minimum": 0
           }
         },
@@ -3106,7 +2898,6 @@
           },
           "cutPoint": {
             "type": "integer",
-            "titleKey": "schemas.stinger.cutPoint",
             "minimum": 0
           }
         },

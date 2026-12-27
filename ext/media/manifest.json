@@ -45,12 +45,10 @@
       "properties": {
         "name": {
           "type": "string",
-          "titleKey": "schemas.channel.name",
           "maxLength": 60
         },
         "kind": {
           "type": "string",
-          "titleKey": "schemas.channel.kind",
           "enum": [
             "any",
             "image",
@@ -69,7 +67,6 @@
         },
         "order": {
           "type": "integer",
-          "titleKey": "schemas.channel.order",
           "minimum": 0
         }
       }
@@ -80,8 +77,7 @@
       "titleKey": "schemas.file",
       "descriptionKey": "schemas.file.description",
       "x-ui": {
-        "suggest": "media/@suggest",
-        "pick": true
+        "pick": "media/@suggest"
       }
     },
     "media/*/paused": {
@@ -154,15 +150,13 @@
           }
         },
         "title": {
-          "type": "string",
-          "titleKey": "schemas.live.title"
+          "type": "string"
         },
         "itemKind": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.live.itemKind"
+          ]
         },
         "blank": {
           "type": "boolean",
@@ -181,8 +175,7 @@
           }
         },
         "startedAt": {
-          "type": "number",
-          "titleKey": "schemas.live.startedAt"
+          "type": "number"
         },
         "start": {
           "type": "number",
@@ -234,8 +227,7 @@
           "$ref": "#/$defs/transition"
         },
         "visible": {
-          "type": "boolean",
-          "titleKey": "schemas.live.visible"
+          "type": "boolean"
         }
       }
     }
@@ -264,7 +256,6 @@
       "properties": {
         "style": {
           "type": "string",
-          "titleKey": "schemas.transition.style",
           "enum": [
             "cut",
             "fade",
@@ -276,7 +267,6 @@
         },
         "duration": {
           "type": "integer",
-          "titleKey": "schemas.transition.duration",
           "minimum": 0,
           "default": 800,
           "x-ui": {
@@ -322,8 +312,7 @@
             "minLength": 1,
             "titleKey": "schemas.file",
             "x-ui": {
-              "suggest": "media/@suggest",
-              "pick": true
+              "pick": "media/@suggest"
             }
           },
           "transition": {

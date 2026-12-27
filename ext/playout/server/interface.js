@@ -4,10 +4,10 @@
  * producer is one object with a `type`, never a oneOf), the default channels, the `playout/@schema` replies
  * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
-import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../../public/schema-registry.js';
+import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries, withManifestKeys } from '@studio/schema-registry';
 import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
-import { isObj, clone, isId } from '../../../public/util.js';
+import { isObj, clone, isId } from '@studio/util';
 
 export { inputRecordProblem, outputRecordProblem };
 
@@ -202,7 +202,8 @@ export function inputSchema(manifest, { devices = [], media = [] } = {}) {
  * the type the cue's value names) and for an input record (the devices), else null. Without an address: the
  * catalog `{ extId, inputs, channels: [{ id, name, layers }], devices, producers }` for any client.
  */
-export function schemaReply(manifest, req, state = {}) {
+export function schemaReply(declared, req, state = {}) {
+  const manifest = withManifestKeys(declared); // what a form is given is complete
   const address = typeof req?.address === 'string' ? req.address.trim() : '';
   const reply = (schema, dependsOn) => ({ extId: 'playout', schema, root: { ...schema, $defs: manifest.$defs }, dependsOn });
   if (!address) return catalog(state);

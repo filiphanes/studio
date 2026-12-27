@@ -42,7 +42,7 @@ export function mount(container, ctx) {
   const statuses = new Map(); // input id → `playout/input/<i>/status`
   const tallies = new Map(); // input id → `playout/input/<i>/tally`
   const devices = []; // `playout/@schema` catalog: the default capture device of a new device input
-  const mediaChannels = new Map(); // media channel id → `channel/media/<id>` (the media input's link)
+  const mediaChannels = ctx.kv.map('channel/media/*'); // media channel id → `channel/media/<id>` (the media input's link)
 
   const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
@@ -281,13 +281,6 @@ export function mount(container, ctx) {
 
   // Watches: every input record and its read-only records.
   ctx.kv.watch('playout/input/**', onKey);
-  // The media channels the Add menu can link an input to (the Media extension's `channel/media/<id>` records).
-  ctx.kv.watch('channel/media/*', (key, value) => {
-    const m = /^channel\/media\/([^\/]+)$/.exec(key);
-    if (!m) return;
-    if (value === undefined) mediaChannels.delete(m[1]);
-    else mediaChannels.set(m[1], value);
-  });
   const offSelection = selection.on(schedule);
   ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
   // The capture device picker is the backend's catalog, not a list hard-coded here.

@@ -2,7 +2,7 @@
  * canon() (ext/playout/server/canon.js): the canonical JSON the derive step and the layer machine compare
  * records by. It must equal JSON.stringify of a key-sorted copy for every JSON-like value.
  *
- *   node --test ext/playout/test/playout-canon.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-canon.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

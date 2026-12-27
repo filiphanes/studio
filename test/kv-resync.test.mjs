@@ -3,7 +3,7 @@
  * listener that was already following must get only what changed meanwhile (a replayed unchanged parameter
  * would be a second take: a cue fired again, a verse taken again).
  *
- *   HUB_BIN=dist/studio-agent node --test test/kv-resync.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/kv-resync.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -55,9 +55,9 @@ test('a KV resync reports only the keys that changed while the client was away',
   });
   await until(() => reader.status === 'online' && writer.status === 'online', { what: 'bus' });
 
-  await writer.kv.write('resync/a', 1);
-  await writer.kv.write('resync/b', 2);
-  await writer.kv.write('resync/gone', true);
+  await writer.kv.store('resync/a', 1);
+  await writer.kv.store('resync/b', 2);
+  await writer.kv.store('resync/gone', true);
   await until(async () => (await writer.kv.keys('resync/**')).length === 3, { what: 'the three stored' });
 
   const seen = [];
@@ -69,9 +69,9 @@ test('a KV resync reports only the keys that changed while the client was away',
   seen.length = 0;
   const s = reader.kv._session;
   reader.kv.detach();
-  await writer.kv.write('resync/b', 3);
-  await writer.kv.write('resync/c', 4);
-  await writer.kv.remove('resync/gone');
+  await writer.kv.store('resync/b', 3);
+  await writer.kv.store('resync/c', 4);
+  await writer.kv.store('resync/gone', undefined);
   reader.kv.attach(s);
 
   await until(() => seen.some((e) => e.key === 'resync/c') && seen.some((e) => e.key === 'resync/gone'), { what: 'resync' });
@@ -110,8 +110,8 @@ test('a key missing from a hub just met keeps its value until its owner has had 
     await hub.stop();
   });
   await until(() => reader.status === 'online' && writer.status === 'online', { what: 'bus' });
-  await writer.kv.write('resync/status', 'playing');
-  await writer.kv.write('resync/dead', 'playing');
+  await writer.kv.store('resync/status', 'playing');
+  await writer.kv.store('resync/dead', 'playing');
   await until(async () => (await writer.kv.keys('resync/**')).length === 2, { what: 'both stored' });
   const seen = [];
   await reader.kv.watch('resync/**', (key, value) => seen.push([key, value])).ready;
@@ -119,8 +119,8 @@ test('a key missing from a hub just met keeps its value until its owner has had 
 
   const s = reader.kv._session;
   reader.kv.detach();
-  await writer.kv.remove('resync/status');
-  await writer.kv.remove('resync/dead');
+  await writer.kv.store('resync/status', undefined);
+  await writer.kv.store('resync/dead', undefined);
   await until(async () => (await writer.kv.keys('resync/**')).length === 0, { what: 'both gone from the storage' });
   await wait(300); // and no delete still on its way to the reader
   const met = Date.now();
@@ -128,14 +128,14 @@ test('a key missing from a hub just met keeps its value until its owner has had 
   await wait(1000);
   assert.deepEqual(seen, [], 'nothing is reported deleted');
   assert.equal(reader.kv.get('resync/status'), 'playing');
-  await writer.kv.write('resync/status', 'paused');
+  await writer.kv.store('resync/status', 'paused');
   await until(() => seen.some(([key]) => key === 'resync/dead'), { timeout: 15_000, what: 'the key nobody wrote again' });
   assert.ok(Date.now() - met > 8000, 'only after the grace');
   assert.deepEqual(seen, [['resync/status', 'paused'], ['resync/dead', undefined]]);
 
   // From now on this hub's word counts: a key it misses after a reconnect is deleted.
   reader.kv.detach();
-  await writer.kv.remove('resync/status');
+  await writer.kv.store('resync/status', undefined);
   await until(async () => (await writer.kv.keys('resync/**')).length === 0, { what: 'gone from the storage' });
   await wait(300);
   reader.kv.attach(s, 'another hub');
@@ -151,8 +151,8 @@ test('a watch that is inactive from the start is ready once it has been given it
     await hub.stop();
   });
   await until(() => bus.status === 'online', { what: 'bus' });
-  await bus.kv.write('resync/a', 1);
-  await bus.kv.write('resync/b', 2);
+  await bus.kv.store('resync/a', 1);
+  await bus.kv.store('resync/b', 2);
 
   /** The first watch of the pattern reads the storage; one that joins it is given what the cache holds. */
   const paused = () => {
@@ -175,7 +175,7 @@ test('a watch that is inactive from the start is ready once it has been given it
   ended.off(); // nothing waits for ever
   await wait(0);
   assert.deepEqual([first.ready, joined.ready, ended.ready], [true, true, true]);
-  await bus.kv.write('resync/a', 5);
+  await bus.kv.store('resync/a', 5);
   await until(() => first.seen.length === 3, { what: 'the change' });
   assert.deepEqual(first.seen.at(-1), ['resync/a', 5, false], 'from here on a change is a live one');
 });

@@ -3,7 +3,7 @@
  * playback commands, programmer keys, delete cascades, Art-Net output and a restart.
  * Show files and GDTF import are ext/dmx-files' (its own tests).
  *
- *   make -C ext/dmx/engine && node --test ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-agent by default)
+ *   make -C ext/dmx/engine && node test/run.mjs ext/dmx/test/host.test.mjs        (HUB_BIN=dist/studio-agent by default)
  *
  * The hub runs on spare ports with a temporary home (data, files) and an extensions folder that holds only a copy
  * of ext/dmx (manifest, demo show, the installed binary).
@@ -18,8 +18,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-import { NativeSession } from '../../../sdk/node/zenoh.js';
+import { BusClient } from '@studio/bus';
+import { NativeSession } from '@studio/node/zenoh';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { HOST_BIN, copyExtension } from './dmx-host-bin.mjs';
 

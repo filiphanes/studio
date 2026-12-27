@@ -5,11 +5,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
+import { ApiError, notFound, badRequest } from '@studio/node/ext-http';
 import { slugify, uniqueKey } from '../keys.js';
 import { linkEntries, RESERVED_RENDERERS, sourceEntries } from '../state.js';
-import { parseLink } from '../../../public/link.js';
-import { hubNow } from '../../../public/util.js';
+import { parseLink } from '@studio/link';
+import { hubNow } from '@studio/util';
 
 export function createComposition(ctx, og) {
   const { bus, kv, log, warn } = ctx;
@@ -247,7 +247,7 @@ export function createComposition(ctx, og) {
 
   /** Apply one channel/ograf/<id> change live: a new channel appears, an edit applies, an empty one goes.
    *  The record has already been checked against the manifest's `channel/ograf/*` schema; a throw from here
-   *  refuses the change (ctx.channels answers the request with it, and keeps the previous record). Removing a
+   *  refuses the change (the request is answered with it, and the previous record stays). Removing a
    *  channel that still holds sources is refused, so a source never becomes unreachable. */
   async function applyInstance(id, cfg) {
     const r = renderers.get(id);

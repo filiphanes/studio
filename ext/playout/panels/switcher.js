@@ -90,7 +90,7 @@ export function mount(el, ctx) {
     black: integer(saved.black, 1000),
     showPreview: saved.showPreview !== false,
   };
-  const inputs = new Map(); // input id → record
+  const inputs = ctx.kv.map('playout/input/*', () => rebuildSources()); // input id → record
   const layers = new Map(); // layer number → Map(prop → value)
   const keyRefs = new Map(); // key layer → { el, label }
   let watchOff = null;
@@ -651,13 +651,6 @@ export function mount(el, ctx) {
     onSelect: selectChannel,
     onSettle: updateAll,
     onUpdate: () => updateAll(),
-  });
-
-  ctx.kv.watch('playout/input/*', (key, value) => {
-    const id = key.slice('playout/input/'.length);
-    if (value === undefined) inputs.delete(id);
-    else inputs.set(id, value);
-    rebuildSources();
   });
 
   ctx.backend.onChange((up) => {

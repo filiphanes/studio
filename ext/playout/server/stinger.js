@@ -22,9 +22,9 @@
  * and the clear at `clip.startedAt + durationMs` once the live record carries both. The layer machine (layer.js)
  * does the actual take: this module only resolves the plan. The backend owns the timers (hub clock) and the events.
  */
-import { filesRelative } from '../../../sdk/node/files.js';
+import { filesRelative } from '@studio/node/files';
 import { producerProblem } from './interface.js';
-import { isObj } from '../../../public/util.js';
+import { isObj } from '@studio/util';
 
 /** The reserved top layer a stinger clip plays on. Clients cannot take it; `playout/@command/stinger` does. */
 export const STINGER_LAYER = 2000;

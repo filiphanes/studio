@@ -1,6 +1,6 @@
 /**
  * The X-Air driver against a desk on loopback (fake-osc.mjs) that loses datagrams, as one on Wi-Fi does.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/xair.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/xair.test.mjs
  */
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';

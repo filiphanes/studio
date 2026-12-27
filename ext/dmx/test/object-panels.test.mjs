@@ -1,7 +1,7 @@
 /**
  * Types, Effects, Interfaces and Cues in headless Chromium against a real hub and dmx-host, on a show without a cuelist:
  * a panel of several kinds shows one at a time, chosen in the header; ＋ in Cues adds the first cuelist, then cues.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/object-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/object-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

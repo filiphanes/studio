@@ -33,34 +33,29 @@
       "titleKey": "schemas.journalState",
       "properties": {
         "recording": {
-          "type": "boolean",
-          "titleKey": "schemas.journalState.recording"
+          "type": "boolean"
         },
         "file": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.journalState.file"
+          ]
         },
         "count": {
           "type": "integer",
-          "minimum": 0,
-          "titleKey": "schemas.journalState.count"
+          "minimum": 0
         },
         "lastAt": {
           "type": [
             "number",
             "null"
-          ],
-          "titleKey": "schemas.journalState.lastAt"
+          ]
         },
         "error": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.journalState.error"
+          ]
         }
       }
     }

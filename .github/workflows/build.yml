@@ -127,7 +127,7 @@ jobs:
           HUB_BIN: core/target/release/studio-agent
         run: |
           tar -xf node-tests.tar
-          node --test --test-timeout=300000 --test-force-exit --test-shard=${{ matrix.shard }}/4 test ext/*/test
+          node --import ./sdk/node/names.js --test --test-timeout=300000 --test-force-exit --test-shard=${{ matrix.shard }}/4 test ext/*/test
 
   build:
     name: ${{ matrix.targets }}

@@ -39,7 +39,7 @@
 import { layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
 import { dbToLinear } from '../audio.js';
-import { isObj, num } from '../../../public/util.js';
+import { isObj, num } from '@studio/util';
 
 /** The full frame (transform default), in the playout record's field names. */
 export const TRANSFORM_DEFAULTS = Object.freeze({

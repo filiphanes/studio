@@ -3,7 +3,7 @@
  * extension that only the other hub has loads through this one's gateway (/n/<id>/…) from its cache, also once that hub is
  * gone; and then its record can be forgotten.
  *
- *   HUB_BIN=dist/studio-agent node --test test/catalog.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/catalog.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

@@ -9,12 +9,12 @@
  */
 export const icon = 'tiles'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
-import { extensionOutputs, extensionTitle, onExtensionsChange } from '@studio/extensions';
+import { extensionOutputs, extensionTitle } from '@studio/extensions';
 
 export function mount(el, ctx) {
   const { h, Empty, Section, cx, iconEl } = ctx.ui;
   const t = ctx.t;
-  const records = new Map(); // "<ext>/<id>" → record
+  const records = ctx.kv.map('channel/**', () => redraw()); // "<ext>/<id>" → record
   const body = h('div', { class: 'sc-scroll' });
   el.append(h('div', { class: 'sc-view' }, body));
 
@@ -96,14 +96,8 @@ export function mount(el, ctx) {
   }
 
   const redraw = ctx.ui.debounce(render, 50);
-  ctx.kv.watch('channel/**', (key, value) => {
-    const k = key.slice('channel/'.length);
-    if (value === undefined) records.delete(k);
-    else records.set(k, value);
-    redraw();
-  });
   ctx.selection.on(() => redraw());
-  ctx.addDisposer(onExtensionsChange(() => redraw()));
+  ctx.onExtensionsChange(() => redraw());
   render();
   return () => redraw.cancel();
 }

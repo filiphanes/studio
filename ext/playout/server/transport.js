@@ -21,9 +21,9 @@
  *   transport at all: its graph is an `imagefreeze` stream, so a viewer that connects after the decode still sees it.
  * - **any other producer** (or none) has no transport.
  */
-import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '../../../public/media-channel.js';
+import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { inputProducerId, layerProducerId } from './names.js';
-import { isObj, num } from '../../../public/util.js';
+import { isObj, num } from '@studio/util';
 
 const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 

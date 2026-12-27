@@ -29,8 +29,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-import { NativeSession } from '../../../sdk/node/zenoh.js';
+import { BusClient } from '@studio/bus';
+import { NativeSession } from '@studio/node/zenoh';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 

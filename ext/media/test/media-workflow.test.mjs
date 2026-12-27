@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { readState, writeState } from '../../../test/helpers/state.mjs';
 

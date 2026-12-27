@@ -1,7 +1,7 @@
 /**
  * The tally and the channel live (ext/playout/server/tally.js): pure functions over plain state, no hub.
  *
- *   node --test ext/playout/test/playout-tally.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-tally.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

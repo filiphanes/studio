@@ -61,14 +61,19 @@ export function withDerivedKeys(schema, base) {
   if (isObj(schema.additionalProperties)) out.additionalProperties = withDerivedKeys(schema.additionalProperties, base); // and a map's
   return out;
 }
-const derivedDefs = (defs) => Object.fromEntries(Object.entries(defs).map(([name, d]) => [name, withDerivedKeys(d, name)]));
-/** The catalog key base of an address: `rundown/list/*` → `list`, `media/*\/volume` → `volume` (catalog keys are dotted). */
-const baseOf = (id, pattern) =>
-  pattern
-    .slice(id.length + 1)
-    .split('/')
-    .filter((x) => x && x !== '*' && x !== '**')
-    .join('.');
+/** The catalog key base of an address: `rundown/list/*` → `list`, `media/*\/volume` → `volume`, `channel/media/*` → `channel` (catalog keys are dotted). */
+const baseOf = (id, pattern) => {
+  const [root, second, ...rest] = pattern.split('/');
+  return (root === id ? [second, ...rest] : [root, ...rest]).filter((x) => x && x !== '*' && x !== '**').join('.');
+};
+const mapObj = (obj, fn) => (isObj(obj) ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, fn(v, k)])) : {});
+
+/** A manifest with the derived keys in all it declares: for a reader of the manifest itself (docs/reference.mjs, a backend's own schema reply). */
+export const withManifestKeys = (manifest) => ({
+  ...manifest,
+  $defs: mapObj(manifest.$defs, withDerivedKeys),
+  properties: mapObj(manifest.properties, (schema, pattern) => withDerivedKeys(schema, baseOf(manifest.id, pattern))),
+});
 
 /**
  * Flatten manifests (`{ id, properties?, commands?, events? }`) into resolvable entries of four kinds:
@@ -84,10 +89,10 @@ export function schemaEntries(sources = []) {
   for (const src of sources) {
     const id = src?.id;
     if (!id) continue;
-    const manifestDefs = isObj(src.$defs) ? derivedDefs(src.$defs) : {};
+    const manifestDefs = mapObj(src.$defs, withDerivedKeys);
     // A `#/$defs/…` ref resolves against the manifest's defs or the schema's own; the schema's wins. The root
     // carries the schema itself too, so `deref(root, root)` sees its type and properties.
-    const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...(isObj(schema?.$defs) ? derivedDefs(schema.$defs) : {}) } });
+    const rootFor = (schema) => ({ ...(isObj(schema) ? schema : {}), $defs: { ...manifestDefs, ...mapObj(schema?.$defs, withDerivedKeys) } });
     for (const [pattern, raw] of Object.entries(isObj(src.properties) ? src.properties : {})) {
       if (!isObj(raw) || !isValidKey(pattern, true) || !ownsKey(id, pattern)) continue;
       const schema = withDerivedKeys(raw, baseOf(id, pattern));
@@ -179,7 +184,7 @@ export function deref(schema, root = null, depth = 0) {
 }
 
 /** True when a schema (or any property) marks itself read-only. */
-export const isReadOnly = (schema) => !!schema && (schema.readOnly === true || schema['x-ui']?.readOnly === true);
+export const isReadOnly = (schema) => schema?.readOnly === true;
 
 /**
  * The schema of a place inside a value, `{ schema, readOnly }`: read-only when it, or anything around it, is. Null when
@@ -198,8 +203,8 @@ export function schemaAt(schema, path, root = schema) {
 }
 
 /**
- * Read-only KV properties whose record schema declares linkable values (`x-ui.link`) and/or a visibility
- * value (`x-ui.visibility`): the live outputs another extension may follow. Returns
+ * Read-only KV properties whose record schema declares linkable values (`x-ui.link: true`) and/or a visibility
+ * value (`x-ui.link: "visible"`): the live outputs another extension may follow. Returns
  * `{ extId, pattern, schema, fields: [{ path, titleKey, title }], visibility }`; the consumer resolves the
  * owner's catalogs and lists them, so a new presenter needs no consumer change.
  */
@@ -214,7 +219,7 @@ export function linkableRecords(entries = []) {
     for (const [path, property] of Object.entries(schema.properties)) {
       const p = deref(property, entry.root) ?? {};
       if (p['x-ui']?.link === true) fields.push({ path, titleKey: p.titleKey ?? null, title: p.title ?? null });
-      if (p['x-ui']?.visibility === true) visibility = path;
+      if (p['x-ui']?.link === 'visible') visibility = path;
     }
     if (fields.length || visibility) out.push({ extId: entry.extId, pattern: entry.pattern, schema, fields, visibility });
   }

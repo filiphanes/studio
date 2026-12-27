@@ -3,29 +3,18 @@
  * the session table (graph lifetime after the last viewer), the `/playout/whep` routes and the derive
  * step leaving the `wr` graphs alone. No I/O: a fake KV, fake bus and manual timers.
  *
- *   node --test ext/playout/test/playout-whep.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-whep.test.mjs
  */
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createDerive } from '../server/derive.js';
 import { GraphError } from '../server/templates.js';
-import { matchKey } from '../../../public/keyexpr.js';
-import { handle } from '../../../sdk/node/ext-http.js';
+import { matchKey } from '@studio/keyexpr';
+import { handle } from '@studio/node/ext-http';
 import { createWhep, parseTarget, resolveTarget, sdpOf, videoPt, wrGraph, wrGraphId, wrGraphKey, whepRoutes } from '../server/whep.js';
+import { WhepClient } from '../whep-client.js';
 import { until, wait } from '../../../test/helpers/browser-harness.mjs';
 
-// The client is a browser module (its import map entry is not a Node package): resolve the one bare
-// specifier for this file so the same source can be exercised with fake WebRTC and fetch.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@studio/media-play') {
-      return { url: new URL('../../../public/media-play.js', import.meta.url).href, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
-const { WhepClient } = await import('../whep-client.js');
 
 const SDP = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n';
 const SDP_96 = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n';
@@ -483,13 +472,12 @@ test('a binary SDP body (the hub bodyBase64 path) is decoded', () => {
 });
 
 test('the derive step leaves the WHEP graphs alone', async () => {
-  // The same in-memory KV shape as the derive's contract: get/keys/put/set/delete.
+  // The same in-memory KV shape as the derive's contract: fetch/keys/put/delete.
   const store = new Map([['gst/consumer/wr=main', { owner: 'playout', state: 'playing', elements: {}, links: [] }]]);
   const kv = {
-    get: async (key) => store.get(key),
+    fetch: async (key) => store.get(key),
     keys: async (pattern) => [...store.keys()].filter((key) => matchKey(pattern, key)),
     put: async (key, value) => store.set(key, structuredClone(value)),
-    set: async (key, value) => store.set(key, structuredClone(value)),
     delete: async (key) => store.delete(key),
   };
   const derive = createDerive(kv, { now: () => 1000 });

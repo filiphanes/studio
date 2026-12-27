@@ -16,11 +16,7 @@
  * Ids are integers, except cue ids, which are decimals (`1`, `1.5`).
  */
 
-// This module runs in browser panels and in Node tests. `@studio/util` resolves only in the browser
-// (import map) and `../../public/util.js` only in Node (the hub serves public/ at the URL root), so the
-// two helpers stay local rather than gaining a specifier that works in one runtime and 404s in the other.
-const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+import { isObj, num } from '@studio/util';
 
 /** The record kinds, as their KV segment. */
 export const KINDS = ['family', 'channel-type', 'fixture-type', 'fixture', 'group', 'preset', 'cuelist', 'effect', 'interface', 'scenery'];

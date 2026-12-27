@@ -25,12 +25,12 @@
  *
  * attach(session) after every (re)connect declares everything again; detach() when the session is gone.
  */
-import { CongestionControl, ConsolidationMode, Locality, QueryTarget, SampleKind } from '../../public/zenoh.js';
-import { codeOf } from '../../public/codes.js';
-import { decode, encodePayload, JSON_ENCODING } from '../../public/payload.js';
-import { isCommandKey, isFollowKey, isStateKey, ownerOf, setKey } from '../../public/keyexpr.js';
-import { createPacer } from '../../sdk/node/pace.js';
-import { mergePatch } from '../../sdk/node/values.js';
+import { CongestionControl, ConsolidationMode, Locality, QueryTarget, SampleKind } from '@studio/zenoh';
+import { codeOf } from '@studio/codes';
+import { decode, encodePayload, JSON_ENCODING } from '@studio/payload';
+import { isCommandKey, isFollowKey, isStateKey, ownerOf, setKey } from '@studio/keyexpr';
+import { createPacer } from '@studio/node/pace';
+import { mergePatch } from '@studio/node/values';
 import { atPath } from './common.js';
 
 const GET_TIMEOUT_MS = 2000;

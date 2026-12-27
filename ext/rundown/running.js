@@ -7,10 +7,10 @@
  * it. It runs while that address is on and the place still holds what the cue put there; hidden content that is shown
  * again runs again. An action that puts nothing on air (a fader, a command) is over at once.
  */
-import { splitLink, resolveLink } from '#link';
-import { isMediaTransport, mediaElapsed, mediaEnded, mediaItemKind, mediaLimit } from '../../public/media-channel.js';
+import { splitLink, resolveLink } from '@studio/link';
+import { isMediaTransport, mediaElapsed, mediaEnded, mediaItemKind, mediaLimit } from '@studio/media-channel';
 import { onAirOf } from './cues.js';
-import { same } from '../../public/util.js';
+import { same } from '@studio/util';
 
 /** After the last action has been answered, how long the owner's records may still change to the cue's own content (ms). */
 const SETTLE = 300;

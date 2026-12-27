@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { BIN, CHROME, ROOT, cdp, freePort, startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 test(

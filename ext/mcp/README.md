@@ -63,4 +63,4 @@ curl -s http://127.0.0.1:8080/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"studio_catalog","arguments":{"ext":"lyrics"}}}'
 ```
 
-Tests need no hub: `node --test ext/mcp/test`.
+Tests need no hub: `node test/run.mjs ext/mcp/test`.

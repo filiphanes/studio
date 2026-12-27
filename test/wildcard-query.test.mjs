@@ -3,7 +3,7 @@
  * read, and never runs one that acts. `GET /**` on the REST port matches hub/ext/reload too, which takes an empty
  * payload and restarts every extension.
  *
- *   HUB_BIN=dist/studio-agent node --test test/wildcard-query.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/wildcard-query.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

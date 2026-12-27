@@ -1,7 +1,7 @@
 /**
  * Groups of parts of fixtures in headless Chromium against a real hub and dmx-host: a tile selects just the parts of its
  * group, a fader of the Programmer writes only them, ＋ stores them again, and the Inspector has a line as one table row.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/groups-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/groups-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

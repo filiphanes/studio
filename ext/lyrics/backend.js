@@ -14,9 +14,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { fail } from '../../public/codes.js';
-import { fold } from '../../public/util.js';
-import { resolveWithin } from '../../sdk/node/files.js';
+import { fail } from '@studio/codes';
+import { fold } from '@studio/util';
+import { resolveWithin } from '@studio/node/files';
 import { firstIndex, followVerse, isEmpty } from './follow.js';
 import { detectFormat, isPlain, readSong, toSections, toText } from './format.js';
 import { emptySong, retitleSong, rewriteSong } from './write.js';
@@ -177,7 +177,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   };
 
   // ── program state: parameters in, the live record out ──
-  let current = (await kv.get('lyrics/current').catch(() => null)) ?? null; // before the replay: read the storage
+  let current = (await kv.fetch('lyrics/current').catch(() => null)) ?? null; // before the replay: read the storage
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   // The live verse as HTML in a file another program reads (`config.mirrorFile`; relative to the hub's home).

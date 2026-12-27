@@ -21,15 +21,14 @@ export const wireKey = (node, key) => (typeof key === 'string' && key.startsWith
 /** A wire key as playout names it: `gst/<node>/<rest>` → `gst/<rest>`. */
 export const localKey = (node, key) => (typeof key === 'string' && key.startsWith(`gst/${node}/`) ? `gst/${key.slice(node.length + 5)}` : key);
 
-/** A KV client (`get`, `put`, `set`, `delete`, `keys`, `watch`) that speaks node-relative gst keys. */
+/** A backend's KV client (`fetch`, `put`, `delete`, `keys`, `watch`) that speaks node-relative gst keys. */
 export function nodeKv(kv, node) {
   const wire = (key) => wireKey(node, key);
   const local = (key) => localKey(node, key);
   return {
     ...kv,
-    get: (key, ...rest) => kv.get(wire(key), ...rest),
+    fetch: (key) => kv.fetch(wire(key)),
     put: (key, ...rest) => kv.put(wire(key), ...rest),
-    set: (key, ...rest) => kv.set(wire(key), ...rest),
     delete: (key, ...rest) => kv.delete(wire(key), ...rest),
     keys: async (pattern) => (await kv.keys(wire(pattern))).map(local),
     watch: (pattern, fn, ...rest) => kv.watch(wire(pattern), (key, ...args) => fn(local(key), ...args), ...rest),

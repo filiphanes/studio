@@ -2,12 +2,12 @@
  * The pure parts: the WING's byte codec against the examples "WING Remote Protocols" V3.0.5-1 prints, its names in ours, and the
  * model every desk shares.
  *
- *   node --test ext/audio/test/audio-lib.test.mjs
+ *   node test/run.mjs ext/audio/test/audio-lib.test.mjs
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { panelQuery, readPanelQuery } from '../../../public/panel-url.js';
+import { panelQuery, readPanelQuery } from '@studio/panel-url';
 import { qrMatrix } from '../lib/qr.js';
 import { broadcastAddresses, parseAddress } from '../backend.js';
 import { bandsOf, curve, hzToPosition, shapeOf } from '../lib/eq.js';

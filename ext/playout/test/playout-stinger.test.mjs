@@ -2,7 +2,7 @@
  * Stinger planning: the record, its validation, the cut-point rule and the take
  * plan. Pure: no hub, no Zenoh and no clock, so the timing rules are checked on fixed durations.
  *
- *   node --test ext/playout/test/playout-stinger.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-stinger.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

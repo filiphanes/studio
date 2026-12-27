@@ -2,12 +2,12 @@
  * The contribution point `playout.sampler`: which samplers run for the records of another extension, what they read, and
  * that an input runs while one reads it.
  *
- *   node --test ext/playout/test/playout-samplers.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-samplers.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { matchKey } from '../../../public/keyexpr.js';
+import { matchKey } from '@studio/keyexpr';
 import { createDerive, desiredKeys } from '../server/derive.js';
 import { createSamplers, entriesOf, samplerOf } from '../server/samplers.js';
 
@@ -113,12 +113,9 @@ test('derive writes the sampler of a channel or an input that is there, and remo
   let writes = 0;
   const kv = {
     keys: async (p) => [...store.keys()].filter((k) => matchKey(p, k)),
-    get: async (k) => store.get(k),
+    fetch: async (k) => store.get(k),
     put: async (k, v) => (writes++, store.set(k, v)),
-    write: async (k, v) => (writes++, store.set(k, v)),
     delete: async (k) => store.delete(k),
-    remove: async (k) => store.delete(k),
-    set: async (k, v) => (writes++, store.set(k, v)),
   };
   const derive = createDerive(kv, {});
   await derive.sync(snapshot, { samplers });

@@ -2,7 +2,7 @@
  * Effects in headless Chromium against a real hub and dmx-host, on a small rig (a dimmer, an RGB spot and an RGBWA+UV
  * one): ＋ makes a ready-made effect that moves the output, stopping leaves it untouched, the Inspector edits all
  * channels or one, a cue starts and stops the effects it names.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/effects-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/effects-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -187,7 +187,7 @@ export function createExtendContext({ shell, layoutScope }) {
     // coalesces a fast control (a fader); `merge` sends only the fields to change (an owned key); an undefined
     // value deletes the key. `along` names the others that its owner deletes with it, for the undo (public/undo.js).
     const write = (key, value, { latest = false, merge, create, along, message } = {}) => {
-      const done = value === undefined ? scope.kv.delete(key, { along }) : latest ? scope.kv.set(key, value) : scope.kv.put(key, value, { merge, create, along });
+      const done = value === undefined ? scope.kv.delete(key, { along }) : scope.kv.put(key, value, { latest, merge, create, along });
       return done.then(
         (reply) => reply,
         (err) => (toast(typeof message === 'function' ? message(err) : (message ?? err.message), 'error'), null),
@@ -225,6 +225,10 @@ export function createExtendContext({ shell, layoutScope }) {
       },
       get status() {
         return backendRecord;
+      },
+      /** The machines where an instance of the extension runs (their agents' names), sorted. */
+      get machines() {
+        return Object.entries(backendRecord?.agents ?? {}).filter(([, rec]) => rec?.status === 'running').map(([agent]) => agent).sort();
       },
       onChange(fn) {
         backendListeners.add(fn);
@@ -273,6 +277,12 @@ export function createExtendContext({ shell, layoutScope }) {
       shell,
       // The layout's selection (public/selection.js): listeners are released with the panel.
       selection: scopedSelection(selectionFor(layoutScope()), (fn) => ctx.addDisposer(fn)),
+      /** fn(id, change) for every change of an extension (public/extensions.js); released with the panel. */
+      onExtensionsChange: (fn) => {
+        const off = onExtensionsChange(fn);
+        ctx.addDisposer(off);
+        return off;
+      },
       mountView: (el, entry, arg) => mountView(ctx, el, entry, arg),
       openView: (el, mount) => openView(ctx, el, def.extension, mount),
     });

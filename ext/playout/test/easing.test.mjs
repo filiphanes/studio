@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { EASINGS, ease } from '../easing.js';
-import { mediaElapsed, mediaEnded, mediaLimit } from '../../../public/media-channel.js';
+import { mediaElapsed, mediaEnded, mediaLimit } from '@studio/media-channel';
 
 const vectors = (name) => JSON.parse(readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'));
 

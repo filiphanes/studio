@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { EASINGS, ease } from '../easing.js';
-import { mediaElapsed, mediaEnded, mediaLimit } from '../../../public/media-channel.js';
+import { mediaElapsed, mediaEnded, mediaLimit } from '@studio/media-channel';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 

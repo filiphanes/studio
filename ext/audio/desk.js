@@ -28,7 +28,7 @@
  *                              mix and nobody else's channels
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { fail } from '../../public/codes.js';
+import { fail } from '@studio/codes';
 import { SHAPES, partOf } from './lib/parts.js';
 import { METERING, PATCH, RTA, check, deskKey, hasStrip, meterFrame, mirrorOf, ofDesk, opens, parseStrip, stripOf, took, withVcas } from './lib/model.js';
 import { createVcas } from './vcas.js';
@@ -119,7 +119,7 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
       return got;
     },
   });
-  vcas.start();
+  const ready = params.start().then(() => vcas.start()); // the desk's stored values are known
 
   const readAll = (desk) => desk.sync([...new Set([...core, ...extra, ...[...open.values()].flatMap((o) => [...o.params])])]);
 
@@ -192,6 +192,7 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
 
   /** Keeps `address` connected until `signal`: every attempt is a new session that starts by reading the desk. */
   async function follow(driver, { host, port }, signal) {
+    await ready;
     const known = { type: driver.type, address: port === driver.port ? host : `${host}:${port}` };
     let attempt = 0;
     let error = '';

@@ -1078,14 +1078,15 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
   let node;
   let set;
   const ui = p['x-ui'] ?? {};
-  // A text or file field that names a search endpoint (`x-ui.suggest`) autocompletes from its owner. With
-  // `x-ui.pick` what is typed is only a search: the value changes when a result is picked, or when a full path (with a
+  // A text or file field that names a search endpoint (`x-ui.suggest`) autocompletes from its owner. Named as
+  // `x-ui.pick`, what is typed is only a search: the value changes when a result is picked, or when a full path (with a
   // `pattern`: a text it takes) is entered.
-  const suggests = typeof ui.suggest === 'string' && !!ui.suggest && typeof suggest === 'function' && !disabled && !isReadOnly(p);
+  const search = ui.pick ?? ui.suggest;
+  const suggests = typeof search === 'string' && !!search && typeof suggest === 'function' && !disabled && !isReadOnly(p);
   const textField = () => {
     const attrs = { id, class: cls.input, placeholder: placeholder || null };
     let field;
-    if (suggests && ui.pick === true) field = pickField(attrs, { emit, labelOf: labelOf ?? undefined, accept: p.pattern ? (text) => new RegExp(p.pattern).test(text) : isFullPath });
+    if (suggests && ui.pick) field = pickField(attrs, { emit, labelOf: labelOf ?? undefined, accept: p.pattern ? (text) => new RegExp(p.pattern).test(text) : isFullPath });
     else {
       // An address (`format: "uri"`) is one value: half of it names another place, so it is taken on Enter or on leaving.
       const address = p.format === 'uri' ? { inputmode: 'url', autocapitalize: 'none', autocorrect: 'off' } : null;
@@ -1095,7 +1096,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     // Lazily, like the menus below: schema-form is imported by Node tests too, where ui-kit cannot resolve.
     if (suggests)
       import('./ui-kit.js').then(({ autocomplete }) =>
-        autocomplete(field.el, async (q) => (await suggest(ui.suggest, q)).map((it) => ({ ...it, current: !q && !it.disabled && field.holds?.(it.value) })), { query: field.query, limit: Infinity, onPick: (it) => field.pick(it.value) }),
+        autocomplete(field.el, async (q) => (await suggest(search, q)).map((it) => ({ ...it, current: !q && !it.disabled && field.holds?.(it.value) })), { query: field.query, limit: Infinity, onPick: (it) => field.pick(it.value) }),
       );
     return field;
   };
@@ -1252,7 +1253,7 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
 }
 
 /**
- * The `suggest` option for schema forms: a debounced request to the endpoint a field names (`x-ui.suggest`),
+ * The `suggest` option for schema forms: a debounced request to the endpoint a field names (`x-ui.suggest` or `x-ui.pick`),
  * `{ q, limit }` → `{ items: [{ value, label?, hint?, title?, icon? }] }`. `request` is a panel's `ctx.bus.request`;
  * `labels` are the texts for an empty answer and an unreachable owner. An empty field asks too (`q: ""`): the owner
  * may offer what there is. An endpoint without an `@` is a key pattern (`channel/media/*`): the records it matches are
@@ -1603,14 +1604,14 @@ export function recordForm(schema, value, opts = {}) {
   };
 
   /**
-   * Two number properties shown as one row (pairEditor): `x-ui.rangeEnd: "<key>"` on the low end of a range,
-   * `x-ui.xy: "<key>"` on the x of a point. The row is labelled `x-ui.pairTitleKey` (a locale key), else both
+   * Two number properties shown as one row (pairEditor): `x-ui.pair: { range: "<key>" }` on the low end of a range,
+   * `{ xy: "<key>" }` on the x of a point. The row is labelled by the pair's `titleKey`, else both
    * short labels ("In point – Out point", "X / Y").
    */
   const pairOf = (p, props) => {
-    const ui = p?.['x-ui'] ?? {};
-    const kind = typeof ui.rangeEnd === 'string' ? 'range' : typeof ui.xy === 'string' ? 'xy' : null;
-    const other = kind === 'range' ? ui.rangeEnd : kind === 'xy' ? ui.xy : null;
+    const pair = p?.['x-ui']?.pair;
+    const kind = ['range', 'xy'].find((k) => typeof pair?.[k] === 'string');
+    const other = pair?.[kind];
     if (!kind || opts.several || !props.some(([k]) => k === other)) return null;
     return { kind, other };
   };
@@ -1634,7 +1635,7 @@ export function recordForm(schema, value, opts = {}) {
       onChange: (which, v) => emit(which === 'a' ? pathA : pathB, v),
     });
     const sep = kind === 'range' ? ' – ' : ' / ';
-    const label = p['x-ui']?.pairTitleKey && t ? t(p['x-ui'].pairTitleKey) : `${shortFieldLabel(p, key, t)}${sep}${shortFieldLabel(q, other, t)}`;
+    const label = p['x-ui'].pair.titleKey && t ? t(p['x-ui'].pair.titleKey) : `${shortFieldLabel(p, key, t)}${sep}${shortFieldLabel(q, other, t)}`;
     return { pair, label, pathA, pathB };
   };
 
@@ -1761,7 +1762,7 @@ export function recordForm(schema, value, opts = {}) {
           continue;
         }
       }
-      if (p['x-ui']?.whenSet === true && !opts.several) {
+      if (p['x-ui']?.visibleWhen === 'set' && !opts.several) {
         const slot = el('div', { class: 'sf-slot' });
         const set = slots(slot, path, () => p);
         const only = (o) => set(fieldOf(o, key) == null ? {} : { [key]: fieldOf(o, key) }, o);
@@ -1773,7 +1774,7 @@ export function recordForm(schema, value, opts = {}) {
       const { node, shown } = field(key, p, fieldOf(obj, key), path, obj, required.has(key));
       nodes.set(key, node);
       const visibleWhen = p['x-ui']?.visibleWhen;
-      const when = visibleWhen && typeof visibleWhen === 'object' ? visibleWhen : null;
+      const when = isObj(visibleWhen) || Array.isArray(visibleWhen) ? visibleWhen : null;
       if (when || opts.shows) conditional.push({ el: shown, key, path, s, when });
       place(p, shown);
     }

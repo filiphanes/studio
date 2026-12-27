@@ -232,8 +232,8 @@
       "properties": {
         "order": {
           "type": "number",
+          "readOnly": true,
           "x-ui": {
-            "readOnly": true,
             "order": 0
           }
         },
@@ -260,8 +260,8 @@
         },
         "parent": {
           "type": "string",
+          "readOnly": true,
           "x-ui": {
-            "readOnly": true,
             "order": 0
           }
         },
@@ -428,7 +428,7 @@
         ]
       }
     },
-    "previous": {
+    "prev": {
       "input": {
         "type": [
           "string",

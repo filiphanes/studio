@@ -67,8 +67,8 @@ export const commandSchemaFor = (id) => matchSchema(entries, 'command', id);
 export const busSchemaFor = (key) => matchSchema(entries, 'bus', key);
 
 /**
- * Read-only records that declare link values (`x-ui.link`) and/or a visibility value
- * (`x-ui.visibility`): the live outputs another extension can follow, such as `lyrics/live` or
+ * Read-only records that declare link values (`x-ui.link: true`) and/or a visibility value
+ * (`x-ui.link: "visible"`): the live outputs another extension can follow, such as `lyrics/live` or
  * `media/*\/live`. The owner declares which fields are useful links; a consumer never hard-codes them.
  */
 export const linkRecords = () => linkableRecords(entries);

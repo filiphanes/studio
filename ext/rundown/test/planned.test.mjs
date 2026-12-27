@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTimeOfDay } from '../../../public/schema-form.js';
+import { parseTimeOfDay } from '@studio/schema-form';
 import { nextPlanned, plannedCues } from '../planned.js';
 
 const at = (y, mo, d, h = 0, m = 0, s = 0) => new Date(y, mo - 1, d, h, m, s).getTime();

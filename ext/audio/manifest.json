@@ -99,13 +99,11 @@
       "properties": {
         "name": {
           "type": "string",
-          "maxLength": 40,
-          "titleKey": "schemas.desk.name"
+          "maxLength": 40
         },
         "order": {
           "type": "integer",
-          "default": 0,
-          "titleKey": "schemas.desk.order"
+          "default": 0
         },
         "type": {
           "type": "string",
@@ -132,8 +130,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "titleKey": "schemas.desk.address",
-          "descriptionKey": "schemas.desk.address.description"
+          "titleKey": "schemas.desk.address"
         }
       },
       "required": [
@@ -148,12 +145,10 @@
       "properties": {
         "name": {
           "type": "string",
-          "maxLength": 40,
-          "titleKey": "schemas.preset.name"
+          "maxLength": 40
         },
         "desk": {
-          "type": "string",
-          "titleKey": "schemas.preset.desk"
+          "type": "string"
         },
         "values": {
           "type": "object",
@@ -179,8 +174,7 @@
             "syncing",
             "online",
             "offline"
-          ],
-          "titleKey": "schemas.status.state"
+          ]
         },
         "type": {
           "type": "string",
@@ -191,28 +185,22 @@
           "titleKey": "schemas.desk.address"
         },
         "name": {
-          "type": "string",
-          "titleKey": "schemas.status.name"
+          "type": "string"
         },
         "model": {
-          "type": "string",
-          "titleKey": "schemas.status.model"
+          "type": "string"
         },
         "firmware": {
-          "type": "string",
-          "titleKey": "schemas.status.firmware"
+          "type": "string"
         },
         "serial": {
-          "type": "string",
-          "titleKey": "schemas.status.serial"
+          "type": "string"
         },
         "locked": {
-          "type": "boolean",
-          "titleKey": "schemas.status.locked"
+          "type": "boolean"
         },
         "error": {
-          "type": "string",
-          "titleKey": "schemas.status.error"
+          "type": "string"
         }
       }
     },
@@ -228,14 +216,12 @@
         },
         "mix": {
           "type": "string",
-          "titleKey": "schemas.about.mix",
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "strips": {
           "type": "object",
-          "titleKey": "schemas.about.strips",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -243,17 +229,16 @@
                 "type": "integer",
                 "titleKey": "schemas.about.count",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "numbers": {
                 "type": "array",
-                "titleKey": "schemas.about.numbers",
                 "items": {
                   "type": "integer"
                 },
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "has": {
@@ -264,12 +249,10 @@
                 }
               },
               "detail": {
-                "type": "boolean",
-                "titleKey": "schemas.about.detail"
+                "type": "boolean"
               },
               "sends": {
                 "type": "object",
-                "titleKey": "schemas.about.sends",
                 "additionalProperties": {
                   "type": "array",
                   "items": {
@@ -277,14 +260,13 @@
                   }
                 },
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               },
               "silencedBy": {
                 "type": "string",
-                "titleKey": "schemas.about.silencedBy",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               }
             }
@@ -292,7 +274,6 @@
         },
         "effects": {
           "type": "object",
-          "titleKey": "schemas.about.effects",
           "properties": {
             "count": {
               "type": "integer",
@@ -300,14 +281,12 @@
             },
             "names": {
               "type": "object",
-              "titleKey": "schemas.about.names",
               "additionalProperties": {
                 "type": "string"
               }
             },
             "takes": {
               "type": "object",
-              "titleKey": "schemas.about.takes",
               "additionalProperties": {
                 "type": "array",
                 "items": {
@@ -317,22 +296,20 @@
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "patches": {
           "type": "array",
-          "titleKey": "schemas.about.patches",
           "items": {
             "type": "string"
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "groups": {
           "type": "object",
-          "titleKey": "schemas.about.groups",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -342,32 +319,27 @@
               },
               "strips": {
                 "type": "string",
-                "titleKey": "schemas.about.groupStrips",
                 "x-ui": {
-                  "whenSet": true
+                  "visibleWhen": "set"
                 }
               }
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "rta": {
           "type": "object",
-          "titleKey": "schemas.about.rta",
           "properties": {
             "bands": {
-              "type": "integer",
-              "titleKey": "schemas.about.bands"
+              "type": "integer"
             },
             "from": {
-              "type": "number",
-              "titleKey": "schemas.about.from"
+              "type": "number"
             },
             "to": {
-              "type": "number",
-              "titleKey": "schemas.about.to"
+              "type": "number"
             },
             "has": {
               "type": "array",
@@ -378,42 +350,36 @@
             },
             "kinds": {
               "type": "array",
-              "titleKey": "schemas.about.kinds",
               "items": {
                 "type": "string"
               }
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         },
         "colors": {
           "type": "array",
-          "titleKey": "schemas.about.colors",
           "items": {
             "type": "string"
           }
         },
         "scenes": {
           "type": "object",
-          "titleKey": "schemas.about.scenes",
           "properties": {
             "min": {
-              "type": "integer",
-              "titleKey": "schemas.about.min"
+              "type": "integer"
             },
             "max": {
-              "type": "integer",
-              "titleKey": "schemas.about.max"
+              "type": "integer"
             },
             "names": {
-              "type": "boolean",
-              "titleKey": "schemas.about.sceneNames"
+              "type": "boolean"
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         }
       }
@@ -425,16 +391,13 @@
       "titleKey": "schemas.scenes",
       "properties": {
         "show": {
-          "type": "string",
-          "titleKey": "schemas.scenes.show"
+          "type": "string"
         },
         "index": {
-          "type": "integer",
-          "titleKey": "schemas.scenes.index"
+          "type": "integer"
         },
         "active": {
-          "type": "string",
-          "titleKey": "schemas.scenes.active"
+          "type": "string"
         },
         "list": {
           "type": "array",
@@ -450,8 +413,7 @@
                 "titleKey": "schemas.status.name"
               }
             }
-          },
-          "titleKey": "schemas.scenes.list"
+          }
         }
       }
     },
@@ -496,24 +458,20 @@
       "properties": {
         "name": {
           "type": "string",
-          "maxLength": 40,
-          "titleKey": "schemas.layer.name"
+          "maxLength": 40
         },
         "order": {
           "type": "number",
-          "default": 0,
-          "titleKey": "schemas.layer.order"
+          "default": 0
         },
         "strips": {
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "titleKey": "schemas.layer.strips"
+          }
         },
         "to": {
-          "type": "string",
-          "titleKey": "schemas.layer.to"
+          "type": "string"
         }
       },
       "required": [
@@ -526,40 +484,34 @@
       "titleKey": "schemas.balance",
       "properties": {
         "desk": {
-          "type": "string",
-          "titleKey": "schemas.balance.desk"
+          "type": "string"
         },
         "levels": {
           "type": "object",
-          "titleKey": "schemas.balance.levels",
           "additionalProperties": {
             "type": "number"
           }
         },
         "muted": {
           "type": "array",
-          "titleKey": "schemas.balance.muted",
           "items": {
             "type": "integer"
           }
         },
         "base": {
           "type": "object",
-          "titleKey": "schemas.balance.base",
           "additionalProperties": {
             "type": "number"
           }
         },
         "at": {
           "type": "object",
-          "titleKey": "schemas.balance.at",
           "additionalProperties": {
             "type": "number"
           }
         },
         "held": {
           "type": "array",
-          "titleKey": "schemas.balance.held",
           "items": {
             "type": "string"
           }
@@ -638,7 +590,7 @@
         ]
       }
     },
-    "dcaMute": {
+    "muteDca": {
       "input": {
         "type": "object",
         "properties": {
@@ -652,7 +604,6 @@
           },
           "n": {
             "type": "integer",
-            "titleKey": "schemas.command.dca",
             "minimum": 1,
             "maximum": 16
           },
@@ -681,17 +632,13 @@
           },
           "name": {
             "type": "string",
-            "titleKey": "schemas.command.scene",
-            "descriptionKey": "schemas.command.scene.description",
             "x-ui": {
               "suggest": "audio/@scenes"
             }
           },
           "index": {
             "type": "integer",
-            "minimum": 0,
-            "titleKey": "schemas.command.sceneIndex",
-            "descriptionKey": "schemas.command.sceneIndex.description"
+            "minimum": 0
           }
         }
       }
@@ -711,7 +658,6 @@
           "preset": {
             "type": "string",
             "minLength": 1,
-            "titleKey": "schemas.command.preset",
             "x-ui": {
               "suggest": "audio/@presets"
             }
@@ -719,8 +665,6 @@
           "strip": {
             "type": "string",
             "pattern": "^(ch|aux|fx|grp|bus|fxs|main|mtx|rack)/[1-9][0-9]*$",
-            "titleKey": "schemas.command.strip",
-            "descriptionKey": "schemas.command.strip.description",
             "x-ui": {
               "suggest": "audio/@strips"
             }
@@ -750,7 +694,7 @@
         }
       }
     },
-    "scenePrevious": {
+    "scenePrev": {
       "input": {
         "type": [
           "object",

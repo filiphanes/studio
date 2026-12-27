@@ -22,9 +22,11 @@ const nameOf = (port) => port.replace(/\s+MIDI(\s+(Port|In|\d+))*$/i, '') || por
 export function mount(el, ctx) {
   ctx.ui.injectCss('midi-panel', CSS);
   const t = ctx.t;
-  const devices = new Map(); // id → record
-  const statuses = new Map(); // machine → midi/<machine>/status
-  let backend = ctx.backend.status;
+  const devices = ctx.kv.map(`${DEVICES}*`, () => render()); // id → record
+  const statuses = ctx.kv.map('midi/*/status', () => {
+    renderNotice();
+    render();
+  }); // machine → midi/<machine>/status
 
   const notice = div();
   const list = div({ class: 'sc-list' });
@@ -40,11 +42,7 @@ export function mount(el, ctx) {
   );
 
   // ── the machines ──
-  const machines = () =>
-    Object.entries(backend?.agents ?? {})
-      .filter(([, rec]) => rec?.status === 'running')
-      .map(([agent]) => agent)
-      .sort();
+  const machines = () => ctx.backend.machines;
   /** A machine's live state, while its instance runs. */
   const statusOf = (machine) => (machines().includes(machine) ? statuses.get(machine) : undefined);
   const stateOf = (id, record) => {
@@ -155,28 +153,9 @@ export function mount(el, ctx) {
   list.addEventListener('focusout', () => queueMicrotask(render));
 
   // ── wiring ──
-  const offDevices = ctx.kv.watch(`${DEVICES}*`, (key, value) => {
-    const id = key.slice(DEVICES.length);
-    if (value === undefined) devices.delete(id);
-    else devices.set(id, value);
-    render();
-  });
-  const offStatus = ctx.kv.watch('midi/*/status', (key, value) => {
-    const machine = key.split('/')[1];
-    if (value === undefined) statuses.delete(machine);
-    else statuses.set(machine, value);
+  ctx.backend.onChange(() => {
     renderNotice();
     render();
-  });
-  const offBackend = ctx.backend.onChange((_up, record) => {
-    backend = record;
-    renderNotice();
-    render();
-  });
-  ctx.addDisposer(() => {
-    offDevices();
-    offStatus();
-    offBackend?.();
   });
   renderNotice();
   render();

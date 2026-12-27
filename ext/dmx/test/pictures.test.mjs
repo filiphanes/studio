@@ -2,7 +2,7 @@
  * The pictures of show objects in headless Chromium against a real hub and dmx-host: a table cell shows the picture and
  * nothing else, the edit gesture opens the picker (search, sets, upload, no image), the Inspector opens the same one, a gobo
  * wheel takes gobos only, and every gobo lets light through on the Stage.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/pictures.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/pictures.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -801,25 +801,35 @@ export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
  * inlineEdit(host): rename in place, no dialog. Replaces `host`'s children with an input;
  * Enter or blur commits (onCommit only when the value actually changed), Escape cancels.
  * Keys stay inside the input (stopPropagation) so row and panel handlers don't react mid-edit.
+ * A host that cannot hold an input (a select, a button) is hidden meanwhile and the input stands beside it: `instead`, the
+ * input's class. `proposal` is the text to begin with where that is not the `value`: a name for something new, taken as it is.
  * `label` names the input for a screen reader. `onEnd(byKey)` runs once the input is gone, committed or not: a list that
  * must not be drawn again while a name is typed goes on from there; `byKey`: Enter or Escape, not a blur.
  */
-export function inlineEdit(host, { value = '', onCommit, onEnd, label = '', placeholder = null, allowEmpty = false } = {}) {
-  if (!host || host.querySelector('input')) return;
+export function inlineEdit(host, { value = '', onCommit, onEnd, label = '', placeholder = null, allowEmpty = false, instead = '', proposal = value } = {}) {
+  if (!host || host.hidden || host.querySelector('input')) return;
   const prev = [...host.childNodes];
   const input = document.createElement('input');
-  input.className = 'inline-edit';
-  input.value = value ?? '';
+  input.className = instead || 'inline-edit';
+  input.value = proposal ?? '';
   if (placeholder != null) input.placeholder = placeholder;
   if (label) input.setAttribute('aria-label', label);
   input.spellcheck = false;
-  host.replaceChildren(input);
+  if (instead) {
+    host.before(input);
+    host.hidden = true;
+  } else host.replaceChildren(input);
   input.focus();
+  if (instead) input.select();
   let done = false;
   const finish = (commit, byKey = false) => {
     if (done) return;
     done = true;
-    host.replaceChildren(...prev);
+    if (instead) {
+      input.remove();
+      host.hidden = false;
+      if (byKey) host.focus();
+    } else host.replaceChildren(...prev);
     const v = input.value.trim();
     if (commit && (v || allowEmpty) && v !== value) onCommit?.(v);
     onEnd?.(byKey);
@@ -1215,33 +1225,7 @@ export function channelPicker(
 
   /** Rename in place: the header select swaps for an input until Enter/Escape (the form the OGraf panel uses). */
   function defaultRename(rec) {
-    const el = select.el;
-    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: nameOf(rec), spellcheck: false, 'aria-label': labels.renamePrompt ?? labels.rename ?? 'Name' });
-    el.before(input);
-    el.hidden = true;
-    input.focus();
-    input.select();
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim();
-      input.remove();
-      el.hidden = false;
-      el.focus();
-      if (commit && name && name !== nameOf(rec)) write(rec.id, { name });
-    };
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        finish(true);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        finish(false);
-      }
-    });
-    input.addEventListener('blur', () => finish(true));
+    inlineEdit(select.el, { instead: 'sc-input grow', value: nameOf(rec), label: labels.renamePrompt ?? labels.rename ?? 'Name', onCommit: (name) => write(rec.id, { name }) });
   }
 
   function defaultRemove(rec) {

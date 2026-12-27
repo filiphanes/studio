@@ -2,7 +2,7 @@
  * A list draws its rows again only when what is in them changed: a step of the show, a keystroke or another
  * extension's texts restyle the rows that are there. A row drawn again loses its focus, its hover and an open field.
  *
- *   node --test test/redraws.test.mjs
+ *   node test/run.mjs test/redraws.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

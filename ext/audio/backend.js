@@ -15,7 +15,7 @@
 import dgram from 'node:dgram';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fail } from '../../public/codes.js';
+import { fail } from '@studio/codes';
 import { createDesk } from './desk.js';
 import { DRIVERS } from './drivers/index.js';
 import { RACK, detailed, ofDesk, stripLabel } from './lib/model.js';
@@ -42,7 +42,7 @@ export function broadcastAddresses(interfaces = os.networkInterfaces()) {
   return [...out];
 }
 
-export async function activate({ bus, kv, params, channels, commands, log, warn }) {
+export async function activate({ bus, kv, params, commands, log, warn }) {
   const records = new Map(); // id → its record
   const desks = new Map(); // id → its desk (desk.js)
 
@@ -138,7 +138,7 @@ export async function activate({ bus, kv, params, channels, commands, log, warn 
     return { schema };
   });
 
-  const presets = async () => [...(await kv.getAll(`${PRESETS}*`)).values()];
+  const presets = async () => [...(await kv.fetchAll(`${PRESETS}*`)).values()];
   /** Serves a text field's search: `list(desk)` → items { value, label? }, of the desk the edited value names. */
   const completes = (endpoint, list) =>
     bus.serve(endpoint, async (query) => {
@@ -164,7 +164,7 @@ export async function activate({ bus, kv, params, channels, commands, log, warn 
 
   await commands.registerAll({
     muteGroup: (arg) => deskFor(arg).mute('mgrp', arg.n, arg.mute),
-    dcaMute: (arg) => deskFor(arg).mute('dca', arg.n, arg.mute),
+    muteDca: (arg) => deskFor(arg).mute('dca', arg.n, arg.mute),
     sceneRecall: (arg) =>
       deskFor(arg).recall(({ list }, { min, max, names }) => {
         const { name, index } = arg ?? {};
@@ -182,15 +182,13 @@ export async function activate({ bus, kv, params, channels, commands, log, warn 
       if (refused.length && !count) throw fail('failed', `the desk took nothing of preset ${preset}`);
     },
     sceneNext: step(1),
-    scenePrevious: step(-1),
+    scenePrev: step(-1),
   });
 
-  await params.start();
-  const offDesks = channels.watch(onDesk);
-  await offDesks.ready;
+  params.on('channel/audio/*', (record, { key }) => onDesk(key.split('/')[2], record));
+  await params.start(); // brings up the desks
 
   return async () => {
-    offDesks();
     stopDiscover();
     stopSchema();
     for (const stop of stopSearches) stop();

@@ -1,7 +1,7 @@
 /** Groups in the running engine: a slideshow plays beside the show, GO steps through a group, one fires all at once. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
 const PIC = '/files/ograf/media/';
@@ -83,7 +83,7 @@ test('groups: a playlist goes on by itself beside GO, is paused, stepped and tak
   assert.equal(now(), 'p2.png');
   await run('next');
   await until1('p1.png');
-  await run('previous', 'g');
+  await run('prev', 'g');
   await until1('p2.png');
   await wait(1400);
   assert.equal(now(), 'p2.png', 'still paused');

@@ -7,7 +7,9 @@
  *   remove(p)           to the trash; the reply's `trash` is the id for
  *   restore(p, trash)   putting it back, for a day
  *   rename(p, name)     a new name in the same folder (the hub refuses a move or an existing name)
+ *   list(dir)           [{ name, path, type, size, mtime, url }] of a folder, from every agent of the show
  *   onChange(fn({ op, path }))   every change in this namespace (the event event/<id>/file)
+ *   in(ns)              the same for another namespace, with what the hub lets every client do there
  *
  * Writes and deletions go through the hub's /files API (public/files.js, the same client panels use), so the rules
  * live in one place, the hub: size limit, hidden names refused, and the event/<id>/file event. The backend sends
@@ -19,7 +21,7 @@ import { createFiles } from '../../public/files.js';
 import { pathOf } from '../../public/util.js';
 
 export function backendFiles(namespace, { root, hub, bus, token = process.env.STUDIO_FILES_TOKEN }) {
-  const http = createFiles(namespace, { bus, base: hub, headers: token ? { 'x-studio-files-token': token } : {} });
+  const http = createFiles(namespace, { bus, base: hub ?? '', headers: token ? { 'x-studio-files-token': token } : {} });
   const dir = path.join(root, namespace);
   const segments = (rel = '') => {
     const segs = String(rel).replaceAll('\\', '/').split('/').filter((s) => s && s !== '.');
@@ -33,7 +35,9 @@ export function backendFiles(namespace, { root, hub, bus, token = process.env.ST
     remove: (rel) => http.remove(rel),
     restore: (rel, trash) => http.restore(rel, trash),
     rename: (rel, name) => http.rename(rel, name),
+    list: (rel) => http.list(rel),
     onChange: (fn) => http.onChange(fn),
+    in: (ns) => backendFiles(ns, { root, hub, bus, token: null }),
   });
 }
 

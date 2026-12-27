@@ -1,5 +1,5 @@
 /**
- * The SQ driver against a desk on loopback (fake-sq.mjs), through a real hub.   HUB_BIN=dist/studio-agent node --test ext/audio/test/sq.test.mjs
+ * The SQ driver against a desk on loopback (fake-sq.mjs), through a real hub.   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/sq.test.mjs
  */
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';

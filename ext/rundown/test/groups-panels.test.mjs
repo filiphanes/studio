@@ -2,7 +2,7 @@
  * Groups in the browser: pictures from the computer become a slideshow, folded away or reordered by a drag, driven from
  * the group's own row while GO goes on; and the Inspector shows a group's settings.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/rundown/test/groups-panels.test.mjs     (SHOTS=<dir> for screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/groups-panels.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

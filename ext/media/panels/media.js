@@ -8,7 +8,7 @@
 export const icon = 'media'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'browse';
 import { idFrom } from '@studio/keyexpr';
-import { contributions, onExtensionsChange } from '@studio/extensions';
+import { contributions } from '@studio/extensions';
 import {
   MEDIA_CHANNEL_KINDS,
   channelAccepts,
@@ -744,34 +744,15 @@ export function mount(el, ctx) {
     const ch = channel();
     if (!ch) return;
     // Rename in place: the channel select becomes an input until Enter/Escape.
-    const el = rsel.el;
-    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: ch.name, spellcheck: false, 'aria-label': t('renamePrompt') });
-    el.before(input);
-    el.hidden = true;
-    input.focus();
-    input.select();
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim().slice(0, 60);
-      input.remove();
-      el.hidden = false;
-      el.focus();
-      const current = channel();
-      if (commit && name && name !== ch.name && current?.id === ch.id) putChannel({ ...current, name });
-    };
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        finish(true);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        finish(false);
-      }
+    ctx.ui.inlineEdit(rsel.el, {
+      instead: 'sc-input grow',
+      value: ch.name,
+      label: t('renamePrompt'),
+      onCommit: (name) => {
+        const current = channel();
+        if (current?.id === ch.id) putChannel({ ...current, name: name.slice(0, 60) });
+      },
     });
-    input.addEventListener('blur', () => finish(true));
   };
   const setChannelKind = (kind) => {
     const ch = channel();
@@ -970,7 +951,7 @@ export function mount(el, ctx) {
   visible.observe(root);
 
   // Kernel: channel list (channel/media/<id>); the picker sorts by order, then name.
-  const instanceMap = new Map();
+  const instanceMap = ctx.kv.map('channel/media/*', () => refreshChannels());
   const setChannels = (list) => {
     const next = (Array.isArray(list) ? list : [])
       .filter((c) => c && typeof c.id === 'string' && c.id)
@@ -981,12 +962,6 @@ export function mount(el, ctx) {
     else renderGrid();
   };
   const refreshChannels = () => setChannels([...instanceMap].map(([id, rec]) => ({ ...rec, id })));
-  const offChannels = ctx.kv.watch('channel/media/*', (key, value) => {
-    const id = key.slice('channel/media/'.length);
-    if (value && typeof value === 'object') instanceMap.set(id, value);
-    else instanceMap.delete(id);
-    refreshChannels();
-  });
   // The channel watch may have replayed before the selector existed.
   if (channels.val.length) setChannels(channels.val);
 
@@ -1065,14 +1040,13 @@ export function mount(el, ctx) {
     offListReady = api?.ready ? ctx.bus.alive(api.ready, (_key, alive) => alive && loadLists()) : null; // a provider that starts after the panel
     loadLists();
   };
-  ctx.addDisposer(onExtensionsChange(bindPlaylistProvider));
+  ctx.onExtensionsChange(bindPlaylistProvider);
   bindPlaylistProvider();
   ctx.bus.on('status', (s) => s === 'online' && loadLists());
   ctx.addDisposer(() => {
     disposed = true;
     if (ticker) cancelAnimationFrame(ticker);
     ticker = 0;
-    offChannels?.();
     offFiles?.();
     liveOff?.();
     visible.disconnect();

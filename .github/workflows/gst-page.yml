@@ -82,7 +82,7 @@ jobs:
         run: make -C ext/gst/engine/page test
 
       - name: Drive a page
-        run: node --test --test-name-pattern=gst-page ext/gst/test/gst-page.test.mjs
+        run: node test/run.mjs --test-name-pattern=gst-page ext/gst/test/gst-page.test.mjs
 
       - name: Package
         if: inputs.package

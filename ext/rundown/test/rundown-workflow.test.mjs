@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, writeRundown } from '../store.js';
@@ -374,7 +374,7 @@ test('rundown.add: another panel adds a cue with no Rundown panel open, built fr
 });
 
 test('rundown files: lists live in files/rundown, at-end cues keep time, a looping list wraps, playlists are made', { timeout: 60_000 }, async (t) => {
-  const { parseRundown, serializeRundown } = await import('../../../public/rundown-format.js');
+  const { parseRundown, serializeRundown } = await import('@studio/rundown-format');
   const hub = await startHub({
     async prepare(home) {
       // A file from before the start, and a list only the persisted KV still has (from before files): both come in.

@@ -161,7 +161,7 @@ The server modules share one object, `og`: each adds its functions to it, and li
   opened late.
 - **Links:** the backend keeps an index from linked key to the sources that read it, rebuilt when a link is written, and applies
   deliveries once per frame, so a fader-driven link (60 writes/s) costs one pass and one update per source. OGraf does not derive values:
-  owners put linkable values, `visible` included, into their live records and mark them `x-ui.link` / `x-ui.visibility`, so a new
+  owners put linkable values, `visible` included, into their live records and mark them `x-ui.link`, so a new
   presenter needs no change here.
 - **Links to a channel's `#file`** are known by the shape of the key (`<ext>/<channel>/live`) or of the record (`file` plus
   `startedAt`/`itemKind`/`paused`), so a live record from any extension works and nothing knows the media extension's id or a list of

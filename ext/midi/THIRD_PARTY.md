@@ -19,6 +19,6 @@ itself.
 the workflow `node.yaml` of the repository above at the tag `v3.9.0`.
 
 **To update:** download the new package (`npm pack @julusian/midi@<version>`), compare both, copy the same files to
-`vendor/julusian-midi-<version>/`, change the path in `native.js` and here, and run `node --test ext/midi/test`.
+`vendor/julusian-midi-<version>/`, change the path in `native.js` and here, and run `node test/run.mjs ext/midi/test`.
 
 **On Linux** the binary needs the system's `libasound.so.2` (package `libasound2`, `libasound2t64` or `alsa-lib`).

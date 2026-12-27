@@ -1,4 +1,4 @@
-// The Stage panel's pure modules (node --test ext/dmx/test/stage.test.mjs): where fixtures hang, and what a fixture
+// The Stage panel's pure modules (node test/run.mjs ext/dmx/test/stage.test.mjs): where fixtures hang, and what a fixture
 // type's named channels make it do in the 3D view.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

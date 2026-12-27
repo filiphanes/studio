@@ -102,7 +102,7 @@ export function songSearch(ctx, { request = ctx.bus.request, t = ctx.t, limit = 
     });
 }
 
-const put = (ctx, key, value) => ctx.kv.put(key, value).catch((err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error'));
+const put = (ctx, key, value) => ctx.kv.write(key, value, { message: (err) => ctx.t('error', { error: err.message }) });
 
 export function lyrics(ctx) {
   ctx.ui.injectCss('lyrics-panels', CSS);

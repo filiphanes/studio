@@ -234,7 +234,7 @@ export function mount(el, ctx) {
   ctx.addDisposer(() => {
     disposed = true;
   });
-  ctx.addDisposer(ctx.backend.onChange(() => syncOnline()));
+  ctx.backend.onChange(() => syncOnline());
   ctx.addDisposer(
     followRoles(ctx.bus, (roles) => {
       crew = roles;

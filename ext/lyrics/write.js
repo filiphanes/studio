@@ -16,8 +16,8 @@
  *
  * retitleSong(raw, title, { stem, filename }) → { raw, stem }: the same for the title, which the last three formats hold.
  */
-import { fail } from '../../public/codes.js';
-import { fold } from '../../public/util.js';
+import { fail } from '@studio/codes';
+import { fold } from '@studio/util';
 import { alike } from './follow.js';
 import { detectFormat, escapeWords, readSong, toSections } from './format.js';
 

@@ -57,16 +57,13 @@
           "enum": [
             "listening",
             "error"
-          ],
-          "titleKey": "schemas.status.state"
+          ]
         },
         "port": {
-          "type": "integer",
-          "titleKey": "schemas.status.port"
+          "type": "integer"
         },
         "error": {
-          "type": "string",
-          "titleKey": "schemas.status.error"
+          "type": "string"
         }
       },
       "required": [
@@ -140,12 +137,10 @@
           },
           "address": {
             "type": "string",
-            "pattern": "^/",
-            "titleKey": "schemas.send.address"
+            "pattern": "^/"
           },
           "args": {
             "type": "array",
-            "titleKey": "schemas.send.args",
             "items": {
               "type": [
                 "number",
@@ -156,9 +151,7 @@
           },
           "types": {
             "type": "string",
-            "pattern": "^[ifshdTFNI]*$",
-            "titleKey": "schemas.send.types",
-            "descriptionKey": "schemas.send.types.description"
+            "pattern": "^[ifshdTFNI]*$"
           }
         },
         "required": [

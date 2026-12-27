@@ -81,9 +81,9 @@
  *           never stuck
  */
 import fs from 'node:fs/promises';
-import { renamedUrl } from '../../public/files.js';
-import { mediaKindOfFile } from '../../public/media-channel.js';
-import { DEFAULT_TRANSITION_MS, parseRundown, serializeRundown, wayInto } from '../../public/rundown-format.js';
+import { renamedUrl } from '@studio/files';
+import { mediaKindOfFile } from '@studio/media-channel';
+import { DEFAULT_TRANSITION_MS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
 import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, onAirOf, withTransition } from './cues.js';
@@ -91,10 +91,10 @@ import { groupOf, isGroup, isOn, lengthIn, nextIndex, seek, subcueFrom, subcuesO
 import { isPlannedTime, nextPlanned } from './planned.js';
 import { createRunning } from './running.js';
 import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, split } from './store.js';
-import { idFrom, isStateKey, ownerOf } from '../../public/keyexpr.js';
-import { formatTimeOfDay, isObj, same } from '../../public/util.js';
-import { resolveLink, splitLink } from '#link';
-import { followAgents, isLive } from '../../public/agent-records.js';
+import { idFrom, isStateKey, ownerOf } from '@studio/keyexpr';
+import { formatTimeOfDay, isObj, same } from '@studio/util';
+import { resolveLink, splitLink } from '@studio/link';
+import { followAgents, isLive } from '@studio/agent-records';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
 const COMMAND_TIMEOUT = 4000;
@@ -689,7 +689,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     await Promise.race([fired?.done, new Promise((resolve) => (timer = setTimeout(resolve, REPLY_WAIT)))]);
     clearTimeout(timer);
   };
-  const run = { go: () => answered(goOnce), stop: (id) => answered(() => stopOnce(typeof id === 'string' && id ? id : null)), back: () => serialized(backOnce), next: (id) => answered(() => stepBy(1)(id)), previous: (id) => answered(() => stepBy(-1)(id)), playPause: (id) => answered(() => playPauseOnce(id)), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
+  const run = { go: () => answered(goOnce), stop: (id) => answered(() => stopOnce(typeof id === 'string' && id ? id : null)), back: () => serialized(backOnce), next: (id) => answered(() => stepBy(1)(id)), prev: (id) => answered(() => stepBy(-1)(id)), playPause: (id) => answered(() => playPauseOnce(id)), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
@@ -721,15 +721,15 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
 
   // rundown/@add: a cue offered by another panel, added with no Rundown panel open. Cue items come from the enabled
   // extensions' manifests (the catalog, as stations read them) and their channels (for `{channel}`).
-  const statuses = new Map(); // ext/<id>/<agent> → that agent's status record (enabled)
+  const statuses = kv.map('ext/*/*'); // <id>/<agent> → that agent's status record (enabled)
   const agents = followAgents((pattern, fn) => bus.alive(pattern, fn)); // only the live agents' records count
-  const records = new Map(); // ext id → catalog/<id>
-  const channels = new Map(); // channel/<ext>/<id> → record
+  const records = kv.map('catalog/*'); // ext id → catalog/<id>
+  const channels = kv.map('channel/**'); // <ext>/<id> → record
   const services = new Set(); // svc/<ext>/<zid>: the backends that answer
   const watched = [
-    kv.watch('ext/*/*', (key, value) => (value === undefined ? statuses.delete(key) : statuses.set(key, value))),
-    kv.watch('catalog/*', (key, value) => (value ? records.set(key.slice('catalog/'.length), value) : records.delete(key.slice('catalog/'.length)))),
-    kv.watch('channel/**', (key, value) => (value === undefined ? channels.delete(key) : channels.set(key, value))),
+    statuses,
+    records,
+    channels,
     bus.alive('svc/*/*', (token, up) => {
       if (up) services.add(token);
       else services.delete(token);
@@ -739,7 +739,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   ];
   // Disabled when the live agents that run it all say so (config/ext/<id> is the show's, so they agree).
   const disabled = (extension) => {
-    const recs = [...statuses].filter(([key, rec]) => key.startsWith(`ext/${extension}/`) && isLive(rec, agents.zids)).map(([, rec]) => rec);
+    const recs = [...statuses].filter(([key, rec]) => key.startsWith(`${extension}/`) && isLive(rec, agents.zids)).map(([, rec]) => rec);
     return recs.length > 0 && recs.every((rec) => rec?.enabled === false);
   };
   const itemsNow = () => {
@@ -778,7 +778,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const NOT_UP = new Set(['starting', 'restarting', 'crashed', 'stopped']);
   /** What is wrong whatever the cues say → [{ extension (who reports it), code, … }]. */
   const checkShow = async () => {
-    const running = [...statuses].filter(([, rec]) => isLive(rec, agents.zids) && rec.enabled !== false).map(([key, rec]) => ({ id: key.split('/')[1], agent: key.split('/')[2], status: rec.status }));
+    const running = [...statuses].filter(([, rec]) => isLive(rec, agents.zids) && rec.enabled !== false).map(([key, rec]) => ({ id: key.split('/')[0], agent: key.split('/')[1], status: rec.status }));
     const down = running.filter((r) => NOT_UP.has(r.status)).map((r) => ({ extension: extension.id, code: 'not-running', about: r.id, machine: r.agent }));
     const asked = running.filter((r) => r.status === 'running').flatMap(({ id, agent }) => Object.values(records.get(id)?.manifest?.contributes?.['rundown.check'] ?? {}).map((entry) => ({ id, agent, request: entry?.request })));
     // An endpoint without `{agent}` is the show's, whichever agents run its extension: one question.
@@ -942,7 +942,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const shownBy = async (list, group, cue, items) => {
     const read = async (link) => {
       const { key, path } = splitLink(link);
-      return resolveLink(await kv.get(key), path);
+      return resolveLink(await kv.fetch(key), path);
     };
     const puts = subcuesOf(list.items, group).flatMap((x) => onAirOf(x, items).map((air) => ({ on: air.on, value: x.actions.find((action) => addressOfAction(action) === air.address)?.value })));
     const airs = onAirOf(cue, items);

@@ -20,7 +20,7 @@
  */
 import van from 'vanjs-core';
 import { Banner, Empty, Field, IconBtn, Section, contextMenu, healthLevel, iconEl } from '@studio/ui-kit';
-import { extensionOutputs, onExtensionsChange, stationAgent } from '@studio/extensions';
+import { extensionOutputs, stationAgent } from '@studio/extensions';
 import { idFrom } from '@studio/keyexpr';
 import {
   BROWSERS,
@@ -46,10 +46,7 @@ const { div, span, button, input, select, option, optgroup, label } = van.tags;
 const { 'sc-led': scLed } = van.tags;
 
 const WINDOW_PREFIX = 'config/browser-windows/';
-const STATUS_PREFIX = 'browser-windows/';
-const STATUS_SUFFIX = '/status';
 
-const sameScreen = (a, b) => !!a && !!b && screenKey(a) === screenKey(b);
 const usableScreen = (screen) => !!screen && Number(screen.width) > 1 && Number(screen.height) > 1;
 
 export function mount(el, ctx) {
@@ -78,12 +75,15 @@ export function mount(el, ctx) {
     if (id === 'safari' || id === 'firefox') return name || id.charAt(0).toUpperCase() + id.slice(1);
     return name || id.charAt(0).toUpperCase() + id.slice(1);
   };
-  const windowRecords = new Map(); // id → config/browser-windows/<id> document
+  const windowRecords = ctx.kv.map(`${WINDOW_PREFIX}*`, () => planChanged()); // id → config/browser-windows/<id> document
   const planOf = () => planFromWindows([...windowRecords], 0);
   const nextId = (name, items) => idFrom(name, (items ?? []).map((i) => i.id), { max: 40, fallback: 'window' });
   let plan = planOf();
   let planJson = '';
-  const statuses = new Map(); // machine → browser-windows/<machine>/status
+  const statuses = ctx.kv.map('browser-windows/*/status', (_machine, status) => {
+    if (normalizeScreens(status?.screens).length) screenError = '';
+    refresh();
+  }); // machine → browser-windows/<machine>/status
   let backendExt = ctx.backend.status;
   let localScreens = [];
   let screenDetails = null;
@@ -107,11 +107,7 @@ export function mount(el, ctx) {
   // ── data ──────────────────────────────────────────────
 
   /** The machines whose instance runs (their agents' records of this extension), in name order. */
-  const machines = () =>
-    Object.entries(backendExt?.agents ?? {})
-      .filter(([, rec]) => rec?.status === 'running')
-      .map(([agent]) => agent)
-      .sort();
+  const machines = () => ctx.backend.machines;
   const machineUp = (machine) => !!machine && backendExt?.agents?.[machine]?.status === 'running';
   const backendUp = () => machines().length > 0;
   /** A machine's live state, while its instance runs. */
@@ -563,17 +559,14 @@ export function mount(el, ctx) {
     }, delay);
   };
 
-  const offPlan = ctx.kv.watch(`${WINDOW_PREFIX}*`, (key, value) => {
-    const id = key.slice(WINDOW_PREFIX.length);
-    if (value === undefined) windowRecords.delete(id);
-    else windowRecords.set(id, value);
+  function planChanged() {
     const next = planOf();
     const json = JSON.stringify(next);
     if (json === planJson) return;
     plan = next;
     planJson = json;
     render();
-  });
+  }
   // Each machine's status: its displays and browsers change the cards' choices (a full render); a window's state
   // only its card.
   let shapeJson = '';
@@ -589,18 +582,11 @@ export function mount(el, ctx) {
     renderHeader();
     renderNotice();
   };
-  const offStatus = ctx.kv.watch(`${STATUS_PREFIX}*${STATUS_SUFFIX}`, (key, value) => {
-    const machine = key.slice(STATUS_PREFIX.length, -STATUS_SUFFIX.length);
-    if (value === undefined) statuses.delete(machine);
-    else statuses.set(machine, value);
-    if (normalizeScreens(value?.screens).length) screenError = '';
-    refresh();
-  });
-  const offExt = onExtensionsChange((_id, change) => {
+  ctx.onExtensionsChange((_id, change) => {
     if (change.manifest || change.state || change.outputs) renderList(); // the output pages may have changed
   });
   // An instance that starts or stops on a machine adds or removes that machine's choices.
-  const offBackend = ctx.backend.onChange((_up, record) => {
+  ctx.backend.onChange((_up, record) => {
     backendExt = record;
     refresh();
     if (backendUp() || backendExt?.enabled === false || !machineUp(stationAgent())) scheduleAutoDetect(300);
@@ -618,10 +604,6 @@ export function mount(el, ctx) {
     clearTimeout(autoTimer);
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('focus', onFocus);
-    offPlan?.();
-    offStatus?.();
-    offExt?.();
-    offBackend?.();
     screenDetails?.removeEventListener?.('screenschange', onScreensChange);
   });
 

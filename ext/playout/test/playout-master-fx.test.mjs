@@ -2,7 +2,7 @@
  * The master FX transition styles: the eleven effect names, their base pad transition,
  * the channel-level selection, the complete `fx` group, and the layer machine's phase.
  *
- *   node --test ext/playout/test/playout-master-fx.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-master-fx.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

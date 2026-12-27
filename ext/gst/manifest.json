@@ -37,45 +37,38 @@
       "properties": {
         "values": {
           "type": "object",
-          "titleKey": "schemas.runtime.values",
           "additionalProperties": {
             "$ref": "#/$defs/scalar"
           }
         },
         "tween": {
           "type": "object",
-          "titleKey": "schemas.runtime.tween",
-          "descriptionKey": "schemas.runtime.tween.description",
           "properties": {
             "startedAt": {
-              "type": "number",
-              "titleKey": "schemas.runtime.startedAt"
+              "type": "number"
             },
             "duration": {
               "type": "number",
-              "titleKey": "schemas.runtime.duration",
               "minimum": 0,
               "x-ui": {
                 "widget": "duration"
               }
             },
             "easing": {
-              "type": "string",
-              "titleKey": "schemas.runtime.easing"
+              "type": "string"
             },
             "from": {
               "type": "object",
-              "titleKey": "schemas.runtime.from",
               "additionalProperties": {
                 "type": "number"
               },
               "x-ui": {
-                "whenSet": true
+                "visibleWhen": "set"
               }
             }
           },
           "x-ui": {
-            "whenSet": true
+            "visibleWhen": "set"
           }
         }
       }
@@ -87,48 +80,39 @@
       "properties": {
         "paused": {
           "type": "boolean",
-          "titleKey": "schemas.transport.paused",
           "default": false
         },
         "position": {
           "type": "number",
-          "titleKey": "schemas.transport.position",
           "minimum": 0,
           "default": 0
         },
         "startedAt": {
           "type": "number",
-          "titleKey": "schemas.transport.startedAt",
-          "descriptionKey": "schemas.transport.startedAt.description",
           "default": 0
         },
         "speed": {
           "type": "number",
-          "titleKey": "schemas.transport.speed",
           "minimum": 0.25,
           "maximum": 4,
           "default": 1
         },
         "loop": {
           "type": "boolean",
-          "titleKey": "schemas.transport.loop",
           "default": false
         },
         "start": {
           "type": "number",
-          "titleKey": "schemas.transport.start",
           "minimum": 0,
           "default": 0
         },
         "end": {
           "type": "number",
-          "titleKey": "schemas.transport.end",
           "minimum": 0,
           "default": 0
         },
         "duration": {
           "type": "number",
-          "titleKey": "schemas.transport.duration",
           "minimum": 0
         }
       },
@@ -151,8 +135,6 @@
             "string",
             "null"
           ],
-          "titleKey": "schemas.graphStatus.state",
-          "descriptionKey": "schemas.graphStatus.state.description",
           "enum": [
             "playing",
             "paused",
@@ -164,15 +146,12 @@
         },
         "error": {
           "type": "object",
-          "titleKey": "schemas.graphStatus.error",
           "properties": {
             "message": {
-              "type": "string",
-              "titleKey": "schemas.graphStatus.error.message"
+              "type": "string"
             },
             "element": {
-              "type": "string",
-              "titleKey": "schemas.graphStatus.error.element"
+              "type": "string"
             }
           },
           "required": [
@@ -180,38 +159,28 @@
           ]
         },
         "since": {
-          "type": "number",
-          "titleKey": "schemas.graphStatus.since",
-          "descriptionKey": "schemas.graphStatus.since.description"
+          "type": "number"
         },
         "latency": {
           "type": "number",
-          "titleKey": "schemas.graphStatus.latency",
           "minimum": 0
         },
         "position": {
           "type": "number",
-          "titleKey": "schemas.graphStatus.position",
           "minimum": 0
         },
         "duration": {
           "type": "number",
-          "titleKey": "schemas.graphStatus.duration",
           "minimum": 0
         },
         "eos": {
-          "type": "boolean",
-          "titleKey": "schemas.graphStatus.eos"
+          "type": "boolean"
         },
         "revision": {
-          "type": "string",
-          "titleKey": "schemas.graphStatus.revision",
-          "descriptionKey": "schemas.graphStatus.revision.description"
+          "type": "string"
         },
         "capture": {
-          "type": "object",
-          "titleKey": "schemas.graphStatus.capture",
-          "descriptionKey": "schemas.graphStatus.capture.description"
+          "type": "object"
         }
       },
       "required": [
@@ -224,20 +193,16 @@
       "titleKey": "schemas.status",
       "properties": {
         "version": {
-          "type": "string",
-          "titleKey": "schemas.status.version"
+          "type": "string"
         },
         "gstreamer": {
-          "type": "string",
-          "titleKey": "schemas.status.gstreamer"
+          "type": "string"
         },
         "gpu": {
           "type": "object",
-          "titleKey": "schemas.status.gpu",
           "properties": {
             "backend": {
               "type": "string",
-              "titleKey": "schemas.status.gpu.backend",
               "enum": [
                 "metal",
                 "dx12",
@@ -246,12 +211,10 @@
               ]
             },
             "adapter": {
-              "type": "string",
-              "titleKey": "schemas.status.gpu.adapter"
+              "type": "string"
             },
             "software": {
-              "type": "boolean",
-              "titleKey": "schemas.status.gpu.software"
+              "type": "boolean"
             }
           },
           "required": [
@@ -264,7 +227,6 @@
             "string",
             "null"
           ],
-          "titleKey": "schemas.status.browser",
           "enum": [
             "cef",
             null
@@ -274,30 +236,25 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.status.httpUrl"
+          ]
         },
         "elements": {
           "type": "object",
-          "titleKey": "schemas.status.elements",
           "additionalProperties": {
             "type": "boolean"
           }
         },
         "encoders": {
           "type": "object",
-          "titleKey": "schemas.status.encoders",
           "properties": {
             "video": {
               "type": "array",
-              "titleKey": "schemas.status.encoders.video",
               "items": {
                 "type": "string"
               }
             },
             "audio": {
               "type": "array",
-              "titleKey": "schemas.status.encoders.audio",
               "items": {
                 "type": "string"
               }
@@ -310,16 +267,12 @@
         },
         "clock": {
           "type": "object",
-          "titleKey": "schemas.status.clock",
           "properties": {
             "offset": {
-              "type": "number",
-              "titleKey": "schemas.status.clock.offset",
-              "descriptionKey": "schemas.status.clock.offset.description"
+              "type": "number"
             },
             "rtt": {
               "type": "number",
-              "titleKey": "schemas.status.clock.rtt",
               "minimum": 0
             }
           },
@@ -330,24 +283,18 @@
         },
         "display": {
           "type": "object",
-          "titleKey": "schemas.status.display",
-          "descriptionKey": "schemas.status.display.description",
           "properties": {
             "available": {
-              "type": "boolean",
-              "titleKey": "schemas.status.display.available"
+              "type": "boolean"
             },
             "placement": {
               "enum": [
                 "native",
                 "sink"
-              ],
-              "titleKey": "schemas.status.display.placement",
-              "descriptionKey": "schemas.status.display.placement.description"
+              ]
             },
             "screens": {
               "type": "array",
-              "titleKey": "schemas.status.display.screens",
               "items": {
                 "type": "object",
                 "properties": {
@@ -400,33 +347,25 @@
       "titleKey": "schemas.devices.device",
       "properties": {
         "id": {
-          "type": "string",
-          "titleKey": "schemas.devices.device.id"
+          "type": "string"
         },
         "name": {
-          "type": "string",
-          "titleKey": "schemas.devices.device.name"
+          "type": "string"
         },
         "class": {
-          "type": "string",
-          "titleKey": "schemas.devices.device.class",
-          "descriptionKey": "schemas.devices.device.class.description"
+          "type": "string"
         },
         "element": {
-          "type": "string",
-          "titleKey": "schemas.devices.device.element",
-          "descriptionKey": "schemas.devices.device.element.description"
+          "type": "string"
         },
         "props": {
           "type": "object",
-          "titleKey": "schemas.devices.device.props",
           "additionalProperties": {
             "$ref": "#/$defs/scalar"
           }
         },
         "caps": {
           "type": "array",
-          "titleKey": "schemas.devices.device.caps",
           "items": {
             "type": "string"
           }
@@ -457,27 +396,22 @@
           "titleKey": "schemas.producer.owner"
         },
         "id": {
-          "type": "string",
-          "titleKey": "schemas.producer.id"
+          "type": "string"
         },
         "pipeline": {
-          "type": "string",
-          "titleKey": "schemas.producer.pipeline",
-          "descriptionKey": "schemas.producer.pipeline.description"
+          "type": "string"
         },
         "has_video": {
           "type": [
             "boolean",
             "null"
-          ],
-          "titleKey": "schemas.producer.hasVideo"
+          ]
         },
         "has_audio": {
           "type": [
             "boolean",
             "null"
-          ],
-          "titleKey": "schemas.producer.hasAudio"
+          ]
         }
       }
     },
@@ -491,53 +425,43 @@
           "titleKey": "schemas.producer.owner"
         },
         "id": {
-          "type": "string",
-          "titleKey": "schemas.channel.id"
+          "type": "string"
         },
         "width": {
           "type": "integer",
           "minimum": 16,
-          "maximum": 7680,
-          "titleKey": "schemas.channel.width"
+          "maximum": 7680
         },
         "height": {
           "type": "integer",
           "minimum": 16,
-          "maximum": 7680,
-          "titleKey": "schemas.channel.height"
+          "maximum": 7680
         },
         "fps": {
           "type": "string",
-          "pattern": "^[0-9]+/[0-9]+$",
-          "titleKey": "schemas.channel.fps"
+          "pattern": "^[0-9]+/[0-9]+$"
         },
         "sample_rate": {
           "type": "integer",
           "minimum": 8000,
-          "maximum": 192000,
-          "titleKey": "schemas.channel.sampleRate"
+          "maximum": 192000
         },
         "audio_channels": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 32,
-          "titleKey": "schemas.channel.audioChannels"
+          "maximum": 32
         },
         "background": {
-          "type": "string",
-          "titleKey": "schemas.channel.background"
+          "type": "string"
         },
         "meter": {
-          "type": "string",
-          "titleKey": "schemas.channel.meter"
+          "type": "string"
         },
         "loudness": {
-          "type": "string",
-          "titleKey": "schemas.channel.loudness"
+          "type": "string"
         },
         "layers": {
           "type": "array",
-          "titleKey": "schemas.channel.layers",
           "items": {
             "$ref": "#/$defs/channelLayer"
           }
@@ -549,8 +473,7 @@
       "properties": {
         "layer": {
           "type": "integer",
-          "minimum": 1,
-          "titleKey": "schemas.channel.layer"
+          "minimum": 1
         },
         "front": {
           "enum": [
@@ -567,8 +490,7 @@
             {
               "type": "null"
             }
-          ],
-          "titleKey": "schemas.channel.sideA"
+          ]
         },
         "b": {
           "anyOf": [
@@ -578,8 +500,7 @@
             {
               "type": "null"
             }
-          ],
-          "titleKey": "schemas.channel.sideB"
+          ]
         }
       },
       "required": [
@@ -590,13 +511,10 @@
       "type": "object",
       "properties": {
         "source": {
-          "type": "string",
-          "titleKey": "schemas.channel.source",
-          "descriptionKey": "schemas.channel.source.description"
+          "type": "string"
         },
         "audio": {
-          "type": "boolean",
-          "titleKey": "schemas.channel.audio"
+          "type": "boolean"
         }
       },
       "required": [
@@ -613,28 +531,23 @@
           "titleKey": "schemas.producer.owner"
         },
         "id": {
-          "type": "string",
-          "titleKey": "schemas.consumer.id"
+          "type": "string"
         },
         "channel": {
-          "type": "string",
-          "titleKey": "schemas.consumer.channel"
+          "type": "string"
         },
         "source": {
-          "type": "string",
-          "titleKey": "schemas.consumer.source"
+          "type": "string"
         },
         "audio_source": {
-          "type": "string",
-          "titleKey": "schemas.consumer.audioSource"
+          "type": "string"
         },
         "stream": {
           "enum": [
             "audio_video",
             "video",
             "audio"
-          ],
-          "titleKey": "schemas.consumer.stream"
+          ]
         },
         "kind": {
           "$ref": "#/$defs/consumerKind",
@@ -657,45 +570,37 @@
           "enum": [
             "pipeline",
             "screen"
-          ],
-          "titleKey": "schemas.consumer.type"
+          ]
         },
         "pipeline": {
-          "type": "string",
-          "titleKey": "schemas.consumer.pipeline"
+          "type": "string"
         },
         "mount": {
-          "type": "string",
-          "titleKey": "schemas.consumer.mount"
+          "type": "string"
         },
         "mode": {
           "enum": [
             "fullscreen",
             "window"
-          ],
-          "titleKey": "schemas.consumer.displayMode"
+          ]
         },
         "display": {
           "type": "integer",
-          "minimum": 0,
-          "titleKey": "schemas.consumer.display"
+          "minimum": 0
         },
         "width": {
           "type": "integer",
           "minimum": 16,
-          "maximum": 7680,
-          "titleKey": "schemas.consumer.width"
+          "maximum": 7680
         },
         "height": {
           "type": "integer",
           "minimum": 16,
-          "maximum": 7680,
-          "titleKey": "schemas.consumer.height"
+          "maximum": 7680
         },
         "title": {
           "type": "string",
-          "maxLength": 200,
-          "titleKey": "schemas.consumer.title"
+          "maxLength": 200
         }
       }
     },
@@ -709,20 +614,16 @@
           "titleKey": "schemas.producer.owner"
         },
         "id": {
-          "type": "string",
-          "titleKey": "schemas.capture.id"
+          "type": "string"
         },
         "source": {
-          "type": "string",
-          "titleKey": "schemas.capture.source",
-          "descriptionKey": "schemas.capture.source.description"
+          "type": "string"
         },
         "channels": {
           "type": [
             "integer",
             "null"
           ],
-          "titleKey": "schemas.capture.channels",
           "minimum": 1,
           "maximum": 256
         },
@@ -730,25 +631,19 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.capture.waveform",
-          "descriptionKey": "schemas.capture.waveform.description"
+          ]
         },
         "recording": {
           "type": [
             "object",
             "null"
           ],
-          "titleKey": "schemas.capture.recording",
-          "descriptionKey": "schemas.capture.recording.description",
           "properties": {
             "folder": {
-              "type": "string",
-              "titleKey": "schemas.capture.folder"
+              "type": "string"
             },
             "tracks": {
               "type": "array",
-              "titleKey": "schemas.capture.tracks",
               "minItems": 1,
               "items": {
                 "type": "object",
@@ -760,21 +655,16 @@
                       "minimum": 1
                     },
                     "minItems": 1,
-                    "maxItems": 2,
-                    "titleKey": "schemas.capture.track.channels"
+                    "maxItems": 2
                   },
                   "file": {
-                    "type": "string",
-                    "titleKey": "schemas.capture.track.file"
+                    "type": "string"
                   },
                   "name": {
-                    "type": "string",
-                    "titleKey": "schemas.capture.track.name"
+                    "type": "string"
                   },
                   "encode": {
-                    "type": "string",
-                    "titleKey": "schemas.capture.track.encode",
-                    "descriptionKey": "schemas.capture.track.encode.description"
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -806,22 +696,16 @@
           "titleKey": "schemas.producer.owner"
         },
         "id": {
-          "type": "string",
-          "titleKey": "schemas.sampler.id"
+          "type": "string"
         },
         "source": {
-          "type": "string",
-          "titleKey": "schemas.sampler.source",
-          "descriptionKey": "schemas.sampler.source.description"
+          "type": "string"
         },
         "frames": {
-          "type": "string",
-          "titleKey": "schemas.sampler.frames",
-          "descriptionKey": "schemas.sampler.frames.description"
+          "type": "string"
         },
         "rate": {
           "type": "number",
-          "titleKey": "schemas.sampler.rate",
           "exclusiveMinimum": 0,
           "maximum": 60,
           "default": 30,
@@ -831,8 +715,6 @@
         },
         "fade": {
           "type": "number",
-          "titleKey": "schemas.sampler.fade",
-          "descriptionKey": "schemas.sampler.fade.description",
           "minimum": 0,
           "maximum": 60,
           "default": 0,
@@ -842,53 +724,43 @@
         },
         "areas": {
           "type": "array",
-          "titleKey": "schemas.sampler.areas",
-          "descriptionKey": "schemas.sampler.areas.description",
           "items": {
             "type": "object",
             "properties": {
               "x": {
                 "type": "number",
-                "titleKey": "schemas.sampler.x",
                 "minimum": 0,
                 "maximum": 1
               },
               "y": {
                 "type": "number",
-                "titleKey": "schemas.sampler.y",
                 "minimum": 0,
                 "maximum": 1
               },
               "width": {
                 "type": "number",
-                "titleKey": "schemas.sampler.width",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0
               },
               "height": {
                 "type": "number",
-                "titleKey": "schemas.sampler.height",
                 "minimum": 0,
                 "maximum": 1,
                 "default": 0
               },
               "columns": {
                 "type": "integer",
-                "titleKey": "schemas.sampler.columns",
                 "minimum": 1,
                 "default": 1
               },
               "rows": {
                 "type": "integer",
-                "titleKey": "schemas.sampler.rows",
                 "minimum": 1,
                 "default": 1
               },
               "colors": {
                 "type": "integer",
-                "titleKey": "schemas.sampler.colors",
-                "descriptionKey": "schemas.sampler.colors.description",
                 "minimum": 0,
                 "maximum": 16,
                 "default": 0
@@ -991,7 +863,6 @@
         },
         "pads": {
           "type": "object",
-          "titleKey": "schemas.runtime.pads",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": {

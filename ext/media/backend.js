@@ -4,10 +4,9 @@
  * Commands: media/@command/take|playPause|stop|restart. Events: event/media/error. Requests: media/@suggest.
  * Keys and playback semantics: ext/media/README.md.
  */
-import { createFiles } from '../../public/files.js';
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '../../public/media-channel.js';
-import { idFrom } from '../../public/keyexpr.js';
-import { clamp, fold, hubNow } from '../../public/util.js';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
+import { idFrom } from '@studio/keyexpr';
+import { clamp, fold, hubNow } from '@studio/util';
 
 const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
 
@@ -157,12 +156,12 @@ export async function activate(ctx) {
   }
 
   // ── channels: seed, follow ──
-  await ctx.channels.ready();
   const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
-  await ctx.channels.seed(channelRecords(seed));
+  params.seedChannels(channelRecords(seed));
 
-  // ctx.channels runs this one change at a time; a removed channel's keys (media/<id>/…) are deleted by the SDK.
-  async function sync(id, rec) {
+  // One change at a time; a removed channel's keys (media/<id>/…) are deleted by the SDK.
+  params.on('channel/media/*', async (rec, { key }) => {
+    const id = key.split('/')[2];
     const entry = channels.get(id);
     if (rec === undefined) {
       if (!entry) return;
@@ -174,9 +173,7 @@ export async function activate(ctx) {
     const kind = MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any';
     if (entry) Object.assign(entry, { name, kind });
     else channels.set(id, { p: await makeChannel(id), name, kind });
-  }
-  // watch() replays the current channels first, so this also brings up the existing channels.
-  await ctx.channels.watch(sync).ready;
+  });
 
   // ── commands: relative changes, each one or more parameter writes ──
   const target = (arg) => {
@@ -217,7 +214,7 @@ export async function activate(ctx) {
 
   // ── media/@suggest: the shared media store's files by name, for a field that takes one (`x-ui.suggest`) ──
   // Listed through the hub, which knows the files of every agent of the show, not only this machine's.
-  const store = createFiles('ograf', { bus, base: process.env.STUDIO_HTTP_URL ?? '' });
+  const store = ctx.files.in('ograf');
   const listFolder = async (dir) => {
     const entries = await store.list(dir).catch((err) => {
       if (err.status === 404) return []; // no media yet, or a folder deleted meanwhile
@@ -259,5 +256,6 @@ export async function activate(ctx) {
     };
   });
 
+  await params.start(); // brings up the channels
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
 }

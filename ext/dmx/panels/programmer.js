@@ -8,7 +8,7 @@
  * selected fixture that has it; of a fixture selected in part only these parts. A programmed row is highlighted and
  * shows its value; the others are grey and follow the engine's output (the local mirror) of the first selected fixture
  * that has the channel; entering the value they show programs it. Values are fast parameters
- * `dmx/programmer/<fixture>/<sub>/<channelType>` (`kv.set`), always 0…1: a button in the header goes through how they show,
+ * `dmx/programmer/<fixture>/<sub>/<channelType>` (`latest`), always 0…1: a button in the header goes through how they show,
  * 0–100 %, 0–255 or 0–1 (lib/levels.js; the command line stays in percent). A double-click on a row, or
  * Delete on its bar, releases it, its menu also the whole selection; Clear in the header empties the programmer.
  */

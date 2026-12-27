@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { screenBounds } from '../plan.js';
 import { exists } from './util.js';
-import { isObj } from '../../../public/util.js';
+import { isObj } from '@studio/util';
 
 const isBrave = (browser) =>
   !!browser && (browser.id === 'brave' || /brave/i.test(browser.name ?? '') || /brave/i.test(browser.path ?? ''));

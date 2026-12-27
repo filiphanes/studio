@@ -22,7 +22,7 @@
  */
 
 import { layerProducerId } from './names.js';
-import { isObj } from '../../../public/util.js';
+import { isObj } from '@studio/util';
 
 const isChannel = (v) => typeof v === 'string' && v !== '';
 

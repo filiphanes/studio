@@ -6,7 +6,7 @@
  * the session release when CSS hides them.
  *
  *   HUB_BIN=dist/studio-agent CHROME_BIN="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
- *     node --test ext/playout/test/playout-preview.test.mjs
+ *     node test/run.mjs ext/playout/test/playout-preview.test.mjs
  *
  * The Layers panel deliberately has no preview: its rows are the whole panel, and the program picture comes
  * from the shell Web panel's registered `view` output (or the Switcher's own previews).
@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 

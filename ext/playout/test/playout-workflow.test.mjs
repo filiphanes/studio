@@ -4,7 +4,7 @@
  * the layer's read-only `live` record names the picture, the mixer pad groups carry the transform and the master
  * gain, and the meter stream carries one frame of four bytes per element.
  *
- *   node --test ext/playout/test/playout-workflow.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-workflow.test.mjs
  *
  * Skipped when the engine binary for this platform is missing (`make -C ext/gst/engine` builds it).
  */
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { stillPng } from '../../../test/helpers/png.mjs';
 
@@ -329,8 +329,8 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   });
 
   // The media channel record (the Inputs panel's picker) and its live record; the playout input follows the live one.
-  await bus.kv.write('channel/media/main', { name: 'Playback', order: 0 });
-  await bus.kv.write(liveKey, live());
+  await bus.kv.store('channel/media/main', { name: 'Playback', order: 0 });
+  await bus.kv.store(liveKey, live());
   await bus.kv.put(inputKey, { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
 
   const playing = await until(async () => {
@@ -379,7 +379,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await until(async () => (await bus.kv.fetch(`${graphKey}/volume`)) === 0, { timeout: 5000, what: 'the held tail muted' }).catch(fail);
 
   // Loop: the channel's loop reaches the transport, the engine loops the whole clip, and the volume returns.
-  await bus.kv.write(liveKey, live({ loop: true, startedAt: bus.now() }));
+  await bus.kv.store(liveKey, live({ loop: true, startedAt: bus.now() }));
   await until(async () => (await bus.kv.fetch(`${graphKey}/transport`))?.loop === true, { timeout: 5000, what: 'the looped transport' }).catch(fail);
   await until(async () => {
     const s = await bus.kv.fetch(`${graphKey}/status`);
@@ -389,7 +389,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
 
   // A still: imagefreeze turns its one frame into a live stream, so a viewer that connects after the decode
   // still sees it; a still has no transport (nothing to seek).
-  await bus.kv.write(liveKey, live({ file: '/files/ograf/media/still.jpg', itemKind: 'image', title: 'Still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
+  await bus.kv.store(liveKey, live({ file: '/files/ograf/media/still.jpg', itemKind: 'image', title: 'Still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const stillSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
     return spec?.pipeline?.includes('studio-file:ograf/media/still.jpg') && spec;
@@ -413,7 +413,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   assert.equal(stillStatus.state, 'live');
 
   // A PNG still: the same imagefreeze path (PNG and JPEG take the same uridecodebin3 decoder).
-  await bus.kv.write(liveKey, live({ file: '/files/ograf/media/still.png', itemKind: 'image', title: 'PNG still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
+  await bus.kv.store(liveKey, live({ file: '/files/ograf/media/still.png', itemKind: 'image', title: 'PNG still', end: 0, duration: 0, loop: false, startedAt: bus.now() }));
   const pngSpec = await until(async () => {
     const spec = await bus.kv.fetch(graphKey);
     return spec?.pipeline?.includes('studio-file:ograf/media/still.png') && spec;
@@ -505,8 +505,8 @@ test('playout: a clip that loops, and a media input held at its end, keep their 
   // A media input at the end of its clip, and then looping with its channel.
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
   const live = (loop) => ({ file: '/files/media/clip.mp4', title: 'Clip', itemKind: 'video', blank: false, paused: false, position: 0, startedAt: bus.now(), start: 0, end: 1, loop, duration: 30 });
-  await bus.kv.write('channel/media/main', { name: 'Playback', order: 0 });
-  await bus.kv.write('media/main/live', live(false));
+  await bus.kv.store('channel/media/main', { name: 'Playback', order: 0 });
+  await bus.kv.store('media/main/live', live(false));
   await bus.kv.put('playout/input/playback', { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
   await until(async () => (await bus.kv.fetch('playout/input/playback/status'))?.state === 'live', { timeout: LIMIT.playing, what: 'the media input live' }).catch(fail);
   await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'playback' });
@@ -514,7 +514,7 @@ test('playout: a clip that loops, and a media input held at its end, keep their 
   await wait(1000);
   const held = await watch(2000);
   assert.equal(held.below, 0, `an input at its end keeps its picture: ${JSON.stringify(held)}`);
-  await bus.kv.write('media/main/live', live(true));
+  await bus.kv.store('media/main/live', live(true));
   await wait(500);
   const looping = await watch(4000);
   assert.equal(looping.below, 0, `the layer below shows through the input's loop: ${JSON.stringify(looping)}`);
@@ -704,8 +704,8 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   const liveKey = 'media/main/live';
   const inputKey = 'playout/input/music';
   const graphKey = 'gst/main/producer/in=music';
-  await bus.kv.write('channel/media/main', { name: 'Music', order: 0 });
-  await bus.kv.write(liveKey, {
+  await bus.kv.store('channel/media/main', { name: 'Music', order: 0 });
+  await bus.kv.store(liveKey, {
     file: '/files/ograf/media/song.mp3',
     title: 'Song',
     itemKind: 'audio',
@@ -809,7 +809,7 @@ test('playout: changing a media file replaces the input producer without a chann
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 
   const live = (file) => ({ file, title: file, itemKind: 'video', blank: false, paused: false, position: 0, startedAt: bus.now(), start: 0, end: 0, loop: false, duration: 30 });
-  await bus.kv.write('media/main/live', live('/files/ograf/media/clip-a.mp4'));
+  await bus.kv.store('media/main/live', live('/files/ograf/media/clip-a.mp4'));
   await bus.kv.put('playout/input/playback', { name: 'Playback', order: 0, kind: 'media', channel: 'main', always: true, audio: { gain: 0, delay: 0 } });
   await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'playback' });
 
@@ -826,7 +826,7 @@ test('playout: changing a media file replaces the input producer without a chann
   const channelRevision = await revision(channelKey);
   assert.ok(channelRevision, 'the channel spec was written');
 
-  await bus.kv.write('media/main/live', live('/files/ograf/media/clip-b.mp4'));
+  await bus.kv.store('media/main/live', live('/files/ograf/media/clip-b.mp4'));
   await until(async () => {
     const spec = await bus.kv.fetch(inputKey);
     return spec?.pipeline?.includes('/clip-b.mp4') && spec;

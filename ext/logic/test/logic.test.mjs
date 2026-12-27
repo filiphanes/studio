@@ -10,9 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-import { followKey } from '../../../public/keyexpr.js';
-import { linkRule } from '../../../public/link-rule.js';
+import { BusClient } from '@studio/bus';
+import { followKey } from '@studio/keyexpr';
+import { linkRule } from '@studio/link-rule';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 
@@ -100,7 +100,7 @@ test('logic: targets follow their sources, converted, while the conditions hold'
   await put(bus, 'house', house);
   assert.equal((await ruleStatus(bus, 'house')).ready, false, 'a source without a value keeps the rule waiting');
   assert.equal(await bus.kv.fetch('probe/house'), undefined);
-  await bus.kv.set('probe/fader', 0.5);
+  await bus.kv.put('probe/fader', 0.5);
   await holds(bus, 'probe/house', 100);
 
   // test and a dry run write nothing.
@@ -113,24 +113,24 @@ test('logic: targets follow their sources, converted, while the conditions hold'
   await bus.kv.put('logic/rule/house', { name: 'house', enabled: true, ...house, then: [{ to: 'probe/house', formula: 'fader * 10' }] });
   await holds(bus, 'probe/house', 5);
   await put(bus, 'house', { ...house, enabled: false });
-  await bus.kv.set('probe/fader', 0.25);
+  await bus.kv.put('probe/fader', 0.25);
   await wait(200);
   assert.equal(await bus.kv.fetch('probe/house'), 5);
   assert.deepEqual((await bus.request('logic/@command/run', { id: 'house' }, { timeout: 5000 })).outputs, [{ to: 'probe/house', value: 50 }]);
   await holds(bus, 'probe/house', 50);
 
   // With a condition: it writes when the condition starts to hold, also over a value an operator set meanwhile.
-  await bus.kv.set('probe/live', false);
+  await bus.kv.put('probe/live', false);
   await put(bus, 'gate', { in: { live: 'probe/live' }, when: { all: [{ value: 'live', is: '=', to: true }] }, then: [{ to: 'probe/lamp', value: 1 }] });
   await wait(150);
   assert.equal(await bus.kv.fetch('probe/lamp'), undefined);
-  await bus.kv.set('probe/live', true);
+  await bus.kv.put('probe/live', true);
   await holds(bus, 'probe/lamp', 1);
-  await bus.kv.set('probe/live', false);
-  await bus.kv.set('probe/lamp', 0);
+  await bus.kv.put('probe/live', false);
+  await bus.kv.put('probe/lamp', 0);
   await wait(150);
   assert.equal(await bus.kv.fetch('probe/lamp'), 0, 'nothing is written while the condition does not hold');
-  await bus.kv.set('probe/live', true);
+  await bus.kv.put('probe/live', true);
   await holds(bus, 'probe/lamp', 1);
 
   // A stream with a value while there is none, to a stream: published on change, and served to a get.
@@ -142,7 +142,7 @@ test('logic: targets follow their sources, converted, while the conditions hold'
   // Chained rules settle in one go, and one rule's trouble is its own.
   await put(bus, 'first', { in: { v: 'probe/batch' }, then: [{ to: 'probe/first', formula: 'v + 10' }] });
   await put(bus, 'second', { in: { v: 'probe/first' }, then: [{ to: 'probe/second', formula: 'v * 2' }] });
-  await bus.kv.set('probe/batch', 1);
+  await bus.kv.put('probe/batch', 1);
   await holds(bus, 'probe/second', 22);
 
   assert.doesNotMatch(hub.logs(), /activation failed/);
@@ -154,7 +154,7 @@ test('logic: a rule that acts once fires on the change, never on a start or an e
   const serve = () => bus.serve('probe/@command/go', async (arg) => (calls.push(arg), { ok: true })).ready;
   await serve();
 
-  await bus.kv.set('probe/verse', { index: 3 });
+  await bus.kv.put('probe/verse', { index: 3 });
   const rule = {
     once: true,
     in: { verse: 'probe/verse#index' },
@@ -166,19 +166,19 @@ test('logic: a rule that acts once fires on the change, never on a start or an e
   assert.deepEqual(calls, [], 'the condition already held when the rule was loaded');
   assert.equal((await ruleStatus(bus, 'cue')).met, true);
 
-  const verse = (index) => bus.kv.set('probe/verse', { index });
+  const verse = (index) => bus.kv.put('probe/verse', { index });
   await verse(4);
   await until(async () => (await ruleStatus(bus, 'cue')).met === false, { what: 'the condition ended' });
   await verse(3);
   await until(() => calls.length === 1, { what: 'the command ran' });
   assert.deepEqual(calls, [{ layer: 1, title: 'Verse 3' }], 'one call with every field');
   await holds(bus, 'probe/seen', 3);
-  await bus.kv.set('probe/verse', { index: 3, other: 1 });
+  await bus.kv.put('probe/verse', { index: 3, other: 1 });
   await wait(200);
   assert.equal(calls.length, 1, 'still true is not true again');
 
   // The same value is written again each time: an operator may have changed the target since.
-  await bus.kv.set('probe/seen', 0);
+  await bus.kv.put('probe/seen', 0);
   await verse(1);
   await until(async () => (await ruleStatus(bus, 'cue')).met === false, { what: 'the condition ended again' });
   await verse(3);
@@ -202,11 +202,11 @@ test('logic: a rule that acts once fires on the change, never on a start or an e
   await wait(300);
   bus.publish('probe/@button', 1);
   await until(() => calls.length === 1, { what: 'the first message' });
-  await bus.kv.set('probe/later', 1);
+  await bus.kv.put('probe/later', 1);
   await until(async () => (await ruleStatus(bus, 'stored')).ready, { what: 'the stored value arrived' });
   await wait(200);
   assert.deepEqual(calls, ['button']);
-  await bus.kv.set('probe/later', 2);
+  await bus.kv.put('probe/later', 2);
   await until(() => calls.length === 2, { what: 'its next value' });
 
   // Every message on a stream is one: the same value again, and a press whose release comes right behind it.
@@ -266,7 +266,7 @@ test('logic: fields, parameter links, refusals, unfinished and old rules', { tim
   await bus.kv.put('logic/rule/ms', { name: 'ms', enabled: true, in: { ms: 'probe/ms' }, then: [{ to: 'probe/ms2', formula: 'ms * (' }] });
   await until(async () => (await ruleStatus(bus, 'ms'))?.errorKind === 'rule', { what: 'the broken rule' });
   await until(() => errors.some((e) => e?.rule === 'ms'), { what: 'its event' });
-  await bus.kv.set('probe/ms', 6000);
+  await bus.kv.put('probe/ms', 6000);
   await holds(bus, 'timer/logic-test', { name: 'Test', ms: 6000 });
   assert.equal(await bus.kv.fetch('probe/ms2'), 5000);
 
@@ -297,7 +297,7 @@ test('logic: a followed field gets the newest value 44 times a second at most, i
   seen.length = 0;
   // Faster than the frames of DMX, and slower than what stops a rule as a loop.
   for (let i = 1; i <= 80; i++) {
-    bus.kv.set('probe/fader', i / 100);
+    bus.kv.put('probe/fader', i / 100, { latest: true });
     await wait(11);
   }
   await until(() => seen.at(-1)?.value === 0.8, { what: 'the last value' });

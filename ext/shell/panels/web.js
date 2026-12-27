@@ -2,7 +2,7 @@
 import van from 'vanjs-core';
 import { cx, iconEl } from '@studio/ui-kit';
 import { t } from '@studio/i18n';
-import { extensionOutputs, onExtensionsChange } from '@studio/extensions';
+import { extensionOutputs } from '@studio/extensions';
 import { useStyle } from '../common.js';
 
 export const icon = 'web'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
@@ -76,6 +76,6 @@ export function mount(el, ctx) {
   ctx.header.addButton({ icon: 'refresh', title: t('web.reload'), onClick: () => url && (frame.src = url) });
   ctx.header.addButton({ icon: 'external', title: t('web.open'), onClick: () => url && window.open(new URL(url, location.href).href, '_blank', 'noopener') });
 
-  ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state || change.outputs) && !url && renderEmpty()));
+  ctx.onExtensionsChange((_id, change) => (change.manifest || change.state || change.outputs) && !url && renderEmpty());
   go(url);
 }

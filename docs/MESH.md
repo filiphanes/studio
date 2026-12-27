@@ -245,7 +245,7 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 
 **The kinds of keys:**
 
-- **Parameters** are keys under the owner's address that only the owner writes (Rule 1): `<ext>/<param>`, `<ext>/<channel>/<param>`. Fast parameters (faders) use `kv.set(key, value)`: latest wins, one request per key in flight.
+- **Parameters** are keys under the owner's address that only the owner writes (Rule 1): `<ext>/<param>`, `<ext>/<channel>/<param>`. Fast parameters (faders) use `kv.put(key, value, { latest: true })`: latest wins, one request per key in flight.
 - **Read-only properties** are keys the owner derives and clients only read (`readOnly` in the schema; a set request is `read-only`): `lyrics/live`, `media/<channel>/live`.
 - **Channels** are the units operators create (media channels, OGraf renderers, playout channels), as records `channel/<ext>/<id>` owned by `<ext>`.
 - **Documents** have no owner: `layout/<id>`, `keymap/<command id>`, `config/…`, `timer/…`, `palette/…`. Clients put them directly, the latest write wins, and their consumer validates on read.

@@ -4,7 +4,7 @@
  * beneath at the record's cut point (within one 50p frame), the clip's clear at its duration, the cancellation
  * and the `event/playout/stinger` record.
  *
- *   node --test ext/playout/test/playout-stinger-workflow.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-stinger-workflow.test.mjs
  *
  * Skipped when the hub, the engine binary or GStreamer's clip writers are missing. Generate the clips with
  * `gst-launch-1.0` (pngenc, qtmux).
@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));

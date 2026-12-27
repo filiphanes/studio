@@ -2,12 +2,12 @@
  * The MIDI extension on a real hub with virtual ports: a device chosen by its name, what it sends on the bus and to a
  * rule, a fader thinned out, and a cable that is pulled and plugged in again.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/midi/test/midi.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/midi/test/midi.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { BIN, startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 import { noPorts, plugIn } from './device.mjs';

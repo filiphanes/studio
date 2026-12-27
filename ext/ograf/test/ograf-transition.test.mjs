@@ -4,7 +4,7 @@
  * one leaves, a take in the middle starts from what is there, and without a transition it is a cut.
  * No hub: a static server gives the page the graphics and the browser modules they import.
  *
- *   node --test ext/ograf/test/ograf-transition.test.mjs
+ *   node test/run.mjs ext/ograf/test/ograf-transition.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

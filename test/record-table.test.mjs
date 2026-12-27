@@ -12,7 +12,7 @@ test('columns: what the panel names, the name, x-ui.order, then as declared', ()
 test('columns: names and references stretch, numbers are narrow and right', () => {
   assert.deepEqual(columnShape('name', { type: 'string' }), { width: 'minmax(80px, 1fr)', align: 'left', mono: false, sortable: true });
   assert.deepEqual(columnShape('address', { type: 'integer' }), { width: 'minmax(44px, .25fr)', align: 'right', mono: true, sortable: true });
-  assert.equal(columnShape('fixtureType', { type: 'integer', 'x-ui': { ref: 'fixture-type' } }).width, 'minmax(80px, 1fr)', 'a reference stretches');
+  assert.equal(columnShape('fixtureType', { type: 'integer', 'x-ui': { pick: 'dmx/fixture-type/*' } }).width, 'minmax(80px, 1fr)', 'a reference stretches');
   assert.equal(columnShape('fadeSec', { type: 'number', 'x-ui': { unit: 's' } }).width, 'minmax(56px, .25fr)', 'a unit takes room');
   assert.equal(columnShape('values', { type: 'array' }).sortable, false);
   assert.equal(columnShape('enabled', { type: 'boolean' }).width, 'minmax(36px, .2fr)');

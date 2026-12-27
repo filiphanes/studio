@@ -3,7 +3,7 @@
  * next stays green; a cue ends when its content does, by its ■, by the header's, or by hand elsewhere. And Add field: a
  * graphic shows only what the cue sets, and any other field, its layer and its place are one menu away.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/rundown/test/rundown-running.test.mjs     (SHOTS=<dir> for screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/rundown-running.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';

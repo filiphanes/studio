@@ -1,7 +1,7 @@
 /**
  * The Songs panel: songs and folders are renamed in their rows. Its folder path: an icon for the top level (the panel's own name is not repeated), then the folders.
  *
- *   node --test ext/lyrics/test/songs-panel.test.mjs     (SHOTS=<dir> for a screenshot)
+ *   node test/run.mjs ext/lyrics/test/songs-panel.test.mjs     (SHOTS=<dir> for a screenshot)
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

@@ -1,6 +1,6 @@
 /** A hub with the audio extension on a simulated desk: the few helpers the driver tests share. Every address is 127.0.0.1. */
 import assert from 'node:assert/strict';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { startHub, until } from '../../../test/helpers/browser-harness.mjs';
 
 export const WAIT = { timeout: 10_000, interval: 25 };

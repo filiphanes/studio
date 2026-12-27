@@ -3,7 +3,7 @@
  * Chromium on `ext/playout/view.html?channel=main`, the channel's H.264 over WebRTC through
  * `/playout/whep`, DELETE closing the session, and the `wr` graph gone 10 s after the last viewer.
  *
- *   node --test ext/playout/test/playout-whep-browser.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-whep-browser.test.mjs
  *
  * Skips without a Chromium-based browser (`CHROME_BIN`), the hub binary (`HUB_BIN`, default
  * dist/studio-agent) or the engine binary (built by `make -C ext/gst/engine`).
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { stillPng } from '../../../test/helpers/png.mjs';
 
@@ -250,8 +250,8 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
   const liveKey = 'media/main/live';
   const inputKey = 'playout/input/playback';
   const graphKey = 'gst/main/producer/in=playback';
-  await bus.kv.write('channel/media/main', { name: 'Playback', order: 0 });
-  await bus.kv.write(liveKey, {
+  await bus.kv.store('channel/media/main', { name: 'Playback', order: 0 });
+  await bus.kv.store(liveKey, {
     file: '/files/ograf/media/still.png',
     title: 'Still',
     itemKind: 'image',

@@ -2,8 +2,8 @@
  * OSC arguments and the studio's values, without sockets or the bus: what a message becomes on the bus, what a value
  * becomes in a message, and what a button's press means to a command.
  */
-import { isValidKey } from '../../public/keyexpr.js';
-import { fail } from '../../public/codes.js';
+import { isValidKey } from '@studio/keyexpr';
+import { fail } from '@studio/codes';
 
 /** An address as the end of a key: `/1/fader1` → `1/fader1`. Null when it cannot be one (`//`, a space, a pattern). */
 export function keyOf(address) {

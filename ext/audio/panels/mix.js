@@ -30,7 +30,7 @@ export function mount(container, ctx) {
 
   let mixes = null; // not read yet
   let view = null; // of the desk the mix is on: { desk, show(layer), dispose() }
-  const names = new Map(); // desk → what it is called
+  const desks = ctx.kv.map('channel/audio/*', () => update()); // desk → its record
   const body = h('div', { class: 'wx-body' });
   const note = h('div');
   container.append(h('div', { class: 'wg sc-view' }, body, note));
@@ -41,7 +41,7 @@ export function mount(container, ctx) {
     ctx.state.set({ channel: layer?.desk ?? '', layer: layer?.id ?? '' });
     update();
   };
-  const labelOf = (layer) => (new Set(mixes.map((l) => l.desk)).size > 1 ? `${layer.label} · ${names.get(layer.desk) ?? layer.desk}` : layer.label);
+  const labelOf = (layer) => (new Set(mixes.map((l) => l.desk)).size > 1 ? `${layer.label} · ${desks.get(layer.desk)?.name ?? layer.desk}` : layer.label);
 
   function update() {
     if (!mixes) return;
@@ -60,10 +60,6 @@ export function mount(container, ctx) {
   }
 
   ctx.commands.context(() => ({ channel: ctx.state.get()?.channel }));
-  ctx.kv.watch('channel/audio/*', (key, value) => {
-    names.set(key.slice('channel/audio/'.length), value?.name);
-    update();
-  });
   followLayers(ctx, (list) => {
     mixes = list.filter(isMonitor);
     update();

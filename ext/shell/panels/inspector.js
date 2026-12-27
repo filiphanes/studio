@@ -12,7 +12,7 @@
  */
 export const icon = 'sliders'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'inspect';
-import { contributions, extensionInfo, onExtensionsChange } from '@studio/extensions';
+import { contributions, extensionInfo } from '@studio/extensions';
 import { onSchemasChange } from '@studio/schemas';
 import { useStyle } from '../common.js';
 import { valueEditor } from '../value-editor.js';
@@ -64,7 +64,7 @@ export function mount(el, ctx) {
 
   ctx.selection.on(render);
   // An editor's extension reloaded (rev) or was disabled (its contribution gone): resolve the editor again.
-  ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state) && render()));
+  ctx.onExtensionsChange((_id, change) => (change.manifest || change.state) && render());
   // A form follows its schema: a manifest that changes the declaration rebuilds it.
   ctx.addDisposer(onSchemasChange((extId) => mounted?.schemaChanged?.(extId)));
   render();

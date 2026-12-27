@@ -1,6 +1,6 @@
 /**
  * Presets in headless Chromium against a real hub and dmx-host: the Inspector's table of its values, storing what the Programmer shows and recalling it on other fixtures.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/inspector-preset.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/inspector-preset.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,7 +1,7 @@
 /**
  * The browser source: a web page as a live picture with alpha and sound, in a process of its own.
  *
- *   node --test ext/gst/test/gst-page.test.mjs
+ *   node test/run.mjs ext/gst/test/gst-page.test.mjs
  *
  * - **the program** (gst-page, ext/gst/engine/page) is driven over its pipes as the engine drives it, without
  *   GStreamer or a hub, so this part runs on every system that has the program;

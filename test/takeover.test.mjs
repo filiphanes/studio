@@ -5,7 +5,7 @@
  * A power cut is every process of the first machine frozen (SIGSTOP): its connections stay open and nothing answers,
  * which is all the others see of it.
  *
- *   HUB_BIN=dist/studio-agent node --test test/takeover.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/takeover.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

@@ -6,7 +6,7 @@
  * desk takes nobody along; it only has another level of its own from then on. After a scene, or after the desk was away, a VCA
  * whose members are elsewhere starts again at 0, because its old level would mean a jump by the next touch.
  */
-import { fail } from '../../public/codes.js';
+import { fail } from '@studio/codes';
 import { LEVEL, OFF_DB, VCA, VCAS, check, parseStrip, stripLabel, stripOf } from './lib/model.js';
 import { LINKS, canJoin, createBalance, vcasOf } from './lib/vca.js';
 

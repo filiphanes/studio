@@ -84,37 +84,31 @@
       "titleKey": "schemas.live",
       "properties": {
         "t": {
-          "type": "string",
-          "titleKey": "schemas.live.t"
+          "type": "string"
         },
         "t2": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.live.t2"
+          ]
         },
         "book": {
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.live.book"
+          ]
         },
         "chapter": {
           "type": [
             "integer",
             "null"
-          ],
-          "titleKey": "schemas.live.chapter"
+          ]
         },
         "verse": {
-          "type": "integer",
-          "titleKey": "schemas.live.verse"
+          "type": "integer"
         },
         "vcount": {
-          "type": "integer",
-          "titleKey": "schemas.live.vcount"
+          "type": "integer"
         },
         "ref": {
           "type": "string",
@@ -132,7 +126,6 @@
         },
         "verses": {
           "type": "array",
-          "titleKey": "schemas.live.verses",
           "items": {
             "type": "object",
             "properties": {
@@ -150,7 +143,6 @@
             "string",
             "null"
           ],
-          "titleKey": "schemas.live.ref2",
           "x-ui": {
             "link": true
           }
@@ -159,15 +151,13 @@
           "type": [
             "string",
             "null"
-          ],
-          "titleKey": "schemas.live.translation2"
+          ]
         },
         "verses2": {
           "type": [
             "array",
             "null"
           ],
-          "titleKey": "schemas.live.verses2",
           "items": {
             "type": "object",
             "properties": {
@@ -184,22 +174,19 @@
           "type": [
             "integer",
             "null"
-          ],
-          "titleKey": "schemas.live.page"
+          ]
         },
         "pages": {
           "type": [
             "integer",
             "null"
-          ],
-          "titleKey": "schemas.live.pages"
+          ]
         },
         "passage": {
           "type": [
             "object",
             "null"
           ],
-          "titleKey": "schemas.live.passage",
           "properties": {
             "source": {
               "type": "string"
@@ -220,14 +207,12 @@
         },
         "text": {
           "type": "string",
-          "titleKey": "schemas.live.text",
           "x-ui": {
             "link": true
           }
         },
         "text2": {
           "type": "string",
-          "titleKey": "schemas.live.text2",
           "x-ui": {
             "link": true
           }
@@ -238,14 +223,12 @@
         },
         "visible": {
           "type": "boolean",
-          "titleKey": "schemas.live.visible",
           "x-ui": {
-            "visibility": true
+            "link": "visible"
           }
         },
         "updated": {
-          "type": "integer",
-          "titleKey": "schemas.live.updated"
+          "type": "integer"
         }
       }
     }

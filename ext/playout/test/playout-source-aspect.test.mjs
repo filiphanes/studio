@@ -1,7 +1,7 @@
 /**
  * The shared source-aspect helper: a producer's shape from its record, before the engine reports caps.
  *
- *   node --test ext/playout/test/playout-source-aspect.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-source-aspect.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

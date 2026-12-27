@@ -3,11 +3,11 @@
  * three engine primitives, only what changed, adopts a restart's keys, deletes stale keys, derives the input and
  * output statuses and their events, and reports the records it cannot build.
  *
- *   node --test ext/playout/test/playout-derive.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-derive.test.mjs
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchKey } from '../../../public/keyexpr.js';
+import { matchKey } from '@studio/keyexpr';
 import { createDerive, desiredKeys, inputStatus, outputStatus, statusEvent, statusInfo } from '../server/derive.js';
 
 function fakeKv() {
@@ -28,17 +28,14 @@ function fakeKv() {
       data.set(key, { value: copy(value), revision });
     },
     takeWrites: () => log.splice(0),
-    async get(key) {
+    async fetch(key) {
       return copy(data.get(key)?.value);
     },
     async keys(pattern) {
       return [...data.keys()].filter((k) => matchKey(pattern, k)).sort();
     },
-    async put(key, value) {
-      return write('put', key, value);
-    },
-    async set(key, value) {
-      return write('set', key, value);
+    async put(key, value, opts) {
+      return write(opts?.latest ? 'latest' : 'put', key, value);
     },
     async delete(key) {
       if (!data.has(key)) return { ok: true, deleted: false };
@@ -145,14 +142,14 @@ test('an unchanged state writes nothing and a restart adopts every key', async (
   assert.deepEqual(summary.written, []);
 });
 
-test('a single transform change writes exactly one group with set', async () => {
+test('a single transform change writes exactly one group, the latest value winning', async () => {
   const kv = fakeKv();
   const derive = createDerive(kv, OPTS);
   await derive.sync(base());
   kv.takeWrites();
   await derive.sync(base({ 'playout/main/layer/10/transform': at({ x: 0.25 }, 2000) }));
   const writes = kv.takeWrites();
-  assert.deepEqual(writes.map(({ op, key }) => ({ op, key })), [{ op: 'set', key: 'gst/channel/main/layer/10' }]);
+  assert.deepEqual(writes.map(({ op, key }) => ({ op, key })), [{ op: 'latest', key: 'gst/channel/main/layer/10' }]);
   assert.equal(writes[0].value.pads.mix.sink_20.transform.values.x, 0.25);
 });
 

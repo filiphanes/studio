@@ -3,7 +3,7 @@
  * picture smaller or larger than the frame is scaled to it, whole (contain), cropped (cover) or stretched (fill).
  * No hub: a static server gives the page the graphics and the browser modules they import.
  *
- *   node --test ext/ograf/test/ograf-media-fit.test.mjs
+ *   node test/run.mjs ext/ograf/test/ograf-media-fit.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

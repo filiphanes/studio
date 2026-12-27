@@ -1,7 +1,7 @@
 /**
  * The Stage panel in headless Chromium against a real hub and dmx-host: a cue lights the rig, the selection goes both
  * ways, dragging in Arrange writes `position`, and closing the panel gives its WebGL context back.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/stage-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/stage-panel.test.mjs        SHOTS=<folder> writes screenshots
  * WebGL needs a GPU or SwiftShader: CHROME_ARGS replaces the graphics switches (default: SwiftShader on Linux).
  */
 import assert from 'node:assert/strict';

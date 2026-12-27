@@ -3,7 +3,7 @@
  *
  * These launch real pipelines, so they are off unless the machine has the runtime **and** an operator says so:
  *
- *   PLAYOUT_IO_HARDWARE=1 node --test ext/playout/test/playout-io-hardware.test.mjs
+ *   PLAYOUT_IO_HARDWARE=1 node test/run.mjs ext/playout/test/playout-io-hardware.test.mjs
  *
  * Without the variable (or without the GStreamer factories) every test skips with the missing piece in its
  * message, so the Node tests stay green on a developer machine and CI. NDI needs the NDI runtime (NDI Tools/SDK)

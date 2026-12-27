@@ -3,8 +3,8 @@
  * reads the encoded frames back and looks for gaps. It is the acceptance gate the engine's own tests cannot be:
  * the measurement shares no code with gst-host.
  *
- *   node --test ext/gst/test/gst-soak.test.mjs          (20 s by default)
- *   GST_SOAK_SECONDS=60 node --test ext/gst/test/gst-soak.test.mjs
+ *   node test/run.mjs ext/gst/test/gst-soak.test.mjs          (20 s by default)
+ *   GST_SOAK_SECONDS=60 node test/run.mjs ext/gst/test/gst-soak.test.mjs
  *
  * Skipped when the hub or the engine binary for this platform is missing, or when there is no H.264 encoder
  * and mpegtsmux installed (the engine's own `gst/main/status` says what is).

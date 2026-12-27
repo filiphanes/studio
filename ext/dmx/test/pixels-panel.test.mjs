@@ -3,7 +3,7 @@
  * stretched, turned and removed with the pointer and the keyboard, the selection goes both ways, and the dots show the frames.
  * The Inspector edits every area of the map, one by one and all at once.
  * With the gst engine: the colors of a playout channel light the fixtures, on the wire (Art-Net) and in the panel.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/pixels-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/pixels-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';

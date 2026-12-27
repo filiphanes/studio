@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MediaFollower } from '../../../public/media-follower.js';
+import { MediaFollower } from '@studio/media-follower';
 
 const liveAt = (overrides = {}) => ({
   file: '/files/ograf/media/clip.webm',

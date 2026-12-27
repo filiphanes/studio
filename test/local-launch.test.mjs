@@ -10,7 +10,7 @@
  *   when an extension's dead backend is still waited for;
  * - after a restart of the machine nothing can have survived, so nothing is waited for.
  *
- *   HUB_BIN=dist/studio-agent node --test test/local-launch.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/local-launch.test.mjs
  */
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';

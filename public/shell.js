@@ -194,48 +194,25 @@ window.addEventListener('popstate', () => {
 function saveAs(source = null) {
   if (locked.val) return;
   const addBtn = document.querySelector('.ltab-add');
-  if (!addBtn || document.querySelector('.ltab-input')) return;
+  if (!addBtn) return;
   const current = source ?? layoutMap.get(presetId.val);
-  const input = Object.assign(document.createElement('input'), {
-    className: 'sc-input ltab-input',
-    value: t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }),
-    spellcheck: false,
-    'aria-label': t('layouts.name'),
+  uiKit.inlineEdit(addBtn, {
+    instead: 'sc-input ltab-input',
+    proposal: t('layouts.copyName', { name: current ? layoutName(current) : t('layouts.defaultName') }),
+    label: t('layouts.name'),
+    onCommit: async (name) => {
+      const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
+      const layout = { id, name, order: 50, tree: source?.tree ? structuredClone(source.tree) : engine.getTree(), updated: Date.now() };
+      flushSave();
+      try {
+        layoutMap.set(id, layout);
+        await bus.kv.put(`layout/${id}`, layout);
+        applyPreset(id);
+      } catch (err) {
+        toast(t('layouts.saveFailed', { error: err.message }), 'error');
+      }
+    },
   });
-  addBtn.before(input);
-  addBtn.hidden = true;
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = async (commit) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    input.remove();
-    addBtn.hidden = false;
-    if (!commit || !name) return;
-    const id = idFrom(name, layoutMap.keys(), { fallback: 'layout' });
-    const layout = { id, name, order: 50, tree: source?.tree ? structuredClone(source.tree) : engine.getTree(), updated: Date.now() };
-    flushSave();
-    try {
-      layoutMap.set(id, layout);
-      await bus.kv.put(`layout/${id}`, layout);
-      applyPreset(id);
-    } catch (err) {
-      toast(t('layouts.saveFailed', { error: err.message }), 'error');
-    }
-  };
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      finish(true);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      finish(false);
-    }
-  });
-  input.addEventListener('blur', () => finish(true));
 }
 
 function renameLayout(layout, name) {

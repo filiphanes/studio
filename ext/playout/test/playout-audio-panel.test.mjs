@@ -3,7 +3,7 @@
  * A scratch hub serves a seeded channel; a real bus client asserts that the panel writes the audio keys the
  * manifest declares and that the meter and loudness streams reach the readouts.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/playout/test/playout-audio-panel.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/playout/test/playout-audio-panel.test.mjs
  *
  * The panel is independent of the backend's state machines: the test seeds the audio keys, then checks the
  * writes (master fader, processor enable/preset, layer volume, gate/comp/EQ fields) and publishes a meter frame

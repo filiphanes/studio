@@ -1,7 +1,7 @@
 /**
  * DMX Output in headless Chromium against a real hub and dmx-host: a header button per universe with patched
  * fixtures, one universe at a time without a title, the grid of values edge to edge.
- *   HUB_BIN=dist/studio-agent node --test ext/dmx/test/output-panel.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/dmx/test/output-panel.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

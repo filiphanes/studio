@@ -3,15 +3,14 @@
  * real backend writes (producers, labels, transforms and the overlay page) on an in-memory KV, like
  * `ext/playout/test/playout-backend.test.mjs`.
  *
- *   node --test ext/playout/test/playout-multiview.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-multiview.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { createChannels } from '../../../sdk/node/channels.js';
-import { createCommands } from '../../../sdk/node/commands.js';
-import { createParams } from '../../../sdk/node/params.js';
-import { matchKey } from '../../../public/keyexpr.js';
+import { createCommands } from '@studio/node/commands';
+import { createParams } from '@studio/node/params';
+import { matchKey } from '@studio/keyexpr';
 import { cellCount, isLayout, isMultiview, isOverlayPage, LAYOUTS, layoutCells, layoutNames, OVERLAY_LAYER, producerLabel, resolveLayout } from '../multiview.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
@@ -55,14 +54,12 @@ function fakeKv() {
     return { ok: true, revision };
   };
   return {
-    store,
+    stored: store,
     put,
-    set: (key, value) => put(key, value),
     delete: remove,
     // The owner's direct writes (sdk/node/host.js ownerKv).
-    write: (key, value) => put(key, value),
-    remove,
-    get: async (key) => structuredClone(store.get(key)),
+    store: (key, value) => (value === undefined ? remove(key) : put(key, value)),
+    fetch: async (key) => structuredClone(store.get(key)),
     keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
       const w = { pattern, fn };
@@ -94,7 +91,6 @@ async function startBackend(seed = {}) {
     error: at('error'),
   };
   const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
-  const channels = createChannels({ id: 'playout', kv, params, properties: manifest.properties, events: ev, warn: () => {} });
   const served = new Map();
   const bus = {
     now: () => Date.now(),
@@ -112,15 +108,14 @@ async function startBackend(seed = {}) {
     },
   };
   const commands = createCommands({ id: 'playout', version: '0.1.0' }, bus, manifest);
-  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: '/tmp/studio-files', STUDIO_HTTP_URL: 'http://127.0.0.1:8080' }, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
+  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: '/tmp/studio-files', STUDIO_HTTP_URL: 'http://127.0.0.1:8080' }, bus, kv, params, commands, events: ev, log: () => {}, warn: () => {} };
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
-  await channels.ready();
   await settle();
   // A client's write: a set request to the owner (playout's keys and channels), else a plain put.
   const request = (key, value) =>
-    key.startsWith('channel/playout/') ? channels.request(key, value) : key.startsWith('playout/') ? params.request(key, value) : kv.put(key, value);
+    /^(channel\/)?playout\//.test(key) ? params.request(key, value) : kv.put(key, value);
   return {
     kv,
     events,
@@ -224,8 +219,8 @@ const camera = (n, order = n - 1) => ({ name: `Camera ${n}`, order, kind: 'strea
 /** What a multiview shows: the input and label of each cell, in cell order. */
 const shown = (b, c = 'multiview') =>
   Array.from({ length: OVERLAY_LAYER - 1 }, (_, i) => `playout/${c}/layer/${i + 1}/`)
-    .filter((prefix) => b.kv.store.has(`${prefix}producer`))
-    .map((prefix) => [b.kv.store.get(`${prefix}producer`).input, b.kv.store.get(`${prefix}label`)]);
+    .filter((prefix) => b.kv.stored.has(`${prefix}producer`))
+    .map((prefix) => [b.kv.stored.get(`${prefix}producer`).input, b.kv.stored.get(`${prefix}label`)]);
 /** The layers of a multiview that are written while `fn` runs. */
 async function touched(b, fn, c = 'multiview') {
   const seen = new Set();
@@ -253,12 +248,12 @@ test('backend multiview: follows the inputs as they are added, renamed, moved an
   try {
     const made = await b.run('multiview', {});
     assert.deepEqual(made, { channel: 'multiview', layout: '2x2', inputs: 4, layers: 4, overlay: true });
-    const record = b.kv.store.get('channel/playout/multiview');
+    const record = b.kv.stored.get('channel/playout/multiview');
     assert.deepEqual([record.name, record.tally, record.order, record.multiview, record.overlay], ['Multiview', false, 1, 'auto', true]);
     assert.deepEqual(shown(b), [1, 2, 3, 4].map((n) => [`cam${n}`, `Camera ${n}`]));
-    assert.deepEqual(b.kv.store.get(`playout/multiview/layer/${OVERLAY_LAYER}/producer`), { type: 'page', url: '/n/playout/overlay.html?channel=multiview' });
+    assert.deepEqual(b.kv.stored.get(`playout/multiview/layer/${OVERLAY_LAYER}/producer`), { type: 'page', url: '/n/playout/overlay.html?channel=multiview' });
     // The engine's browser fetches the page from the hub, not from the files root.
-    const page = [...b.kv.store].find(([key]) => key.startsWith(`gst/main/producer/ly=multiview=${OVERLAY_LAYER}=`))?.[1];
+    const page = [...b.kv.stored].find(([key]) => key.startsWith(`gst/main/producer/ly=multiview=${OVERLAY_LAYER}=`))?.[1];
     assert.match(page?.pipeline ?? '', /(?:location|url)="http:\/\/127\.0\.0\.1:8080\/n\/playout\/overlay\.html\?channel=multiview"/);
     assert.deepEqual(await touched(b, async () => {}), [], 'a multiview in step writes nothing');
 
@@ -266,7 +261,7 @@ test('backend multiview: follows the inputs as they are added, renamed, moved an
     await b.write('playout/input/cam5', camera(5));
     await until(() => shown(b).length === 5, { what: 'the fifth input' });
     assert.deepEqual(shown(b).at(-1), ['cam5', 'Camera 5']);
-    near(b.kv.store.get('playout/multiview/layer/1/transform').width, 1 / 3, 'nine cells');
+    near(b.kv.stored.get('playout/multiview/layer/1/transform').width, 1 / 3, 'nine cells');
 
     // A new name changes one label.
     assert.deepEqual(await touched(b, () => b.write('playout/input/cam2', { ...camera(2), name: 'Stage left' })), [2]);
@@ -282,13 +277,13 @@ test('backend multiview: follows the inputs as they are added, renamed, moved an
     await b.write('playout/input/cam2', undefined);
     await until(() => shown(b).length === 4, { what: 'the removed inputs' });
     assert.deepEqual(shown(b).map(([id]) => id), ['cam3', 'cam4', 'cam5', 'cam6']);
-    near(b.kv.store.get('playout/multiview/layer/1/transform').width, 1 / 2, 'four cells');
-    assert.equal([...b.kv.store.keys()].some((k) => /^playout\/multiview\/layer\/[5-9]\//.test(k)), false, 'nothing is left of the cells that went');
+    near(b.kv.stored.get('playout/multiview/layer/1/transform').width, 1 / 2, 'four cells');
+    assert.equal([...b.kv.stored.keys()].some((k) => /^playout\/multiview\/layer\/[5-9]\//.test(k)), false, 'nothing is left of the cells that went');
 
     // What somebody else puts on a cell is replaced; the program is never touched.
     await b.write('playout/multiview/layer/2/producer', { type: 'color', color: '#ff0000' });
     await until(() => shown(b)[1][0] === 'cam4', { what: 'the cell put back' });
-    assert.equal([...b.kv.store.keys()].some((k) => k.startsWith('playout/main/layer/')), false);
+    assert.equal([...b.kv.stored.keys()].some((k) => k.startsWith('playout/main/layer/')), false);
   } finally {
     b.stop();
   }
@@ -306,18 +301,18 @@ test('backend multiview: a saved one follows the inputs from the start, with no 
   try {
     await until(() => shown(b, 'wall').length === 2, { what: 'the inputs there are now' });
     assert.deepEqual(shown(b, 'wall').map(([id]) => id), ['cam1', 'cam2']);
-    near(b.kv.store.get('playout/wall/layer/1/transform').width, 2 / 3, 'its own layout');
-    assert.equal(b.kv.store.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), false, 'no page before the engine says it has a browser');
+    near(b.kv.stored.get('playout/wall/layer/1/transform').width, 2 / 3, 'its own layout');
+    assert.equal(b.kv.stored.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), false, 'no page before the engine says it has a browser');
     // The engine tells: the overlay page comes by itself, and goes when the engine cannot draw it.
     await b.kv.put('gst/main/status', { browser: 'cef' });
-    await until(() => b.kv.store.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), { what: 'the overlay page' });
+    await until(() => b.kv.stored.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), { what: 'the overlay page' });
     await b.kv.put('gst/main/status', { browser: '' });
-    await until(() => !b.kv.store.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), { what: 'the overlay page to go' });
+    await until(() => !b.kv.stored.has(`playout/wall/layer/${OVERLAY_LAYER}/producer`), { what: 'the overlay page to go' });
     // Without a channel, the command changes the multiview there is.
     const reply = await b.run('multiview', { layout: 'auto' });
     assert.deepEqual([reply.channel, reply.layout], ['wall', '2x2']);
-    assert.equal(b.kv.store.get('channel/playout/wall').overlay, true, 'the rest of the record is kept');
-    assert.equal(b.kv.store.has('channel/playout/multiview'), false);
+    assert.equal(b.kv.stored.get('channel/playout/wall').overlay, true, 'the rest of the record is kept');
+    assert.equal(b.kv.stored.has('channel/playout/multiview'), false);
   } finally {
     b.stop();
   }
@@ -327,11 +322,11 @@ test('backend multiview: a cell takes the source aspect as soon as the input has
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/cam1': camera(1) });
   try {
     await b.run('multiview', {});
-    near(b.kv.store.get('playout/multiview/layer/1/transform').width, 0.5, 'the whole cell while the shape is unknown');
+    near(b.kv.stored.get('playout/multiview/layer/1/transform').width, 0.5, 'the whole cell while the shape is unknown');
     await b.write('playout/input/cam1', { ...camera(1), aspect: 9 / 16 });
-    await until(() => b.kv.store.get('playout/multiview/layer/1/transform').width < 0.2, { what: 'the portrait cell' });
+    await until(() => b.kv.stored.get('playout/multiview/layer/1/transform').width < 0.2, { what: 'the portrait cell' });
     // 9:16 inside a 16:9 cell: full height, centred, 81/256 of the cell width.
-    const t = b.kv.store.get('playout/multiview/layer/1/transform');
+    const t = b.kv.stored.get('playout/multiview/layer/1/transform');
     const width = 0.5 * (9 / 16) / (16 / 9);
     near(t.width, width, 'the portrait keeps its aspect');
     near(t.height, 0.5, 'the portrait fills the cell height');
@@ -350,7 +345,7 @@ test('backend multiview: the capture mode of a device wins over a stale source-a
   });
   try {
     await b.run('multiview', {});
-    assert.deepEqual(b.kv.store.get('playout/multiview/layer/1/transform'), { x: 0, y: 0, width: 0.5, height: 0.5, opacity: 1 }, 'the whole 16:9 cell');
+    assert.deepEqual(b.kv.stored.get('playout/multiview/layer/1/transform'), { x: 0, y: 0, width: 0.5, height: 0.5, opacity: 1 }, 'the whole 16:9 cell');
   } finally {
     b.stop();
   }
@@ -360,8 +355,8 @@ test('backend multiview: a program is not taken over', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/cam1': camera(1), 'playout/main/layer/1/producer': input('cam1') });
   try {
     await assert.rejects(b.run('multiview', { channel: 'main' }), (err) => err.code === 'invalid' && /is a program/.test(err.message));
-    assert.equal('multiview' in b.kv.store.get('channel/playout/main'), false);
-    assert.equal(b.kv.store.has('playout/main/layer/1/transform'), false);
+    assert.equal('multiview' in b.kv.stored.get('channel/playout/main'), false);
+    assert.equal(b.kv.stored.has('playout/main/layer/1/transform'), false);
     await assert.rejects(b.run('multiview', { layout: '5x5' }), (err) => err.code === 'invalid');
   } finally {
     b.stop();
@@ -370,9 +365,9 @@ test('backend multiview: a program is not taken over', async () => {
 
 test('backend multiview: concurrent commands run one at a time on the serial queue', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/cam1': camera(1), 'playout/input/cam2': camera(2) });
-  const write = b.kv.write; // the owner's own writes
+  const write = b.kv.store; // the owner's own writes
   // A slow write would expose any interleaving: with one queue the whole first picture finishes before the second.
-  b.kv.write = async (key, value, opts) => {
+  b.kv.store = async (key, value, opts) => {
     if (key.startsWith('playout/multiview/layer/')) await settle(5);
     return write(key, value, opts);
   };
@@ -381,10 +376,10 @@ test('backend multiview: concurrent commands run one at a time on the serial que
     assert.deepEqual([first.layers, second.layers], [4, 5]);
     // The second command ran after the first: every cell is where its layout has it.
     for (const [i, rect] of layoutCells('1+4').slice(0, 2).entries()) {
-      assert.deepEqual(b.kv.store.get(`playout/multiview/layer/${i + 1}/transform`), { ...rect, opacity: 1 }, `cell ${i + 1}`);
+      assert.deepEqual(b.kv.stored.get(`playout/multiview/layer/${i + 1}/transform`), { ...rect, opacity: 1 }, `cell ${i + 1}`);
     }
   } finally {
-    b.kv.write = write;
+    b.kv.store = write;
     b.stop();
   }
 });

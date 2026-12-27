@@ -13,7 +13,7 @@
  * The backend keeps the newest config.maxMessages records and deletes the rest.
  */
 import { DEFAULT_MAX_MESSAGES, MAX_AUTHOR, MAX_TEXT, MESSAGE_PREFIX, byTime, clampInt, markOf, messageId, messageKey, messageOf, normalizeText } from './common.js';
-import { ROLES } from '../../public/station.js';
+import { ROLES } from '@studio/station';
 
 export async function activate({ bus, params, commands, events, config, log, warn }) {
   const maxMessages = clampInt(config.maxMessages, 1, 5000, DEFAULT_MAX_MESSAGES);

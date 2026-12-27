@@ -3,7 +3,7 @@
  * output) shows it in the Inspector and names it in the list; a desk cue starts with none chosen, marked, and the
  * engine refuses to fire it. A command whose argument may be null has fields, not a text field with "[object Object]".
  *
- *   HUB_BIN=dist/studio-agent node --test ext/rundown/test/rundown-targets.test.mjs     (SHOTS=<dir> for screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/rundown-targets.test.mjs     (SHOTS=<dir> for screenshots)
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

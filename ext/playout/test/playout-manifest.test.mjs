@@ -4,15 +4,14 @@
  * title exists in both catalogs, the reserved ids, and the backend wiring on an in-memory KV (an invalid write is
  * restored with event/playout/error, reserved input ids are refused, the engine mirror, playout/@schema).
  *
- *   node --test ext/playout/test/playout-manifest.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-manifest.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { deref, matchSchema, resolveRef, schemaEntries, validate } from '../../../public/schema-registry.js';
-import { matchKey } from '../../../public/keyexpr.js';
-import { createChannels, reservedChannelIds } from '../../../sdk/node/channels.js';
-import { createParams } from '../../../sdk/node/params.js';
+import { deref, matchSchema, resolveRef, schemaEntries, validate, withManifestKeys } from '@studio/schema-registry';
+import { matchKey } from '@studio/keyexpr';
+import { createParams, reservedChannelIds } from '@studio/node/params';
 import { EASINGS } from '../easing.js';
 import { createSchemas, keyProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
 
@@ -161,6 +160,7 @@ test('schemas: every $ref is local and resolves', () => {
 
 test('locales: every titleKey, descriptionKey, enum label and declaration title exists in en and sk', () => {
   const keys = new Set(['name', 'description']);
+  for (const [node] of nodes(withManifestKeys(manifest))) if (node.titleKey) keys.add(node.titleKey);
   for (const [node] of nodes(manifest)) {
     for (const k of ['titleKey', 'descriptionKey']) if (typeof node[k] === 'string') keys.add(node[k]);
     if (node['x-ui']?.labels) for (const label of Object.values(node['x-ui'].labels)) keys.add(label);
@@ -325,14 +325,12 @@ function fakeKv() {
     return { ok: true, revision };
   };
   return {
-    store,
+    stored: store,
     put,
-    set: (key, value) => put(key, value),
     delete: remove,
     // The owner's direct writes (sdk/node/host.js ownerKv).
-    write: (key, value) => put(key, value),
-    remove,
-    get: async (key) => structuredClone(store.get(key)),
+    store: (key, value) => (value === undefined ? remove(key) : put(key, value)),
+    fetch: async (key) => structuredClone(store.get(key)),
     keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
       const w = { pattern, fn };
@@ -358,7 +356,6 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   const events = [];
   const ev = { error: (name, message, fields = {}) => events.push({ name, message: message instanceof Error ? message.message : message, code: fields.code ?? message?.code, address: fields.address }), emit() {}, info() {}, warn() {} };
   const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
-  const channels = createChannels({ id: 'playout', kv, params, properties: manifest.properties, events: ev, warn: () => {} });
   const served = new Map();
   const bus = {
     now: () => Date.now(),
@@ -378,41 +375,40 @@ async function startBackend(seed = {}, kv = fakeKv()) {
     },
   };
   const commands = { registerAll: async () => {} }; // the commands are not under test here
-  const ctx = { config: manifest.config, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
+  const ctx = { config: manifest.config, bus, kv, params, commands, events: ev, log: () => {}, warn: () => {} };
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
-  await channels.ready();
   await settle();
   // A client's write: a set request to the owner.
-  const request = (key, value) => (key.startsWith('channel/playout/') ? channels.request(key, value) : params.request(key, value));
+  const request = (key, value) => params.request(key, value);
   return { kv, events, served, stop, params, request };
 }
 
 test('backend: seeds main, refuses an invalid volume, a reserved input id and a read-only key', async () => {
   const b = await startBackend({ 'ext/gst/test': { enabled: false, status: 'disabled', restarts: 0, rev: 1, zid: 'za' } });
-  assert.equal(b.kv.store.get('channel/playout/main')?.tally, true);
+  assert.equal(b.kv.stored.get('channel/playout/main')?.tally, true);
 
   await b.request('playout/main/layer/10/volume', -6);
   await assert.rejects(b.request('playout/main/layer/10/volume', 'loud'), (err) => err.code === 'invalid');
-  assert.equal(b.kv.store.get('playout/main/layer/10/volume'), -6, 'the refused value is never written');
+  assert.equal(b.kv.stored.get('playout/main/layer/10/volume'), -6, 'the refused value is never written');
 
   // A $ref'd schema the SDK does not resolve is still checked (by the backend): a producer without its field.
   await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'media' }), (err) => err.code === 'invalid');
-  assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false);
+  assert.equal(b.kv.stored.has('playout/main/layer/10/producer'), false);
   await b.request('playout/main/layer/10/producer', { type: 'color', color: '#202020' });
-  assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'color', color: '#202020' });
+  assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), { type: 'color', color: '#202020' });
 
   await assert.rejects(b.request('playout/input/master', -3), (err) => err.code === 'invalid' && /reserved/.test(err.message));
   await assert.rejects(b.request('playout/input/live', { layers: [], onAir: [], next: [] }), (err) => err.code === 'read-only');
   await b.request('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
   await settle();
-  assert.equal(b.kv.store.has('playout/input/master'), false);
-  assert.equal(b.kv.store.get('playout/input/cam1')?.kind, 'stream');
+  assert.equal(b.kv.stored.has('playout/input/master'), false);
+  assert.equal(b.kv.stored.get('playout/input/cam1')?.kind, 'stream');
 
   // The reserved channel ids, through the SDK guard.
   await assert.rejects(b.request('channel/playout/input', { name: 'Nope' }), (err) => err.code === 'invalid');
-  assert.equal(b.kv.store.has('channel/playout/input'), false);
+  assert.equal(b.kv.stored.has('channel/playout/input'), false);
 
   // playout/@schema answers from the live state.
   const cat = await b.served.get('playout/@schema')({});
@@ -428,19 +424,19 @@ test('backend: an NDI record without the runtime is unavailable, emits ndi-runti
     'playout/input/cam': { name: 'Camera', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'ndi://HOST (Camera)', always: true },
   });
   await settle();
-  const status = b.kv.store.get('playout/input/cam/status');
+  const status = b.kv.stored.get('playout/input/cam/status');
   assert.equal(status?.state, 'unavailable');
   assert.match(status?.error, /ndisrc/);
   const event = b.events.find((e) => e.code === 'ndi-runtime');
   assert.ok(event, 'event/playout/error carries the runtime code');
   assert.equal(event.address, 'playout/input/cam');
-  assert.ok(b.kv.store.has('gst/main/channel/main'), 'the channel still has its graph');
-  assert.equal(b.kv.store.has('gst/main/producer/in=cam'), false, 'the NDI graph is not written');
+  assert.ok(b.kv.stored.has('gst/main/channel/main'), 'the channel still has its graph');
+  assert.equal(b.kv.stored.has('gst/main/producer/in=cam'), false, 'the NDI graph is not written');
   // A write with an invalid NDI field is refused at the write, before any graph.
   await assert.rejects(
     b.request('playout/input/cam', { name: 'Camera', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'ndi://HOST (Camera)', bandwidth: 200, always: true }),
     (err) => err.code === 'invalid',
   );
-  assert.equal(b.kv.store.get('playout/input/cam')?.bandwidth, undefined, 'the invalid record is never written');
+  assert.equal(b.kv.stored.get('playout/input/cam')?.bandwidth, undefined, 'the invalid record is never written');
   b.stop();
 });

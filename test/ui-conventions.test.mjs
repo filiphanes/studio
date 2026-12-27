@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { withManifestKeys } from '../public/schema-registry.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = path.join(ROOT, 'ext');
@@ -191,7 +192,7 @@ test('no two extensions ship a factory layout with the same id', () => {
   assert.deepEqual(problems, []);
 });
 
-test('a field that searches its owner (x-ui.suggest) names a request that extension serves, or the keys to offer', () => {
+test('a field that searches its owner (x-ui.suggest, x-ui.pick) names a request that extension serves, or the keys to offer', () => {
   const graphics = path.join(ROOT, 'ograf', 'graphics');
   const files = [
     ...extensions.map((id) => path.join(EXT, id, 'manifest.json')),
@@ -201,7 +202,7 @@ test('a field that searches its owner (x-ui.suggest) names a request that extens
   let checked = 0;
   for (const file of files) {
     JSON.stringify(readJson(file), (key, value) => {
-      if (key !== 'suggest' || typeof value !== 'string') return value;
+      if (!['suggest', 'pick'].includes(key) || typeof value !== 'string') return value;
       checked++;
       if (!value.includes('@')) {
         // The records it offers: a key pattern, or in a cue item's target a key with `{name}` parts.
@@ -218,4 +219,27 @@ test('a field that searches its owner (x-ui.suggest) names a request that extens
   }
   assert.ok(checked >= 4, 'the known search fields were found');
   assert.deepEqual(wrong, []);
+});
+
+test('a manifest does not repeat the catalog keys that are derived for it', () => {
+  const problems = [];
+  const walk = (id, declared, bare, at) => {
+    for (const k of ['titleKey', 'descriptionKey']) if (declared[k] !== undefined && declared[k] === bare[k]) problems.push(`ext/${id}/manifest.json: ${at} needs no ${k} "${declared[k]}"`);
+    for (const [k, v] of Object.entries(declared)) if (v && typeof v === 'object' && bare[k]) walk(id, v, bare[k], `${at}/${k}`);
+  };
+  const without = (v) => (Array.isArray(v) ? v.map(without) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (/^(title|description)Key$/.test(k) && typeof x === 'string' ? [] : [[k, without(x)]]))) : v);
+  for (const id of extensions) {
+    const manifest = readJson(path.join(EXT, id, 'manifest.json'));
+    const { $defs = {}, properties = {} } = manifest;
+    walk(id, { $defs, properties }, withManifestKeys(without({ id, $defs, properties })), '');
+  }
+  assert.deepEqual(problems, []);
+});
+
+test("an extension imports the hub's modules by name (@studio/…), never by their place in the repository", () => {
+  const problems = [];
+  for (const f of fs.readdirSync(EXT, { recursive: true }).filter((x) => /\.m?js$/.test(x) && !x.includes('node_modules'))) {
+    for (const { line, m } of hits(fs.readFileSync(path.join(EXT, f), 'utf8'), /(?:from|import\()\s*'((?:\.\.\/)+(?:public|sdk)\/[^']+)'/g)) problems.push(`ext/${f}:${line}: ${m[1]}`);
+  }
+  assert.deepEqual(problems, []);
 });

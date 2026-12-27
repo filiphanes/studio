@@ -3,7 +3,7 @@
  * extension; only the lower rank's instance activates, the other stands by, and it takes over when the leader goes.
  * A hub that stops its own standby does not stop the other hub's leader (the shutdown put names its process).
  *
- *   HUB_BIN=dist/studio-agent node --test test/leadership.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/leadership.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

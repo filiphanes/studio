@@ -6,7 +6,7 @@
  * the contributions into items, cueFromDrop turns a payload naming one (`{ item, channel?, value?, title?,
  * actions? }`, ui-kit's cue drag/add payload) into a cue's `{ title?, actions }`.
  */
-import { isValidKey, matchKey } from '#keyexpr';
+import { isValidKey, matchKey } from '@studio/keyexpr';
 import { isValidAddress, normalizeAction, normalizeAddress, opOf } from './address.js';
 
 export { newCueId } from './store.js';
@@ -22,7 +22,7 @@ export const addressOfAction = (action) => {
 
 /** The channels of an extension (`channel/<ext>/<id>` records), by `order` then id: [{ id, name }]. */
 export function channelsOf(channels, ext) {
-  const prefix = `channel/${ext}/`;
+  const prefix = `${ext}/`;
   const order = (v) => (Number.isFinite(Number(v?.order)) ? Number(v.order) : Number.MAX_SAFE_INTEGER);
   return [...channels]
     .filter(([k]) => k.startsWith(prefix))

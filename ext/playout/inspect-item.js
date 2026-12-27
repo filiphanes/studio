@@ -46,7 +46,10 @@ export function mount(container, ctx) {
   const { t } = ctx;
   let sel = selection.get();
   let devices = [];
-  const mediaChannels = new Map(); // media channel id → record (the media input's `channel` picker)
+  // The media channels a media input can follow, id → record; a change rebuilds an open input form unless the operator is typing.
+  const mediaChannels = ctx.kv.map('channel/media/*', () => {
+    if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
+  });
   const records = new Map(); // key → value (the selected item's records and its channel)
   const editors = new Map(); // key → { set(value) } (one schema form or the label field)
   const pending = new Map(); // key → { value, edits } (a debounced form write)
@@ -67,15 +70,6 @@ export function mount(container, ctx) {
   const body = h('div', { class: 'sc-scroll px-scroll' });
   const root = h('div', { class: 'px sc-view' }, h('style', {}, CSS), head, body);
   container.append(root);
-
-  // The media channels a media input can follow; a change rebuilds an open input form unless the operator is typing.
-  const offMedia = ctx.kv.watch('channel/media/*', (key, value) => {
-    const m = /^channel\/media\/([^\/]+)$/.exec(key);
-    if (!m) return;
-    if (value === undefined) mediaChannels.delete(m[1]);
-    else mediaChannels.set(m[1], value);
-    if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
-  });
 
   let screens = []; // the engine machine's monitors (a screen output's display picker), followed below
 
@@ -476,7 +470,7 @@ export function mount(container, ctx) {
   return () => {
     disposed = true;
     offSelection();
-    offMedia();
+    mediaChannels.stop();
     offDisplays();
     for (const off of offs.splice(0)) off();
     links?.dispose();

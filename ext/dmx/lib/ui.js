@@ -9,6 +9,7 @@ import { RULE_PREFIX } from '@studio/link-rule';
 import { executeCommand, suggest } from './command.js';
 import { linksEffect } from './follow.js';
 import { channelsOf, cueKey, fmtCue, get, list, parseKey, recordKey } from './model.js';
+import { refKind } from './views.js';
 import { nextCueId, prevCueId } from './sequencer.js';
 import { incrementName } from './patch-math.js';
 import { pickFile } from './pictures.js';
@@ -519,7 +520,7 @@ export function commandLine(ctx, show, sel) {
 // ───────────────────────── references in schema forms ─────────────────────────
 
 /**
- * A schema in which every field declaring `x-ui.ref: "<kind>"` (a fixture, a channel type, a group…) is a select
+ * A schema in which every field that names a record (refKind: a fixture, a channel type, a group…) is a select
  * of that kind's records, called by `label`. Returns { schema, t }: the translator resolves the generated
  * labels and falls back to the schema owner's catalog. Works on whole roots ($defs included) and single fields.
  */
@@ -528,8 +529,8 @@ export function withRefs(schema, model, baseT) {
   const map = (node) => {
     if (Array.isArray(node)) return node.map(map);
     if (!isObj(node)) return node;
-    const ref = node['x-ui']?.ref;
-    if (typeof ref === 'string' && model.rec[ref]) {
+    const ref = refKind(node);
+    if (ref && model.rec[ref]) {
       const ids = [...model.rec[ref].keys()].sort((a, b) => a - b);
       const labels = {};
       for (const id of ids) {
@@ -595,14 +596,14 @@ export { nextCueId, prevCueId };
 
 /**
  * A new item of a record's list, ready to be written: `base` (the schema's defaults and what was picked) plus a real
- * reference in every `x-ui.ref` field that has none (the lowest-numbered record of that kind), since a reference has no static default and an item
+ * reference in every field of one (refKind) that has none (the lowest-numbered record of that kind), since a reference has no static default and an item
  * without one is refused. A fixture type's channel takes the next free DMX channel. `{ item }`, or `{ missing: <kind> }` when no record of a needed kind exists.
  */
 export function newListItem(model, listKey, itemSchema, root, base, current = []) {
   const item = { ...base };
   const props = deref(itemSchema, root)?.properties ?? {};
   for (const [k, raw] of Object.entries(props)) {
-    const kind = deref(raw, root)?.['x-ui']?.ref;
+    const kind = refKind(deref(raw, root));
     if (!kind || item[k]) continue;
     const first = list(model, kind)[0];
     if (!first) return { missing: kind };

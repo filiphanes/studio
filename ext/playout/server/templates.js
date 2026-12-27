@@ -14,12 +14,12 @@
  * pipelines name their `in_v` / `in_a` entry elements, which the engine links to a channel's mix. The validation
  * helpers (SRT, NDI, DeckLink, encoder choice, files/pages) are the same ones the UI uses for write checks.
  */
-import { mediaKindOfFile } from '../../../public/media-channel.js';
-import { filesRelative } from '../../../sdk/node/files.js';
+import { mediaKindOfFile } from '@studio/media-channel';
+import { filesRelative } from '@studio/node/files';
 import { element, props, RUNTIME_FACTORIES, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
 import { isOwnAddress, srtModeOf, streamScheme } from '../stream-address.js';
-import { isObj } from '../../../public/util.js';
+import { isObj } from '@studio/util';
 
 export { SRT_DEFAULT_LATENCY, srtQueueTime, parseDeviceMode };
 

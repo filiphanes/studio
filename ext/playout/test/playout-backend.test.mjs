@@ -4,7 +4,7 @@
  * A take writes the layer's keys, the channel and producer graphs and the mixer groups; a command runs the same
  * machine; the tally records follow; an input runs only while a layer references it or its record says `always`.
  *
- *   node --test ext/playout/test/playout-backend.test.mjs
+ *   node test/run.mjs ext/playout/test/playout-backend.test.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,10 +12,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createChannels } from '../../../sdk/node/channels.js';
-import { createCommands } from '../../../sdk/node/commands.js';
-import { createParams } from '../../../sdk/node/params.js';
-import { matchKey } from '../../../public/keyexpr.js';
+import { createCommands } from '@studio/node/commands';
+import { createParams } from '@studio/node/params';
+import { matchKey } from '@studio/keyexpr';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const settle = (ms = 100) => new Promise((r) => setTimeout(r, ms));
@@ -66,14 +65,12 @@ function fakeKv() {
     return { ok: true, revision };
   };
   return {
-    store,
+    stored: store,
     put,
-    set: (key, value) => put(key, value),
     delete: remove,
     // The owner's direct writes (sdk/node/host.js ownerKv): the same store and deliveries.
-    write: (key, value) => put(key, value),
-    remove,
-    get: async (key) => structuredClone(store.get(key)),
+    store: (key, value) => (value === undefined ? remove(key) : put(key, value)),
+    fetch: async (key) => structuredClone(store.get(key)),
     keys: async (pattern) => [...store.keys()].filter((k) => matchKey(pattern, k)),
     watch(pattern, fn) {
       const w = { pattern, fn };
@@ -105,7 +102,6 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     error: at('error'),
   };
   const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
-  const channels = createChannels({ id: 'playout', kv, params, properties: manifest.properties, events: ev, warn: () => {} });
   const served = new Map();
   const handlers = new Map(); // request keys a test answers
   const published = [];
@@ -131,14 +127,13 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     },
   };
   const commands = createCommands({ id: 'playout', version: '0.1.0' }, bus, manifest);
-  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: filesDir, STUDIO_HTTP_URL: httpUrl }, bus, kv, params, channels, commands, events: ev, log: () => {}, warn: () => {} };
+  const ctx = { config: manifest.config, env: { STUDIO_FILES_DIR: filesDir, STUDIO_HTTP_URL: httpUrl }, bus, kv, params, commands, events: ev, log: () => {}, warn: () => {} };
   const { activate } = await import('../backend.js');
   const stop = await activate(ctx);
   await params.start();
-  await channels.ready();
   await settle();
   const request = (key, value) =>
-    key.startsWith('channel/playout/') ? channels.request(key, value) : key.startsWith('playout/') ? params.request(key, value) : value === undefined ? kv.delete(key) : kv.put(key, value);
+    /^(channel\/)?playout\//.test(key) ? params.request(key, value) : value === undefined ? kv.delete(key) : kv.put(key, value);
   return {
     kv,
     params,
@@ -188,8 +183,8 @@ test('backend: the engine node comes from config/playout/node, and its keys are 
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'config/playout/node': 'video-a' });
   try {
     await b.write('playout/main/layer/10/producer', color('#102030'));
-    assert.ok(b.kv.store.has('gst/video-a/channel/main'), 'the channel graph is on node video-a');
-    assert.equal([...b.kv.store.keys()].some((k) => k.startsWith('gst/main/')), false, 'nothing is written for the default node');
+    assert.ok(b.kv.stored.has('gst/video-a/channel/main'), 'the channel graph is on node video-a');
+    assert.equal([...b.kv.stored.keys()].some((k) => k.startsWith('gst/main/')), false, 'nothing is written for the default node');
   } finally {
     b.stop();
   }
@@ -199,7 +194,7 @@ test('backend: a producer on a layer writes the channel graph, the producer grap
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
     await b.write('playout/main/layer/10/producer', color('#102030'));
-    const store = b.kv.store;
+    const store = b.kv.stored;
     assert.ok(store.has('gst/main/channel/main'), 'the channel graph exists');
     const ch = store.get('gst/main/channel/main');
     assert.equal(ch.owner, 'playout');
@@ -226,16 +221,16 @@ test('backend: a restart rebuilds the picture on the side it was on', async () =
   let stopped = false;
   try {
     await first.write('playout/main/layer/10/producer', color('#102030'));
-    assert.equal(first.kv.store.get('playout/main/layer/10/live').front, 'b');
-    assert.deepEqual(first.kv.store.get('gst/main/channel/main').layers[0].b, { source: 'color=#102030', audio: false });
+    assert.equal(first.kv.stored.get('playout/main/layer/10/live').front, 'b');
+    assert.deepEqual(first.kv.stored.get('gst/main/channel/main').layers[0].b, { source: 'color=#102030', audio: false });
     first.stop();
     stopped = true;
     second = await startBackend({}, { kv: first.kv });
-    await until(() => second.kv.store.get('playout/main/layer/10/live')?.front === 'b', { what: 'the restored picture side' });
-    assert.equal(second.kv.store.get('playout/main/layer/10/live').front, 'b');
-    assert.deepEqual(second.kv.store.get('gst/main/channel/main').layers[0].b, { source: 'color=#102030', audio: false }, 'the picture stays on side b');
-    assert.equal(second.kv.store.get('gst/main/channel/main/layer/10')?.pads.mix.sink_20, undefined, 'nothing is moved to side a');
-    assert.deepEqual(second.kv.store.get('gst/main/channel/main/layer/10').pads.mix.sink_21.identity.values, { layer: 10, side: 'a' });
+    await until(() => second.kv.stored.get('playout/main/layer/10/live')?.front === 'b', { what: 'the restored picture side' });
+    assert.equal(second.kv.stored.get('playout/main/layer/10/live').front, 'b');
+    assert.deepEqual(second.kv.stored.get('gst/main/channel/main').layers[0].b, { source: 'color=#102030', audio: false }, 'the picture stays on side b');
+    assert.equal(second.kv.stored.get('gst/main/channel/main/layer/10')?.pads.mix.sink_20, undefined, 'nothing is moved to side a');
+    assert.deepEqual(second.kv.stored.get('gst/main/channel/main/layer/10').pads.mix.sink_21.identity.values, { layer: 10, side: 'a' });
   } finally {
     if (second) second.stop();
     else if (!stopped) first.stop();
@@ -248,20 +243,20 @@ test('backend: cut takes a staged next and swaps the side; play/cut commands run
     await b.write('playout/main/layer/10/producer', color('#101010'));
     await b.write('playout/main/layer/10/next', media('media/clip.mp4'));
     // The media producer is preloaded paused on the free side (a, since the first take left the picture on b).
-    const sideA = b.kv.store.get('gst/main/producer/ly=main=10=a');
+    const sideA = b.kv.stored.get('gst/main/producer/ly=main=10=a');
     assert.ok(sideA, 'the next side graph exists');
     assert.match(sideA.pipeline, /clip\.mp4/);
     // The engine reports the side's graph preloaded; `cut` then takes at once.
     await b.write('gst/main/producer/ly=main=10=a/status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('cut', { channel: 'main', layer: 10 });
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), media('media/clip.mp4'));
-    assert.equal(b.kv.store.get('playout/main/layer/10/next'), null);
-    const live = b.kv.store.get('playout/main/layer/10/live');
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), media('media/clip.mp4'));
+    assert.equal(b.kv.stored.get('playout/main/layer/10/next'), null);
+    const live = b.kv.stored.get('playout/main/layer/10/live');
     assert.deepEqual(live.producer, media('media/clip.mp4'));
     assert.equal(live.transition, null);
     // The front flipped to a (the media's side); the identity group follows.
-    assert.equal(b.kv.store.get('gst/main/channel/main/layer/10').pads.mix.sink_20.identity.values.side, 'a');
-    assert.equal(b.kv.store.get('gst/main/channel/main/layer/10')?.pads.mix.sink_21, undefined);
+    assert.equal(b.kv.stored.get('gst/main/channel/main/layer/10').pads.mix.sink_20.identity.values.side, 'a');
+    assert.equal(b.kv.stored.get('gst/main/channel/main/layer/10')?.pads.mix.sink_21, undefined);
   } finally {
     b.stop();
   }
@@ -276,9 +271,9 @@ test('backend: the end of a clip (its status turning eos) takes an auto next', a
     await b.run('cut', { channel: 'main', layer: 10 });
     await b.write('playout/main/layer/10/next', { ...color('#202020'), auto: true });
     await b.write('gst/main/producer/ly=main=10=a/status', { state: 'playing', since: Date.now(), duration: 10 });
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), media('media/clip.mp4'), 'no end yet');
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), media('media/clip.mp4'), 'no end yet');
     await b.write('gst/main/producer/ly=main=10=a/status', { state: 'playing', since: Date.now(), duration: 10, eos: true });
-    await until(() => b.kv.store.get('playout/main/layer/10/producer')?.type === 'color', { what: 'the auto take at the end' });
+    await until(() => b.kv.stored.get('playout/main/layer/10/producer')?.type === 'color', { what: 'the auto take at the end' });
   } finally {
     b.stop();
   }
@@ -288,14 +283,14 @@ test('backend: an unreferenced input has no graph; a referenced or always input 
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
     await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', audio: { gain: 0, delay: 0 }, uri: 'srt://127.0.0.1:9000' });
-    assert.equal(b.kv.store.has('gst/main/producer/in=cam1'), false, 'nobody references cam1');
+    assert.equal(b.kv.stored.has('gst/main/producer/in=cam1'), false, 'nobody references cam1');
     await b.write('playout/input/always1', { name: 'Always', order: 1, kind: 'stream', always: true, uri: 'srt://127.0.0.1:9001' });
-    assert.ok(b.kv.store.has('gst/main/producer/in=always1'), 'always runs');
+    assert.ok(b.kv.stored.has('gst/main/producer/in=always1'), 'always runs');
     await b.write('playout/main/layer/10/producer', { type: 'input', input: 'cam1' });
-    assert.ok(b.kv.store.has('gst/main/producer/in=cam1'), 'the layer references cam1');
+    assert.ok(b.kv.stored.has('gst/main/producer/in=cam1'), 'the layer references cam1');
     // Removing the producer and the reference stops the graph; the status record goes with it.
     await b.write('playout/main/layer/10/producer', null);
-    assert.equal(b.kv.store.has('gst/main/producer/in=cam1'), false);
+    assert.equal(b.kv.stored.has('gst/main/producer/in=cam1'), false);
   } finally {
     b.stop();
   }
@@ -305,22 +300,22 @@ test('backend: layer and master gains reach the volume elements as linear values
   const b = await startBackend({ 'channel/playout/main': CHANNEL });
   try {
     await b.write('playout/main/master', -3);
-    const master = b.kv.store.get('gst/main/channel/main/master').elements.master.audio;
+    const master = b.kv.stored.get('gst/main/channel/main/master').elements.master.audio;
     assert.ok(Math.abs(master.values.volume - 10 ** (-3 / 20)) < 1e-9);
     // A color has no audio, so its take writes no volume group.
     await b.write('playout/main/layer/10/producer', color('#202020'));
-    assert.equal(b.kv.store.get('gst/main/channel/main/layer/10')?.elements.vol_10_b, undefined);
+    assert.equal(b.kv.stored.get('gst/main/channel/main/layer/10')?.elements.vol_10_b, undefined);
     await b.write('playout/main/layer/10/next', media('media/clip.mp4'));
     // The preloaded next is silent until the take starts: the back-side volume is 0.
-    const preloaded = b.kv.store.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio;
+    const preloaded = b.kv.stored.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio;
     assert.equal(preloaded.values.volume, 0);
     await b.write('playout/main/layer/10/volume', -6);
-    assert.equal(b.kv.store.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio.values.volume, 0);
+    assert.equal(b.kv.stored.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio.values.volume, 0);
     // A timed take crossfades the incoming audio up with the transition.
     await b.write('playout/main/layer/10/transition', { style: 'mix', duration: 500, easing: 'linear' });
     await b.write('gst/main/producer/ly=main=10=a/status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('play', { channel: 'main', layer: 10 });
-    const run = b.kv.store.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio;
+    const run = b.kv.stored.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio;
     assert.ok(run?.tween, 'the incoming side tweens up');
     assert.equal(run.values.volume, 10 ** (-6 / 20));
     assert.equal(run.tween.from.volume, 0);
@@ -343,22 +338,22 @@ test('backend: with strom-dsp the strip and master processor records become runt
   try {
     await b.write('playout/main/layer/10/producer', media('media/clip.mp4'));
     await b.write('playout/main/layer/10/gate', { enabled: true, mode: 'expander', openThreshold: -30, closeThreshold: -40, attack: 5, hold: 50, release: 150, reduction: -12, ratio: 2 });
-    const gate = b.kv.store.get('gst/main/channel/main/layer/10').elements.gate_10_b.gate;
+    const gate = b.kv.stored.get('gst/main/channel/main/layer/10').elements.gate_10_b.gate;
     assert.equal(gate.values.enabled, true);
     assert.equal(gate.values.mode, 'expander');
     assert.equal(gate.values['open-threshold'], -30);
     await b.write('playout/main/layer/10/comp', { enabled: true, threshold: -18, ratio: 4, attack: 10, release: 100, makeupGain: 6, knee: 0 });
-    const comp = b.kv.store.get('gst/main/channel/main/layer/10').elements.comp_10_b.comp;
+    const comp = b.kv.stored.get('gst/main/channel/main/layer/10').elements.comp_10_b.comp;
     assert.ok(Math.abs(comp.values.threshold - 10 ** (-18 / 20)) < 1e-12, 'threshold is linear in the element');
     assert.ok(Math.abs(comp.values['makeup-gain'] - 10 ** (6 / 20)) < 1e-12);
     const partial = { enabled: true, bands: [{ enabled: true, type: 'peaking', frequency: 2000, gain: 3, q: 1 }, { enabled: false, type: 'off', frequency: 100, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 500, gain: 0, q: 1 }, { enabled: false, type: 'off', frequency: 8000, gain: 0, q: 1 }] };
     await b.write('playout/main/layer/10/eq', partial);
-    const eq = b.kv.store.get('gst/main/channel/main/layer/10').elements.eq_10_b.eq;
+    const eq = b.kv.stored.get('gst/main/channel/main/layer/10').elements.eq_10_b.eq;
     assert.equal(eq.values['num-bands'], undefined, 'READY-only num-bands is set at construction, not in the live group');
     assert.equal(eq.values['band0-type'], 7);
     assert.equal(eq.values['band1-type'], 0);
     await b.write('playout/main/masterProcessor', { enabled: true, preset: 'speech', inputGain: -2 });
-    const mfx = b.kv.store.get('gst/main/channel/main/master').elements.mfx.audio;
+    const mfx = b.kv.stored.get('gst/main/channel/main/master').elements.mfx.audio;
     assert.equal(mfx.values.enabled, true);
     assert.equal(mfx.values.preset, 'speech');
     assert.equal(mfx.values['latency-mode'], undefined, 'READY-only latency-mode is set at construction');
@@ -373,11 +368,11 @@ test('backend: tally records follow the visible input layers', async () => {
   try {
     await b.write('playout/input/cam1', { name: 'Cam 1', order: 0, kind: 'stream', always: true, uri: 'rtsp://127.0.0.1:554/x' });
     await b.write('playout/main/layer/10/producer', { type: 'input', input: 'cam1' });
-    assert.deepEqual(b.kv.store.get('playout/main/live'), { layers: [10], onAir: ['cam1'], next: [] });
-    assert.deepEqual(b.kv.store.get('playout/input/cam1/tally'), { program: ['main'], preview: [] });
+    assert.deepEqual(b.kv.stored.get('playout/main/live'), { layers: [10], onAir: ['cam1'], next: [] });
+    assert.deepEqual(b.kv.stored.get('playout/input/cam1/tally'), { program: ['main'], preview: [] });
     await b.write('playout/main/layer/10/on', false);
-    assert.deepEqual(b.kv.store.get('playout/main/live'), { layers: [], onAir: [], next: [] });
-    assert.equal(b.kv.store.has('playout/input/cam1/tally'), false);
+    assert.deepEqual(b.kv.stored.get('playout/main/live'), { layers: [], onAir: [], next: [] });
+    assert.equal(b.kv.stored.has('playout/input/cam1/tally'), false);
   } finally {
     b.stop();
   }
@@ -389,27 +384,27 @@ test('backend: a route reads a whole channel or one layer; a cycle or a range is
     await b.write('playout/pip/layer/1/producer', color('#ff0000'));
     await b.write('playout/pip/layer/2/producer', color('#0000ff'));
     await b.write('playout/main/layer/10/producer', { type: 'route', channel: 'pip' });
-    let ch = b.kv.store.get('gst/main/channel/main');
+    let ch = b.kv.stored.get('gst/main/channel/main');
     assert.equal(ch.layers.find((l) => l.layer === 10)?.b?.source, 'ch=pip', 'a whole-channel route reads ch=pip');
-    assert.equal([...b.kv.store.keys()].some((k) => k.startsWith('gst/main/channel/sub=')), false, 'no sub-mix is built');
+    assert.equal([...b.kv.stored.keys()].some((k) => k.startsWith('gst/main/channel/sub=')), false, 'no sub-mix is built');
 
     await b.write('playout/main/layer/11/producer', { type: 'route', channel: 'pip', layer: 2 });
-    ch = b.kv.store.get('gst/main/channel/main');
+    ch = b.kv.stored.get('gst/main/channel/main');
     assert.equal(ch.layers.find((l) => l.layer === 11)?.b?.source, 'prod=ly=pip=2=b', 'a layer route reads the pip layer’s front side');
 
     const refused = (word) => (err) => err.code === 'invalid' && (word ? new RegExp(word).test(err.message) : true);
     await assert.rejects(b.request('playout/pip/layer/1/producer', { type: 'route', channel: 'main', layer: 10 }), refused('cycle'), 'a cycle is refused');
-    assert.deepEqual(b.kv.store.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused value is never written');
-    assert.equal(b.kv.store.get('gst/main/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its color, not main');
+    assert.deepEqual(b.kv.stored.get('playout/pip/layer/1/producer'), color('#ff0000'), 'the refused value is never written');
+    assert.equal(b.kv.stored.get('gst/main/channel/pip').layers.find((l) => l.layer === 1)?.b?.source, 'color=#ff0000', 'pip still shows its color, not main');
 
     await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'route', channel: 'main' }), refused('cycle'), 'a direct route to its own channel is refused');
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'route', channel: 'pip' });
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), { type: 'route', channel: 'pip' });
 
     await assert.rejects(b.request('playout/main/layer/20/producer', { type: 'route', channel: 'main' }), refused('cycle'), 'a new layer routing its own channel is refused too');
-    assert.equal(b.kv.store.has('playout/main/layer/20/producer'), false);
+    assert.equal(b.kv.stored.has('playout/main/layer/20/producer'), false);
 
     await assert.rejects(b.request('playout/main/layer/12/producer', { type: 'route', channel: 'pip', layers: [1, 2] }), refused(), 'a route with the removed "layers" range is refused');
-    assert.equal(b.kv.store.has('playout/main/layer/12/producer'), false);
+    assert.equal(b.kv.stored.has('playout/main/layer/12/producer'), false);
   } finally {
     b.stop();
   }
@@ -424,7 +419,7 @@ test('backend: a stinger plays on layer 2000 and the program takes beneath it at
     await b.write('playout/main/stinger', { file: 'stingers/classic.mov', mix: 0, beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
     // The clip is a media producer on the empty stinger layer: its take preloads on the back side (front a).
-    await until(() => b.kv.store.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await until(() => b.kv.stored.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
     await b.write('gst/main/producer/ly=main=2000=b/status', { state: 'paused', since: Date.now(), duration: 2 });
     const result = await started;
     assert.equal(result.channel, 'main');
@@ -432,17 +427,17 @@ test('backend: a stinger plays on layer 2000 and the program takes beneath it at
     assert.equal(result.cutPoint, 1000, 'without a cut point the middle of the clip is used');
     assert.equal(result.durationMs, 2000);
     assert.ok(Number.isFinite(result.startedAt));
-    assert.deepEqual(b.kv.store.get('playout/main/layer/2000/producer'), {
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/2000/producer'), {
       type: 'media',
       file: 'stingers/classic.mov',
       transition: { style: 'cut', duration: 0, easing: 'linear' },
     });
-    assert.ok(Number.isFinite(b.kv.store.get('playout/main/layer/2000/live').startedAt));
+    assert.ok(Number.isFinite(b.kv.stored.get('playout/main/layer/2000/live').startedAt));
     // The named beneath is staged as the program layer's next (and preloaded) while the clip plays.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/next'), { type: 'color', color: '#00ff00' });
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/next'), { type: 'color', color: '#00ff00' });
     // At the cut point the program takes it; at the clip's duration the clip is cleared and the take is reported.
-    await until(() => b.kv.store.get('playout/main/layer/10/producer')?.color === '#00ff00', { timeout: 5000, what: 'the program take beneath the stinger' });
-    await until(() => !b.kv.store.has('playout/main/layer/2000/producer') && !b.kv.store.has('playout/main/layer/2000/live'), { timeout: 5000, what: 'the stinger layer cleared' });
+    await until(() => b.kv.stored.get('playout/main/layer/10/producer')?.color === '#00ff00', { timeout: 5000, what: 'the program take beneath the stinger' });
+    await until(() => !b.kv.stored.has('playout/main/layer/2000/producer') && !b.kv.stored.has('playout/main/layer/2000/live'), { timeout: 5000, what: 'the stinger layer cleared' });
     await until(() => b.events.some((e) => e.name === 'stinger' && e.data?.state === 'played'), { what: 'event/playout/stinger played' });
   } finally {
     b.stop();
@@ -456,9 +451,9 @@ test('backend: a missing stinger clip is a command error and a failed event, nev
   try {
     await b.write('playout/main/stinger', { file: 'stingers/missing.mov', beneath: { type: 'color', color: '#00ff00' } });
     await assert.rejects(b.run('stinger', { channel: 'main' }), (err) => err.code === 'not-found' && /no such stinger file/.test(err.message));
-    assert.equal(b.kv.store.has('playout/main/layer/2000/producer'), false, 'nothing was put on the stinger layer');
-    assert.equal(b.kv.store.has('playout/main/layer/2000/live'), false);
-    assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false, 'the program did not change');
+    assert.equal(b.kv.stored.has('playout/main/layer/2000/producer'), false, 'nothing was put on the stinger layer');
+    assert.equal(b.kv.stored.has('playout/main/layer/2000/live'), false);
+    assert.equal(b.kv.stored.has('playout/main/layer/10/producer'), false, 'the program did not change');
     assert.ok(b.events.some((e) => e.name === 'stinger' && e.level === 'error' && e.data?.state === 'failed'), JSON.stringify(b.events));
   } finally {
     b.stop();
@@ -482,7 +477,7 @@ test('backend: a stinger clip only another agent has passes the check through th
     await b.write('playout/main/stinger', { file: 'stingers/else where.mov', beneath: { type: 'color', color: '#00ff00' } });
     const run = b.run('stinger', { channel: 'main' }).catch((err) => err);
     // Past the check, the clip goes on the stinger layer (no engine here: it never reports its length).
-    await until(() => b.kv.store.get('playout/main/layer/2000/producer')?.file === 'stingers/else where.mov', { timeout: 5000, what: 'the clip taken' });
+    await until(() => b.kv.stored.get('playout/main/layer/2000/producer')?.file === 'stingers/else where.mov', { timeout: 5000, what: 'the clip taken' });
     assert.deepEqual(heads, ['HEAD /files/stingers/nowhere.mov', 'HEAD /files/stingers/else%20where.mov']);
     assert.equal((await run).code, 'timeout');
   } finally {
@@ -498,12 +493,12 @@ test('backend: stop on the stinger layer cancels the pending cut and clears the 
   try {
     await b.write('playout/main/stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
-    await until(() => b.kv.store.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await until(() => b.kv.stored.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
     await b.write('gst/main/producer/ly=main=2000=b/status', { state: 'paused', since: Date.now(), duration: 1 });
     await started;
     await b.run('stop', { channel: 'main', layer: 2000 });
-    await until(() => !b.kv.store.has('playout/main/layer/2000/producer') && !b.kv.store.has('playout/main/layer/2000/live'), { what: 'the cancelled stinger cleared' });
-    assert.equal(b.kv.store.has('playout/main/layer/10/producer'), false, 'the cut never happened');
+    await until(() => !b.kv.stored.has('playout/main/layer/2000/producer') && !b.kv.stored.has('playout/main/layer/2000/live'), { what: 'the cancelled stinger cleared' });
+    assert.equal(b.kv.stored.has('playout/main/layer/10/producer'), false, 'the cut never happened');
     assert.ok(b.events.some((e) => e.name === 'stinger' && e.data?.state === 'cancelled'), JSON.stringify(b.events));
   } finally {
     b.stop();
@@ -517,12 +512,12 @@ test('backend: a client take on the program layer wins over the stinger and clea
   try {
     await b.write('playout/main/stinger', { file: 'stingers/classic.mov', beneath: { type: 'color', color: '#00ff00' } });
     const started = b.run('stinger', { channel: 'main' });
-    await until(() => b.kv.store.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await until(() => b.kv.stored.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
     await b.write('gst/main/producer/ly=main=2000=b/status', { state: 'paused', since: Date.now(), duration: 1 });
     await started;
     await b.write('playout/main/layer/10/producer', { type: 'color', color: '#0000ff' });
-    await until(() => !b.kv.store.has('playout/main/layer/2000/producer'), { what: 'the stinger layer cleared' });
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), { type: 'color', color: '#0000ff' }, 'the operator take is the program');
+    await until(() => !b.kv.stored.has('playout/main/layer/2000/producer'), { what: 'the stinger layer cleared' });
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), { type: 'color', color: '#0000ff' }, 'the operator take is the program');
     assert.ok(b.events.some((e) => e.name === 'stinger' && e.data?.state === 'cancelled'), JSON.stringify(b.events));
   } finally {
     b.stop();
@@ -535,7 +530,7 @@ test('backend: the stinger layer (2000 and above) is reserved for the command', 
   try {
     for (const layer of [2000, 2001]) {
       await assert.rejects(b.request(`playout/main/layer/${layer}/producer`, { type: 'color', color: '#ffffff' }), (err) => err.code === 'invalid' && /reserved/.test(err.message));
-      assert.equal(b.kv.store.has(`playout/main/layer/${layer}/producer`), false);
+      assert.equal(b.kv.stored.has(`playout/main/layer/${layer}/producer`), false);
     }
   } finally {
     b.stop();
@@ -548,14 +543,14 @@ test('backend: a stinger without beneath takes the program layer next as it stoo
   try {
     await b.write('playout/main/stinger', { file: 'stingers/classic.mov', mix: 0, beneath: null });
     const started = b.run('stinger'); // no argument: the first channel by order
-    await until(() => b.kv.store.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
+    await until(() => b.kv.stored.has('gst/main/producer/ly=main=2000=b'), { what: 'the stinger producer graph' });
     await b.write('gst/main/producer/ly=main=2000=b/status', { state: 'paused', since: Date.now(), duration: 0.5 });
     await started;
     // The record names no producer, so the staged next is untouched until the cut takes it.
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/next'), { type: 'color', color: '#8844cc' });
-    await until(() => b.kv.store.get('playout/main/layer/10/producer')?.color === '#8844cc', { what: 'the next taken beneath' });
-    await until(() => !b.kv.store.has('playout/main/layer/2000/producer'), { what: 'the stinger cleared' });
-    assert.equal(b.kv.store.get('playout/main/layer/10/next'), null, 'a take of next consumes it');
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/next'), { type: 'color', color: '#8844cc' });
+    await until(() => b.kv.stored.get('playout/main/layer/10/producer')?.color === '#8844cc', { what: 'the next taken beneath' });
+    await until(() => !b.kv.stored.has('playout/main/layer/2000/producer'), { what: 'the stinger cleared' });
+    assert.equal(b.kv.stored.get('playout/main/layer/10/next'), null, 'a take of next consumes it');
   } finally {
     b.stop();
     await fs.promises.rm(dir, { recursive: true, force: true });
@@ -593,10 +588,10 @@ test('backend: a named channel that does not exist is a 404 for every command, n
     await assert.rejects(b.run('stopOutputs', { channel: 'nope' }), (err) => err.code === 'not-found');
     await assert.rejects(b.run('stinger', { channel: 'nope' }), (err) => err.code === 'not-found');
     // Nothing on either channel was touched: the unknown name never fell back to `main`.
-    assert.equal(b.kv.store.get('playout/main/output/m/on'), true);
-    assert.equal(b.kv.store.get('playout/aux/output/x/on'), true);
-    assert.deepEqual(b.kv.store.get('playout/main/layer/10/producer'), color('#101010'));
-    assert.deepEqual(b.kv.store.get('playout/aux/layer/10/producer'), color('#202020'));
+    assert.equal(b.kv.stored.get('playout/main/output/m/on'), true);
+    assert.equal(b.kv.stored.get('playout/aux/output/x/on'), true);
+    assert.deepEqual(b.kv.stored.get('playout/main/layer/10/producer'), color('#101010'));
+    assert.deepEqual(b.kv.stored.get('playout/aux/layer/10/producer'), color('#202020'));
   } finally {
     b.stop();
   }
@@ -616,21 +611,21 @@ test('backend: an omitted channel means the first by order; stopOutputs then tar
   try {
     // stop without a channel acts on `main`, the first by order, and leaves `aux` alone.
     await b.run('stop', { layer: 10 });
-    await until(() => b.kv.store.get('playout/main/layer/10/producer') === null, { what: 'main stopped' });
-    assert.deepEqual(b.kv.store.get('playout/aux/layer/10/producer'), color('#202020'));
+    await until(() => b.kv.stored.get('playout/main/layer/10/producer') === null, { what: 'main stopped' });
+    assert.deepEqual(b.kv.stored.get('playout/aux/layer/10/producer'), color('#202020'));
     // clear with a named channel acts on that channel, not on the first one.
     await b.run('clear', { channel: 'aux' });
-    await until(() => !b.kv.store.has('playout/aux/layer/10/producer'), { what: 'aux cleared' });
-    assert.ok(b.kv.store.has('playout/main/layer/10/producer'), 'main was not cleared by the named aux command');
+    await until(() => !b.kv.stored.has('playout/aux/layer/10/producer'), { what: 'aux cleared' });
+    assert.ok(b.kv.stored.has('playout/main/layer/10/producer'), 'main was not cleared by the named aux command');
     // clear without a channel acts on the first by order.
     await b.run('clear', {});
-    await until(() => !b.kv.store.has('playout/main/layer/10/producer'), { what: 'main cleared' });
+    await until(() => !b.kv.stored.has('playout/main/layer/10/producer'), { what: 'main cleared' });
     // stopOutputs with a name stops only that channel; without one it stops them all.
     await b.run('stopOutputs', { channel: 'aux' });
-    assert.equal(b.kv.store.get('playout/aux/output/x/on'), false);
-    assert.equal(b.kv.store.get('playout/main/output/m/on'), true, 'the other channel stayed on');
+    assert.equal(b.kv.stored.get('playout/aux/output/x/on'), false);
+    assert.equal(b.kv.stored.get('playout/main/output/m/on'), true, 'the other channel stayed on');
     await b.run('stopOutputs');
-    assert.equal(b.kv.store.get('playout/main/output/m/on'), false);
+    assert.equal(b.kv.stored.get('playout/main/output/m/on'), false);
   } finally {
     b.stop();
   }
@@ -647,21 +642,21 @@ test('backend: deleting an output record drops its .on and .status and never reb
   });
   try {
     await until(
-      () => b.kv.store.get('playout/main/output/srt1/status')?.state === 'starting' && b.kv.store.has('gst/main/consumer/out=main=srt1'),
+      () => b.kv.stored.get('playout/main/output/srt1/status')?.state === 'starting' && b.kv.stored.has('gst/main/consumer/out=main=srt1'),
       { what: 'the running output, its status and its consumer' },
     );
     // A foreign deletion (another tool, a panel that only wrote the record) leaves no record behind.
     await b.request('playout/main/output/srt1', undefined);
-    await until(() => !b.kv.store.has('playout/main/output/srt1/on') && !b.kv.store.has('playout/main/output/srt1/status'), {
+    await until(() => !b.kv.stored.has('playout/main/output/srt1/on') && !b.kv.stored.has('playout/main/output/srt1/status'), {
       what: 'the orphan .on and .status cleaned',
     });
-    await until(() => !b.kv.store.has('gst/main/consumer/out=main=srt1'), { what: 'the consumer graph removed' });
+    await until(() => !b.kv.stored.has('gst/main/consumer/out=main=srt1'), { what: 'the consumer graph removed' });
     // The stopping graph may report one more status: it must not bring the read-only record back.
     await b.kv.put('gst/main/consumer/out=main=srt1/status', { state: 'live', since: Date.now() });
     await settle(200);
-    assert.equal(b.kv.store.has('playout/main/output/srt1/status'), false, 'no status for a deleted output');
-    assert.equal(b.kv.store.has('playout/main/output/srt1/on'), false, 'no on for a deleted output');
-    assert.equal(b.kv.store.has('gst/main/consumer/out=main=srt1'), false, 'no consumer for a deleted output');
+    assert.equal(b.kv.stored.has('playout/main/output/srt1/status'), false, 'no status for a deleted output');
+    assert.equal(b.kv.stored.has('playout/main/output/srt1/on'), false, 'no on for a deleted output');
+    assert.equal(b.kv.stored.has('gst/main/consumer/out=main=srt1'), false, 'no consumer for a deleted output');
   } finally {
     b.stop();
   }
@@ -678,13 +673,13 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
     'playout/main/output/kept/on': true,
   });
   try {
-    await until(() => !b.kv.store.has('playout/main/output/gone/on') && !b.kv.store.has('playout/main/output/gone/status'), {
+    await until(() => !b.kv.stored.has('playout/main/output/gone/on') && !b.kv.stored.has('playout/main/output/gone/status'), {
       what: 'the stale output state pruned after the restart',
     });
-    await until(() => !b.kv.store.has('gst/main/consumer/out=main=gone'), { what: 'the orphan consumer removed' });
+    await until(() => !b.kv.stored.has('gst/main/consumer/out=main=gone'), { what: 'the orphan consumer removed' });
     // A real output survives, with its status and consumer.
-    assert.equal(b.kv.store.get('playout/main/output/kept/on'), true);
-    await until(() => b.kv.store.has('playout/main/output/kept/status') && b.kv.store.has('gst/main/consumer/out=main=kept'), {
+    assert.equal(b.kv.stored.get('playout/main/output/kept/on'), true);
+    await until(() => b.kv.stored.has('playout/main/output/kept/status') && b.kv.stored.has('gst/main/consumer/out=main=kept'), {
       what: 'the kept output rebuilt',
     });
   } finally {
@@ -699,9 +694,9 @@ const colorInput = (order) => ({ name: `Color ${order}`, order, kind: 'color', c
 test('backend: a command rejects when a layer write fails; the queue keeps serving the next command', async () => {
   const b = await startBackend({ 'channel/playout/main': CHANNEL, 'playout/input/red': colorInput(0), 'playout/input/green': colorInput(1) });
   try {
-    const put = b.kv.write;
+    const put = b.kv.store;
     let failures = 1;
-    b.kv.write = async (key, value, opts) => {
+    b.kv.store = async (key, value, opts) => {
       if (failures > 0 && key === 'playout/multiview/layer/2/transform') {
         failures -= 1;
         throw Object.assign(new Error('bucket unavailable'), { code: 'unavailable' });
@@ -720,8 +715,8 @@ test('backend: a command rejects when a layer write fails; the queue keeps servi
     );
     // The machine advanced and left a partial picture: the next command still runs and repairs it.
     await b.run('multiview', {});
-    assert.equal(b.kv.store.get('playout/multiview/layer/2/producer')?.input, 'green');
-    assert.equal(b.kv.store.get('playout/multiview/layer/2/transform')?.x, 0.5, 'the retried cell is in its place');
+    assert.equal(b.kv.stored.get('playout/multiview/layer/2/producer')?.input, 'green');
+    assert.equal(b.kv.stored.get('playout/multiview/layer/2/transform')?.x, 0.5, 'the retried cell is in its place');
   } finally {
     b.stop();
   }

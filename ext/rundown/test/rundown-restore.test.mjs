@@ -3,7 +3,7 @@
  * has no such list and has not deleted it since. A file on this machine may be older (a standby's copy, a crash before
  * the last write).
  *
- *   HUB_BIN=dist/studio-agent node --test ext/rundown/test/rundown-restore.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/rundown-restore.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,8 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BusClient } from '../../../public/bus-client.js';
-import { parseRundown, serializeRundown } from '../../../public/rundown-format.js';
+import { BusClient } from '@studio/bus';
+import { parseRundown, serializeRundown } from '@studio/rundown-format';
 import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, split } from '../store.js';

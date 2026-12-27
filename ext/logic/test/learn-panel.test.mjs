@@ -2,7 +2,7 @@
  * Learn in the Logic panel, in a browser against a scratch hub: a source taken from a real OSC message and, where there
  * are virtual ports, from a MIDI device; what the rule then does; and how it ends.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/logic/test/learn-panel.test.mjs        (SHOTS=<folder> keeps screenshots)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/logic/test/learn-panel.test.mjs        (SHOTS=<folder> keeps screenshots)
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,8 +12,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { BusClient } from '../../../public/bus-client.js';
-import { encode } from '../../../sdk/node/osc.js';
+import { BusClient } from '@studio/bus';
+import { encode } from '@studio/node/osc';
 import { BIN, CHROME, cdp, diagnose, freePort, startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 import { noPorts, plugIn } from '../../midi/test/device.mjs';

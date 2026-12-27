@@ -1,7 +1,7 @@
 /**
  * A mix of Playout as a desk, with the real engine: sound that is really mixed, and its meters.
  *
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/playout-engine.test.mjs        needs the engine (make -C ext/gst/engine)
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/playout-engine.test.mjs        needs the engine (make -C ext/gst/engine)
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

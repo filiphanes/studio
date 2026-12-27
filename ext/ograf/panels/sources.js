@@ -310,7 +310,7 @@ export function mount(el, ctx) {
   // selection is shared with the Inspector and Compositor).
   ctx.commands.context(() => {
     const l = sourcesOf(state).find((x) => x.instanceId === sel());
-    return l ? { renderer: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId } : undefined;
+    return l ? { channel: state.id, key: l.key, layer: l.layer, graphicInstanceId: l.instanceId } : undefined;
   });
 
   // ── channels: renderer instances (channel/ograf/<id>; the backend applies changes immediately) ──
@@ -339,27 +339,7 @@ export function mount(el, ctx) {
     const rid = channel;
     const r = channelDefs.find((x) => x.id === rid);
     if (!r) return;
-    // Inline rename where the name is: the select swaps for an input until Enter/Escape.
-    const input = Object.assign(document.createElement('input'), { className: 'sc-input grow', value: r.name, spellcheck: false });
-    picker.el.before(input);
-    picker.el.hidden = true;
-    input.focus();
-    input.select();
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim();
-      input.remove();
-      picker.el.hidden = false;
-      if (commit && name && name !== r.name) saveChannel(rid, { name });
-    };
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') finish(true);
-      else if (e.key === 'Escape') finish(false);
-    });
-    input.addEventListener('blur', () => finish(true));
+    ctx.ui.inlineEdit(picker.el, { instead: 'sc-input grow', value: r.name, label: t('channels.rename'), onCommit: (name) => saveChannel(rid, { name }) });
   };
   const currentRenderType = () => (channelDefs.find((r) => r.id === channel)?.renderType === 'non-realtime' ? 'non-realtime' : 'realtime');
   const setRenderType = (type) => saveChannel(channel, { renderType: type });

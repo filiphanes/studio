@@ -3,7 +3,7 @@
  * larger than a batch (fragments), queries both ways, a large answer to a busy reader, liveliness, the KV storage and the full bus (BusClient on
  * the native session). Plus the key expression intersection its local dispatch uses.
  *
- *   HUB_BIN=dist/studio-agent node --test test/native-zenoh.test.mjs
+ *   HUB_BIN=dist/studio-agent node test/run.mjs test/native-zenoh.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -206,8 +206,8 @@ test('a key is state unless it is a command, has a verbatim chunk or is under a 
   }
   // The KV client refuses what is not state, and a watch or read that is not one domain's.
   const kv = new Kv({ whenOnline: async () => {}, request: async () => ({}) });
-  await assert.rejects(kv.write('playout/main/@meter', 1), TypeError);
-  await assert.rejects(kv.write('set/lyrics/index', 1), TypeError);
+  await assert.rejects(kv.store('playout/main/@meter', 1), TypeError);
+  await assert.rejects(kv.store('set/lyrics/index', 1), TypeError);
   assert.throws(() => kv.watch('**', () => {}), TypeError);
   assert.throws(() => kv.watch('*/live', () => {}), TypeError);
   assert.throws(() => kv.watch('event/**', () => {}), TypeError);
@@ -418,11 +418,11 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   const unwatch = a.kv.watch('native/**', (key, value) => values.push([key, value]));
   await unwatch.ready;
   const owner = b.serve('set/native/**', async (value, key) => {
-    const { revision } = await b.kv.write(key.slice('set/'.length), value * 10);
+    const { revision } = await b.kv.store(key.slice('set/'.length), value * 10);
     return { ok: true, value: value * 10, revision };
   });
   await owner.ready;
-  await b.kv.write('native/k', 1);
+  await b.kv.store('native/k', 1);
   await until(() => values.some(([k, v]) => k === 'native/k' && v === 1), { what: 'watched write' });
   assert.equal((await a.kv.put('native/k', 2)).value, 20);
   await until(() => values.some(([k, v]) => k === 'native/k' && v === 20), { what: 'watched set' });

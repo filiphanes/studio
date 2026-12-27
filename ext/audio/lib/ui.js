@@ -302,7 +302,7 @@ export function followDesk(ctx, id, onChange, onAbout = () => {}) {
 
 /**
  * Writes a desk's parameters, latest wins: `send(param, value)` has one request per parameter on its way and keeps only the newest value
- * behind it. Unlike kv.set it never waits for a lost connection to come back, because by then the level is an old one: a
+ * behind it. Unlike kv.put it never waits for a lost connection to come back, because by then the level is an old one: a
  * set that cannot go now is dropped and said so. `busy(param)`: a value is on its way, so KV does not hold it yet.
  * `onSettled(param)` runs when nothing is any more: the control shows what KV holds then, also after a refusal.
  */
@@ -390,7 +390,7 @@ export function sceneMenu(ctx, desk) {
     const twice = (name) => list.filter((s) => s.name === name).length > 1;
     return [
       { label: t('commands.sceneNext'), icon: 'chevronRight', confirm: true, onClick: () => run('sceneNext') },
-      { label: t('commands.scenePrevious'), icon: 'chevronLeft', confirm: true, onClick: () => run('scenePrevious') },
+      { label: t('commands.scenePrev'), icon: 'chevronLeft', confirm: true, onClick: () => run('scenePrev') },
       { group: t('scenes.recall') },
       ...list.map(({ index, name }) => ({ label: `${index}  ${name}`, active: index === scenes.index, confirm: true, onClick: () => run('sceneRecall', twice(name) ? { index } : { name }) })),
       ...(names === false ? [{ label: t('scenes.number'), icon: 'edit', onClick: () => setTimeout(() => askNumber(min, max)) }] : []),

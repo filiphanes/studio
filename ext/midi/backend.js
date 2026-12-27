@@ -21,10 +21,8 @@
  * answer only for a machine that does not (`offline`).
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import { fail } from '../../public/codes.js';
-import { decode } from '../../public/payload.js';
-import { ConsolidationMode, QueryTarget } from '../../public/zenoh.js';
-import { createPacer } from '../../sdk/node/pace.js';
+import { fail } from '@studio/codes';
+import { createPacer } from '@studio/node/pace';
 import { endsNotes, quarterFrame, read, write } from './messages.js';
 import { loadMidi, portsOf } from './native.js';
 
@@ -127,23 +125,22 @@ export async function activate(ctx) {
   }
 
   /** What rules have written before this instance ran: whoever writes a stream answers its last value (ext/logic). */
-  function recall(device) {
+  async function recall(device) {
     const prefix = `${OUT}${device.id}/`;
-    const take = (reply) => {
-      const sample = reply.result();
-      if (typeof sample.keyexpr !== 'function' || devices.get(device.id) !== device) return;
-      const key = String(sample.keyexpr()).slice(prefix.length);
-      if (device.shown.has(key)) return; // newer
+    const written = await ctx.bus.requestAll(`${prefix}**`, { timeout: RECALL_MS }).catch((err) => (ctx.warn(`${nameOf(device)}: ${err.message}`), new Map()));
+    if (devices.get(device.id) !== device) return;
+    for (const [stream, value] of written) {
+      const key = stream.slice(prefix.length);
+      if (device.shown.has(key)) continue; // newer
       try {
-        const { bytes, lasts } = write(key, decode(sample.payload().toBytes(), sample.encoding()));
-        if (!lasts) return;
+        const { bytes, lasts } = write(key, value);
+        if (!lasts) continue;
         device.shown.set(key, bytes);
         transmit(device, bytes);
       } catch {
         /* refused when it was written */
       }
-    };
-    ctx.session()?.get(`${prefix}**`, { target: QueryTarget.ALL, consolidation: ConsolidationMode.NONE, timeout: RECALL_MS, handler: [take, () => {}] })?.catch?.((err) => ctx.warn(`${nameOf(device)}: ${err.message}`));
+    }
   }
 
   // ── a device's ports ──

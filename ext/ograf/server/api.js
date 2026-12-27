@@ -4,8 +4,8 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { handle, ApiError, notFound, badRequest } from '../../../sdk/node/ext-http.js';
-import { resolveWithin } from '../../../sdk/node/files.js';
+import { handle, ApiError, notFound, badRequest } from '@studio/node/ext-http';
+import { resolveWithin } from '@studio/node/files';
 import { slugify } from '../keys.js';
 import { dataKey, decodeToken } from '../state.js';
 

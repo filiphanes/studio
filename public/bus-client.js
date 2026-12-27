@@ -35,7 +35,7 @@ import { followHubs } from './other-hubs.js'; // first: it stores what a page br
 import { ConsolidationMode, QueryTarget, SampleKind } from './zenoh.js';
 import { openWebSocket } from './zenoh-native/websocket.js';
 import { fetchHubInfo, zenohUrl, normalizeLocator } from './hub-info.js';
-import { Kv } from './kv.js';
+import { followMap, Kv } from './kv.js';
 import { decode, decodeSample, encodePayload } from './payload.js';
 import { qos } from './qos.js';
 import { collect, listServices, replyError, Services, sessionZid } from './services.js';
@@ -615,6 +615,28 @@ export class BusClient {
       if (off.ready) wrapped.ready = off.ready;
       return wrapped;
     };
+    const kv = {
+      get: (k) => self.kv.get(k),
+      entry: (k) => self.kv.entry(k),
+      entries: (p) => self.kv.entries(p),
+      put: (k, v, o) => self.kv.put(k, v, o),
+      delete: (k, o) => self.kv.delete(k, o),
+      fetch: (k) => self.kv.fetch(k),
+      fetchEntry: (k) => self.kv.fetchEntry(k),
+      fetchAll: (p) => self.kv.fetchAll(p),
+      keys: (p) => self.kv.keys(p),
+      map: (p, fn) => followMap(kv.watch, p, fn),
+      watch: (p, fn) => {
+        const off = self.kv.watch(p, guard(fn), { active: () => !suspended });
+        watches.add(off.refresh);
+        const release = () => {
+          watches.delete(off.refresh);
+          off();
+        };
+        release.ready = off.ready;
+        return track(release);
+      },
+    };
     return {
       now: () => self.now(),
       request: (key, data, opts) => self.request(key, data, opts),
@@ -624,27 +646,7 @@ export class BusClient {
       token: (key) => track(self.token(key)),
       alive: (pattern, fn) => track(self.alive(pattern, guard(fn))),
       on: (event, fn) => track(self.on(event, guard(fn))),
-      kv: {
-        get: (k) => self.kv.get(k),
-        entry: (k) => self.kv.entry(k),
-        entries: (p) => self.kv.entries(p),
-        put: (k, v, o) => self.kv.put(k, v, o),
-        set: (k, v) => self.kv.set(k, v),
-        delete: (k, o) => self.kv.delete(k, o),
-        fetch: (k) => self.kv.fetch(k),
-        fetchEntry: (k) => self.kv.fetchEntry(k),
-        fetchAll: (p) => self.kv.fetchAll(p),
-        watch: (p, fn) => {
-          const off = self.kv.watch(p, guard(fn), { active: () => !suspended });
-          watches.add(off.refresh);
-          const release = () => {
-            watches.delete(off.refresh);
-            off();
-          };
-          release.ready = off.ready;
-          return track(release);
-        },
-      },
+      kv,
       /** Suspend (a hidden host) or resume this scope's delivery. */
       setSuspended(on) {
         on = !!on;

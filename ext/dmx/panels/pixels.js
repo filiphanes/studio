@@ -12,7 +12,7 @@
  */
 export const icon = 'crosshair'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { contributions, onExtensionsChange } from '@studio/extensions';
+import { contributions } from '@studio/extensions';
 import { useShow } from '../lib/store.js';
 import { list, nameOf, nextId, recordKey } from '../lib/model.js';
 import { PIXELS_MAX, areaAt, areasOf, boundsOf, cellsFor, countOf, cutOf, fixturesOf, frameOf, freeFor, hit, isMap, move, newMap, resize, stretch, takenBy, within, withTargets } from '../lib/pixels.js';
@@ -118,7 +118,7 @@ export function mount(el, ctx) {
     nested.ready.catch((err) => ctx.reportError(err));
     view.dispose = nested.dispose;
   }
-  ctx.addDisposer(onExtensionsChange(mountPicture));
+  ctx.onExtensionsChange(mountPicture);
   ctx.addDisposer(() => view?.dispose());
 
   function follow() {

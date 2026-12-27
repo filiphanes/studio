@@ -21,7 +21,7 @@
  *
  * Nothing runs for a record that is not on. An input it reads runs meanwhile, also when no layer shows it.
  */
-import { isObj, num } from '../../../public/util.js';
+import { isObj, num } from '@studio/util';
 import { canon } from './canon.js';
 import { inputProducerId, samplerId } from './names.js';
 import { OWNER } from './templates.js';

@@ -60,7 +60,7 @@ test('linkableRecords reads a presenter record from its own declaration', () => 
           properties: {
             question: { type: 'string', titleKey: 'live.question', 'x-ui': { link: true } },
             score: { type: 'number' },
-            visible: { type: 'boolean', titleKey: 'live.visible', 'x-ui': { visibility: true } },
+            visible: { type: 'boolean', titleKey: 'live.visible', 'x-ui': { link: 'visible' } },
           },
         },
       },

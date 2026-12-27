@@ -7,11 +7,11 @@
  * command, a stream key (an `@` chunk) publishes. Presentation comes from the cue items extensions contribute in their manifests
  * (`"contributes": { "rundown.cue": … }`, or the generic kind icon); the engine knows nothing about either.
  */
-import { commandText, contributions, extensionTitle, onExtensionsChange } from '@studio/extensions';
+import { commandText, contributions, extensionTitle } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
 import { isObj, patchOf, same } from '@studio/util';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
-import { formatDuration as formatTime, formatLength, formatRunningTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
+import { formatDuration, formatRunningTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
 import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
@@ -71,17 +71,14 @@ export function titleOfAddress(address, items) {
 /** The duration the cue sets itself (seconds), or 0. */
 export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
 
-/** A cue's time in the shared notation (`@studio/schema-form`), whole seconds: 4332 → "1h12m12s", 3600 → "1h"; 0 → "". */
-export const formatDuration = formatLength;
-
 /** The time left to a planned cue (ms) → "4m5s", "1h2m9s"; a day and more in days and hours. */
 export function formatCountdown(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  return s >= 86400 ? formatTime(s - (s % 3600)) : formatRunningTime(s);
+  return s >= 86400 ? formatDuration(s - (s % 3600)) : formatRunningTime(s);
 }
 
 /** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5s", 250 → "250ms"; 0 → "". */
-export const formatWait = (ms) => formatTime(Math.max(0, Number(ms) || 0) / 1000);
+export const formatWait = (ms) => formatDuration(Math.max(0, Number(ms) || 0) / 1000);
 
 /**
  * What an operator types for a duration → seconds, as every duration field reads it ("1h2m3s", "2m", "90s",
@@ -333,18 +330,13 @@ export function rundown(ctx) {
     const targetLabel = (name, value, all) => targetName(name, value, all) || (/^\d+$/.test(value) ? `${targetTitle(name)} ${value}` : value);
     return { ...item, channels: own, targetName, targetTitle, targetLabel };
   };
-  const channels = new Map(); // channel/<ext>/<id> → record
-  ctx.kv.watch('channel/**', (key, value) => {
-    if (value === undefined) channels.delete(key);
-    else channels.set(key, value);
-    cuesChanged();
-  });
+  const channels = ctx.kv.map('channel/**', () => cuesChanged()); // <ext>/<id> → record
   const channelOf = (ext) => firstChannel(channels, ext);
   const titleOf = (e) => {
     return ownText(`contributes.rundown.cue.${e.id}`, e.extension) ?? (typeof e.title === 'string' && e.title ? e.title : null);
   };
   // Contributors' catalogs load with their manifests (public/extensions.js), which reports it as a change.
-  ctx.addDisposer(onExtensionsChange((_id, change) => (change.manifest || change.state) && cuesChanged()));
+  ctx.onExtensionsChange((_id, change) => (change.manifest || change.state) && cuesChanged());
   const cueItems = {
     /** The items (cues.js), each with its channels and the names of its targets (itemFor). */
     list: () => (cueCache ??= cueItemsFrom(contributions('rundown.cue'), { channelOf, titleOf }).map(itemFor)),

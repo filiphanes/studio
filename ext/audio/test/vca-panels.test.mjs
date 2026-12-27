@@ -1,6 +1,6 @@
 /**
  * VCAs and linked faders on the Mixer and Mutes panels, in headless Chromium against a desk on loopback.
- *   HUB_BIN=dist/studio-agent node --test ext/audio/test/vca-panels.test.mjs        SHOTS=<folder> writes screenshots
+ *   HUB_BIN=dist/studio-agent node test/run.mjs ext/audio/test/vca-panels.test.mjs        SHOTS=<folder> writes screenshots
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';

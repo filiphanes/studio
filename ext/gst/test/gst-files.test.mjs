@@ -5,7 +5,7 @@
  *
  * The picture is a PNG of over 4 MiB (an ancillary chunk of noise pads it), so it takes more than one range query.
  *
- *   make -C ext/gst/engine && cargo dist && node --test ext/gst/test/gst-files.test.mjs
+ *   make -C ext/gst/engine && cargo dist && node test/run.mjs ext/gst/test/gst-files.test.mjs
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { BusClient } from '../../../public/bus-client.js';
+import { BusClient } from '@studio/bus';
 import { BIN, ROOT, exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
 
 function engineBinary() {

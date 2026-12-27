@@ -12,7 +12,7 @@
  *    value there updates the field. "⇠" links a field to a KV key (ograf/<r>/<s>/link/<field> =
  *    "<key>#<path>"): the menu suggests the values read-only records declare (`x-ui.link`) and takes any
  *    other key. A `$visible` link (written to its KV key; no control here) plays and stops the source with a
- *    value's truthiness (`x-ui.visibility`, e.g. lyrics/live#visible).
+ *    value's truthiness (`x-ui.link: "visible"`, e.g. lyrics/live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
 import { createParamLinks } from '@studio/param-links';
