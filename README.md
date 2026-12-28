@@ -73,6 +73,7 @@ Turn them on and off in the **Extensions** panel. Those marked "off" stay off un
 | [audio](ext/audio/README.md) | Mixing desks, several at once: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ, or a mix of Playout | off |
 | [osc](ext/osc/README.md) | Open Sound Control in and out: QLab, TouchOSC and other control software | off |
 | [midi](ext/midi/README.md) | MIDI in and out: keyboards, pads, control surfaces, timecode | off |
+| [novastar](ext/novastar/README.md) | NovaStar LED processors (VX400, VX600, VX1000, …) over Ethernet or USB: arranging, wiring and testing the screen without SmartLCT | off |
 
 The **shell** extension holds the general panels: Inspector, All Channels, Clock, Commands, Extensions, Web, Tree (all state, down to a single value) and Bus Monitor.
 

@@ -63,8 +63,11 @@ export async function freePort() {
   }
 }
 
+/** How long a test waits by default. A CI runner has few cores and starts several hubs and browsers at once: more there. */
+const PATIENCE = process.env.CI ? 45_000 : 15_000;
+
 /** Waits until `fn` gives something true. It asks often at first and then less, up to every 100 ms, unless `interval` says how often. */
-export async function until(fn, { timeout = 15_000, interval = 0, what = 'condition' } = {}) {
+export async function until(fn, { timeout = PATIENCE, interval = 0, what = 'condition' } = {}) {
   const end = Date.now() + timeout;
   let pause = interval || 10;
   let last;

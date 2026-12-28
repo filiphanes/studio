@@ -4,7 +4,7 @@
  * `paramOf` names a path; the way back is a search among a node's real children (index.js), so there is no second table
  * that could disagree. What has no neutral name keeps the desk's, with `$` (a KV key cannot hold one) written `_`.
  */
-import { LEVEL, RTA, along, takesOf } from '../lib/model.js';
+import { LEVEL, RTA, takesOf } from '../lib/model.js';
 
 const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
 const LEVELS = ['on', 'level'];
@@ -13,12 +13,12 @@ const TWICE = [...STRIP, 'insert/2/effect']; // before and after the fader
 
 /**
  * Effect model → [the names of its gain reductions, dB for one step], from the first of its six state words on. The document
- * has five bands there in steps of 6/2048 dB and names no model; which it is, and the limiter, are as the Mixing Station app
- * reads them.
+ * has five bands there in steps of 6/2048 dB and names no model: it is the Combinator, which counts down. The limiter's two are
+ * in no document. Both were measured on a WING with a tone.
  */
-const EFFECT_TAKES = { 'C5-CMB': [['1', '2', '3', '4', '5'], 6 / 2048], LIMITER: [['L', 'R'], 1 / 10] };
+const EFFECT_TAKES = { 'C5-CMB': [['1', '2', '3', '4', '5'], 6 / 2048], LIMITER: [['L', 'R'], 3 / 32] };
 
-/** The desk as lib/model.js describes one. The colors are its twelve, by their names in its document: grey blue … mauve. */
+/** The desk as lib/model.js describes one. The colors are its eighteen, out of the picture in its document (3.1); older firmware has the first twelve. */
 export const DESK = {
   type: 'wing',
   strips: {
@@ -30,14 +30,14 @@ export const DESK = {
     dca: { count: 16, has: ['name', 'color', 'fader', 'mute', 'solo'] },
     mgrp: { count: 8, has: ['name', 'mute'] },
   },
-  colors: ['', '#7c8da6', '#3b7dd8', '#2f4fb0', '#25a5a5', '#3f9d4b', '#8a9a3a', '#d0b52c', '#d9822b', '#c8413b', '#dc7565', '#cf6ba3', '#9468b8'],
+  colors: ['', '#4662c5', '#377ef7', '#5535f5', '#5dcbcf', '#50af4e', '#a1ca3e', '#eede4a', '#b46e32', '#ce3746', '#ee817e', '#eb48ee', '#983cf6', '#f4bb46', '#5ec0f9', '#ec6640', '#72e3aa', '#707070', '#e0e0e0'],
   scenes: { min: 1, max: 16384, names: true },
   effects: { count: 16, names: {}, takes: Object.fromEntries(Object.entries(EFFECT_TAKES).map(([model, [names]]) => [model, names])) },
-  // 120 bands, by the document; that they are twelve in each octave from 20 Hz is a guess from their number.
-  rta: { bands: 120, from: 20, to: 20 * 2 ** (119 / 12), has: ['source', 'tap', 'now', 'nowTap'], kinds: ['ch', 'aux', 'bus', 'main', 'mtx'] },
+  // 120 bands, the notes from E0 on: a tone of 440 Hz stands in the middle of band 53.
+  rta: { bands: 120, from: 440 * 2 ** (-53 / 12), to: 440 * 2 ** (66 / 12), has: ['source', 'tap', 'now', 'nowTap'], kinds: ['ch', 'aux', 'bus', 'main', 'mtx'] },
   patches: ['xlr', 'aux', 'aes50a', 'aes50b', 'aes50c', 'stageconnect', 'usb', 'card', 'module', 'recorder', 'aes', 'inputs'],
   // How many of each there are ("Input/Output Settings"): the definitions give 1 to 64 for all.
-  groups: { LCL: { count: 24 }, AUX: { count: 8 }, A: { count: 48 }, B: { count: 48 }, C: { count: 48 }, SC: { count: 32 }, USB: { count: 48 }, CRD: { count: 64 }, MOD: { count: 64 }, PLAY: { count: 4 }, AES: { count: 2 }, USR: { count: 48 }, OSC: { count: 2 }, BUS: { count: 32, strips: 'bus' }, MAIN: { count: 8, strips: 'main' }, MTX: { count: 16, strips: 'mtx' }, SEND: { count: 32 }, MON: { count: 4 } },
+  groups: { LCL: { count: 24 }, AUX: { count: 8 }, A: { count: 48 }, B: { count: 48 }, C: { count: 48 }, SC: { count: 32 }, USB: { count: 48 }, CRD: { count: 64 }, MOD: { count: 64 }, PLAY: { count: 4 }, AES: { count: 2 }, USR: { count: 56 }, OSC: { count: 2 }, BUS: { count: 32, strips: 'bus' }, MAIN: { count: 8, strips: 'main' }, MTX: { count: 16, strips: 'mtx' }, SEND: { count: 32 }, MON: { count: 4 } },
 };
 /** The outputs of each patch under `/io/out`; the last patch is the switch of the inputs. */
 const PATCH_NODES = ['LCL', 'AUX', 'A', 'B', 'C', 'SC', 'USB', 'CRD', 'MOD', 'REC', 'AES'];
@@ -52,28 +52,26 @@ const PATCH_PATH = /^\/io\/out\/(\w+)\/(\d+)\/(grp|in)$/;
 
 /** The spectrum: one meter without an index, a word per band. */
 export const SPECTRUM_SPEC = [[0xaa, 0]];
-/** The meters asked for: every strip and the eight DCAs the desk meters, one datagram (the document's tables 4 and 5). */
+/** The meters asked for: every strip and DCA. The document's table has DCAs 1 to 8, the desk meters all sixteen. */
 const METERED = { ch: 0xa0, aux: 0xa1, bus: 0xa2, main: 0xa3, mtx: 0xa4 };
-export const METER_SPEC = [...Object.entries(METERED).map(([kind, type]) => [type, DESK.strips[kind].count]), [0xa5, 8]];
+export const METER_SPEC = [...Object.entries(METERED).map(([kind, type]) => [type, DESK.strips[kind].count]), [0xa5, DESK.strips.dca.count]];
 const STRIP_WORDS = 8; // input L R, output L R, gate key, gate gain, dynamics key, dynamics gain
 const DCA_WORDS = 4; // before the fader L R, after it L R
 
 /**
- * What a gate or a compressor takes away, in dB for a word of 256: 20 "for most of them" and 60 for the standard gate, by the
- * document. It names no others; those here, and that the four without a number are no reduction, are as the Mixing Station app
- * reads them. Which way the words run is not said either, so their sign is not used.
+ * What a gate or a compressor takes away, measured on a WING (firmware 3.1.1) with a tone through each model: a word of 256 is
+ * 20 dB, for the desk's standard gate and ducker 60. The word ends at 256 for many, so more than that reads as 20. Some models
+ * count down, so the sign says nothing, except for those that also boost: theirs is the gain, 15 dB for 256.
  */
-const TAKES = {
-  gate: { GATE: 60, DUCK: 60, '9000G': 60, D241G: 60, E88: [[0, 0], [0.8, 12], [1.578, 25], [2.828, 60]], DEQ: null, WAVE: null, RIDE: null, WARM: null },
-  dyn: { F670: 19, L100: 24, B560: [[0, 0], [0.5, 6], [0.667, 10], [0.833, 20], [1, 40]], WAVE: null, RIDE: null },
-};
+const WIDE = new Set(['GATE', 'DUCK']);
+const BOTH_WAYS = new Set(['DEQ', 'DEQ2', 'RIDE']);
+const NOTHING = new Set(['WAVE', 'WARM']); // a transient designer and a saturation: their word is no reduction
 /** Until the desk has said what runs there, its standard one. */
 const STANDARD = { gate: 'GATE', dyn: 'COMP' };
-function taken(processor, model, word) {
-  const { [model ?? STANDARD[processor]]: scale = 20 } = TAKES[processor];
-  if (scale === null) return null;
-  const size = Math.abs(word) / 256;
-  return -(typeof scale === 'number' ? size * scale : along(scale, size, 0, 1));
+function taken(processor, model = STANDARD[processor], word) {
+  if (NOTHING.has(model)) return null;
+  if (BOTH_WAYS.has(model)) return Math.min(0, (word / 256) * 15);
+  return (-Math.abs(word) / 256) * (WIDE.has(model) ? 60 : 20);
 }
 
 /** Every metered strip of a payload as [kind, n, levels]; a payload cut short has fewer. `modelOf(kind, n, processor)` is what runs there, or undefined. */
@@ -81,7 +79,7 @@ export function* readMeters(payload, modelOf) {
   const word = (i) => payload.readInt16BE(i * 2);
   const db = (i) => word(i) / 256;
   let at = 0;
-  for (const [kind, n] of [...Object.keys(METERED).flatMap((k) => range(DESK.strips[k].count).map((i) => [k, i])), ...range(8).map((i) => ['dca', i])]) {
+  for (const [kind, n] of [...Object.keys(METERED).flatMap((k) => range(DESK.strips[k].count).map((i) => [k, i])), ...range(DESK.strips.dca.count).map((i) => ['dca', i])]) {
     const size = kind === 'dca' ? DCA_WORDS : STRIP_WORDS;
     if ((at + size) * 2 > payload.length) return;
     const levels = { in: Math.max(db(at), db(at + 1)), out: Math.max(db(at + 2), db(at + 3)) };
@@ -92,6 +90,9 @@ export function* readMeters(payload, modelOf) {
 
 export const EFFECT_SPEC = [[0xa6, DESK.effects.count]];
 const EFFECT_WORDS = 10; // input L R, output L R, six "state meters"
+
+/** How many words the desk sends for `spec`. */
+export const wordsOf = (spec) => spec.reduce((n, [type, count]) => n + (type === 0xaa ? DESK.rta.bands : count * ({ 0xa5: DCA_WORDS, 0xa6: EFFECT_WORDS }[type] ?? STRIP_WORDS)), 0);
 
 /** Every effect unit of a payload, likewise; `modelOf(n)` is what it runs. */
 export function* readEffectMeters(payload, modelOf) {
@@ -220,6 +221,7 @@ export function fromDesk(def, value) {
   if (def.name === 'pre') return TAPS[value] ?? null;
   if (isStrip(def)) return LISTENS[value] ?? null;
   if (isSwitch(def) || def.name === '$mute') return value !== 0;
+  if (def.type === 'fader') return Math.round(value * 100) / 100; // 0.8 comes as 0.799999
   if (def.type === 'enum' && typeof value === 'number') return def.items[value]?.[0] ?? null;
   return value;
 }

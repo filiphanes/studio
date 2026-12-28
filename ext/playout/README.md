@@ -546,12 +546,14 @@ took 4 % of a core while only looked at, 15 % recording FLAC, 36 % Opus and 68 %
 page's main thread about 1 %. A playout channel is mixed all the time, also an empty one, for another 10 %: delete the
 channels on a machine that only records.
 
-**Not verified:** no sound card and no desk's USB has been recorded yet. With the desk connected, check:
+**Checked** on 2026-12-28 with a WING by USB (48 channels, 48 kHz): a tone of its own on every channel, sent back inside the desk
+and recorded as WAV and FLAC, 24 bit, 15 to 40 s. Every sample of every track was right, all tracks were in step and nothing was
+lost. The engine took about 15 % of a core for WAV. An X32's USB card is listed with its 32 channels.
 
-- that it is listed with all its channels (a WING: 48);
-- a recording of a few minutes, that every track is there, in step with the others, and that the panel reports nothing
-  lost;
-- pulling the cable while it records, and plugging it in again.
+The cable pulled while it recorded: noticed after 3 s, the 48 files up to then were whole and equally long, and after it was
+plugged in again the recording went on by itself in `… (2)`.
+
+**Not verified:** a recording longer than a minute.
 
 Cameras are not recorded this way yet: a recording has only the tracks of one audio device.
 

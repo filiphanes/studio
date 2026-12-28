@@ -120,7 +120,7 @@ test('a desk that does not answer holds up no other', async () => {
   assert.equal((await check('audio/mix/ch/10/fader', 0)).ok, true);
   wing.thaw();
   await state('foh', 'online');
-  near(await get('audio/foh/ch/3/fader'), wing.get('/ch/3/fdr'), 0.001, 'read again: whatever the desk made of it is right');
+  near(await get('audio/foh/ch/3/fader'), wing.get('/ch/3/fdr'), 0.005, 'read again: whatever the desk made of it is right');
 });
 
 test('a third desk comes and goes while the show runs; a name alone reconnects nobody', async () => {

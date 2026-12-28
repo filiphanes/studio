@@ -10,7 +10,7 @@ Control of mixing desks, several at once: a mixer, a channel, an effects, a spec
 | Allen & Heath SQ-5, SQ-6, SQ-7 | TCP 51325 (MIDI) | mutes, levels, pan, assignments, scenes by number. Its protocol has no names, colors, meters, solo, preamps, processing, effects or routing, and it cannot be found by **Find** |
 | Playout, a mix of this hub | the hub itself | each layer's sound as a strip: name, level, mute, meter, gate, dynamics, equaliser, and the main with its loudness processing. No buses, sends, pan, solo, effects, routing or scenes. See [Playout as a desk](#playout-as-a-desk) |
 
-The mixing desks have been tested against simulated ones only. Read [Not verified on hardware](#not-verified-on-hardware) before the first show.
+The drivers have been tested on a full-size WING with firmware 3.1.1 and on an X32 Rack with firmware 4.15. X-Air and SQ have been tested against simulated desks only. Read [Not verified on hardware](#not-verified-on-hardware) before the first show.
 
 ## Setting it up
 
@@ -161,7 +161,10 @@ From "WING Remote Protocols", V3.0.5-1, the native binary protocol. That documen
 - **Values** are typed by their first byte: small integers and short texts in one byte plus data, 16- and 32-bit integers, floats. Definitions carry name, type, range, unit, choices and whether it is read-only.
 - **Effects:** `/fx/1` to `/fx/16`. A change of `mdl` gives the node other parameters, which are asked for again. The bands of its graphic equalisers are named by their frequency (`1k25`).
 - **Routing:** `/io/out/<group>/<n>/grp` and `in` name an output's source, `/io/altsw` switches every channel to its alternative source. The definitions allow 1 to 64 in every group, so how many there are is taken from the document's tables.
-- **Meters:** the client names a UDP port and the strips it wants. The desk sends words of 1/256 dB until 5 seconds after the last renewal; this one renews every 2. Gain reduction is the exception to the 1/256 dB: 256 is 60 dB for the standard gate and 20 for most other models, so it is read by the model that runs there. Each collection has an id of its own; the spectrum (`aa`, 120 words) is a second one on the same port.
+- **Meters:** the client names a UDP port and what it wants. The desk sends words of 1/256 dB until 5 seconds after the last renewal; this one renews every 2. It keeps one report for each connection, and a new request replaces it, whatever its id. So strips, effect units and spectrum are asked for together, and anew under another id when one comes or goes. All three are 1908 bytes, two packets on Ethernet.
+- **Gain reduction** is not in 1/256 dB: 256 is 20 dB, for the standard gate and ducker 60. `DEQ`, `DEQ2` and `RIDE` send a gain, 15 dB for 256, of which only a cut is shown. The word of `WAVE` and `WARM` is no reduction. Many models stop at 256, so 20 dB is the most they show. In the effect units, a step is 6/2048 dB in the Combinator and 3/32 in the limiter.
+- **Names and colors:** with `clink`, on by default, a channel or aux shows those of its source (`$name`, `$col`). A set then goes to the source, so every strip on that source shows it. Without a source that has a name, the set turns `clink` off.
+- **Silenced:** `$mute` is above 0 for a strip's own mute and its mute groups. A DCA is not in it: it only takes the effective level `$fdr` to −144, so a strip with its fader up and `$fdr` down counts as silenced.
 - **Analyser:** `/cfg/rta/rtasrc` takes 0 for none or the number of a strip, counted through channels, aux, buses, mains and matrices; `$src` says which one it is.
 - **Scenes:** `/$ctl/lib/$actionidx` takes the number, `/$ctl/lib/$action` the verb: `GO` (the desk also has `GONEXT` and `GOPREV`, which the driver does not use).
 
@@ -170,14 +173,14 @@ From "WING Remote Protocols", V3.0.5-1, the native binary protocol. That documen
 From [Patrick-Gilles Maillot's pages](https://sites.google.com/site/patrickmaillot/x32): "Unofficial X32/M32 OSC Remote Protocol", and the X-Air parameter list 1.14 amended by Dave Meadowcroft. The layout of the X-Air's meters was checked against [DigiMixer](https://github.com/jskeet/DemoCode). Neither is the maker's own document.
 
 - **OSC over UDP.** The bare address asks, the address with a value sets. A float is a position from 0 to 1 on its parameter's scale; the scales are in `drivers/osc-layout.js`.
-- **Reports:** `/xremote`, sent every 8 seconds, makes the desk report what others change. It does not report our own sets, so each is read back.
+- **Reports:** `/xremote`, sent every 8 seconds, makes the desk report what others change. It does not report our own sets, so each is read back. An X32 answers a question before it has applied the set that came just ahead of it, usually about a millisecond later, so the question waits 2 ms and is repeated after 5 and 15 before the set counts as lost.
 - **Lost datagrams:** every question is asked again when no answer comes. A lost report of a change on the desk's surface is not noticed until the parameter is read again.
 - **Preamps:** gain and phantom power belong to the preamp a channel is patched to, so that is looked up first, and again when the patch changes.
-- **Effects:** `/fx/1/type` is the model's number, `/fx/1/par/01` to `64` its values, whose meaning depends on the model. Ranges and steps are the X-Air list's, choices the X32 document's; the two agree on all but a few lower limits. The X32's units 5 to 8 take only the models made for inserts and number them differently. What Stereo Pitch, Dual Pitch and the M/S compressor have differs between the documents, so each desk follows its own.
+- **Effects:** `/fx/1/type` is the model's number, `/fx/1/par/01` to `64` its values, whose meaning depends on the model. Ranges and steps are the X-Air list's, choices the X32 document's. Where they differ (Stereo Pitch, Dual Pitch, the M/S Fair Comp), a real X32 has what the X-Air list says. The X32's units 5 to 8 take only the models made for inserts and number them differently.
 - **Routing:** `/outputs/…` on the X32 and `/routing/…` on the X-Air take the number of a source in one long list. The X32 also moves signals in blocks of eight or four, `/config/routing/…`, or one by one, `/config/userrout/…`; a change there can put another preamp behind a channel, so the preamps are looked up again.
 - **Meters:** `/meters` with a table's number, renewed every 8 seconds. What an effect's dynamics take away is in ten words for each unit, in `/meters/14` (X32) and `/meters/3` (X-Air); `drivers/osc-reduction.js` has which and their scales.
-- **Spectrum:** table 15 on the X32 and 4 on the X-Air, a hundred words of 1/256 dB, ten to the octave. The source is `/-prefs/rta/source` on the X32, where `/-stat/rtasource` says what it is in truth by another count, and `/-stat/rta/source` on the X-Air.
-- **Scenes:** `/-action/goscene` with 0 to 99 on the X32, `/-snap/load` with 1 to 64 on the X-Air.
+- **Spectrum:** table 15 on the X32 and 4 on the X-Air, a hundred words of 1/256 dB, ten to the octave from 20 Hz. On the X32 `/-stat/rtasource` is what the analyser listens to: it counts the inputs and mixes from 0, and 98 more is after the equaliser. `/-prefs/rta/source` moves it only while the desk shows its own analyser page, so a set goes to both. On the X-Air the source is `/-stat/rta/source`.
+- **Scenes:** `/-action/goscene` with 0 to 99 on the X32, `/-snap/load` with 1 to 64 on the X-Air. An X32 says `/-action/goscene` −1 whenever a scene has been loaded, by whomever. `/-show/prepos/current` has the number only while the desk's scene page shows scenes; with cues, a scene recalled on the desk is read, but no name is shown for it.
 
 ### SQ
 
@@ -190,21 +193,32 @@ From Allen & Heath's ["SQ MIDI Protocol", issue 5](https://www.allen-heath.com/c
 
 ## Not verified on hardware
 
-Nothing here has run against a real desk. The simulated desks (`test/fake-*.mjs`) follow the documents; where those are silent, both they and the drivers are assumptions.
+Only a WING and an X32 Rack have been connected so far (see below). The simulated desks (`test/fake-*.mjs`) follow the documents; where those are silent, both they and the drivers are assumptions.
 
-**X32, M32, X-Air, M-Air:**
+**X32.** Checked on 2026-12-28 on one X32 Rack, firmware 4.15, with its own oscillator as the signal and sets on unused strips:
 
-1. **How fast questions may come.** Reading a desk is thousands of small datagrams. One that drops many would be slow to connect, or time out.
-2. **After a scene** everything is read again. How long the desk needs before it answers with the new values is a guess.
-3. **Which parameters a model really has:** XR12, XR16 and X18 are treated as an XR18, X32 Rack, Core, Compact and Producer as an X32.
-4. **Preamps** behind user routing or a stage box, and channels patched to something that is no preamp.
-5. **Meters:** the order of the tables, and the X-Air's most of all. Effect units: that `/meters/9` (X32) and `/meters/3` (X-Air) go unit by unit, inputs before outputs. What the ten words of their state mean is in no document: it is taken from how the Mixing Station app reads them, never measured. Least certain are the needles of the Fair and Ultimo Comps near 20 dB, and which of a De-Esser's bands is the low one. On the X-Air, that `/meters/6` has the channels' gates, their dynamics, the buses' and main's, in that order.
-6. **The number of clients:** the desks serve only a few at once. A tablet app beside the hub counts as one.
-7. **Scene numbers** when the desk's scene page shows cues or snippets.
-8. **Effects:** the order of the numbered values, above all in Stereo Pitch, Dual Pitch and the M/S Fair Comp, and how long a desk needs after another model: its new values are read a tenth of a second later.
-9. **The X-Air's bus graphic equaliser:** the list gives the bands as `20..20k`, and the spelling between is assumed (`31.5`, `1k25`). A band the desk does not know is shown faint and takes no input.
-10. **Routing:** the order of the sources in every list, and that outputs a smaller X-Air lacks simply do not answer: those are not shown.
-11. **Spectrum:** that `/-prefs/rta/source` moves the X32's analyser while an equaliser screen is open on the desk, that the X-Air's bands are the X32's, and whether `/-stat/rtasource` follows at once.
+- reading 7,680 parameters in 0.4 s without a lost datagram, and with 5 % of them lost on purpose in about 5 s;
+- the scales and lists of the mixer, routing and all effect models, compared with the text the desk itself gives for each value;
+- sets: about 5 ms each, 100 at once, a fader another client moves, 60 sets with 20 % of the datagrams lost;
+- mute groups, DCAs, a VCA of three faders, sends, names and colors, copy and undo, an output's source and back, the preamp behind another source;
+- a lost connection: the desk does not move, and the new levels are shown;
+- levels of channels, buses and effect units, what gate and compressor take away, the needles of the Limiter, Combinators, Leisure, Fair and Ultimo Comps, and which of a De-Esser's bands is which;
+- the spectrum: its source, and its frequencies to within one band;
+- scenes by name, number, next and previous, and recalled by another client: the desk has the new values after 0.2 to 0.4 s, and the hub a few milliseconds later. What the desk protects from scenes stays;
+- phantom power from the panel and by another client, on a preamp that had it;
+- Find over the network, from the button to the connected desk;
+- 48 AES50 lines from a WING, 34 of them with a signal, each on its own number. Such a channel has no preamp in Studio.
+
+Still open on the X32, M32, X-Air and M-Air:
+
+1. **Scenes on an X-Air**, and on an X32 whose scene page shows snippets.
+2. **Which parameters a model really has:** XR12, XR16 and X18 are treated as an XR18, X32 Core, Compact and Producer and the M32 as an X32.
+3. **Preamps** behind user routing or a stage box.
+4. **De-Esser reduction in dB:** its words follow the sound, but their scale was not measured.
+5. **The number of clients:** the desks serve only a few at once. A tablet app beside the hub counts as one.
+6. **Changes on the desk's surface** were made by a second connection, not by hand.
+7. **The X-Air, all of it:** how fast questions may come; the order of its meter tables, above all that `/meters/6` has the channels' gates, their dynamics, the buses' and main's, in that order, and `/meters/3` the units one by one; the needles of its Fair and Ultimo Comps, read as the Mixing Station app does; that its spectrum has the X32's bands; and the order of its sources. Outputs a smaller model lacks simply do not answer and are not shown.
+8. **The X-Air's bus graphic equaliser:** the list gives the bands as `20..20k`, and the spelling between is assumed (`31.5`, `1k25`). A band the desk does not know is shown faint and takes no input.
 
 **SQ:**
 
@@ -214,25 +228,26 @@ Nothing here has run against a real desk. The simulated desks (`test/fake-*.mjs`
 4. **What a scene recall answers.** The document names nothing, so the number shown is the one asked for.
 5. **Firmware** later than 1.5, and how many MIDI connections the desk takes.
 
-**WING:**
+**WING.** Checked on 2026-12-28 on one full-size desk, firmware 3.1.1, with its own oscillator as the signal and most sets on unused strips:
 
-1. **What a set answers.** Each set asks for the value back at once, and again 0.1 s later if it is still the old one. A desk slower than that gives a "did not take it" message for a set it did take.
-2. **Matching answers to requests.** Answers carry no number, so they are matched by order and address, with up to 64 requests under way. A desk that answers out of order or drops requests under load would give timeouts and reconnects.
+- reading all 30,296 parameters (0.1 s, connecting included about 1 s), and names, colors, levels and mutes of every strip;
+- sets: half a millisecond each, 100 at once, two faders here while a third moves on another connection, none refused by mistake;
+- mute groups, DCAs, VCAs, sends, names and colors, copy with another model and undo, an output's source and back, all 65 models of an effect unit;
+- a lost connection: the desk does not move, the new levels are shown, and a set made meanwhile never arrives;
+- levels, the gain reduction of the dynamics models, the limiter and the Combinator, and the frequencies of the spectrum.
+
+Still open:
+
+1. **Scenes:** no show was open on that desk. That the number counts from 1, that the verbs act on the open show, and that the list is the choices of `$scenes`. Recall a harmless scene first.
+2. **Remote lock:** that `tcplock` refuses writes but still allows reading.
 3. **A desk busy for more than 2 seconds**, for example while loading a show, is taken for lost: panels lock and reconnect. No value is sent by that.
-4. **Scenes:** that the number counts from 1, that the verbs act on the open show, and that the list is the choices of `$scenes`. Recall a harmless scene first.
-5. **Reading everything at once** (`dc` on the root) is not in the document, another control program does it. If the desk gives too little, each parameter is asked for by itself, which is slower. How long either takes is unknown.
-6. **Phantom power and gain** (`$vph`, `$g`): when the desk lets them be written, by source type.
-7. **Mute states:** that `$mute` above 0 on a strip not muted itself means a mute group or DCA.
-8. **Remote lock:** that `tcplock` refuses writes but still allows reading.
-9. **Meters:** order of the words and which point they measure. The document has DCAs 1 to 8 only; another program asks for all 16. The document was followed, so DCAs 9 to 16 have no meter. Newer firmware may have a second meter format, not used here. Gain reduction: the document gives 60 dB for the standard gate and 20 "for most", not which models differ. Those, and the sign, are assumed.
-10. **Processor models:** whether parameters keep their addresses when the model changes. They are read again either way. A copy that changes a model waits a quarter of a second for the desk to rebuild the processor; a slower desk would refuse some of its settings, and they would be named.
-11. **Effects:** which effects have parameters named by a number that is no frequency. The document has none.
-12. **Spectrum:** the frequencies of the 120 bands. The document gives their number only; twelve to the octave from 20 Hz is assumed. And whether `rtasrc` moves what the meter `aa` measures, or only the desk's own screen.
-13. **Meters of the effect units:** that the Combinator (`C5-CMB`) is what the document means by band gain reductions, and their sign. The limiter's two words, a tenth of a dB each, are in no document.
-14. **Routing:** how many sources each group has on a Rack or Compact, that the numbers of buses, mains and matrices count left and right in turn, and that an output is silent with the group `OFF`.
-15. **Sends** in mode `GRP`, where the level may have no effect.
-16. **The fader scale** below −10 dB is a usual console law, not the desk's. The numbers in dB are exact, the position beside the desk's own fader may differ.
-17. **Find** on a real network, firmware other than 3.0.5, and the Rack and Compact models.
+4. **Phantom power** was switched only on an AES50 input that had it, not on a local one. The desk says that gain and phantom can be written for every input, also for USB, where they do nothing.
+5. **Gain reduction** of `ONEC`, whose make-up gain hid it, and of the effect units' other dynamics, which show none (`DE-S2` sends four words).
+6. **Routing:** that the numbers of buses, mains and matrices count left and right in turn, and how many sources each group has on a Rack or Compact.
+7. **Sends** in mode `GRP`, where the level may have no effect.
+8. **The fader scale** below −10 dB is a usual console law, not the desk's. The numbers in dB are exact, the position beside the desk's own fader may differ.
+9. Firmware before 3.1, where the meters may differ, the Rack and Compact models, and stage boxes.
+10. **Changes on the desk's surface** were made by a second connection, not by hand.
 
 First session, with the main outputs off or amplifiers down:
 

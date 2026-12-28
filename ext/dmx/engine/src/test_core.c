@@ -4,12 +4,13 @@
  *
  * Covers: lists that grow as used (past the first allocation, up to a cap), deletes that free inner lists,
  * value lists of a full show, fixtures on shared addresses, groups (ranges, nesting, cycles), effects (place, time, curve, colors, mix; pictures, palettes, cues), cuelists over each other, compile → tick →
- * wire bytes, and E1.31 data and discovery packet layout. */
+ * wire bytes, the first frame of a restored show, and E1.31 data and discovery packet layout. */
 
 #include "dmx_show.h"
 #include "dmx_show_internal.h"
 #include "sacn.h"
 #include "tc_clock.h"
+#include "tree.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1221,8 +1222,37 @@ static void test_timecode_quarters(void)
     }
 }
 
+/* An engine that starts while a cue is on stage (a takeover, a restart) shows it from its first frame on, also when no
+   time has passed until then. */
+static void snap_cue(void *tree, int fresh)
+{
+    CHECK(fresh);
+    dmx_show_cuelist_snap(tree_engine(tree), 1, 1.0f);
+}
+static void test_first_frame(void)
+{
+    tree_ctx_t *t = tree_create();
+    dmx_show_t *s = tree_show(t);
+    CHECK(dmx_show_add_family(s, 1, "Dimmers", DMX_BLEND_HTP, 1) == 1);
+    CHECK(dmx_show_add_channel_type(s, 1, 1, "Dimmer", DMX_BLEND_HTP, 1, 0.0f) == 1);
+    CHECK(dmx_show_add_fixture_type(s, 1, "Par") == 1);
+    CHECK(dmx_show_ft_add_channel(s, 1, 1, 0, 1, DMX_RES_8BIT, 0, 0, 0.0f) == 0);
+    CHECK(dmx_show_add_fixture(s, 1, "par", 1, 1, 1) == 1);
+    CHECK(dmx_show_add_cuelist(s, 1, "main", DMX_CL_NORMAL, DMX_TRACK_NONE, 0.0f, 0.0f) == 1);
+    CHECK(dmx_show_cuelist_add_cue(s, 1, 1.0f, "full", 0.0f, 0.0f, 0.0f) != DMX_ID_NONE);
+    CHECK(dmx_show_cue_set(s, 1, 1.0f, 1, 0, 1, 1.0f) == 0);
+    tree_set_callbacks(t, NULL, snap_cue, t);
+    CHECK(tree_compile(t) == 0);
+    tree_frame(t, 0, 1000);
+    uint8_t wire[512] = { 0 };
+    CHECK(dmx_show_wire_u8(tree_engine(t), 1, wire) == 0);
+    CHECK(wire[0] == 255);
+    tree_destroy(t);
+}
+
 int main(void)
 {
+    test_first_frame();
     test_grow();
     test_compile_wire();
     test_shared_addresses();

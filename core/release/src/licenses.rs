@@ -37,6 +37,7 @@ const ALLOWED: &[&str] = &[
     "Unicode-3.0",
     "CDLA-Permissive-2.0",
     "MPL-2.0",
+    "LGPL-2.1-or-later",
     "OFL-1.1",
 ];
 

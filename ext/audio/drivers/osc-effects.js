@@ -3,8 +3,8 @@
  * (`/fx/1/par/01…`). Which model a slot holds decides what its numbers mean, so a slot's parameters are known only once its
  * model is.
  *
- * Ranges and steps are the X-Air parameter list's, choices the X32 document's ("Effects Parameters"); where the two disagree
- * the X32 has its own row below.
+ * Ranges and steps are the X-Air parameter list's, choices the X32 document's ("Effects Parameters"). Every one was compared with
+ * the text an X32 (firmware 4.15) shows for it; where the two disagree, the list is right for the X32 too.
  */
 const [YES, HZ, MS, DB, PCT] = [true, 'Hz', 'ms', 'dB', '%'];
 
@@ -12,7 +12,6 @@ const [YES, HZ, MS, DB, PCT] = [true, 'Hz', 'ms', 'dB', '%'];
 export const GEQ_HZ = [20, 25, 31, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
 
 // A row: [name, YES] a switch, [name, [choices]], or [name, first, last, steps, unit]; negative steps: evenly spaced by ratio.
-// A null row is a number the effect does not use.
 const pre = ['preDelay', 0, 200, 101, MS];
 const loCut = ['loCut', 10, 500, -51, HZ];
 const hiCut = ['hiCut', 200, 20000, -51, HZ];
@@ -79,13 +78,13 @@ const COMBINE = [
   ['threshold', -40, 0, 81, DB],
   trim('gain'),
   ...[1, 2, 3, 4, 5].flatMap((n) => [trim(`band${n}Threshold`), trim(`band${n}Gain`), [`band${n}Lock`, YES]]),
-  ['meter', ['GR', 'SBC', 'PEAK']],
+  ['meter', ['GR', 'PEAK', 'SBC']],
 ];
 const pitch = [['semitones', -12, 12, 25], ['cents', -50, 50, 101], ['delay', 1, 500, -101, MS]];
 const voice = [...pitch, percent('gain'), both('pan', 41)];
 
 /** Two mono effects in one slot: the parameters of side A, then of side B. */
-const side = (name, rows) => rows.map((row) => row && [`${name}/${row[0]}`, ...row.slice(1)]);
+const side = (name, rows) => rows.map((row) => [`${name}/${row[0]}`, ...row.slice(1)]);
 const dual = (rows) => [...side('a', rows), ...side('b', rows)];
 
 /** Model → [its name, its parameters], in the order of the desk's own numbers for them. */
@@ -153,18 +152,10 @@ const EFFECTS = {
   PIT: ['Stereo Pitch', [...pitch, loCut, ['hiCut', 2000, 20000, -51, HZ], mix]],
 };
 
-/** What the X32 document gives otherwise: a mix for each voice, and a number left out of the M/S compressor. */
-const X32_ONLY = {
-  FAC1M: [ON, ...side('a', FAIR), null, ...side('b', FAIR)],
-  PIT2: [...side('a', [...voice, mix]), ...side('b', [...voice, mix]), ['hiCut', 2000, 20000, -51, HZ]],
-  PIT: [...voice, mix],
-};
-
 export const MODELS = Object.keys(EFFECTS);
 /** The second half of an X32's rack takes no reverbs or delays, and numbers its models otherwise. */
 export const INSERT_MODELS = ['GEQ2', 'GEQ', 'TEQ2', 'TEQ', 'DES2', 'DES', 'P1A', 'P1A2', 'PQ5', 'PQ5S', 'WAVD', 'LIM', 'FAC', 'FAC1M', 'FAC2', 'LEC', 'LEC2', 'ULC', 'ULC2', 'ENH2', 'ENH', 'EXC2', 'EXC', 'IMG', 'EDI', 'SON', 'AMP2', 'AMP', 'DRV2', 'DRV', 'PHAS', 'FILT', 'PAN', 'SUB'];
 export const MODEL_NAMES = Object.fromEntries(MODELS.map((model) => [model, EFFECTS[model][0]]));
 
 /** The parameters of a model as [name, number, row]. */
-export const parametersOf = (type, model) =>
-  ((type === 'x32' && X32_ONLY[model]) || EFFECTS[model]?.[1] || []).map((row, i) => row && [row[0], i + 1, row.slice(1)]).filter(Boolean);
+export const parametersOf = (model) => (EFFECTS[model]?.[1] ?? []).map((row, i) => [row[0], i + 1, row.slice(1)]);

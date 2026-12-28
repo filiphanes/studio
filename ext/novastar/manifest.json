@@ -1,0 +1,726 @@
+{
+  "id": "novastar",
+  "name": "LED Processors",
+  "version": "0.1.0",
+  "description": "NovaStar LED processors (VX400, VX600, VX1000 and others) over Ethernet or USB, without SmartLCT or NovaLCT and on every system: the cabinets of the screen are arranged, wired to ports and sent, receiving cards are programmed from cabinet files, checked and tested with pictures and labels, and brightness, black and test pictures are parameters for rundown cues and controllers. Connecting only reads. Stays off until an operator enables it and gives a processor's address.",
+  "i18n": {
+    "sk": {
+      "name": "LED procesory",
+      "description": "LED procesory NovaStar (VX400, VX600, VX1000 a ďalšie) cez Ethernet alebo USB, bez SmartLCT a NovaLCT a na každom systéme: kabinety obrazovky sa rozmiestnia, zapoja na porty a odošlú, prijímacie karty sa naprogramujú zo súborov kabinetov, skontrolujú a otestujú obrazcami a popismi, a jas, čierna a testovacie obrazce sú parametre pre narážky scenára a ovládače. Pripojenie iba číta. Zostáva vypnuté, kým ho operátor nepovolí a nezadá adresu procesora."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "contributes": {
+    "rundown.cue": {
+      "display": {
+        "icon": "eyeOff",
+        "address": "novastar/{channel}/display",
+        "value": "black",
+        "match": "novastar/*/display",
+        "order": 70,
+        "show": "value",
+        "targets": {
+          "channel": {
+            "titleKey": "schemas.command.processor"
+          }
+        }
+      },
+      "brightness": {
+        "icon": "exposure",
+        "address": "novastar/{channel}/brightness",
+        "value": 50,
+        "match": "novastar/*/brightness",
+        "order": 71,
+        "show": "value",
+        "required": true,
+        "targets": {
+          "channel": {
+            "titleKey": "schemas.command.processor"
+          }
+        }
+      },
+      "preset": {
+        "icon": "layout",
+        "address": "novastar/@command/preset",
+        "value": {
+          "n": 1
+        },
+        "order": 72
+      }
+    },
+    "rundown.check": {
+      "processors": {
+        "request": "novastar/@check"
+      }
+    }
+  },
+  "properties": {
+    "channel/novastar/*": {
+      "type": "object",
+      "undo": true,
+      "titleKey": "schemas.processor",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "order": {
+          "type": "integer",
+          "default": 0
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "titleKey": "schemas.processor.address",
+          "descriptionKey": "schemas.processor.address.description"
+        }
+      },
+      "required": [
+        "name",
+        "address"
+      ]
+    },
+    "novastar/*/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "connecting",
+            "reading",
+            "online",
+            "offline"
+          ]
+        },
+        "address": {
+          "type": "string",
+          "titleKey": "schemas.processor.address"
+        },
+        "model": {
+          "type": "string"
+        },
+        "vx": {
+          "type": "boolean"
+        },
+        "ports": {
+          "type": "integer"
+        },
+        "senders": {
+          "type": "integer"
+        },
+        "cards": {
+          "type": "boolean"
+        },
+        "unsaved": {
+          "type": "boolean"
+        },
+        "unread": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "novastar/*/device": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.device",
+      "properties": {
+        "cabinets": {
+          "type": "array",
+          "maxItems": 8192,
+          "titleKey": "schemas.layout.cabinets",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "sender": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 254
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              },
+              "card": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1024
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          }
+        }
+      }
+    },
+    "novastar/*/layout": {
+      "type": "object",
+      "undo": true,
+      "titleKey": "schemas.layout",
+      "descriptionKey": "schemas.layout.description",
+      "properties": {
+        "cabinets": {
+          "type": "array",
+          "maxItems": 8192,
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "sender": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 254
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              },
+              "card": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1024
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          }
+        },
+        "screen": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ]
+        }
+      },
+      "required": [
+        "cabinets"
+      ]
+    },
+    "novastar/*/brightness": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "titleKey": "schemas.brightness",
+      "x-ui": {
+        "remote": true,
+        "unit": "%"
+      },
+      "persist": false
+    },
+    "novastar/*/display": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "freeze",
+        "black"
+      ],
+      "titleKey": "schemas.display",
+      "x-ui": {
+        "remote": true
+      },
+      "persist": false
+    },
+    "novastar/*/test": {
+      "type": "string",
+      "enum": [
+        "off",
+        "red",
+        "green",
+        "blue",
+        "white",
+        "gray",
+        "horizontal",
+        "vertical",
+        "diagonal",
+        "aging",
+        "grid",
+        "crosshatch",
+        "chess"
+      ],
+      "titleKey": "schemas.test",
+      "descriptionKey": "schemas.test.description",
+      "x-ui": {
+        "remote": true
+      },
+      "persist": false
+    },
+    "novastar/*/labels": {
+      "type": "boolean",
+      "titleKey": "schemas.labels",
+      "descriptionKey": "schemas.labels.description",
+      "x-ui": {
+        "remote": true
+      },
+      "persist": false
+    },
+    "novastar/*/layer": {
+      "type": "object",
+      "titleKey": "schemas.layer",
+      "descriptionKey": "schemas.layer.description",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": -32768,
+          "maximum": 32767
+        },
+        "y": {
+          "type": "integer",
+          "minimum": -32768,
+          "maximum": 32767
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 16384
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 16384
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "persist": false
+    },
+    "novastar/*/cards": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.cards",
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "list": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sender": {
+                "type": "integer"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "card": {
+                "type": "integer"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "temperature": {
+                "type": "number"
+              },
+              "voltage": {
+                "type": "number"
+              },
+              "bitErrors": {
+                "type": "integer"
+              },
+              "model": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "novastar/*/job": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.job",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "commands": {
+    "read": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          }
+        }
+      }
+    },
+    "save": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "send": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "backup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "check": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "cards": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "backup": {
+      "input": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "identify": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255,
+            "titleKey": "schemas.command.port"
+          },
+          "card": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024,
+            "titleKey": "schemas.command.card"
+          },
+          "sender": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 254,
+            "default": 1,
+            "titleKey": "schemas.command.sender"
+          }
+        },
+        "required": [
+          "port",
+          "card"
+        ]
+      }
+    },
+    "preset": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "n"
+        ]
+      }
+    },
+    "configure": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^/\\\\]+$",
+            "titleKey": "schemas.command.file",
+            "x-ui": {
+              "suggest": "novastar/@files"
+            }
+          },
+          "all": {
+            "type": "boolean",
+            "titleKey": "schemas.command.all"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255,
+            "titleKey": "schemas.command.port"
+          },
+          "card": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024,
+            "titleKey": "schemas.command.card"
+          },
+          "sender": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 254,
+            "default": 1,
+            "titleKey": "schemas.command.sender"
+          },
+          "save": {
+            "type": "boolean",
+            "default": true,
+            "titleKey": "schemas.command.save"
+          }
+        },
+        "required": [
+          "file"
+        ]
+      }
+    },
+    "copyCard": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "titleKey": "schemas.command.processor",
+            "x-ui": {
+              "suggest": "channel/novastar/*"
+            }
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255,
+            "titleKey": "schemas.command.port"
+          },
+          "card": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024,
+            "titleKey": "schemas.command.card"
+          },
+          "sender": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 254,
+            "default": 1,
+            "titleKey": "schemas.command.sender"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^/\\\\]+$",
+            "titleKey": "schemas.command.file"
+          }
+        },
+        "required": [
+          "port",
+          "card",
+          "file"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

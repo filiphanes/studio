@@ -90,7 +90,7 @@ test('a recording: a file per track, going on after the hub was gone, and a refu
   await wait(1000);
   await run('stopRecording');
   assert.equal(await get('playout/recording/wanted'), undefined);
-  await state((s) => s.state === 'idle', 'closed again: nobody looks');
+  await state((s) => s.state === 'idle' && s.recording.state === 'done', 'closed again: nobody looks');
   assert.equal(await get('gst/main/capture/tracks'), undefined);
 
   for (const [folder, least] of [[recording.folder, 1.4], [again.recording.folder, 0.9]]) {

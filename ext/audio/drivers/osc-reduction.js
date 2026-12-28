@@ -1,6 +1,7 @@
 /**
  * What the dynamics among an X32's and an X-Air's effects take away now. The desks send ten "state" words for each unit and no
- * document says what they mean: which word is which, and its scale, are as the Mixing Station app reads them, not measured.
+ * document says what they mean. The needles of the X32 were measured on one (firmware 4.15) with a tone, and its limiter, Leisure
+ * Comp and Combinator agree with a tone too. The rest, and all of the X-Air, is as the Mixing Station app reads them.
  *
  * Both families send the same words, an X32 as floats and an X-Air as integers 2048 times as large; here a word is the float.
  */
@@ -15,8 +16,8 @@ const needle = (marks) => (word) => Math.min(0, Math.max(FLOOR, along(marks, wor
 const LEISURE = (word) => (word <= 0 ? FLOOR : Math.min(0, Math.max(FLOOR, 13 * Math.log10(word / 0.625))));
 const NEEDLES = {
   x32: {
-    fair: needle([[-0.277, -20], [0.033, -14], [0.135, -10], [0.215, -7], [0.289, -5], [0.391, -3], [0.455, -2], [0.531, -1], [0.618, 0]]),
-    ultimo: needle([[0, -20], [0.111, -15], [0.159, -10], [0.206, -9], [0.253, -7], [0.301, -6], [0.439, -3], [0.517, -2], [0.577, -1], [0.63, 0]]),
+    fair: needle([[-0.277, -20], [-0.151, -16.1], [-0.029, -12.4], [0.102, -8.8], [0.17, -7], [0.244, -5.3], [0.325, -3.5], [0.422, -1.9], [0.63, 0]]),
+    ultimo: needle([[-0.538, -20], [0.666, 0]]),
   },
   xair: {
     fair: needle([[-0.62, -20], [0.63, 0]]),

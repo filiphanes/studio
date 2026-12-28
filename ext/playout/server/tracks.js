@@ -126,6 +126,8 @@ export function createTracks({ bus, kv, params, log, warn }) {
     const capture = status?.capture;
     const said = capture?.recording ?? null;
     if (said) last = said;
+    // Stopped while nobody looks: the capture goes before the engine has said that the files are closed.
+    else if (!recording && last?.state === 'recording') last = { ...last, state: 'done' };
     const written = said && `${said.folder} ${said.state}`;
     if (written !== announced && (announced = written)) announce(said.folder);
     if (status?.state === 'error') trouble = status.error?.message || '—';

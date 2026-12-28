@@ -76,7 +76,7 @@ test('a change on the desk appears here', async () => {
 test('a set goes to the desk, and the key holds what the desk made of it', async () => {
   const res = await set('audio/desk/ch/1/fader', -6.03);
   assert.ok(Math.abs(desk.get('/ch/1/fdr') + 6.03) < 0.05);
-  assert.equal(res.value, Number(desk.get('/ch/1/fdr').toPrecision(6)));
+  assert.equal(res.value, Math.round(desk.get('/ch/1/fdr') * 100) / 100);
   await reads('audio/desk/ch/1/fader', res.value);
   assert.equal((await set('audio/desk/ch/2/mute', false)).value, false);
   assert.equal(desk.get('/ch/2/mute'), 0);
@@ -184,6 +184,38 @@ test('scenes: recall by name or number, next, previous, and everything they chan
   await refused(bus.request('audio/@command/sceneRecall', { name: 'Encore' }), 'not-found');
   await refused(bus.request('audio/@command/sceneRecall', { index: 9 }), 'not-found');
   assert.equal(desk.get('/$ctl/lib/$actidx'), 1);
+});
+
+test('a strip is silenced by a mute group, and by a DCA, which only its level says', async () => {
+  desk.change('/ch/21/fdr', -5);
+  await reads('audio/desk/ch/21/fader', -5);
+  await reads('audio/desk/ch/21/silenced', false);
+  desk.change('/ch/21/$fdr', -144);
+  await reads('audio/desk/ch/21/silenced', true);
+  desk.change('/ch/21/$fdr', -12);
+  await reads('audio/desk/ch/21/silenced', false);
+  desk.change('/ch/21/$mute', 1);
+  await reads('audio/desk/ch/21/silenced', true);
+  desk.change('/ch/21/$mute', 0);
+  await reads('audio/desk/ch/21/silenced', false);
+  desk.change('/ch/21/fdr', -144);
+  await reads('audio/desk/ch/21/fader', -144);
+  await reads('audio/desk/ch/21/silenced', false);
+});
+
+test('a channel that shows its source’s name is named there, and one without a source by itself', async () => {
+  desk.change('/ch/20/in/conn/in', 20);
+  desk.change('/ch/20/clink', 1);
+  await reads('audio/desk/ch/20/name', 'Jack 20');
+  await set('audio/desk/ch/20/name', 'Flute');
+  await set('audio/desk/ch/20/color', 9);
+  assert.deepEqual([desk.get('/io/in/LCL/20/name'), desk.get('/io/in/LCL/20/col'), desk.get('/ch/20/clink')], ['Flute', 9, 1]);
+  await reads('audio/desk/ch/20/name', 'Flute');
+  desk.change('/ch/20/in/conn/grp', 'OFF');
+  await reads('audio/desk/ch/20/name', '');
+  await set('audio/desk/ch/20/name', 'Spare');
+  await reads('audio/desk/ch/20/name', 'Spare');
+  assert.deepEqual([desk.get('/ch/20/clink'), desk.get('/ch/20/$col'), desk.get('/io/in/LCL/20/name')], [0, 1, 'Flute']);
 });
 
 test('meters are asked for while somebody watches, and renewed', async () => {
@@ -406,7 +438,7 @@ test('patches: an output takes its group and number together, and is off between
   await refused(set('audio/desk/patch/13/alt', true), 'not-found');
 });
 
-test('the spectrum and the meters are two collections on one port, and end each by itself', async () => {
+test('the spectrum and the meters come at the same time, and end each by itself', async () => {
   const { requests } = desk.meters;
   desk.band(47, -21);
   let bands = null;
@@ -416,9 +448,11 @@ test('the spectrum and the meters are two collections on one port, and end each 
   await until(() => levels, { ...WAIT, what: 'the meters' });
   const spectrum = bus.token('audio/desk/@watchrta/both');
   await until(() => bands?.[47] === 42, { ...WAIT, what: 'the spectrum' });
+  desk.level(15 * 4 + 76 * 8, -11);
+  await until(() => meterReader(DESK)(new DataView(levels.buffer, levels.byteOffset, levels.byteLength), 'dca', 16).in === -11, { ...WAIT, what: 'the meters beside it' });
   assert.equal(bands.length, 120);
   await wait(4500);
-  assert.deepEqual([desk.meters.requests - requests, desk.meters.spectrum], [1, 1], 'renewed, not asked for anew');
+  assert.deepEqual([desk.meters.requests - requests, desk.meters.spectrum], [2, 1], 'renewed, not asked for anew');
   meters();
   await wait(200);
   desk.band(47, -30);

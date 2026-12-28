@@ -3,7 +3,14 @@
  *
  * A codec is { schema, from(raw), to(value) }: the desk's value and ours. `from` gives undefined for a value it cannot tell.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { took } from '../lib/model.js';
+
+/**
+ * Before each question for what a set made: a desk takes the set in and answers the next question before it has applied it, so
+ * one asked at once gets the old value. An X32 needs about a millisecond, more while many come.
+ */
+const APPLIED_MS = [2, 5, 15];
 
 /** `specs`: Map(parameter → { address, codec }). `link`: { query(address, now) → raw | undefined, send(address, raw, codec) }. */
 export function createTable({ specs, link, onReport }) {
@@ -15,6 +22,7 @@ export function createTable({ specs, link, onReport }) {
     const raw = spec && (await link.query(spec.address, now));
     return raw === undefined ? undefined : spec.codec.from(raw);
   };
+  const moves = new Map(); // address → how often somebody else has set it
   return {
     has: (param) => specs.has(param),
     /** A parameter the desk has at another address now, or under this one no longer (null). */
@@ -24,8 +32,9 @@ export function createTable({ specs, link, onReport }) {
       specs.delete(param);
       if (spec) index(param, (specs.set(param, spec), spec));
     },
-    /** A value the desk sent, for whatever reason. */
-    report(address, raw) {
+    /** A value the desk sent, for whatever reason. `moved`: nobody here asked, so somebody else set it. */
+    report(address, raw, moved = false) {
+      if (moved) moves.set(address, (moves.get(address) ?? 0) + 1);
       for (const param of byAddress.get(address) ?? []) {
         const value = specs.get(param).codec.from(raw);
         if (value !== undefined) onReport(param, value);
@@ -34,14 +43,19 @@ export function createTable({ specs, link, onReport }) {
     sync: (params) => Promise.all(params.map((param) => ask(param))),
     define: async (param) => specs.get(param)?.codec.schema ?? null,
     read: (param) => ask(param, true),
-    /** The set, then a question for what the desk made of it. A datagram may be lost, so one that changed nothing is sent once more, at once or never. */
+    /** The set, then questions for what the desk made of it. A datagram may be lost, so one that changed nothing is sent once more, soon or never: not over what somebody else has set meanwhile. */
     async write(param, value) {
       const { address, codec } = specs.get(param);
+      const before = moves.get(address);
       let got;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 2 && moves.get(address) === before; attempt++) {
         link.send(address, codec.to(value), codec);
-        got = await ask(param, true);
-        if (got !== undefined && took(codec.schema, value, got)) break;
+        for (const ms of APPLIED_MS) {
+          await delay(ms);
+          got = await ask(param, true);
+          if (got === undefined) break; // no answer at all: that is no lateness
+          if (took(codec.schema, value, got)) return got;
+        }
       }
       return got;
     },

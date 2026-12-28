@@ -1,0 +1,6 @@
+{
+  "name": "LED screen",
+  "i18n": { "sk": { "name": "LED obrazovka" } },
+  "order": 9,
+  "tree": { "type": "pane", "id": "led-wall", "tabs": [{ "id": "led-t1", "panel": "novastar/wall" }], "activePanel": "led-t1" }
+}

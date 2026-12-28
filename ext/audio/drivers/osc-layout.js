@@ -142,7 +142,7 @@ function effectCodec(name, [first, last, steps, unit]) {
   return { ...codec, schema: { title: titleOf(name), ...codec.schema } };
 }
 /** What a slot holding `model` has, as [parameter, { address, codec }]. */
-const effectParameters = (type) => (n, held) => parametersOf(type, held).map(([name, number, row]) => [`rack/${n}/par/${name}`, { address: `/fx/${n}/par/${two(number)}`, codec: effectCodec(name, row) }]);
+const effectParameters = (n, held) => parametersOf(held).map(([name, number, row]) => [`rack/${n}/par/${name}`, { address: `/fx/${n}/par/${two(number)}`, codec: effectCodec(name, row) }]);
 
 /** Collects the parameters: `add(strip, base address, rows, solo switch)`. */
 function collector() {
@@ -160,8 +160,8 @@ function collector() {
 
 // ── the analyser ──
 
-/** Ten bands in an octave, on both families: the X32's document lists them, 10 kHz the 91st, and the X-Air has as many. */
-const RTA_BANDS = { bands: 100, from: 10_000 / 2 ** 9, to: 10_000 * 2 ** 0.9 };
+/** Ten bands in an octave from 20 Hz, on both families: tones on an X32 agree within a third of a band, and the X-Air has as many. */
+const RTA_BANDS = { bands: 100, from: 20, to: 20 * 2 ** 9.9 };
 const RTA_TAP = choice(['PRE EQ', 'POST EQ']);
 const RTA_DECAY = log(0.25, 16, 's');
 const only = (from) => ({ type: 'i', schema: { type: 'string', readOnly: true }, from });
@@ -257,13 +257,14 @@ function x32() {
     if (n <= 4) for (const [side, at] of [['left', 'l'], ['right', 'r']]) put(`rack/${n}/source/${side}`, `/fx/${n}/source/${at}`, choice(feeds));
   }
 
-  // The analyser has a setting of its own, and the desk's EQ screens move it: what it listens to in truth is a number that
-  // counts the same signals another way, 98 higher after the equaliser.
+  // The analyser has a setting of its own, which moves it only while the desk shows its page, and the desk's EQ screens move it
+  // too: what it listens to in truth is a number that counts the same signals another way, 98 higher after the equaliser. A set
+  // of either goes there as well.
   const listens = [...strips('ch', 32), ...strips('aux', 8), ...strips('fx', 8), ...strips('bus', 16), ...strips('mtx', 6), 'main/1', 'main/2'];
   const heard = [...listens, 'Monitor'];
   put('rta/1/source', '/-prefs/rta/source', choice(['OFF', 'Monitor', ...listens]));
   put('rta/1/tap', '/-prefs/rta/pos', RTA_TAP);
-  put('rta/1/detector', '/-prefs/rta/det', choice(['RMS', 'PEAK']));
+  put('rta/1/detector', '/-prefs/rta/det', choice(['PEAK', 'RMS']));
   put('rta/1/decay', '/-prefs/rta/decay', RTA_DECAY);
   put('rta/1/now', '/-stat/rtasource', only((raw) => heard[raw % 98]));
   put('rta/1/nowTap', '/-stat/rtasource', only((raw) => (raw < 98 ? 'PRE EQ' : 'POST EQ')));
@@ -281,13 +282,15 @@ function x32() {
       dca: { count: 8, has: NAMED },
       mgrp: { count: 6, has: ['mute'] },
     }, { effects: 8, patches: ['xlr', 'aux', 'p16', 'aes', 'recorder', 'userOut', 'userIn', 'blocks'], scenes: { min: 0, max: 99 }, rta: { ...RTA_BANDS, has: ['source', 'tap', 'now', 'nowTap'], kinds: ['ch', 'aux', 'fx', 'bus', 'mtx', 'main'] } }),
-    effects: effectParameters('x32'),
+    effects: effectParameters,
     /** Which preamp a channel has: the desk answers with its number, or −1. */
     preamp: { ask: (kind, n) => (kind === 'ch' ? `/-ha/${two(n - 1)}/index` : kind === 'aux' ? `/-ha/${two(31 + n)}/index` : null), at: (index) => (index >= 0 && index < 128 ? `/headamp/${String(index).padStart(3, '0')}` : null), moves: /^\/((ch|auxin)\/\d+\/config\/source|config\/routing\/.+|config\/userrout\/in\/\d+)$/ },
     scenes: {
       current: '/-show/prepos/current',
       show: '/-show/showfile/show/name',
       load: '/-action/goscene',
+      /** Goes back to −1 when a scene is loaded, by whomever; `current` stays as it is while the desk shows cues. */
+      done: '/-action/goscene',
       slots: range(100).map((n) => n - 1),
       used: (i) => `/-show/showfile/scene/${String(i).padStart(3, '0')}/hasdata`,
       name: (i) => `/-show/showfile/scene/${String(i).padStart(3, '0')}/name`,
@@ -313,6 +316,7 @@ function x32() {
     },
     floats: true,
     spectrum: '/meters/15',
+    listen: (source, tap) => (heard.includes(source) ? ['/-stat/rtasource', [['i', heard.indexOf(source) + (tap === 'POST EQ' ? 98 : 0)]]] : null),
   };
 }
 const sides = ([inL, inR, outL, outR]) => ({ inL, inR, outL, outR });
@@ -392,7 +396,7 @@ function xair() {
       dca: { count: 4, has: NAMED },
       mgrp: { count: 4, has: ['mute'] },
     }, { effects: 4, patches: ['main', 'aux', 'p16', 'usb'], scenes: { min: 1, max: 64 }, rta: { ...RTA_BANDS, has: ['source', 'tap'], kinds: ['ch', 'aux', 'fx', 'bus', 'fxs', 'main'] } }),
-    effects: effectParameters('xair'),
+    effects: effectParameters,
     preamp: { ask: (kind, n) => (kind === 'ch' ? `/ch/${two(n)}/config/insrc` : null), at: (index) => (index >= 0 && index < 16 ? `/headamp/${two(index + 1)}` : null), moves: /^\/ch\/\d+\/config\/insrc$/ },
     scenes: { current: '/-snap/index', load: '/-snap/load', slots: range(64), name: (i) => `/-snap/${two(i)}/name`, list: /^\/-snap\/(\d+\/)?name$/ },
     meters: {

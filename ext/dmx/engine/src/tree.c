@@ -127,6 +127,9 @@ int tree_compile(tree_ctx_t *ctx)
     ctx->compile_at_us = -1;
     ctx->compile_now = 0;
     if (ctx->on_compiled) ctx->on_compiled(ctx->cb_opaque, fresh);
+    /* What was put back takes 1 us to be there (dmx_show_cuelist_snap): it passes here, or the first frame, which may
+       come within the same microsecond, would be dark. */
+    if (fresh) dmx_show_tick(ctx->engine, 1);
     return 0;
 }
 

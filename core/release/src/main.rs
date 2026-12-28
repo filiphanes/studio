@@ -301,7 +301,7 @@ fn build(args: &[String]) {
         fs::copy(root.join("LICENSE"), stage.join(LICENSE)).unwrap_or_else(|e| die(e));
         fs::write(stage.join(NOTICES), notices).unwrap_or_else(|e| die(e));
         // In the app too: the executable may be passed on without the files beside it.
-        let (n, size) = write_payload(&root, &payload, &engines, &[stage.join(LICENSE), stage.join(NOTICES)]).unwrap_or_else(|e| die(format!("payload: {e:#}")));
+        let (n, size) = write_payload(&root, &payload, t, &engines, &[stage.join(LICENSE), stage.join(NOTICES)]).unwrap_or_else(|e| die(format!("payload: {e:#}")));
         let names: Vec<&str> = engines.iter().map(|e| e.id.as_str()).collect();
         println!("▸ payload for {}: {n} files, {:.1} MB, engines: {}", t.name, size as f64 / 1e6, if names.is_empty() { "none".to_string() } else { names.join(", ") });
         let built = cargo_build(&root, t, &version).unwrap_or_else(|e| die(format!("build {}: {e:#}", t.name)));
@@ -457,13 +457,21 @@ fn walk(dir: &Path, as_: &str, list: &mut Vec<(PathBuf, String)>) -> Result<()> 
     Ok(())
 }
 
+/// A vendored Node.js addon (`<name>-<platform>-<arch>.node`, as `process.platform` and `process.arch` name them) of another
+/// target: git has those of all of them, a release only its own.
+fn foreign_addon(file: &str, t: &Target) -> bool {
+    let platform = if t.os == Os::Windows { t.node.replace("win-", "win32-") } else { t.node.to_string() };
+    let own = format!("-{platform}.node");
+    file.contains("/vendor/") && file.ends_with(".node") && !file.ends_with(&own)
+}
+
 /// What a release needs at run time, as app.tar.gz, with the target's native engines and the files of `beside`.
 /// Reproducible: sorted, fixed times and owners.
-pub fn write_payload(root: &Path, dst: &Path, engines: &[Engine], beside: &[PathBuf]) -> Result<(usize, usize)> {
+pub fn write_payload(root: &Path, dst: &Path, t: &Target, engines: &[Engine], beside: &[PathBuf]) -> Result<(usize, usize)> {
     let mut list: Vec<(PathBuf, String)> = Vec::new();
     // package.json: `"type": "module"` for every JS file of the app, as in a checkout.
     for file in repo_files(root, &["public", "ext", "sdk/node", "package.json"])? {
-        if !file.split('/').any(|part| part.starts_with('.')) {
+        if !file.split('/').any(|part| part.starts_with('.')) && !foreign_addon(&file, t) {
             list.push((root.join(&file), file));
         }
     }
@@ -706,7 +714,7 @@ mod tests {
         assert!(Command::new("git").arg("init").arg("-q").arg(&root).status().unwrap().success());
         let all = |engines: &[Engine]| {
             let dst = dir.join("app.tar.gz");
-            write_payload(&root, &dst, engines, &[dir.join("LICENSE.txt")]).unwrap();
+            write_payload(&root, &dst, &ALL_TARGETS[0], engines, &[dir.join("LICENSE.txt")]).unwrap();
             let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&dst).unwrap()));
             ar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect::<Vec<_>>()
         };
@@ -714,6 +722,20 @@ mod tests {
         let engines = |e: &[Engine]| all(e).into_iter().filter(|n| n.contains("/bin/")).collect::<Vec<_>>();
         assert_eq!(engines(&[Engine { id: "eng".into(), bin: root.join("ext/eng/bin/darwin-arm64") }]), ["ext/eng/bin/darwin-arm64/eng-host"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_release_has_the_addons_of_its_own_platform_only() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        let addons: Vec<String> = repo_files(root, &["ext"]).unwrap().into_iter().filter(|f| f.ends_with(".node")).collect();
+        let kinds: std::collections::BTreeSet<&str> = addons.iter().map(|f| f.rsplitn(3, '-').last().unwrap()).collect();
+        assert!(!kinds.is_empty());
+        for t in ALL_TARGETS {
+            // LED processors are reached over Ethernet only from an Intel Mac (ext/novastar/THIRD_PARTY.md).
+            let kinds = kinds.iter().copied().filter(|k| t.name != "macos-amd64" || !k.starts_with("ext/novastar/"));
+            let own: Vec<&str> = addons.iter().filter(|f| !foreign_addon(f, t)).map(|f| f.rsplitn(3, '-').last().unwrap()).collect();
+            assert_eq!(own, kinds.collect::<Vec<_>>(), "{}: one of each addon", t.name);
+        }
     }
 
     #[test]

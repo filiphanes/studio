@@ -4,18 +4,18 @@
  */
 import dgram from 'node:dgram';
 import { fail } from '@studio/codes';
-import { MAKES, spectrumFrame, stripOf } from '../lib/model.js';
+import { MAKES, OFF_DB, spectrumFrame, stripOf } from '../lib/model.js';
 import { METERS, meterPayload, meterRenewal, meterRequest, parseDiscovery } from './wing-codec.js';
 import { connect } from './wing-link.js';
-import { DESK, EFFECT_SPEC, METER_SPEC, SPECTRUM_SPEC, inDetail, nodeOf, nodeOfStrip, paramOf, readEffectMeters, readMeters, schemaOf } from './wing-tree.js';
+import { DESK, EFFECT_SPEC, METER_SPEC, SPECTRUM_SPEC, inDetail, nodeOf, nodeOfStrip, paramOf, readEffectMeters, readMeters, schemaOf, wordsOf } from './wing-tree.js';
 
-/** The collections of meters asked for, each with a report id of its own. */
+/** The id of the first meter report; each other one has the next. */
 const METER_ID = 0x57494e47;
-const SPECTRUM_ID = 0x57494e48;
-const EFFECT_ID = 0x57494e49;
 const LIB = ['$scenes', '$actidx', '$active', '$actshow'].map((leaf) => `/$ctl/lib/${leaf}`);
 const IDENTITY = { name: '/$syscfg/consolename', model: '/$syscfg/$cnsmdl', firmware: '/$syscfg/$firmware', serial: '/$syscfg/$serial' };
 const TCP_LOCK = '/$syscfg/tcplock';
+/** What says whether a strip is silent: `$mute` for a mute group, and a DCA, muted or down, only as the level that is left, `$fdr`. */
+const SILENCE = /^\/((?:ch|aux|bus|main|mtx)\/\d+)\/(\$mute|\$fdr|fdr)$/;
 /** A change of these gives the processor or input other parameters (its model, its source, the delay's unit). */
 const RESHAPES = /\/(mdl|dlymode|altsrc|conn\/\w+)$/;
 
@@ -35,6 +35,7 @@ export default {
     const facts = new Map(); // path → value of what is not a strip's
     const shapes = new Map(); // path → value that decides which parameters its node has
     const reshaping = new Map(); // node → timer
+    const silence = new Map(); // strip → what SILENCE names, by its name
     const nameOf = (path) => {
       if (!params.has(path)) params.set(path, paramOf(path));
       return params.get(path);
@@ -59,6 +60,13 @@ export default {
         }
         if (value === null) return;
         if (RESHAPES.test(path)) reshape(path, value);
+        const [, strip, leaf] = SILENCE.exec(path) ?? [];
+        if (strip) {
+          const held = { ...silence.get(strip), [leaf]: value };
+          silence.set(strip, held);
+          onReport(`${strip}/silenced`, held.$mute === true || (held.$fdr <= OFF_DB && held.fdr > OFF_DB));
+          if (leaf === '$mute') return;
+        }
         const param = nameOf(path);
         if (param) onReport(param, value);
       },
@@ -93,6 +101,21 @@ export default {
     }
     /** A strip shows `$name` and `$col`, which follow its own `name` and `col`: those are what a set writes. */
     const writeTo = (path) => path.replace(/\/\$(name|col)$/, '/$1');
+    /**
+     * Where a name or color has to go to be shown. A channel or aux with `clink`, the desk's default, shows those of its source,
+     * so they are changed there. Without a source that has a name of its own, the strip is freed from it and keeps the rest.
+     */
+    async function shownBy(path) {
+      const [, strip, leaf] = /^(\/(?:ch|aux)\/\d+)\/(name|col)$/.exec(path) ?? [];
+      if (!strip || !(await link.read(`${strip}/clink`))) return path;
+      const alt = (await link.read(`${strip}/in/set/altsrc`)) ? 'alt' : '';
+      const [group, input] = await Promise.all(['grp', 'in'].map((field) => link.read(`${strip}/in/conn/${alt}${field}`)));
+      const source = `/io/in/${group}/${input}/${leaf}`;
+      if (await link.define(source)) return source;
+      for (const own of ['name', 'col', 'icon']) if (own !== leaf) await link.write(`${strip}/${own}`, await link.read(`${strip}/$${own}`));
+      await link.write(`${strip}/clink`, false);
+      return path;
+    }
 
     const identity = await Promise.all(Object.values(IDENTITY).map((path) => link.read(path)));
     if (identity.every((v) => v === undefined)) {
@@ -101,38 +124,41 @@ export default {
     }
     await link.read(TCP_LOCK);
 
-    // The desk sends every collection to one port, so all of them share a socket, open while any is wanted.
-    const collections = new Map(); // report id → { spec, heard, onPayload }
+    // The desk keeps one report for each connection, and a new request replaces it. So everything wanted is one report, asked for
+    // anew under another id when that changes: what is still on its way in the old order is not read as the new one.
+    const collections = new Map(); // spec → onPayload, in the order of the report
+    let report = METER_ID;
     let metering = null;
     function openMeters() {
       const socket = dgram.createSocket(link.localAddress.includes(':') ? 'udp6' : 'udp4');
       let timer = null;
-      const request = (id) => {
-        const wanted = collections.get(id);
-        link.send(METERS, wanted.heard ? meterRenewal(id) : meterRequest(socket.address().port, id, wanted.spec));
-        wanted.heard = false;
+      let heard = false;
+      let bound = false;
+      let open = true;
+      const request = () => {
+        link.send(METERS, heard ? meterRenewal(report) : meterRequest(socket.address().port, report, [...collections.keys()].flat()));
+        heard = false;
       };
-      const requestAll = () => [...collections.keys()].forEach(request);
       socket.on('error', (err) => warn(`meters: ${err.message}`));
       socket.on('message', (msg, from) => {
-        if (from.address !== link.remoteAddress) return;
-        for (const [id, wanted] of collections) {
-          const payload = meterPayload(msg, id);
-          if (!payload) continue;
-          wanted.heard = true;
-          wanted.onPayload(payload);
-        }
+        const payload = from.address === link.remoteAddress && meterPayload(msg, report);
+        if (!payload) return;
+        heard = true;
+        let at = 0;
+        for (const [spec, onPayload] of collections) onPayload(payload.subarray(at, (at += wordsOf(spec) * 2)));
       });
-      let open = true;
-      let bound = false;
       socket.bind(0, link.localAddress, () => {
         if (!open) return;
         bound = true;
-        requestAll();
-        timer = setInterval(requestAll, 2000); // a request lasts five seconds
+        request();
+        timer = setInterval(request, 2000); // a request lasts five seconds
       });
       return {
-        request: (id) => bound && request(id),
+        renew() {
+          report = (report + 1) >>> 0;
+          heard = false;
+          if (bound) request();
+        },
         close() {
           open = false;
           clearInterval(timer);
@@ -140,14 +166,14 @@ export default {
         },
       };
     }
-    /** A collection of meters, about 20 times a second, until the returned function is called. */
-    function collect(id, spec, onPayload) {
-      collections.set(id, { spec, heard: false, onPayload });
-      if (metering) metering.request(id);
+    /** Meters, about 20 times a second, until the returned function is called. */
+    function collect(spec, onPayload) {
+      collections.set(spec, onPayload);
+      if (metering) metering.renew();
       else metering = openMeters();
       return () => {
-        collections.delete(id);
-        if (collections.size) return;
+        collections.delete(spec);
+        if (collections.size) return metering?.renew();
         metering?.close();
         metering = null;
       };
@@ -183,7 +209,7 @@ export default {
       },
       async write(param, value) {
         const path = await pathOf(param);
-        const got = await link.write(writeTo(path), value);
+        const got = await link.write(await shownBy(writeTo(path)), value);
         return writeTo(path) === path ? got : link.read(path);
       },
       async detail(strip) {
@@ -215,9 +241,9 @@ export default {
         if ((await link.write('/$ctl/lib/$actionidx', index)) !== index) throw fail('failed', 'the desk did not take the scene number');
         await link.write('/$ctl/lib/$action', 'GO');
       },
-      meters: (onLevels) => collect(METER_ID, METER_SPEC, (payload) => onLevels([...readMeters(payload, (kind, n, processor) => shapes.get(`/${kind}/${n}/${processor}/mdl`))])),
-      effectMeters: (onLevels) => collect(EFFECT_ID, EFFECT_SPEC, (payload) => onLevels([...readEffectMeters(payload, (n) => shapes.get(`/fx/${n}/mdl`))])),
-      spectrum: (onFrame) => collect(SPECTRUM_ID, SPECTRUM_SPEC, (payload) => payload.length >= DESK.rta.bands * 2 && onFrame(spectrumFrame(DESK.rta.bands, (i) => payload.readInt16BE(i * 2)))),
+      meters: (onLevels) => collect(METER_SPEC, (payload) => onLevels([...readMeters(payload, (kind, n, processor) => shapes.get(`/${kind}/${n}/${processor}/mdl`))])),
+      effectMeters: (onLevels) => collect(EFFECT_SPEC, (payload) => onLevels([...readEffectMeters(payload, (n) => shapes.get(`/fx/${n}/mdl`))])),
+      spectrum: (onFrame) => collect(SPECTRUM_SPEC, (payload) => payload.length >= DESK.rta.bands * 2 && onFrame(spectrumFrame(DESK.rta.bands, (i) => payload.readInt16BE(i * 2)))),
     };
     return session;
   },

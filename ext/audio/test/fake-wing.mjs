@@ -150,6 +150,7 @@ const DCAS = ['Drums', 'Band', 'Vocals', 'Choir', 'Speech', 'FX'];
 const SCENES = ['Walk-in', 'Worship', 'Sermon', 'Outro'];
 
 const channel = (n) => ({
+  clink: I(0, 1),
   in: input(),
   flt: filter(),
   ...strip(NAMES[n - 1] ?? '', (Math.floor((n - 1) / 4) % 12) + 1),
@@ -195,7 +196,7 @@ const tree = () => ({
   io: {
     altsw: I(0, 1),
     autoaltovr: I(0, 1),
-    in: { LCL: nodes(range(1, 24), (n) => ({ mute: I(0, 1), name: S(16, `Jack ${n}`) })) },
+    in: { LCL: nodes(range(1, 24), (n) => ({ mute: I(0, 1), name: S(16, `Jack ${n}`), col: I(1, 18, 7), icon: I(0, 999) })) },
     out: Object.fromEntries(Object.entries({ LCL: 8, AUX: 8, A: 48, B: 48, C: 48, SC: 32, USB: 48, CRD: 64, MOD: 64, REC: 4, AES: 2 }).map(([group, count]) => [group, nodes(range(1, count), () => ({ grp: E(OUT_GROUPS), in: I(1, 64) }))])),
   },
   fx: nodes(range(1, 16), (n) => effect(n, { 1: 'HALL', 2: 'GEQ' }[n] ?? 'NONE')),
@@ -325,7 +326,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
   const tokens = [];
   const meters = { requests: 0, renewals: 0, spectrum: 0, effects: 0 };
   const units = new Int16Array(16 * 10).fill(-0x8000); // the effect units': in L R, out L R, six states
-  const words = new Int16Array(76 * 8 + 8 * 4).fill(-0x8000);
+  const words = new Int16Array(76 * 8 + 16 * 4).fill(-0x8000);
   const bands = new Int16Array(120).fill(-0x8000); // the analyser's
   let frozen = false;
 
@@ -341,6 +342,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
     const node = leaf(path);
     node.p.value = value;
     if (reported) report(node);
+    if (/\/fdr$/.test(path) && byPath.has(path.replace(/fdr$/, '$fdr'))) store(path.replace(/fdr$/, '$fdr'), value, reported); // no DCA has it
   };
   /** A scene: other levels everywhere. The document does not say whether each is reported, so both are possible. */
   const scene = (index) => {
@@ -371,7 +373,17 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
     }
     const cut = path.lastIndexOf('/') + 1;
     const resolved = `${path.slice(0, cut)}$${path.slice(cut)}`;
-    if (/\/(name|col|mute)$/.test(path) && byPath.has(resolved)) store(resolved, p.value);
+    const linked = byPath.get(`${path.slice(0, cut)}clink`)?.p.value === 1 && !path.endsWith('mute');
+    if (/\/(name|col|mute)$/.test(path) && byPath.has(resolved) && !linked) store(resolved, p.value);
+    // With `clink` a channel shows the name and color of its source, and none without a source (firmware 3.1.1).
+    const shows = (ch) => {
+      const [group, input] = ['grp', 'in'].map((field) => leaf(`${ch}in/conn/${field}`).p.value);
+      const from = leaf(`${ch}clink`).p.value ? `/io/in/${group}/${input}/` : ch;
+      for (const [field, none] of [['name', ''], ['col', 1]]) store(`${ch}$${field}`, byPath.get(from + field)?.p.value ?? none);
+    };
+    const [, own, what] = /^(\/ch\/\d+\/)(clink|in\/conn\/(?:grp|in))$/.exec(path) ?? [];
+    if (own && (what === 'clink' || leaf(`${own}clink`).p.value)) shows(own);
+    if (/^\/io\/in\/.*(name|col)$/.test(path)) for (const n of range(1, 40)) if (leaf(`/ch/${n}/clink`).p.value) shows(`/ch/${n}/`);
     if (path === '/$ctl/lib/$action') {
       const at = leaf('/$ctl/lib/$actidx').p.value;
       const chosen = leaf('/$ctl/lib/$actionidx').p.value;
@@ -400,6 +412,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
     if (!fits) return;
     p.value = p.type < 5 ? snap(p, Math.min(p.max ?? 10, Math.max(p.min ?? -144, value))) : value;
     report(node, echo ? null : client);
+    if (node.path.endsWith('/fdr') && byPath.has(node.path.replace(/fdr$/, '$fdr'))) store(node.path.replace(/fdr$/, '$fdr'), p.value);
     consequences(node);
   }
 
@@ -412,8 +425,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
     const mbuf = [];
     let node = root;
     let idle = null;
-    const collections = new Map(); // report id in hex → { until, spec }
-    let meter = null; // the one the last id token named
+    let meter = null; // { id, until, spec }: a desk (firmware 3.1.1) keeps one report for each connection, the last one asked for
     let udpPort = 0;
     const alive = () => {
       clearTimeout(idle);
@@ -481,8 +493,7 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
       } else if (b === 0xd4) {
         if (mbuf.length < 5) return false;
         const id = Buffer.from(mbuf.splice(0, 5).slice(1)).toString('hex');
-        if (!collections.has(id)) collections.set(id, { id, spec: null });
-        meter = collections.get(id);
+        if (meter?.id !== id) meter = { id, spec: null };
         meter.until = Date.now() + 5000;
         if (mbuf[0] !== 0xdc) meters.renewals++;
       } else if (b === 0xdc) {
@@ -490,21 +501,27 @@ export async function startDesk({ port = 0, echo = false, chunk = 0, idleMs = 10
         if (end < 0) return false;
         meter.spec = mbuf.splice(0, end + 1);
         if (meter.spec.includes(0xaa)) meters.spectrum++;
-        else if (meter.spec.includes(0xa6)) meters.effects++;
-        else meters.requests++;
+        if (meter.spec.includes(0xa6)) meters.effects++;
+        if (meter.spec.includes(0xa0)) meters.requests++;
       } else mbuf.shift();
       return true;
     };
     const metering = setInterval(() => {
       if (!udpPort || frozen || stopped) return;
-      for (const { id, spec, until } of collections.values()) {
-        if (!spec || until < Date.now()) continue;
-        const values = spec.includes(0xaa) ? bands : spec.includes(0xa6) ? units : words;
-        const out = Buffer.alloc(4 + values.length * 2);
-        out.write(id, 'hex');
-        values.forEach((v, i) => out.writeInt16BE(v, 4 + i * 2));
-        udp.send(out, udpPort, '127.0.0.1');
+      if (!meter?.spec || meter.until < Date.now()) return;
+      const out = [];
+      let type = 0;
+      for (const b of meter.spec.slice(1, -1)) {
+        if (b >= 0xa0) type = b;
+        if (b === 0xaa) out.push(...bands);
+        else if (b < 0xa0 && type === 0xa6) out.push(...units.subarray(b * 10, (b + 1) * 10));
+        else if (b < 0xa0 && type === 0xa5) out.push(...words.subarray(76 * 8 + b * 4, 76 * 8 + (b + 1) * 4));
+        else if (b < 0xa0) out.push(...words.subarray(([0, 40, 48, 64, 68][type - 0xa0] + b) * 8, ([0, 40, 48, 64, 68][type - 0xa0] + b + 1) * 8));
       }
+      const packet = Buffer.alloc(4 + out.length * 2);
+      packet.write(meter.id, 'hex');
+      out.forEach((v, i) => packet.writeInt16BE(v, 4 + i * 2));
+      udp.send(packet, udpPort, '127.0.0.1');
     }, 50);
 
     socket.on('data', (data) => {

@@ -75,6 +75,22 @@ SPDX-License-Identifier = "MIT"
 SPDX-PackageName = "node-midi 3.9.0 with RtMidi"
 SPDX-PackageDownloadLocation = "https://github.com/Julusian/node-midi"
 
+# ── LED processors ────────────────────────────────────────────────────
+
+[[annotations]]
+path = "ext/novastar/vendor/novastar-*/**"
+SPDX-FileCopyrightText = ["2019 Andrei Sarakeev", "the authors of the packages named in its LICENSE"]
+SPDX-License-Identifier = "MIT AND BSD-3-Clause AND ISC"
+SPDX-PackageName = "@novastar/screen 3.5.0 and @novastar/usb 0.1.0 with their dependencies"
+SPDX-PackageDownloadLocation = "https://github.com/sarakusha/novastar"
+
+[[annotations]]
+path = ["ext/novastar/vendor/novastar-*/usb-*.node", "ext/novastar/vendor/novastar-*/LICENSE-libusb"]
+SPDX-FileCopyrightText = ["2012 Nonolith Labs, LLC", "2001 Johannes Erdfelt", "2007-2009 Daniel Drake", "2010-2012 Peter Stuge", "2008-2023 Nathan Hjelm", "the libusb authors"]
+SPDX-License-Identifier = "MIT AND LGPL-2.1-or-later"
+SPDX-PackageName = "node-usb 2.19.2 with libusb 1.0.30"
+SPDX-PackageDownloadLocation = "https://github.com/node-usb/node-usb"
+
 # ── video ─────────────────────────────────────────────────────────────
 
 [[annotations]]

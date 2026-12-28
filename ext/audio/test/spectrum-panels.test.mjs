@@ -50,7 +50,7 @@ test('X32: the panel, and the spectrum behind the channel’s equaliser', { time
   desk.quiet('/-stat/rtasource', 0);
   voice(desk, 100, 60);
   const { page, bus, q, shows, click, choose, painted } = await open(t, 'x32', desk, split(pane('p1', 'audio/spectrum', 'audio/mutes'), pane('p2', 'audio/channel', 'audio/mutes')), { width: 1400, height: 760 });
-  await shows(`/^1\\.25 kHz +-12\\.0 dB$/.test(${q('.ws-bar output')}.textContent)`, 'the ringing band by name');
+  await shows(`/^1\\.28 kHz +-12\\.0 dB$/.test(${q('.ws-bar output')}.textContent)`, 'the ringing band by name');
   assert.ok((await page.eval(painted('.ws-plot canvas'))) > 0.2);
   await shows(`${q('.ws-bar select')}.value === 'ch/1' && ${q('.ws-bar select')}.selectedOptions[0].text === 'CH 1 · Pastor'`, 'the source by its name');
   assert.deepEqual(desk.sets, [], 'looking changes nothing');
@@ -58,8 +58,8 @@ test('X32: the panel, and the spectrum behind the channel’s equaliser', { time
   // Peaks stay when the sound goes; the range moves the picture.
   await click('.ws-bar [title^="Keeps the highest"]');
   desk.band(60, -128);
-  await shows(`!/1\\.25 kHz/.test(${q('.ws-bar output')}.textContent)`, 'the band is quiet');
-  const at = Math.log(1250 / 20) / Math.log(1000);
+  await shows(`!/1\\.28 kHz/.test(${q('.ws-bar output')}.textContent)`, 'the band is quiet');
+  const at = Math.log(1280 / 20) / Math.log(1000);
   await wait(300);
   const line = await page.eval(painted('.ws-plot canvas', at - 0.004, at + 0.004));
   assert.ok(line > 0.002 && line < 0.06, `only its peak is left: ${line}`);
@@ -175,7 +175,7 @@ test('the last half minute below the spectrum: a ring stays to be found, another
   desk.quiet('/-stat/rtasource', 0);
   voice(desk, 100, 60);
   const { page, q, shows, click, choose } = await open(t, 'x32', desk, pane('p1', 'audio/spectrum'), { width: 1000, height: 760 });
-  await shows(`/1\\.25 kHz/.test(${q('.ws-bar output')}.textContent)`, 'the band that rings');
+  await shows(`/1\\.28 kHz/.test(${q('.ws-bar output')}.textContent)`, 'the band that rings');
   assert.equal(await page.eval(`${q('.ws-past')}.checkVisibility()`), false);
   await click('[data-past]');
   /** The lightness of a band's rows, the newest first. */
@@ -197,7 +197,7 @@ test('the last half minute below the spectrum: a ring stays to be found, another
   const lit = (await rows(60)).findIndex((v) => v > 120);
   const [x, y] = await page.eval(`(() => { const r = ${q('.ws-history')}.getBoundingClientRect(); return [r.x + r.width * 0.605, r.y + r.height * ${(lit + 3) / 300}]; })()`);
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  await shows(`/^−\\d\\.\\d s +1\\.25 kHz +-12\\.0 dB$/.test(${q('.ws-bar output')}.textContent)`, 'the ring, some seconds ago');
+  await shows(`/^−\\d\\.\\d s +1\\.28 kHz +-12\\.0 dB$/.test(${q('.ws-bar output')}.textContent)`, 'the ring, some seconds ago');
   assert.equal(await page.eval(`[...document.querySelectorAll('.ws-plot > i.at')].every((e) => !e.hidden)`), true, 'the line in both');
   await page.shot('spectrogram');
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
@@ -210,6 +210,6 @@ test('the last half minute below the spectrum: a ring stays to be found, another
   await shows(`${q('.ws-past')}?.checkVisibility() && ${q('.ws-history')}.width === 100`, 'the choice kept');
   await click('[data-past]');
   await shows(`!${q('.ws-history')} && !${q('.ws-past')}.checkVisibility()`, 'it is put away');
-  assert.deepEqual(desk.sets.map((s) => s.address), ['/-prefs/rta/source']);
+  assert.deepEqual(desk.sets.map((s) => s.address), ['/-prefs/rta/source', '/-stat/rtasource']);
   assert.deepEqual(page.errors(), []);
 });

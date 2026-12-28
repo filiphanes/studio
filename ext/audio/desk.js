@@ -271,7 +271,7 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
       if (kept()) {
         await delay(100);
         got = await desk.read(param);
-        if (kept()) throw fail('failed', `the desk kept its value of ${param}`);
+        if (kept()) throw fail('failed', got === undefined ? `the desk did not answer for ${param}` : `the desk kept its value of ${param}`);
       }
       return got;
     } finally {

@@ -18,6 +18,8 @@ const IDLE_MS = 1500;
 const SILENT_MS = 5000;
 /** An effect slot has its new model's parameters by then. */
 const RESHAPE_MS = 100;
+/** A set is in effect by then: what depends on it is asked for afterwards. */
+const APPLIED_MS = 5;
 /** What the meters of a multiband compressor show, in a unit or in one side of it. */
 const METER_SWITCH = /^(rack\/\d+)\/par\/([ab]\/)?meter$/;
 
@@ -46,6 +48,7 @@ const driver = (type, port) => ({
     let closed = false;
     let heard = Date.now();
     const readers = new Map(); // a table of meters asked for → what reads its blob
+    let loading = false; // a scene asked for from here that the desk has not yet said it has loaded
     let recalled = null; // the last scene asked for from here, for a desk whose scene page shows something else
     const sources = new Map(); // `ch/1` → the address of its preamp, or null
     const send = (address, args) => !closed && socket.send(encode(address, args), () => {}); // an error comes as an event too
@@ -103,11 +106,16 @@ const driver = (type, port) => ({
       const raw = address === '/xinfo' ? args : args[0];
       const asked = queries.answer(address, raw);
       if (raw === undefined) return;
-      table.report(address, raw);
+      table.report(address, raw, !asked);
       const slot = /^\/fx\/(\d)\/type$/.exec(address)?.[1];
       if (slot) setModel(`rack/${slot}`, layout.specs.get(`rack/${slot}/model`)?.codec.from(raw));
       if (asked) return;
-      if (address === scenes.current) onEvent('scene');
+      if (address === scenes.done) {
+        // Any scene that was loaded, here or on the desk: which one a desk that shows cues does not say, so only ours has a number.
+        if (!loading) recalled = null;
+        loading = false;
+        onEvent('scene');
+      } else if (address === scenes.current) onEvent('scene');
       else if (scenes.list.test(address)) onEvent('scenes');
       else if (preamp.moves.test(address)) onEvent('shape', stripAt(address));
     });
@@ -195,6 +203,10 @@ const driver = (type, port) => ({
         if (!table.has(param)) throw fail('not-found', `the desk has no ${param} now`);
         const { address } = layout.specs.get(param);
         const got = await table.write(param, value);
+        if (layout.listen && /^rta\/1\/(source|tap)$/.test(param)) {
+          const listen = layout.listen(...(await Promise.all(['source', 'tap'].map((leaf) => table.read(`rta/1/${leaf}`)))));
+          if (listen) send(...listen), await delay(APPLIED_MS);
+        }
         // Another preamp behind a channel: the desk does not report what we set.
         if (preamp.moves.test(address)) onEvent('shape', stripAt(address));
         return got;
@@ -213,6 +225,7 @@ const driver = (type, port) => ({
       },
       async recall(index) {
         recalled = index;
+        loading = true;
         send(scenes.load, [['i', index]]);
         await delay(200); // the desk is busy loading; what changed is read afterwards
         onEvent('scene');

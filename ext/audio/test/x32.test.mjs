@@ -89,6 +89,26 @@ test('changes both ways, in the units of every desk', async () => {
   assert.ok(desk.sets.every((s) => typeof s.value !== 'number' || s.type !== 'f' || (s.value >= 0 && s.value <= 1)));
 });
 
+test('a set is answered with its own value, though the desk answers the next question before it has applied it', async () => {
+  desk.sets.length = 0;
+  for (let i = 0; i < 20; i++) {
+    const dB = -30 + i;
+    await audio.set('audio/desk/ch/9/fader', dB);
+    near(await audio.get('audio/desk/ch/9/fader'), dB, 0.1);
+  }
+  assert.equal(desk.sets.length, 20, 'and is sent once');
+
+  // One that is lost is sent again, but not over a hand on the desk.
+  desk.deaf.add('/ch/09/mix/fader');
+  const set = audio.set('audio/desk/ch/9/fader', -3);
+  await until(() => desk.sets.length === 21, { interval: 1, what: 'the set' });
+  desk.change('/ch/09/mix/fader', 0.5);
+  await set.catch(() => {});
+  await audio.reads('audio/desk/ch/9/fader', -10);
+  assert.equal(desk.sets.length, 21);
+  desk.deaf.delete('/ch/09/mix/fader');
+});
+
 test('what the desk would not take is refused', async () => {
   const sent = desk.sets.length;
   await audio.refused(audio.set('audio/desk/ch/1/fader', 12), 'invalid');
@@ -144,6 +164,20 @@ test('scenes by name, number, next and previous, over the empty slots', async ()
   await audio.refused(audio.run('sceneRecall', { index: 5 }), 'not-found');
   await audio.refused(audio.run('scenePrev'), 'not-found');
   assert.deepEqual(desk.sets.filter((s) => s.address === '/-action/goscene').map((s) => s.value), [7, 3, 0]);
+});
+
+test('a scene recalled on the desk is noticed also while its scene page shows cues, which scene it is then not', async () => {
+  const scene = (index, active) => until(async () => ((s) => s.index === index && s.active === active)(await audio.get('audio/desk/scenes')), { ...WAIT, what: `scene ${index} ${active}` });
+  desk.quiet('/-prefs/show_control', 0);
+  await audio.run('sceneRecall', { index: 3 });
+  await scene(3, 'Worship');
+  await audio.set('audio/desk/ch/20/fader', -30);
+  desk.change('/-action/goscene', 7);
+  await scene(undefined, '');
+  await audio.reads('audio/desk/ch/20/fader', -10);
+  desk.quiet('/-prefs/show_control', 1);
+  desk.change('/-action/goscene', 0);
+  await scene(0, 'Default');
 });
 
 test('mute groups and DCAs by command', async () => {
@@ -406,6 +440,7 @@ test('the spectrum: the desk’s bytes while somebody looks, and what the analys
   await audio.reads('audio/desk/rta/1/now', 'bus/3');
   await audio.set('audio/desk/rta/1/tap', 'POST EQ');
   await audio.reads('audio/desk/rta/1/nowTap', 'POST EQ');
+  assert.equal(desk.get('/-stat/rtasource'), 50 + 98, 'the preference alone moves the analyser only on its own page');
   desk.quiet('/-stat/rtasource', 7);
   await audio.reads('audio/desk/rta/1/now', 'ch/8');
   assert.equal(await audio.get('audio/desk/rta/1/source'), 'bus/3');

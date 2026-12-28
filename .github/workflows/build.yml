@@ -166,6 +166,10 @@ jobs:
         with:
           node-version-file: .node-version
 
+      # The vendored USB and serial libraries of this platform; the Node tests run on Linux x64 only. No hub, a second.
+      - name: LED processors' native libraries load
+        run: node --import ./sdk/node/names.js --test --test-name-pattern="USB and serial libraries load" ext/novastar/test/processor.test.mjs
+
       - name: Node.js for the releases
         uses: actions/cache@v6
         with:

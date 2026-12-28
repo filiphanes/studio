@@ -17,6 +17,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { NativeSession } from '@studio/node/zenoh';
@@ -131,6 +132,8 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
   const kv = new Map();
   const unwatch = bus.kv.watch('dmx/**', (key, value, { operation }) => (operation === 'DEL' ? kv.delete(key) : kv.set(key, value)));
   await unwatch.ready;
+  /** The hub's storage has this value: the owner writes before it answers, but that write takes its own way to the storage. */
+  const stored = (key, value) => until(async () => isDeepStrictEqual(await bus.kv.fetch(key), value), { what: `${key} stored as ${JSON.stringify(value)}` });
   const errors = [];
   bus.subscribe('event/dmx/error', (data) => errors.push(data));
 
@@ -177,7 +180,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     for (const wrong of [{ shape: 'pyramid' }, { color: 'red' }, { size: { x: 0, y: 1, z: 1 } }]) await assert.rejects(bus.kv.put('dmx/scenery/1', { ...deck, ...wrong }), (err) => err.code === 'invalid', JSON.stringify(wrong));
     assert.equal(kv.get('dmx/status').error, null);
     await bus.kv.delete('dmx/scenery/1');
-    assert.equal(await bus.kv.fetch('dmx/scenery/1'), undefined);
+    await stored('dmx/scenery/1', undefined);
   });
 
   // Art-Net to an interface at 127.0.0.1:<port>: the latest frame of universe 1.
@@ -317,7 +320,7 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     const cue = { ...RIG['dmx/cue/1/1'], name: 'Long' };
     for (const list of [values, values.map((v) => ({ ...v, value: 1 })), values.slice(0, 1), [...values].reverse(), []]) {
       await bus.kv.put(key, { ...cue, values: list });
-      assert.deepEqual((await bus.kv.fetch(key)).values, list);
+      await stored(key, { ...cue, values: list });
     }
     await bus.kv.delete(key);
   });
@@ -326,11 +329,11 @@ test('dmx-host on a real hub', { timeout: 120_000 }, async (t) => {
     const key = 'dmx/preset/9';
     const preset = { name: 'Red', values: [{ channelType: 2, value: 1 }, { channelType: 3, value: 0 }] };
     await bus.kv.put(key, preset);
-    assert.deepEqual(await bus.kv.fetch(key), preset);
+    await stored(key, preset);
     await assert.rejects(bus.kv.put(key, { name: 'Red', values: [{ value: 1 }] }), (err) => err.code === 'invalid' && /channelType/.test(err.message));
     assert.deepEqual(await bus.kv.fetch(key), preset);
     await bus.kv.delete(key);
-    assert.equal(await bus.kv.fetch(key), undefined);
+    await stored(key, undefined);
   });
 
   await t.test('an effect: moves the output, tells where it is, keeps its place when the speed changes', async () => {

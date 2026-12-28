@@ -12,6 +12,8 @@
  */
 import dgram from 'node:dgram';
 
+const APPLIED_MS = 1;
+
 const pad4 = (b) => Buffer.concat([b, Buffer.alloc(4 - (b.length % 4))]); // at least one zero
 const osc = (address, types = '', values = []) => {
   const parts = [pad4(Buffer.from(address))];
@@ -156,6 +158,7 @@ export async function startDesk(type, { port = 0, loseEvery = 0 } = {}) {
   const clients = new Map(); // `host:port` → { rinfo, until }
   const metering = new Map(); // id → { rinfo, until }
   let frozen = false;
+  let rtaPage = false;
   let count = 0;
 
   const slot = (address) => {
@@ -180,18 +183,25 @@ export async function startDesk(type, { port = 0, loseEvery = 0 } = {}) {
   const follow = (address, value) => {
     // Another effect: the numbers start anew.
     if (/^\/fx\/\d\/type$/.test(address)) for (const at of store.keys()) if (at.startsWith(address.replace('type', 'par/'))) store.delete(at);
-    // The X32's analyser listens to what is set, before or after the equaliser, and says so by another number.
-    if (type === 'x32' && /^\/-prefs\/rta\/(source|pos)$/.test(address)) {
+    // On its own page the X32's analyser listens to what is set, before or after the equaliser, and says so by another number.
+    if (type === 'x32' && rtaPage && /^\/-prefs\/rta\/(source|pos)$/.test(address)) {
       const set = slot('/-prefs/rta/source').v;
       if (set > 0) change('/-stat/rtasource', (set === 1 ? 72 : set - 2) + slot('/-prefs/rta/pos').v * 98);
     }
     if (address !== model.load) return;
-    slot(model.active).v = value;
-    report(model.active);
+    if (value < 0) return;
+    // An X32 whose scene page shows cues does not say which scene it has, but every X32 says that one is loaded.
+    if (type !== 'x32' || slot('/-prefs/show_control').v === 1) {
+      slot(model.active).v = value;
+      report(model.active);
+    }
     for (let n = 1; n <= 32; n++) if (model.channel(n)) slot(model.channel(n)).v = 0.5; // −10 dB; no report, as the documents promise none
+    if (type === 'x32') change(address, -1);
   };
 
+  const late = new Map(); // address → applies the set that is on its way
   const change = (address, value) => {
+    late.get(address)?.(); // what came first is first
     slot(address).v = value;
     report(address);
     follow(address, value);
@@ -227,9 +237,17 @@ export async function startDesk(type, { port = 0, loseEvery = 0 } = {}) {
     const value = types === 's' ? msg.toString('utf8', at, msg.indexOf(0, at)) : types === 'f' ? msg.readFloatBE(at) : msg.readInt32BE(at);
     sets.push({ address, value, type: types });
     if (types !== held.t || deaf.has(address)) return;
-    held.v = types === 'f' ? Math.fround(Math.min(1, Math.max(0, value))) : value;
-    report(address, id); // not to the one who set it
-    follow(address, value);
+    // Applied a little later than the next question is answered (measured on an X32, firmware 4.15).
+    late.get(address)?.();
+    const apply = () => {
+      if (late.get(address) !== apply) return;
+      late.delete(address);
+      held.v = types === 'f' ? Math.fround(Math.min(1, Math.max(0, value))) : value;
+      report(address, id); // not to the one who set it
+      follow(address, value);
+    };
+    late.set(address, apply);
+    setTimeout(apply, APPLIED_MS);
   });
   const timer = setInterval(() => {
     for (const [id, { rinfo, until }] of metering) if (until > Date.now()) send(osc(id, 'b', [id === model.spectrum[0] ? spectrum() : model.blob(id, levels)]), rinfo);
@@ -251,6 +269,8 @@ export async function startDesk(type, { port = 0, loseEvery = 0 } = {}) {
     level: (id, at, value) => ((levels[id] ??= {})[at] = value),
     freeze: () => (frozen = true),
     thaw: () => (frozen = false),
+    /** Whether the X32 shows its analyser's page: only then does its preference move it. */
+    showRta: (on) => (rtaPage = on),
     async stop() {
       clearInterval(timer);
       await new Promise((resolve) => udp.close(resolve));

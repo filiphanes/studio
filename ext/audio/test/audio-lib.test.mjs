@@ -122,15 +122,14 @@ test('the meters of every strip fit one datagram, each in its own place, and com
   const payload = Buffer.alloc(words * 2);
   for (let i = 0; i < words; i++) payload.writeInt16BE(i - words, i * 2);
   const all = [...readMeters(payload, () => 'LA')]; // 20 dB for a word of 256
-  assert.equal(all.length, 84);
-  assert.equal(new Set(all.map(([, , l]) => l.in)).size, 84);
+  assert.equal(all.length, 92);
+  assert.equal(new Set(all.map(([, , l]) => l.in)).size, 92);
   assert.equal([...readMeters(payload.subarray(0, 16), () => 'LA')].length, 1, 'a short packet has no channel 2');
   const frame = meterFrame(DESK);
   for (const [kind, n, levels] of all) frame.set(kind, n, levels);
   const view = viewOf(Buffer.from(frame.bytes()));
   const read = meterReader(DESK);
   for (const [kind, n, levels] of all) assert.deepEqual(read(view, kind, n), { gate: null, dyn: null, ...levels });
-  assert.deepEqual(read(view, 'dca', 16), { in: null, out: null, gate: null, dyn: null }, 'a DCA the desk does not meter');
   assert.equal(read(view, 'mgrp', 1), null);
   assert.equal(read(new DataView(new ArrayBuffer(8)), 'ch', 2), null);
 });
@@ -144,17 +143,19 @@ test('what a WING’s gate and dynamics take away, by the model that runs there'
     return [levels.gate, levels.dyn];
   };
   assert.deepEqual(taken(0, 0).map((v) => v + 0), [0, 0]);
-  assert.deepEqual(taken(256, 256), [-60, -20], 'the document: 60 dB for the standard gate, 20 for most');
+  assert.deepEqual(taken(256, 256), [-60, -20], '60 dB for the standard gate, 20 for most');
   assert.deepEqual(taken(-128, -128), [-30, -10], 'whichever way the desk counts');
-  assert.deepEqual(taken(256, 256, { gate: 'DS902', dyn: 'L100' }), [-20, -24]);
-  assert.deepEqual(taken(256, 128, { gate: 'DEQ', dyn: 'B560' }), [null, -6], 'a dynamic equaliser does not only take away');
+  assert.deepEqual(taken(256, 256, { gate: '9000G', dyn: 'L100' }), [-20, -20]);
+  assert.deepEqual(taken(600, 256, { gate: 'E88', dyn: 'GATE' }), [-46.875, -60], 'beyond a word of 256');
+  assert.deepEqual(taken(-128, 128, { gate: 'DEQ', dyn: 'DEQ2' }), [-7.5, 0], 'a dynamic equaliser also boosts');
+  assert.deepEqual(taken(256, 256, { gate: 'WAVE', dyn: 'WARM' }), [null, null]);
 });
 
 test('what a WING’s limiter and combinator take away', () => {
   const payload = Buffer.alloc(3 * 20);
   for (const unit of [0, 1, 2]) [1024, 35].forEach((word, i) => payload.writeInt16BE(word, unit * 20 + 8 + i * 2));
   const all = [...readEffectMeters(payload, (n) => ['C5-CMB', 'LIMITER', 'HALL'][n - 1])].map(([, , l]) => [l.take1, l.take2, l.take6]);
-  assert.deepEqual(all, [[-3, (-35 * 6) / 2048, null], [-102.4, -3.5, null], [null, null, null]]);
+  assert.deepEqual(all, [[-3, (-35 * 6) / 2048, null], [-96, -3.28125, null], [null, null, null]]);
 });
 
 test('what the dynamics among an X32’s and an X-Air’s effects take away', () => {
@@ -174,7 +175,7 @@ test('what the dynamics among an X32’s and an X-Air’s effects take away', ()
     for (const model of ['FAC', 'LEC', 'ULC']) {
       const down = [0.7, 0.63, 0.5, 0.4, 0.3, 0.2, 0.1, 0, -1].map((word) => read([word], { model, meters: {} })[0]);
       assert.ok(down.every((dB, i) => dB <= 0 && dB >= -20 && (i === 0 || dB <= down[i - 1])), `${type} ${model}: ${down}`);
-      assert.deepEqual([down[1] + 0, down.at(-1)], [0, -20]);
+      assert.deepEqual([down[0] + 0, down.at(-1)], [0, -20]);
     }
     near(read([0.625 * 10 ** (-6 / 13)], { model: 'LEC', meters: {} }), [-6]);
   }

@@ -1,7 +1,8 @@
 /**
  * Two hubs of one show, each with a dmx engine (ext/dmx/engine/host/lead.c, docs/MESH.md "Controller leadership"): the
  * lower rank runs, the other one stands by and takes over when it goes, without a restart. Of two that ran apart, the
- * worse one steps down. The stage is one Art-Net receiver, which tells the engines apart by the port they send from.
+ * worse one steps down. The stage is one Art-Net receiver, which tells the engines apart by the sequence numbers of their
+ * frames: on Linux both may send from port 6454.
  *
  *   node test/run.mjs ext/dmx/test/dmx-takeover.test.mjs   (HUB_BIN and DMX_HOST_BIN override the installed programs)
  */
@@ -56,8 +57,14 @@ async function show(t, namespace) {
   const artnet = dgram.createSocket('udp4');
   t.after(() => artnet.close());
   const frames = [];
-  artnet.on('message', (msg, from) => {
-    if (msg.toString('latin1', 0, 8) === 'Art-Net\0' && msg.readUInt16LE(8) === 0x5000) frames.push({ at: Date.now(), from: from.port, dimmer: msg[18] });
+  const engines = []; // { seq, at } of the last frame of each: the next one has the number after it (1 to 255)
+  artnet.on('message', (msg) => {
+    if (msg.toString('latin1', 0, 8) !== 'Art-Net\0' || msg.readUInt16LE(8) !== 0x5000) return;
+    const [at, seq] = [Date.now(), msg[12]];
+    let from = engines.filter((e) => seq === (e.seq % 255) + 1 && at - e.at < 1000).sort((x, y) => y.at - x.at)[0];
+    if (!from) engines.push((from = {}));
+    Object.assign(from, { seq, at });
+    frames.push({ at, from, dimmer: msg[18] });
   });
   artnet.bind(0, '127.0.0.1');
   await once(artnet, 'listening');
@@ -122,13 +129,15 @@ test('hub A is stopped: B has the look and takes the grand master', { timeout: 1
   const { a, b, frames, answers } = await show(t, 'dmx-stop');
   const pid = await b.engine();
   await a.bus.kv.put('dmx/gm', 0.8);
+  await until(() => frames.at(-1).dimmer === 204, { what: 'the grand master on stage' });
   const mark = Date.now();
   await a.stop();
   const took = await answers(b, 0.4, Date.now(), 10_000);
   t.diagnostic(`B took dmx/gm ${took.toFixed(1)} s after A had stopped`);
   assert.ok(took < 5, `within seconds: ${took}`);
   assert.equal(await b.engine(), pid, 'the same process: nothing restarted it');
-  const levels = new Set(frames.filter((f) => f.at > mark).map((f) => f.dimmer));
+  // B may take the change before its first frame: 204 need not be seen again, but nothing else may be, such as a dark frame.
+  const levels = new Set([204, ...frames.filter((f) => f.at > mark).map((f) => f.dimmer)]);
   assert.deepEqual([...levels], [204, 102], 'the look stays until the change');
 });
 
@@ -163,7 +172,7 @@ test('a split: each side runs its lights; healed, the worse one steps down, and 
   assert.ok(await gm(a, 0.7), 'A runs on'); // later than B's
   await b.bus.kv.put('dmx/cue/1/2', { ...RIG['dmx/cue/1/1'], name: 'made at B' });
   await b.bus.kv.put('dmx/cue/1/1', { ...RIG['dmx/cue/1/1'], name: 'renamed at B' });
-  assert.equal(senders().size, 2, 'each side has its engine');
+  await until(() => senders().size === 2, { what: 'each side has its engine', timeout: 5000 });
 
   link.heal();
   await until(() => /leads: stepping down/.test(b.logs()), { what: `B steps down\n${b.dmx()}`, timeout: 60_000 });
@@ -251,6 +260,6 @@ test('changes made at B while A is off stay when A is switched on first', { time
       await until(async () => (await hub.bus.kv.fetch(key))?.name === name, { what: `${key} at ${hub.name}\n${a2.dmx()}`, timeout: 30_000 });
   await until(() => a2.logs().match(/dmx-host .* up/g).length === 2, { what: `A starts over with them\n${a2.dmx()}`, timeout: 30_000 });
   await answers(a2, 0.6, Date.now(), 10_000);
-  assert.equal(senders().size, 1, 'one engine sends');
+  await until(() => senders().size === 1, { what: 'one engine sends', timeout: 5000 }); // A's from before it started over may just have sent
   assert.equal((await a2.bus.kv.fetch('dmx/cue/1/2'))?.name, 'made at B');
 });
