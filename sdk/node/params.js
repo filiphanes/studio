@@ -154,8 +154,8 @@ export function createQueue() {
  */
 const CHANNELS = Symbol('channels'); // the lane of the channel records
 
-export function createParams({ id, kv, events, properties = {}, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now) }) {
-  const state = createValues({ id, kv, events, properties, warn });
+export function createParams({ id, kv, events, properties = {}, $defs, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now) }) {
+  const state = createValues({ id, kv, events, properties, $defs, warn });
   const handlers = new Set(); // { pattern, fn, check }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
   const queues = new Map(); // lane → its queue; one for all unless the backend says otherwise

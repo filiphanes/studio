@@ -355,7 +355,7 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   for (const [k, v] of Object.entries(seed)) await kv.put(k, v);
   const events = [];
   const ev = { error: (name, message, fields = {}) => events.push({ name, message: message instanceof Error ? message.message : message, code: fields.code ?? message?.code, address: fields.address }), emit() {}, info() {}, warn() {} };
-  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
+  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, $defs: manifest.$defs, warn: () => {} });
   const served = new Map();
   const bus = {
     now: () => Date.now(),
@@ -393,7 +393,7 @@ test('backend: seeds main, refuses an invalid volume, a reserved input id and a 
   await assert.rejects(b.request('playout/main/layer/10/volume', 'loud'), (err) => err.code === 'invalid');
   assert.equal(b.kv.stored.get('playout/main/layer/10/volume'), -6, 'the refused value is never written');
 
-  // A $ref'd schema the SDK does not resolve is still checked (by the backend): a producer without its field.
+  // What the schema cannot say is checked by the backend: a producer without its field.
   await assert.rejects(b.request('playout/main/layer/10/producer', { type: 'media' }), (err) => err.code === 'invalid');
   assert.equal(b.kv.stored.has('playout/main/layer/10/producer'), false);
   await b.request('playout/main/layer/10/producer', { type: 'color', color: '#202020' });

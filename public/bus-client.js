@@ -39,6 +39,7 @@ import { followMap, Kv } from './kv.js';
 import { decode, decodeSample, encodePayload } from './payload.js';
 import { qos } from './qos.js';
 import { collect, listServices, replyError, Services, sessionZid } from './services.js';
+import { fail } from './codes.js';
 import { isValidKey } from './keyexpr.js';
 
 /** Zenoh's own key space, which a "**" subscription does not receive anyway: the admin space (@/…). */
@@ -56,8 +57,6 @@ const CLOCK = { burst: 4, burstGap: 250, every: 15_000, window: 8 };
 
 /** How long a client waits for the hub it connected to to say that its state is back (`_stateBack`). */
 const STATE_WAIT = 20_000;
-
-const failure = (message, code) => Object.assign(new Error(message), { code });
 
 /**
  * The winner among election token keys that end in `<rank>/<zid>` (`clock/<rank>/<zid>`, the show clock;
@@ -196,7 +195,7 @@ export class BusClient {
           () => (this._clockFailures = 0),
           (err) => {
             // The clock doubles as the keepalive: a hub that stops answering is a dead link.
-            if (/timed out/.test(err?.message) && ++this._clockFailures >= 3) this._dropped(session);
+            if (err?.code === 'timeout' && ++this._clockFailures >= 3) this._dropped(session);
           },
         )
         .finally(() => {
@@ -216,7 +215,7 @@ export class BusClient {
       };
       const timer = setTimeout(() => {
         this._onlineWaiters.delete(done);
-        reject(new Error('bus offline'));
+        reject(fail('offline', 'bus offline'));
       }, timeout);
       this._onlineWaiters.add(done);
     });
@@ -409,7 +408,7 @@ export class BusClient {
    */
   async request(key, data, { timeout = 5000, qos: qosName = 'control', parameters } = {}) {
     if (!isValidKey(key)) throw new TypeError(`invalid key "${key}"`);
-    if (this.status !== 'online' || !this.session) throw new Error('bus offline');
+    if (this.status !== 'online' || !this.session) throw fail('offline', 'bus offline');
     const session = this.session;
     const q = qos(qosName);
     const w = data === undefined || data === null ? null : encodePayload(data);
@@ -436,10 +435,10 @@ export class BusClient {
               if (typeof r.keyexpr === 'function') return settle(resolve, decode(r.payload().toBytes(), r.encoding()));
               const err = replyError(r);
               // zenoh answers a get that ran out of time with an error reply "Timeout".
-              if (/^timeout$/i.test(err.message)) return settle(reject, failure(`request "${key}" timed out`, 'timeout'));
+              if (/^timeout$/i.test(err.message)) return settle(reject, fail('timeout', `request "${key}" timed out`));
               settle(reject, err);
             },
-            () => settle(reject, failure(`no responders for "${key}"`, 'offline')),
+            () => settle(reject, fail('offline', `no responders for "${key}"`)),
           ],
         })
         .catch((err) => settle(reject, err instanceof Error ? err : new Error(String(err))));
@@ -449,7 +448,7 @@ export class BusClient {
   /** Every answer to a get on a pattern: Map key → value, empty when nobody has one. */
   async requestAll(pattern, { timeout = 2000 } = {}) {
     if (!isValidKey(pattern, true)) throw new TypeError(`invalid key expression "${pattern}"`);
-    if (this.status !== 'online' || !this.session) throw new Error('bus offline');
+    if (this.status !== 'online' || !this.session) throw fail('offline', 'bus offline');
     const session = this.session;
     const samples = await collect((key, opts) => session.get(key, opts), pattern, timeout);
     return new Map(samples.map((s) => [s.keyexpr().toString(), decode(s.payload().toBytes(), s.encoding())]));

@@ -170,7 +170,7 @@ export async function activate({ params, commands, createPresenter }) {
 - **What the host does with a request** on `set/<id>/**`, once `activate()` is done ([MESH.md](MESH.md) "Rule 1"): it holds one
   with `startAt` until then, checks the value against the manifest schema (coerced and clamped, or `invalid`), refuses a
   `readOnly` key (`read-only`) and a `create` of a key that holds a value (`exists`), runs the handlers (one that throws refuses
-  it with its message, and its `code` when it is one of [public/codes.js](../public/codes.js), else `invalid`), and only then
+  it with its message, and its `code` when it is one of [public/codes.js](../public/codes.js), else `failed`), and only then
   writes and answers `{ ok, value, revision }`. Every accepted request is a write, the same value again too. Nothing refused
   reaches the KV.
 - **Channels are parameters too:** the records `channel/<id>/<name>`. `params.on('channel/<id>/*', async (record, { key }) => …)`
@@ -390,10 +390,10 @@ const res = await ctx.bus.request('lyrics/@search', { q: 'grace', limit: 20 });
 - **A wildcard query runs only endpoints that read.** Anyone can ask for everything (`GET /**` on the REST port,
   `bus.requestAll('*/@command/*')`), so an endpoint leaves a query on a key with a `*` unanswered. One that changes nothing and should
   answer it says so: `bus.serve(key, fn, { reads: true })`. Never set it on an endpoint that acts.
-- **To fail, throw:** `Object.assign(new Error('…'), { code: 'not-found' })` sets the code (one of
-  [public/codes.js](../public/codes.js); any other is `failed`), and the requester's promise rejects with that message and
+- **To fail, throw:** `fail('not-found', '…')` of `@studio/codes` (one of [public/codes.js](../public/codes.js); an unknown code
+  is a `TypeError`; an error without a code is answered as `failed`), and the requester's promise rejects with that message and
   `.code`. A request nobody answers (the backend is down) fails at once with `offline`, one unanswered in time with `timeout`; while
-  the client itself is not connected, it fails at once with a plain error without a code.
+  the client itself is not connected, it fails at once with `offline` too.
 - **Whether a backend is up** is its service token `svc/<id>/<zid>`, not a probe: panels read `ctx.backend.online`, other clients
   watch `svc/<id>/*`. How it is doing on each machine is in the status records `ext/<id>/<agent>` (`status`, `restarts`,
   `lastError`; [MESH.md](MESH.md) "Local launch"), read merged with `extensionStatus(id)` in `public/extensions.js`, or `liveRecords`

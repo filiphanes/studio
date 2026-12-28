@@ -131,7 +131,7 @@ const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
 const schedule = createSchedule(now); // the requests held for their startAt: one order for sets and commands
-const params = createParams({ id: info.id, kv: ownerKv, events, properties, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
+const params = createParams({ id: info.id, kv: ownerKv, events, properties, $defs: declared.$defs, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
 let lookAgain = null;
 let looking = Promise.resolve();
 const look = (all) => {

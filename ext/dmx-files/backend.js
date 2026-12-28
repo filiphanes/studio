@@ -12,17 +12,16 @@
  * reads which keys a show holds from DMX Lighting's manifest in the catalog (shows.js). Files are read
  * through the agent's gateway, which answers from any agent that has them.
  */
+import { fail } from '@studio/codes';
 import { importGdtf } from './gdtf.js';
 import { plan, recordsOf, showPath, snapshot, validName } from './shows.js';
-
-const fail = (code, message) => Object.assign(new Error(message), { code });
 
 export async function activate(ctx) {
   const files = ctx.files.in('dmx');
 
   async function manifest() {
     const rec = await ctx.kv.fetch('catalog/dmx').catch(() => null);
-    if (!rec?.manifest?.properties) throw fail('unavailable', 'DMX Lighting is not in the catalog');
+    if (!rec?.manifest?.properties) throw fail('failed', 'DMX Lighting is not in the catalog');
     return rec.manifest;
   }
 
@@ -30,7 +29,7 @@ export async function activate(ctx) {
   async function fetchBytes(urlPath) {
     const res = await fetch(`${process.env.STUDIO_HTTP_URL}${urlPath}`, { cache: 'no-store' });
     if (res.status === 404) return null;
-    if (!res.ok) throw fail('unavailable', `${urlPath}: HTTP ${res.status}`);
+    if (!res.ok) throw fail('failed', `${urlPath}: HTTP ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }
 

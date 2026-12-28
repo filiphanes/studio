@@ -81,6 +81,7 @@
  *           never stuck
  */
 import fs from 'node:fs/promises';
+import { fail } from '@studio/codes';
 import { renamedUrl } from '@studio/files';
 import { mediaKindOfFile } from '@studio/media-channel';
 import { DEFAULT_TRANSITION_MS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
@@ -171,7 +172,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   };
   const activeList = (live) => {
     const id = params.get('rundown/active') ?? live.list ?? null;
-    if (typeof id !== 'string' || !id) throw new Error('no rundown is selected (pick one in the Rundown panel)');
+    if (typeof id !== 'string' || !id) throw fail('not-found', 'no rundown is selected (pick one in the Rundown panel)');
     return id;
   };
 
@@ -472,7 +473,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   };
   const stepBy = (delta) => (id) => {
     const g = playingGroup(id);
-    if (!g) throw new Error('no group is playing');
+    if (!g) throw fail('not-found', 'no group is playing');
     const { list, group, index } = whereIs(g);
     if (!group) return endGroup(g);
     const next = subcueFrom(list.items, group, index >= 0 ? index : g.index - (delta > 0 ? 1 : 0), delta);
@@ -491,7 +492,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       if (now == null) return paused == null ? takeCue(id) : null; // over meanwhile: a pause never puts it on air again
       return paused === now ? null : pauseClips({ list, cue: id }, !now);
     }
-    if (!g) throw new Error('no group is playing');
+    if (!g) throw fail('not-found', 'no group is playing');
     g.restored = null; // the operator decides
     if (paused === g.paused) return null;
     const now = bus.now();
@@ -563,7 +564,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     cancelThen(async () => {
       const listId = activeList(p.live);
       const list = readList(listId);
-      if (!list) throw new Error(`rundown "${listId}" not found`);
+      if (!list) throw fail('not-found', `rundown "${listId}" not found`);
       const items = list.items;
       const cur = p.live.list === listId ? at(items, p.live) : -1; // a switched list starts from the top
       const next = nextIndex(list, cur);
@@ -575,7 +576,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     cancelThen(async () => {
       const listId = activeList(p.live);
       const list = readList(listId);
-      if (!list) throw new Error(`rundown "${listId}" not found`);
+      if (!list) throw fail('not-found', `rundown "${listId}" not found`);
       const items = list.items;
       const cur = p.live.list === listId ? at(items, p.live) : -1;
       const prev = seek(items, cur, -1);
@@ -587,8 +588,8 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const list = readList(listId);
     const cue = list?.items.find((x) => x?.id === id);
     const fireIt = async () => {
-      if (!list) throw new Error(`rundown "${listId}" not found`);
-      if (!cue) throw new Error(`unknown cue "${id}"`);
+      if (!list) throw fail('not-found', `rundown "${listId}" not found`);
+      if (!cue) throw fail('not-found', `unknown cue "${id}"`);
       return take(list, list.items.indexOf(cue)); // an explicit take fires even a disabled cue
     };
     // Another picture in a group that plays beside the show is no step of the show.
@@ -648,7 +649,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   params.on('rundown/cue', onCue, {
     check(id) {
       if (id == null || id === '' || readList(activeList(p.live))?.items.some((x) => x?.id === String(id))) return;
-      throw new Error(`unknown cue "${id}"`);
+      throw fail('invalid', `unknown cue "${id}"`);
     },
   });
 
@@ -679,8 +680,8 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       for (const [sub, { parent } = {}] of params.entries(cuePrefix(list))) if (parent === cue) params.delete(sub).catch((err) => warn(`${sub}: ${err.message}`));
       return;
     }
-    if (!list || !isObj(params.get(listKey(list)))) throw Object.assign(new Error(`no rundown "${list}"`), { code: 'not-found' });
-    if (value?.parent && (value.group || value.parent === cue || params.get(cueKey(list, value.parent))?.parent)) throw Object.assign(new Error('a group cannot be in another group'), { code: 'invalid' });
+    if (!list || !isObj(params.get(listKey(list)))) throw fail('not-found', `no rundown "${list}"`);
+    if (value?.parent && (value.group || value.parent === cue || params.get(cueKey(list, value.parent))?.parent)) throw fail('invalid', 'a group cannot be in another group');
   });
 
   const answered = async (fn) => {
@@ -799,7 +800,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const items = await cueItems();
     const id = typeof arg?.list === 'string' && arg.list ? arg.list : activeList(p.live);
     const list = readList(id);
-    if (!list) throw Object.assign(new Error(`no rundown "${id}"`), { code: 'not-found' });
+    if (!list) throw fail('not-found', `no rundown "${id}"`);
     const enabled = list.items.filter((cue) => cue && !isGroup(cue) && isOn(list.items, cue));
     const [found, show] = await Promise.all([checkCues(enabled, { items, request: bus.request, hub: process.env.STUDIO_HTTP_URL, declares }), checkShow()]);
     return { list: id, checked: enabled.length, cues: found, show };
@@ -833,13 +834,13 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   bus.serve('rundown/@add', async (payload = {}) => {
     const cueItemList = await cueItems();
     const built = cueFromDrop(payload, { items: cueItemList, channelOf: (ext) => firstChannel(channels, ext) });
-    if (!built) throw new Error(`nothing to add: "${payload?.item ?? ''}" is no cue item (is its extension running?)`);
+    if (!built) throw fail('invalid', `nothing to add: "${payload?.item ?? ''}" is no cue item (is its extension running?)`);
     const add = async () => {
       const listId = typeof payload.list === 'string' && payload.list ? payload.list : activeList(p.live);
       const rec = readList(listId);
-      if (!rec) throw Object.assign(new Error(`no rundown "${listId}" (create one in the Rundown panel)`), { code: 'not-found' });
+      if (!rec) throw fail('not-found', `no rundown "${listId}" (create one in the Rundown panel)`);
       const group = payload.parent ? rec.items.find((x) => x.id === payload.parent && isGroup(x)) : null;
-      if (payload.parent && !group) throw Object.assign(new Error(`no group "${payload.parent}" in "${listId}"`), { code: 'not-found' });
+      if (payload.parent && !group) throw fail('not-found', `no group "${payload.parent}" in "${listId}"`);
       const cue = { id: newCueId(rec.items), ...built, ...extrasOf(payload), ...(group ? { parent: group.id } : {}) };
       const room = group ? subcuesOf(rec.items, group).length : rec.items.length;
       const at = (group ? rec.items.indexOf(group) + 1 : 0) + (Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, room) : room);
@@ -904,9 +905,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   // rundown/@delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
   bus.serve('rundown/@delete', ({ id } = {}) =>
     queued(async () => {
-      if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('not a rundown id');
-      if ((params.get('rundown/active') ?? p.live.list) === id) throw Object.assign(new Error(`"${id}" is the show's rundown; pick another one first`), { code: 'busy' });
-      if (!params.get(listKey(id))) throw Object.assign(new Error(`no rundown "${id}"`), { code: 'not-found' });
+      if (typeof id !== 'string' || !ID_RE.test(id)) throw fail('invalid', 'not a rundown id');
+      if ((params.get('rundown/active') ?? p.live.list) === id) throw fail('busy', `"${id}" is the show's rundown; pick another one first`);
+      if (!params.get(listKey(id))) throw fail('not-found', `no rundown "${id}"`);
       await params.delete(listKey(id)); // its cues go with it (the handler below)
       return { id };
     }),

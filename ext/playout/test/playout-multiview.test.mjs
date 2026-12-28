@@ -90,7 +90,7 @@ async function startBackend(seed = {}) {
     warn: at('warn'),
     error: at('error'),
   };
-  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
+  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, $defs: manifest.$defs, warn: () => {} });
   const served = new Map();
   const bus = {
     now: () => Date.now(),

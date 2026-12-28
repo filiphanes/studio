@@ -16,8 +16,9 @@
  *
  * Keys are checked with `public/keyexpr.js`, the one JavaScript implementation of the key rules.
  */
+import { fail } from '@studio/codes';
 import { isValidKey } from '@studio/keyexpr';
-import { createCatalog, failure } from './catalog.js';
+import { createCatalog } from './catalog.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -108,8 +109,8 @@ const TOOLS = [
 
 /** Check a key or key expression with the one key grammar. */
 function checkKey(key, wildcards = false) {
-  if (typeof key !== 'string' || !key) throw failure('invalid', 'key is required');
-  if (!isValidKey(key, wildcards)) throw failure('invalid', `"${key}" is not a valid ${wildcards ? 'key expression' : 'key'}`);
+  if (typeof key !== 'string' || !key) throw fail('invalid', 'key is required');
+  if (!isValidKey(key, wildcards)) throw fail('invalid', `"${key}" is not a valid ${wildcards ? 'key expression' : 'key'}`);
   return key;
 }
 
@@ -145,7 +146,7 @@ export function createTools(ctx) {
     async studio_put({ key, value, merge, delete: remove } = {}) {
       checkKey(key);
       if (remove === true) return { key, reply: await ctx.kv.delete(key) };
-      if (value === undefined) throw failure('invalid', 'value is required unless delete is true');
+      if (value === undefined) throw fail('invalid', 'value is required unless delete is true');
       return { key, reply: await ctx.kv.put(key, value, merge === true ? { merge: true } : undefined) };
     },
 
@@ -178,7 +179,7 @@ export function createTools(ctx) {
     },
 
     async studio_call({ command, arg = null } = {}) {
-      if (typeof command !== 'string' || !command.includes('.')) throw failure('invalid', 'command is <extension>.<id>, as the catalog lists it');
+      if (typeof command !== 'string' || !command.includes('.')) throw fail('invalid', 'command is <extension>.<id>, as the catalog lists it');
       const at = command.indexOf('.');
       const key = checkKey(`${command.slice(0, at)}/@command/${command.slice(at + 1)}`);
       return { command, key, reply: await ctx.bus.request(key, arg) };

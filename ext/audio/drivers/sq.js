@@ -8,13 +8,13 @@
  *                         uses the low bits. Until the levels read have told which it is, no level is shown or set.
  */
 import net from 'node:net';
+import { fail } from '@studio/codes';
 import { LEVEL, MAKES, OFF_DB, along } from '../lib/model.js';
 import { createQueries, createTable, flag } from './table.js';
 
 const CONNECT_MS = 3000;
 const IDLE_MS = 1500;
 const SILENT_MS = 5000;
-const fail = (code, message) => Object.assign(new Error(message), { code });
 const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
 
 // ── parameter numbers: MSB and LSB as one number of 14 bits; the document's tables are these formulas ──

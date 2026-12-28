@@ -29,11 +29,26 @@ export const CODES = Object.freeze({
   timeout: 504,
 });
 
+/** Whether `code` is one of CODES. */
+export const isCode = (code) => typeof code === 'string' && Object.hasOwn(CODES, code);
+
 /** `code` if it is one of CODES, else `failed`. */
-export const codeOf = (code) => (typeof code === 'string' && Object.hasOwn(CODES, code) ? code : 'failed');
+export const codeOf = (code) => (isCode(code) ? code : 'failed');
 
 /** The HTTP status of a code (500 for one that is not in CODES). */
 export const httpStatus = (code) => CODES[codeOf(code)];
 
-/** An Error carrying a code: what a handler throws to refuse a request. */
-export const fail = (code, message) => Object.assign(new Error(message), { code: codeOf(code) });
+// The code each status stands for when several have it (400, 409): what the hub makes of it too (core/src/services.rs).
+const BY_STATUS = { 400: 'invalid', 403: 'read-only', 404: 'not-found', 409: 'exists', 413: 'too-large', 503: 'offline', 504: 'timeout' };
+
+/** The code of an HTTP status (`failed` for any other). */
+export const codeOfStatus = (status) => BY_STATUS[status] ?? 'failed';
+
+/**
+ * An Error carrying a code: what a handler throws to refuse a request. A code that is not in CODES is a mistake in the
+ * caller, and throws; `codeOf` first when the code comes from elsewhere.
+ */
+export const fail = (code, message) => {
+  if (!isCode(code)) throw new TypeError(`"${code}" is not a code of the bus (public/codes.js): ${message}`);
+  return Object.assign(new Error(message), { code });
+};

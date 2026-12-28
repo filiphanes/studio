@@ -9,6 +9,7 @@
  * (dependents first), then the file's records are written in dependency order (families before channel types before
  * fixture types before fixtures…, a cuelist's `current` last), skipping a value already stored as it is.
  */
+import { fail } from '@studio/codes';
 import { isDeepStrictEqual } from 'node:util';
 
 export const FORMAT = 1;
@@ -65,7 +66,7 @@ export function snapshot(stored, manifest) {
 /** The file's records, checked: throws `invalid` for anything that is not a show file. */
 export function recordsOf(doc) {
   if (!doc || typeof doc !== 'object' || doc.format !== FORMAT || !doc.records || typeof doc.records !== 'object' || Array.isArray(doc.records)) {
-    throw Object.assign(new Error(`not a show file (format ${FORMAT} with records)`), { code: 'invalid' });
+    throw fail('invalid', `not a show file (format ${FORMAT} with records)`);
   }
   return doc.records;
 }

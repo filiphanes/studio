@@ -19,6 +19,7 @@
  *   link.send(channel, bytes)      link.localAddress · link.remoteAddress      link.close(message)
  */
 import net from 'node:net';
+import { fail } from '@studio/codes';
 import { ENGINE, createUnstuffer, defineRequest, parseTokens, readAllRequest, readRequest, stuff, writeRequest } from './wing-codec.js';
 import { fromDesk, toDesk } from './wing-tree.js';
 
@@ -34,13 +35,11 @@ const IDLE_MS = 2500;
 /** More than any answer: what an endless one from something that is not a WING may cost. */
 const MAX_PENDING = 1 << 20;
 
-const failure = (code, message) => Object.assign(new Error(message), { code });
-
 export function connect({ host, port, onReport, onClose, warn = () => {} }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port, noDelay: true });
     const connecting = setTimeout(() => socket.destroy(new Error('no answer')), CONNECT_MS);
-    const failed = (err) => (clearTimeout(connecting), reject(failure('offline', err.message)));
+    const failed = (err) => (clearTimeout(connecting), reject(fail('offline', err.message)));
     socket.once('error', failed);
     socket.once('connect', () => {
       clearTimeout(connecting);
@@ -78,7 +77,7 @@ function createLink(socket, { onReport, onClose, warn }) {
   /** `now`: ahead of the line and the window. A set goes out at once or not at all. */
   const ask = (kind, hash, bytes, { now = false } = {}) =>
     new Promise((resolve, reject) => {
-      if (closed) return reject(failure('offline', 'the desk is not connected'));
+      if (closed) return reject(fail('offline', 'the desk is not connected'));
       const request = { kind, hash, bytes, resolve, reject };
       if (now) transmit(request);
       else {
@@ -124,7 +123,7 @@ function createLink(socket, { onReport, onClose, warn }) {
     clearInterval(watch);
     // A reset, not an orderly close: that would still deliver what the network has been holding back.
     socket.resetAndDestroy();
-    for (const request of [...sent.splice(0), ...waiting.splice(0)]) request.reject(failure('offline', `the desk is not connected (${message})`));
+    for (const request of [...sent.splice(0), ...waiting.splice(0)]) request.reject(fail('offline', `the desk is not connected (${message})`));
     onClose(message);
   }
 
@@ -194,7 +193,7 @@ function createLink(socket, { onReport, onClose, warn }) {
     },
     async write(path, value) {
       const def = await link.define(path);
-      if (!def || def.type === 'node') throw failure('not-found', `the desk has no ${path}`);
+      if (!def || def.type === 'node') throw fail('not-found', `the desk has no ${path}`);
       return ask('value', def.hash, writeRequest(def, toDesk(def, value)), { now: true });
     },
   };

@@ -26,6 +26,7 @@
  */
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fail } from '@studio/codes';
 import { buildSearch } from './search.js';
 
 const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.\s]+/g, '');
@@ -198,7 +199,7 @@ export async function activate({ bus, log, warn, config, files, params, createPr
   async function show({ t = tOf(), t2 = t2Of(), book, chapter, verse = 1, vcount = 1 }) {
     t = getT(t)?.id;
     const a = await passage(t, book, chapter, verse, vcount);
-    if (!a) throw new Error(`no such passage: ${t} ${book} ${chapter}:${verse}`);
+    if (!a) throw fail('not-found', `no such passage: ${t} ${book} ${chapter}:${verse}`);
     const b = t2 && t2 !== t && translations.has(t2) ? await passage(t2, book, chapter, verse, vcount) : null;
     p.update({
       t,
@@ -250,7 +251,7 @@ export async function activate({ bus, log, warn, config, files, params, createPr
 
   function resolveRef(q, t) {
     const tr = getT(t);
-    if (!tr) throw new Error('no translation is installed (files/bible)');
+    if (!tr) throw fail('not-found', 'no translation is installed (files/bible)');
     const r = parseReference(q);
     // A book id ("1Kor", what canonicalRef writes) wins over name/alias matching.
     const byId = tr.byId.get(r.bookQuery);
@@ -284,8 +285,8 @@ export async function activate({ bus, log, warn, config, files, params, createPr
     async check(q) {
       if (isEmpty(q)) return;
       const { r, book } = resolveRef(String(q), tOf());
-      if (!book) throw new Error(`no book matches "${q}"`);
-      if (!(await passage(tOf(), book.id, r.chapter ?? 1, r.verse ?? 1, r.vcount ?? 1))) throw new Error(`${tOf()} has no passage "${q}"`);
+      if (!book) throw fail('invalid', `no book matches "${q}"`);
+      if (!(await passage(tOf(), book.id, r.chapter ?? 1, r.verse ?? 1, r.vcount ?? 1))) throw fail('invalid', `${tOf()} has no passage "${q}"`);
     },
   });
   // bible/per: the passage on screen re-pages from the verse it shows.
@@ -297,7 +298,7 @@ export async function activate({ bus, log, warn, config, files, params, createPr
 
   // bible/translation / bible/translation2: re-show the live passage in the new translation(s).
   const known = (value) => {
-    if (value && !translations.has(value)) throw new Error(`unknown translation "${value}"`);
+    if (value && !translations.has(value)) throw fail('invalid', `unknown translation "${value}"`);
   };
   const retranslate = async (_value, { initial }) => {
     if (initial) return;

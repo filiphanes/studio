@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { codeOf } from '@studio/codes';
+import { codeOf, fail, isCode } from '@studio/codes';
 import { isReadOnly } from '@studio/schema-registry';
 import { handle } from '@studio/node/ext-http';
 import { filesUrlPath, resolveWithin } from '@studio/node/files';
@@ -201,7 +201,7 @@ export async function activate(ctx) {
         if (why) bad = { code: 'invalid', message: `${meta.key}: ${why}` };
       }
       if (!bad && !meta.own && k?.channel && !channels.has(k.channel)) bad = { code: 'not-found', message: `${meta.key}: no channel "${k.channel}"` };
-      if (bad) throw Object.assign(new Error(bad.message), { code: bad.code });
+      if (bad) throw fail(isCode(bad.code) ? bad.code : 'invalid', bad.message); // a finer word (`cycle`, `reserved`) refuses the value too
     }
   };
   for (const pattern of schemas.writable) params.on(pattern, () => {}, { check });
@@ -326,7 +326,7 @@ export async function activate(ctx) {
     if (!failed.length) return;
     const [first] = failed;
     const more = failed.length > 1 ? ` (and ${failed.length - 1} more write${failed.length > 2 ? 's' : ''} failed)` : '';
-    throw Object.assign(new Error(`${first.key}: ${first.err?.message ?? first.err}${more}`), { code: 'write-failed', reported: true, failures: failed });
+    throw Object.assign(fail('failed', `${first.key}: ${first.err?.message ?? first.err}${more}`), { reported: true, failures: failed });
   }
 
   function scheduleStart(c, n) {
@@ -786,16 +786,16 @@ export async function activate(ctx) {
    */
   async function startStinger(arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
+    if (!c) throw fail('not-found', 'no playout channel');
     // The newest invocation wins even when an older one is still checking a file or waiting for its clip.
     const generation = (stingerGenerations.get(c) ?? 0) + 1;
     stingerGenerations.set(c, generation);
     const current = () => stingerGenerations.get(c) === generation;
     // Read the record from KV, not the snapshot: a cue may write the preset and run the command back to back.
     const record = await kv.fetch(`playout/${c}/stinger`);
-    if (!isObj(record)) throw Object.assign(new Error(`channel ${c} has no stinger preset`), { code: 'not-found' });
+    if (!isObj(record)) throw fail('not-found', `channel ${c} has no stinger preset`);
     const bad = stingerRecordProblem(record);
-    if (bad) throw Object.assign(new Error(`playout/${c}/stinger: ${bad}`), { code: 'invalid' });
+    if (bad) throw fail('invalid', `playout/${c}/stinger: ${bad}`);
     let plan;
     try {
       await checkStingerFile(record.file);
@@ -808,7 +808,7 @@ export async function activate(ctx) {
     } catch (err) {
       const e = err instanceof StingerError ? err : new StingerError('failed', err?.message ?? 'the stinger failed');
       stingerEvent({ channel: c, file: record.file, plan: null }, 'failed', { message: e.message, code: 'stinger-failed' });
-      throw Object.assign(new Error(e.message), { code: e.code });
+      throw e;
     }
     // What the program cuts to. A named producer is captured and staged below; a null takes the target's `next`
     // with its `play`, the same path as the PLAY command, so the machine's current next is what airs.
@@ -818,7 +818,7 @@ export async function activate(ctx) {
       if (!isObj(next)) {
         const e = new StingerError('invalid', `layer ${c}/${plan.layer} has no next producer to take`);
         stingerEvent({ channel: c, file: plan.file, plan }, 'failed', { message: e.message, code: 'stinger-failed' });
-        throw Object.assign(new Error(e.message), { code: e.code });
+        throw e;
       }
     }
     const token = { channel: c, plan, beneath, phase: 'starting', timers: [], startedAt: null, cutAt: null, endAt: null, cutDone: false };
@@ -847,7 +847,7 @@ export async function activate(ctx) {
           await clearStingerLayer(c).catch(() => {});
           await syncNow().catch(() => {});
         }).catch(() => {});
-        throw Object.assign(new Error(err.message), { code: 'busy' });
+        throw fail('busy', err.message);
       }
       if (stingers.get(c) === token) {
         await serial(() => failStinger(token, err));
@@ -859,21 +859,21 @@ export async function activate(ctx) {
           stingerEvent(token, 'failed', { message: err?.message ?? String(err), code: 'stinger-failed' });
         }).catch(() => {});
       }
-      throw Object.assign(new Error(err?.message ?? 'the stinger failed'), { code: codeOf(err?.code ?? 'failed') });
+      throw fail(codeOf(err?.code), err?.message ?? 'the stinger failed');
     }
     let live;
     try {
       live = await waitForStingerLive(c, token);
     } catch (err) {
       await serial(() => failStinger(token, err));
-      throw Object.assign(new Error(err.message), { code: err?.code ? codeOf(err.code) : 'timeout' });
+      throw fail(err.code ? codeOf(err.code) : 'timeout', err.message);
     }
     try {
       plan = planStinger(record, { durationMs: Math.round(live.duration * 1000), startedAt: live.startedAt });
     } catch (err) {
       const e = err instanceof StingerError ? err : new StingerError('failed', err?.message ?? 'the stinger failed');
       await serial(() => failStinger(token, e));
-      throw Object.assign(new Error(e.message), { code: e.code });
+      throw e;
     }
     token.plan = plan;
     token.startedAt = live.startedAt;
@@ -946,18 +946,18 @@ export async function activate(ctx) {
   const namedChannel = (arg) => {
     if (arg?.channel === undefined || arg?.channel === null) return null;
     if (typeof arg.channel === 'string' && channels.has(arg.channel)) return arg.channel;
-    throw Object.assign(new Error(`channel ${JSON.stringify(arg.channel)} does not exist`), { code: 'not-found' });
+    throw fail('not-found', `channel ${JSON.stringify(arg.channel)} does not exist`);
   };
   const commandChannel = (arg) => namedChannel(arg) ?? firstChannel();
   const commandLayer = (arg) => {
     if (Number.isInteger(arg?.layer) && arg.layer >= 1) return String(arg.layer);
-    throw Object.assign(new Error('a layer is required'), { code: 'invalid' });
+    throw fail('invalid', 'a layer is required');
   };
   async function layerCommand(name, arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
+    if (!c) throw fail('not-found', 'no playout channel');
     const n = commandLayer(arg);
-    if (!hasKeys(c, n)) throw Object.assign(new Error(`layer ${c}/${n} does not exist`), { code: 'not-found' });
+    if (!hasKeys(c, n)) throw fail('not-found', `layer ${c}/${n} does not exist`);
     await step(c, n, { type: 'command', name, arg });
     // A take or a stop/clear on the stinger's clip layer or its program layer wins over the stinger.
     if (name === 'play' || name === 'cut' || name === 'stop' || name === 'clear') cancelStingerFor(c, Number(n), 'cancelled');
@@ -1055,13 +1055,13 @@ export async function activate(ctx) {
   async function runMultiview(arg) {
     const first = [...channels].filter(([, rec]) => isMultiview(rec)).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))[0]?.[0];
     const c = typeof arg?.channel === 'string' && arg.channel ? arg.channel : (first ?? 'multiview');
-    if (!isId(c)) throw Object.assign(new Error(`invalid channel id "${c}"`), { code: 'invalid-id' });
+    if (!isId(c)) throw fail('invalid', `invalid channel id "${c}"`);
     if (arg?.layout !== undefined && arg.layout !== AUTO_LAYOUT && !isLayout(arg.layout)) {
-      throw Object.assign(new Error(`unknown layout ${JSON.stringify(arg.layout)} (one of ${[AUTO_LAYOUT, ...layoutNames].join(', ')})`), { code: 'invalid' });
+      throw fail('invalid', `unknown layout ${JSON.stringify(arg.layout)} (one of ${[AUTO_LAYOUT, ...layoutNames].join(', ')})`);
     }
     const current = channels.get(c);
     if (current?.tally === true && !isMultiview(current)) {
-      throw Object.assign(new Error(`channel "${c}" is a program (it feeds the tally), not a multiview`), { code: 'invalid' });
+      throw fail('invalid', `channel "${c}" is a program (it feeds the tally), not a multiview`);
     }
     const order = [...channels.values()].reduce((max, rec) => Math.max(max, Number.isInteger(rec?.order) ? rec.order + 1 : 0), 0);
     const base = current ?? { ...DEFAULT_CHANNEL, name: c === 'multiview' ? 'Multiview' : c, tally: false, order };
@@ -1084,7 +1084,7 @@ export async function activate(ctx) {
   /** `clear`: every layer of the channel, or only the named one (its clip's stinger is cancelled first). */
   async function clearLayers(arg) {
     const c = commandChannel(arg);
-    if (!c) throw Object.assign(new Error('no playout channel'), { code: 'not-found' });
+    if (!c) throw fail('not-found', 'no playout channel');
     const list = arg?.layer !== undefined ? [commandLayer(arg)] : [...new Set([...snapshot.keys()].filter((k) => k.startsWith(`playout/${c}/layer/`)).map((k) => k.split('/')[3]))];
     cancelStingerFor(c, arg?.layer !== undefined ? Number(list[0]) : null, 'cancelled');
     for (const n of list) if (hasKeys(c, n)) await step(c, n, { type: 'command', name: 'clear' });

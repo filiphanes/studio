@@ -4,6 +4,7 @@
  * Commands: media/@command/take|playPause|stop|restart. Events: event/media/error. Requests: media/@suggest.
  * Keys and playback semantics: ext/media/README.md.
  */
+import { fail } from '@studio/codes';
 import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
 import { idFrom } from '@studio/keyexpr';
 import { clamp, fold, hubNow } from '@studio/util';
@@ -59,7 +60,7 @@ export async function activate(ctx) {
   const channelOf = (key) => {
     const id = key.split('/')[1];
     const entry = channels.get(id);
-    if (!entry) throw new Error(`unknown media channel "${id}"`);
+    if (!entry) throw fail('not-found', `unknown media channel "${id}"`);
     return entry.p;
   };
 
@@ -69,7 +70,7 @@ export async function activate(ctx) {
   const begin = (patch = {}) => ({ ...patch, startedAt: now() });
   const hold = (p, patch = {}) => begin({ position: mediaElapsed(p.live, now()), ...patch });
   const needFile = (p) => {
-    if (!p.live?.file) throw new Error('choose a media file');
+    if (!p.live?.file) throw fail('invalid', 'choose a media file');
   };
   const play = (p) => {
     needFile(p);
@@ -88,9 +89,9 @@ export async function activate(ctx) {
   const handlers = {
     file(p, value, id) {
       const file = String(value ?? '').trim();
-      if (!file) throw new Error('choose a media file');
+      if (!file) throw fail('invalid', 'choose a media file');
       const itemKind = mediaKindOfFile(file);
-      if (!itemKind) throw new Error(`unknown media type: ${file}`);
+      if (!itemKind) throw fail('invalid', `unknown media type: ${file}`);
       const way = ways.get(id);
       ways.delete(id);
       p.update(begin({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, transition: way?.file === file ? way.transition : null }));
@@ -179,20 +180,20 @@ export async function activate(ctx) {
   const target = (arg) => {
     const id = typeof arg === 'string' ? arg : (arg?.channel ?? arg?.value);
     const entry = channels.get(id);
-    if (!entry) throw new Error(id ? `unknown media channel "${id}"` : 'no media channel given');
+    if (!entry) throw fail('not-found', id ? `unknown media channel "${id}"` : 'no media channel given');
     return { id, l: entry.p.live ?? {} };
   };
   const run = {
     async take({ channel, file, transition = null }) {
       const { id } = target(channel);
       const url = String(file ?? '').trim();
-      if (!mediaKindOfFile(url)) throw new Error(url ? `unknown media type: ${url}` : 'choose a media file');
+      if (!mediaKindOfFile(url)) throw fail('invalid', url ? `unknown media type: ${url}` : 'choose a media file');
       ways.set(id, { file: url, transition: transition && transition.style !== 'cut' && transition.duration > 0 ? transition : null });
       await params.set(`media/${id}/file`, url);
     },
     async playPause(arg) {
       const { id, l } = target(arg);
-      if (!l.file) throw new Error('choose a media file');
+      if (!l.file) throw fail('invalid', 'choose a media file');
       if (!l.blank && !l.paused && !mediaEnded(l, now())) await params.set(`media/${id}/paused`, true);
       else if (l.blank) await params.set(`media/${id}/blank`, false);
       else await params.set(`media/${id}/paused`, false);
@@ -203,7 +204,7 @@ export async function activate(ctx) {
     },
     async restart(arg) {
       const { id, l } = target(arg);
-      if (!l.file) throw new Error('choose a media file');
+      if (!l.file) throw fail('invalid', 'choose a media file');
       // Seek while held, then play: the item starts from its in point without a visible jump.
       await params.set(`media/${id}/position`, Math.max(0, num(l.start)));
       await params.set(`media/${id}/paused`, false);

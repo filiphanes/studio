@@ -237,7 +237,7 @@ Every node validates every `set`, never writes another node's keys, and writes i
 | `offline` | 503 | nobody serves the key: a request fails at once, not after a timeout |
 | `timeout` | 504 | no answer in time |
 
-A handler that throws an `Error` whose `code` is one of these answers with it; any other error is `failed` (a throwing parameter handler: `invalid`). An event or a status may name what went wrong more finely (`no-space`, `no-encoder`): that is the domain's word, not a reply code.
+A handler that throws an `Error` whose `code` is one of these answers with it; any other error is `failed`, from a command and from a parameter handler alike. An event or a status may name what went wrong more finely (`no-space`, `no-encoder`): that is the domain's word, not a reply code.
 
 **Requests and services.** A request is a Zenoh get: `bus.request(key, data)` is answered by the queryable on that key, and the first reply wins. A query on a wildcard key runs only the endpoints that say they only read (`reads: true`, `serve_read`); the others leave it unanswered. Several servers on one key all receive each request (two renderer pages for one renderer both execute). A service is a name for one session's queryables, the token `svc/<name>/<zid>`; `bus.services()` joins those tokens with the router's admin space, which lists every queryable with its session. The admin space does not list a key with a verbatim `@` chunk, so a service also answers `svc/<name>/<zid>/@endpoints` with the keys it serves. No request counts, errors or timings are kept.
 

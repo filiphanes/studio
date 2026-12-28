@@ -433,7 +433,7 @@ test('what is no record is taken back by its own request, and done again by the 
   refuse({ code: 'timeout' });
   assert.equal((await undo.undo()).error.code, 'timeout');
   assert.deepEqual(undo.next(true), [{ title: 'Song' }], 'nobody answered: it stays');
-  refuse({ status: 409 });
+  refuse({ status: 412, code: 'failed' }); // the file is another version (public/files.js)
   assert.equal((await undo.undo()).clash, true);
   assert.equal(undo.next(true)[0].key, 'cue/1');
   undo.did(action('delete', 'restore'));

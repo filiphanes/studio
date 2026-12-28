@@ -3,6 +3,7 @@
  * its own parameters, so ranges, choices and a processor's parameters are asked for, never listed here.
  */
 import dgram from 'node:dgram';
+import { fail } from '@studio/codes';
 import { MAKES, spectrumFrame, stripOf } from '../lib/model.js';
 import { METERS, meterPayload, meterRenewal, meterRequest, parseDiscovery } from './wing-codec.js';
 import { connect } from './wing-link.js';
@@ -18,7 +19,6 @@ const TCP_LOCK = '/$syscfg/tcplock';
 /** A change of these gives the processor or input other parameters (its model, its source, the delay's unit). */
 const RESHAPES = /\/(mdl|dlymode|altsrc|conn\/\w+)$/;
 
-const fail = (code, message) => Object.assign(new Error(message), { code });
 
 export default {
   type: 'wing',

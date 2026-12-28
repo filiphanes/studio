@@ -41,6 +41,8 @@
  *     colors: ['#…' by the value of `color`], scenes: { min, max, names } | absent }
  */
 
+import { fail } from '@studio/codes';
+
 /** The makes of desk there is a driver for (drivers/index.js), as `channel/audio/<desk>` names them. */
 export const MAKES = { wing: 'Behringer WING', x32: 'Behringer X32 / Midas M32', xair: 'Behringer X-Air / Midas M-Air', sq: 'Allen & Heath SQ', playout: 'Playout' };
 
@@ -147,7 +149,7 @@ export const LEVEL = { type: 'number', minimum: OFF_DB, maximum: MAX_DB, 'x-ui':
 /** Refuses a value the desk would not take, so nothing is ever clamped. */
 export function check(name, schema, value) {
   const refuse = (why) => {
-    throw Object.assign(new Error(`${name}: expects ${why}`), { code: 'invalid' });
+    throw fail('invalid', `${name}: expects ${why}`);
   };
   if (schema.enum) return schema.enum.includes(value) || refuse(`one of ${schema.enum.join(', ')}`);
   if (schema.type === 'boolean') return typeof value === 'boolean' || refuse('true or false');

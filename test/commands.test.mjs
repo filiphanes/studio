@@ -43,6 +43,36 @@ test('commands: a reply is null unless the manifest declares output', async () =
   await assert.rejects(bus.endpoints.get('demo/@command/checked')('x'), (err) => err.code === 'invalid');
 });
 
+test('commands: a $ref inside the input is checked too, as one at its top', async () => {
+  const bus = fakeBus();
+  const ran = [];
+  const way = { type: ['object', 'null'], required: ['style'], properties: { style: { enum: ['cut', 'fade'] }, duration: { type: 'integer', minimum: 0 } } };
+  const commands = createCommands({ id: 'demo' }, bus, {
+    $defs: { way, ways: { type: 'array', items: { $ref: '#/$defs/way' } }, arg: { type: 'object', properties: { way: { $ref: '#/$defs/way' } } } },
+    commands: {
+      nested: { input: { type: 'object', properties: { way: { $ref: '#/$defs/way' }, ways: { $ref: '#/$defs/ways' } } } },
+      top: { input: { $ref: '#/$defs/arg' } },
+      own: { input: { type: 'object', properties: { way: { $ref: '#/$defs/way' } }, $defs: { way: { type: 'integer' } } } },
+    },
+  });
+  await commands.registerAll({ nested: (arg) => ran.push(arg), top: (arg) => ran.push(arg), own: (arg) => ran.push(arg) });
+  const run = (id, arg) => bus.endpoints.get(`demo/@command/${id}`)(arg);
+  const invalid = (err) => err.code === 'invalid';
+
+  await assert.rejects(run('nested', { way: { style: 'nope' } }), invalid);
+  await assert.rejects(run('nested', { way: { style: 'fade', duration: -5 } }), invalid);
+  await assert.rejects(run('nested', { ways: [{ style: 'cut' }, { style: 'nope' }] }), invalid, 'a $ref behind a $ref');
+  await assert.rejects(run('top', { way: { style: 'fade', duration: 'long' } }), invalid);
+  await assert.rejects(run('own', { way: { style: 'cut' } }), invalid, 'the $defs of the input itself win');
+  assert.deepEqual(ran, []);
+
+  const good = [{ way: { style: 'fade', duration: 5 }, ways: [{ style: 'cut' }] }, { way: null }, { way: 3 }];
+  await run('nested', good[0]);
+  await run('top', good[1]);
+  await run('own', good[2]);
+  assert.deepEqual(ran, good);
+});
+
 test('commands: a scheduled command runs at its startAt on the shared clock; a bad or far one is refused at once', async () => {
   const bus = fakeBus();
   bus.now = () => 1_000_000 + performance.now(); // the hub clock, not this machine's: only bus.now() counts

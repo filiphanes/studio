@@ -15,6 +15,8 @@
  *
  *   renamedUrl(value, ns, from, to)           → the address `value` has after a rename event, or null (see below)
  */
+import { codeOfStatus, fail } from './codes.js';
+
 const encodePath = (p = '') => String(p).split('/').filter(Boolean).map(encodeURIComponent).join('/');
 
 /**
@@ -45,7 +47,7 @@ async function check(res) {
   } catch {
     /* not JSON */
   }
-  throw Object.assign(new Error(msg), { status: res.status });
+  throw Object.assign(fail(codeOfStatus(res.status), msg), { status: res.status }); // the status too: 412 has no code
 }
 
 /**

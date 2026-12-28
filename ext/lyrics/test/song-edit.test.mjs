@@ -243,5 +243,5 @@ test('every change of a song file says how it is taken back, and refuses when th
   assert.equal((await ask('folder', 'Set/Deep')).length, 1);
   await ask('upload', { folder: 'Set/Deep', name: 'b.txt', text: 'b' });
   await refused(turn(set), 'exists');
-  await refused(ask('restore', { path: '../x.txt', raw: 'x', base: null }), 'failed');
+  await refused(ask('restore', { path: '../x.txt', raw: 'x', base: null }), 'invalid');
 });

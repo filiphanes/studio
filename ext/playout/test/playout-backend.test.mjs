@@ -101,7 +101,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     warn: at('warn'),
     error: at('error'),
   };
-  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, warn: () => {} });
+  const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, $defs: manifest.$defs, warn: () => {} });
   const served = new Map();
   const handlers = new Map(); // request keys a test answers
   const published = [];
@@ -705,7 +705,7 @@ test('backend: a command rejects when a layer write fails; the queue keeps servi
     };
     await assert.rejects(
       b.run('multiview', {}),
-      (err) => err.code === 'write-failed' && /bucket unavailable/.test(err.message),
+      (err) => err.code === 'failed' && /bucket unavailable/.test(err.message),
       'the command reports the failed write instead of success',
     );
     assert.equal(failures, 0);

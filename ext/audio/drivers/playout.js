@@ -7,6 +7,7 @@
  *
  * Ranges and defaults are Playout's, read from its manifest in the catalog. Here is only what its fields are called on a desk.
  */
+import { fail } from '@studio/codes';
 import { newerRevision } from '@studio/revision';
 import { LEVEL, MAKES, OFF_DB } from '../lib/model.js';
 
@@ -19,7 +20,6 @@ const RESERVED = 2000;
 const REQUEST_MS = 3000;
 /** The meter stream comes 20 times a second; without it for this long, no level is one. */
 const SILENT_MS = 500;
-const fail = (code, message) => Object.assign(new Error(message), { code });
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const tidy = (db) => Math.round(db * 100) / 100;
 

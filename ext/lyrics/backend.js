@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { fail } from '@studio/codes';
+import { codeOf, fail } from '@studio/codes';
 import { fold } from '@studio/util';
 import { resolveWithin } from '@studio/node/files';
 import { firstIndex, followVerse, isEmpty } from './follow.js';
@@ -60,7 +60,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     try {
       return resolveWithin(songsDir, rel);
     } catch {
-      throw new Error('path outside songs directory');
+      throw fail('invalid', 'path outside songs directory');
     }
   };
 
@@ -270,9 +270,9 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       async check(rel) {
         if (typeof rel !== 'string' || !rel) return;
         const { model } = await readModel(rel).catch((err) => {
-          throw new Error(err.code === 'ENOENT' ? `no song ${rel}` : `cannot read ${rel} (${err.message})`);
+          throw err.code === 'ENOENT' ? fail('invalid', `no song ${rel}`) : fail(codeOf(err.code), `cannot read ${rel} (${err.message})`);
         });
-        if (!toSections(model).length) throw new Error(`${rel} has no verses`);
+        if (!toSections(model).length) throw fail('invalid', `${rel} has no verses`);
       },
     },
   );
@@ -290,7 +290,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       if (sections.length) p.update({ path: current.path, title: current.title, count: lastVerse(sections) });
       return;
     }
-    if (!sections.length) throw new Error('no song is loaded');
+    if (!sections.length) throw fail('invalid', 'no song is loaded');
     const i = Math.min(endSlide(sections), index);
     const s = sections[i - firstIndex(sections)] ?? { name: '', text: '' }; // the empty end slide
     p.update({ path: current.path, title: current.title, index: i, count: lastVerse(sections), name: s.name, text: s.text });
@@ -449,7 +449,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   const BAD_NAME = /[\\/\x00-\x1f\x7f]/;
   const libraryPath = (rel) => {
     const r = String(rel ?? '').trim().replace(/^\/+|\/+$/g, '');
-    if (!r || r.split('/').some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) throw new Error(`not a song or folder: ${r || '(empty)'}`);
+    if (!r || r.split('/').some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) throw fail('invalid', `not a song or folder: ${r || '(empty)'}`);
     return { rel: r, abs: safePath(r) };
   };
   const under = (p, from, isDir) => p === from || (isDir && p.startsWith(`${from}/`));
@@ -482,7 +482,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       if (versionOf(raw) !== d.base) throw fail('exists', `${from} was changed meanwhile`);
       file = d.raw;
     } else if (raw != null && name) ({ raw: file, stem: name } = retitleSong(raw, name, { stem: path.basename(from).slice(0, -ext.length), filename: from }));
-    if (!name || name === '.' || name === '..' || name.startsWith('.') || BAD_NAME.test(name) || name.length > 200) throw new Error(`not a name: ${name || '(empty)'}`);
+    if (!name || name === '.' || name === '..' || name.startsWith('.') || BAD_NAME.test(name) || name.length > 200) throw fail('invalid', `not a name: ${name || '(empty)'}`);
     name += ext;
     const to = parentOf(from) ? `${parentOf(from)}/${name}` : name;
     const undo = {
@@ -573,7 +573,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     let undo;
     if (d.trash != null) {
       await files.restore(`songs/${rel}`, String(d.trash)).catch((err) => {
-        throw fail(err.status === 404 ? 'not-found' : err.status === 409 ? 'exists' : 'failed', err.message);
+        throw fail(codeOf(err.code), err.message);
       });
       const isDir = (await fsp.lstat(abs)).isDirectory();
       undo = { request: 'lyrics/@delete', data: { path: rel, base: await versionAt(abs, isDir) }, title: path.basename(rel).replace(SONG_RE, '') };

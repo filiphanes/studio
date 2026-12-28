@@ -313,7 +313,7 @@ export function createUndo({ kv, about, parts = () => [], restorable = () => tru
     try {
       return { ...out, next: await send() };
     } catch (err) {
-      if (OVERTAKEN.has(err.code ?? err.status)) return { ...out, clash: true };
+      if (OVERTAKEN.has(err.code) || OVERTAKEN.has(err.status)) return { ...out, clash: true };
       return { ...out, error: err, retry: unanswered(err) };
     }
   }

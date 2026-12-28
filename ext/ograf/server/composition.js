@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { fail } from '@studio/codes';
 import { ApiError, notFound, badRequest } from '@studio/node/ext-http';
 import { slugify, uniqueKey } from '../keys.js';
 import { linkEntries, RESERVED_RENDERERS, sourceEntries } from '../state.js';
@@ -254,7 +255,7 @@ export function createComposition(ctx, og) {
     if (cfg === undefined) {
       if (!r) return;
       if (r.layers.length) {
-        throw Object.assign(new Error(`renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`), { code: 'busy' });
+        throw fail('busy', `renderer "${id}" still has ${r.layers.length} source(s); clear them before removing the channel`);
       }
       r.links = {};
       og.linkChanged(id);
@@ -266,7 +267,7 @@ export function createComposition(ctx, og) {
     const def = rendererDef(id, cfg);
     // Ids that would collide with other `ograf/<token>` keys cannot be expressed in the schema: refuse them,
     // so the channel record is rolled back instead of leaving an unreachable renderer.
-    if (!def) throw Object.assign(new Error(`channel/ograf/${id} is not a valid renderer`), { code: 'invalid' });
+    if (!def) throw fail('invalid', `channel/ograf/${id} is not a valid renderer`);
     if (!r) {
       await addRenderer(def, cfg);
       log(`renderer ${id} added (${def.width}×${def.height})`);

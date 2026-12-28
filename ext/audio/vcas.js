@@ -6,7 +6,7 @@
  * desk takes nobody along; it only has another level of its own from then on. After a scene, or after the desk was away, a VCA
  * whose members are elsewhere starts again at 0, because its old level would mean a jump by the next touch.
  */
-import { fail } from '@studio/codes';
+import { codeOf, fail } from '@studio/codes';
 import { LEVEL, OFF_DB, VCA, VCAS, check, parseStrip, stripLabel, stripOf } from './lib/model.js';
 import { LINKS, canJoin, createBalance, vcasOf } from './lib/vca.js';
 
@@ -84,7 +84,7 @@ export function createVcas({ get, put, drop, writable, write, inChunks, about, w
       }
     });
     await store();
-    if (error) throw fail(error.code ?? 'failed', `${failed.map((s) => stripLabel(...parseStrip(stripOf(`${s}/`)))).join(', ')}: ${error.message}`);
+    if (error) throw fail(codeOf(error.code), `${failed.map((s) => stripLabel(...parseStrip(stripOf(`${s}/`)))).join(', ')}: ${error.message}`);
   }
   const move = (n, db) => send(balance.targets(n, db).filter(([strip, to]) => there(strip) && to !== balance.at(strip)).map(([strip, to]) => [strip, 'fader', to, (got) => balance.put(strip, got)]));
 

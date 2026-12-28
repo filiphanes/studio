@@ -10,7 +10,7 @@
  *   reconcile(patterns)                           compare what is held with the storage: the newer write stays
  */
 import { coerce, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
-import { CODES, fail } from '../../public/codes.js';
+import { fail, isCode } from '../../public/codes.js';
 import { newerRevision } from '../../public/revision.js';
 
 export { mergePatch } from '../../public/util.js';
@@ -21,24 +21,25 @@ const RESOLVED_MAX = 10_000;
 const GONE_MAX = 10_000;
 
 /**
- * A handler's error as a set request's refusal: a handler that throws refuses the value, so its error keeps its
- * code when it is one of the bus's (codes.js), and is `invalid` otherwise, with the handler's message.
+ * A handler's error as a set request's refusal, as a command's is: it keeps its code when it is one of the bus's
+ * (codes.js), and is `failed` otherwise, with the handler's message. A handler that refuses the value says `invalid`.
  */
-export const refusal = (err) => (typeof err?.code === 'string' && Object.hasOwn(CODES, err.code) ? err : fail('invalid', err?.message ?? String(err)));
+export const refusal = (err) => (isCode(err?.code) ? err : fail('failed', err?.message ?? String(err)));
 
-export function createValues({ id, kv, events, properties = {}, warn = console.warn }) {
-  const entries = schemaEntries([{ id, properties }]);
+/** `$defs`: the manifest's, which its property schemas may `$ref`. */
+export function createValues({ id, kv, events, properties = {}, $defs, warn = console.warn }) {
+  const entries = schemaEntries([{ id, properties, $defs }]);
   const last = new Map(); // key → { value, revision }: the value applied (and written) last
   const gone = new Map(); // key → revision of its deletion, or of the value it had while the deletion is on its way
   const missed = new Map(); // key → how many reads in a row did not find it, though it had been put (reconcile)
-  const resolved = new Map(); // key → { schema, readOnly }: matchSchema's answer, resolved once (it never changes)
+  const resolved = new Map(); // key → { schema, root (what its $refs resolve in), readOnly }: matchSchema's answer, resolved once (it never changes)
 
   /** The schema and read-only flag for a key, resolved once (an exact key or the most specific pattern). */
   const info = (key) => {
     let it = resolved.get(key);
     if (it === undefined) {
-      const schema = matchSchema(entries, 'kv', key)?.schema;
-      it = { schema, readOnly: isReadOnly(schema) };
+      const { schema, root } = matchSchema(entries, 'kv', key) ?? {};
+      it = { schema, root, readOnly: isReadOnly(schema) };
       if (resolved.size >= RESOLVED_MAX) resolved.clear();
       resolved.set(key, it);
     }
@@ -48,7 +49,7 @@ export function createValues({ id, kv, events, properties = {}, warn = console.w
   /** The value as it will be applied: coerced and clamped to the key's schema. An invalid one throws `invalid`. */
   const check = (key, value, it = info(key)) => {
     if (!it.schema || value === undefined) return value;
-    const checked = coerce(value, it.schema);
+    const checked = coerce(value, it.schema, it.root);
     if (checked.errors.length) throw fail('invalid', `${key}: invalid value (${errorsText(checked.errors)})`);
     return checked.value;
   };

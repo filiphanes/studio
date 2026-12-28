@@ -23,7 +23,7 @@
  * and KV. `whepRoutes` is the route table for the SDK's `ext-http` router (`sdk/node/ext-http.js`).
  */
 import { LAYER_RE } from './interface.js';
-import { httpStatus } from '@studio/codes';
+import { codeOfStatus, httpStatus } from '@studio/codes';
 import { isId } from '@studio/util';
 import { chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER } from './templates.js';
 
@@ -42,7 +42,7 @@ export class WhepError extends Error {
     super(message);
     this.name = 'WhepError';
     this.status = status;
-    this.code = status;
+    this.code = codeOfStatus(status);
   }
 }
 

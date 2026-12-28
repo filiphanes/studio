@@ -12,7 +12,7 @@
  * request and the reply are JSON, so binary travels as base64 (`bodyBase64`) and this router converts it: a
  * binary request body arrives as a Uint8Array, and a Uint8Array body is sent as bytes.
  */
-import { httpStatus } from '../../public/codes.js';
+import { codeOfStatus, httpStatus } from '../../public/codes.js';
 const toBase64 = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 const fromBase64 = (text) => new Uint8Array(Buffer.from(text, 'base64'));
 
@@ -35,7 +35,7 @@ export class ApiError extends Error {
   constructor(status, message, title) {
     super(message);
     this.status = status;
-    this.code = status; // the HTTP status a client sees as `err.code`
+    this.code = codeOfStatus(status); // what a bus request is answered with
     this.title = title;
   }
 }

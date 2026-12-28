@@ -13,6 +13,7 @@
  * The backend keeps the newest config.maxMessages records and deletes the rest.
  */
 import { DEFAULT_MAX_MESSAGES, MAX_AUTHOR, MAX_TEXT, MESSAGE_PREFIX, byTime, clampInt, markOf, messageId, messageKey, messageOf, normalizeText } from './common.js';
+import { fail } from '@studio/codes';
 import { ROLES } from '@studio/station';
 
 export async function activate({ bus, params, commands, events, config, log, warn }) {
@@ -65,9 +66,9 @@ export async function activate({ bus, params, commands, events, config, log, war
   await commands.registerAll({
     send: async (arg) => {
       const text = normalizeText(arg?.text, MAX_TEXT);
-      if (!text) throw Object.assign(new Error('message text is required'), { code: 'invalid' });
+      if (!text) throw fail('invalid', 'message text is required');
       const mark = markOf(arg);
-      if (mark.to && !ROLES.includes(mark.to)) throw Object.assign(new Error(`no role "${mark.to}" (${ROLES.join(', ')})`), { code: 'invalid' });
+      if (mark.to && !ROLES.includes(mark.to)) throw fail('invalid', `no role "${mark.to}" (${ROLES.join(', ')})`);
       const now = bus.now();
       let id;
       do id = messageId(now, ++seq);

@@ -31,6 +31,7 @@
  * a whole attribute (the C also matched the tail of MediaFileName).
  */
 import { Buffer } from 'node:buffer';
+import { fail } from '@studio/codes';
 import { asciiLower, cStrtol, cStrtoul, xmlAttr, xmlNext, xmlOpen } from './xml.js';
 import { readZipEntry, toBuffer } from './zip.js';
 
@@ -162,12 +163,6 @@ function slugify(input) {
 
 function goboish(slug) {
   return slug.startsWith('gobo');
-}
-
-function invalid(message) {
-  const err = new Error(message);
-  err.code = 'invalid';
-  return err;
 }
 
 /* ── show model: the objects the import creates, with the C's caps ─── */
@@ -823,7 +818,7 @@ function resultOf(model, st, media) {
 export function importGdtf(bytes, existing = {}, { mediaUrl = DEFAULT_MEDIA_URL, mode = '' } = {}) {
   const zipBuf = toBuffer(bytes);
   const entry = readZipEntry(zipBuf, 'description.xml');
-  if (!entry) throw invalid('no description.xml in package');
+  if (!entry) throw fail('invalid', 'no description.xml in package');
   const doc = Buffer.from(entry).toString('latin1');
   const want = clip(fromUtf8(mode), NAME_MAX);
   const model = newModel(existing ?? {});
@@ -832,10 +827,10 @@ export function importGdtf(bytes, existing = {}, { mediaUrl = DEFAULT_MEDIA_URL,
   const failure = parseDescription(st, doc);
   const created = model.ftypes.filter((f) => f.fresh);
   if (failure !== null) {
-    if (created.length === 0) throw invalid(failure);
+    if (created.length === 0) throw fail('invalid', failure);
     warn(st, `stopped early: ${failure}`);
   } else if (created.length === 0) {
-    throw invalid(want ? `no DMXMode named ${toUtf8(want)} imported` : 'no DMXMode imported');
+    throw fail('invalid', want ? `no DMXMode named ${toUtf8(want)} imported` : 'no DMXMode imported');
   }
 
   const media = [];

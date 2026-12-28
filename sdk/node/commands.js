@@ -29,7 +29,7 @@
  * `commands.<id>[.description]` in the extension's catalog. A command missing from the manifest can still be
  * served (any Zenoh client may request it), but no station lists it.
  */
-import { coerce, deref, errorsText } from '../../public/schema-registry.js';
+import { coerce, errorsText } from '../../public/schema-registry.js';
 import { commandKey } from '../../public/keyexpr.js';
 import { isId } from '../../public/util.js';
 import { fail } from '../../public/codes.js';
@@ -52,28 +52,28 @@ export function createCommands(info, bus, manifest = {}, { settled, schedule = c
   const declared = manifest.commands ?? manifest; // a manifest, or a bare command map (tests)
   const served = new Map(); // id → stop serving
   const subject = (id) => commandKey(`${info.id}.${id}`);
-  const checked = (def) => async (arg, _key, { parameters } = {}) => {
-    let value = arg ?? null;
-    const { startAt, check } = commandOptions(parameters);
-    // The input may `$ref` a manifest-wide `$defs` entry; validate against the resolved schema.
-    const input =
-      def.input && typeof def.input === 'object'
-        ? deref(def.input, { ...def.input, $defs: { ...(manifest.$defs ?? {}), ...(def.input.$defs ?? {}) } })
-        : null;
-    if (input) {
-      const res = coerce(value, input);
-      if (res.errors.length) {
-        const why = errorsText(res.errors, 'argument');
-        throw fail('invalid', `${subject(def.id)}: invalid argument (${why})`);
+  const checked = (def) => {
+    // The input may `$ref` the manifest's `$defs`, at any depth: they are looked up in `root`.
+    const input = def.input && typeof def.input === 'object' ? def.input : null;
+    const root = input && { ...input, $defs: { ...manifest.$defs, ...input.$defs } };
+    return async (arg, _key, { parameters } = {}) => {
+      let value = arg ?? null;
+      const { startAt, check } = commandOptions(parameters);
+      if (input) {
+        const res = coerce(value, input, root);
+        if (res.errors.length) {
+          const why = errorsText(res.errors, 'argument');
+          throw fail('invalid', `${subject(def.id)}: invalid argument (${why})`);
+        }
+        value = res.value;
       }
-      value = res.value;
-    }
-    if (check) return null;
-    if (startAt != null) await schedule.until(startAt, subject(def.id));
-    const result = await def.run(value);
-    // The caller reads what the command wrote as soon as it has the reply: store those writes first.
-    if (settled) await settled();
-    return def.output ? (result ?? null) : null;
+      if (check) return null;
+      if (startAt != null) await schedule.until(startAt, subject(def.id));
+      const result = await def.run(value);
+      // The caller reads what the command wrote as soon as it has the reply: store those writes first.
+      if (settled) await settled();
+      return def.output ? (result ?? null) : null;
+    };
   };
 
   const api = {

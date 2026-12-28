@@ -5,6 +5,7 @@
  */
 import dgram from 'node:dgram';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fail } from '@studio/codes';
 import { MAKES, spectrumFrame } from '../lib/model.js';
 import { createQueries, createTable } from './table.js';
 import { GAIN, LAYOUTS, PHANTOM } from './osc-layout.js';
@@ -21,7 +22,6 @@ const RESHAPE_MS = 100;
 const METER_SWITCH = /^(rack\/\d+)\/par\/([ab]\/)?meter$/;
 
 const typeOf = (model) => (/^[XM]32/i.test(model) ? 'x32' : /^(XR|MR|X)(12|16|18)/i.test(model) ? 'xair' : null);
-const fail = (code, message) => Object.assign(new Error(message), { code });
 
 const driver = (type, port) => ({
   type,

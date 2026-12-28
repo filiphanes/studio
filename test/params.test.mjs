@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fail } from '../public/codes.js';
 import { coerce } from '../public/schema-registry.js';
 import { matchKey } from '../public/keyexpr.js';
 import { createParams, setOptions } from '../sdk/node/params.js';
@@ -129,6 +130,42 @@ test('params: a request is coerced to the schema, or refused before anything is 
   assert.deepEqual(events, [], 'a refusal is the answer, not an event');
 });
 
+test('params: a $ref of the manifest is checked, at the top of a schema and inside it', async () => {
+  const kv = fakeKv();
+  kv.seed('demo/a/way', { style: 'nope' });
+  kv.seed('demo/b/way', { style: 'cut' });
+  const { events, sink } = collect();
+  const params = createParams({
+    id: 'demo',
+    kv,
+    events: sink,
+    warn: () => {},
+    properties: {
+      'demo/*/way': { $ref: '#/$defs/way' },
+      'demo/list': { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/$defs/way' } } } },
+      'demo/level': { $ref: '#/$defs/level' },
+      'demo/own': { type: 'array', items: { $ref: '#/$defs/one' }, $defs: { one: { type: 'integer' } } },
+    },
+    $defs: { way: { type: 'object', required: ['style'], properties: { style: { enum: ['cut', 'fade'] } } }, level: { type: 'number', minimum: 0, maximum: 1 } },
+  });
+  await params.start();
+  assert.deepEqual(events.map(({ code, address }) => [code, address]), [['invalid', 'demo/a/way']], 'a stored one is reported and removed, as any invalid value');
+  assert.equal(kv.stored.has('demo/a/way'), false);
+  assert.deepEqual(params.get('demo/b/way'), { style: 'cut' });
+
+  const invalid = (err) => err.code === 'invalid' && /invalid value/.test(err.message);
+  await assert.rejects(params.request('demo/b/way', { style: 'nope' }), invalid);
+  await assert.rejects(params.request('demo/b/way', 'cut'), invalid);
+  await assert.rejects(params.request('demo/list', { items: [{ style: 'cut' }, { style: 'nope' }] }), invalid);
+  await assert.rejects(params.request('demo/own', ['x']), invalid, "the schema's own $defs");
+  await assert.rejects(params.set('demo/b/way', { style: 'nope' }), invalid, "the owner's own write");
+  assert.deepEqual(kv.stored.get('demo/b/way'), { style: 'cut' });
+
+  await params.request('demo/list', { items: [{ style: 'fade' }] });
+  await params.request('demo/own', [1]);
+  assert.equal((await params.request('demo/level', '7')).value, 1, 'coerced and clamped behind a $ref too');
+});
+
 test('params: keys outside the id are refused, keys without a handler are written and held', async () => {
   const kv = fakeKv();
   const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object' } } });
@@ -156,6 +193,28 @@ test('params: a throwing handler refuses the request and keeps the previous valu
   assert.equal(kv.stored.get('demo/level'), 0.5);
   assert.equal(params.get('demo/level'), 0.5);
   assert.deepEqual(events, []);
+});
+
+test("params: a handler's error keeps a code of the bus; any other is `failed`, as from a command", async () => {
+  const params = createParams({ id: 'demo', kv: fakeKv(), properties: {}, warn: () => {} });
+  const errors = {
+    invalid: fail('invalid', 'not this one'),
+    plain: new Error('it broke'),
+    bug: new TypeError('x is not a function'),
+    system: Object.assign(new Error('no such file'), { code: 'ENOENT' }),
+    status: Object.assign(new Error('gone'), { code: 404 }),
+  };
+  params.on('demo/*', (_value, { key }) => {
+    throw errors[key.slice(5)];
+  });
+  params.on('demo/check/*', () => {}, { check: (_value, { key }) => Promise.reject(errors[key.slice(11)]) });
+  await params.start();
+  for (const [name, { message }] of Object.entries(errors)) {
+    const code = name === 'invalid' ? 'invalid' : 'failed';
+    const want = (err) => err.code === code && err.message === message;
+    await assert.rejects(params.request(`demo/${name}`, 1), want, name);
+    await assert.rejects(params.request(`demo/check/${name}`, 1, { check: true }), want, `${name}, checked only`);
+  }
 });
 
 test('params: a throwing handler of an own write puts the previous value back and reports it', async () => {

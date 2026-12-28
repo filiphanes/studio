@@ -29,6 +29,7 @@
  */
 import { createRequire } from 'node:module';
 import { compileRule, isOldRule, ruleProblems, valueIn } from './common.js';
+import { fail } from '@studio/codes';
 import { isStateKey } from '@studio/keyexpr';
 import { linkRule, ruleKey, RULE_PREFIX } from '@studio/link-rule';
 import { zenohTransport } from './transport.js';
@@ -303,7 +304,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 
   const ruleOf = (id) => {
     const rule = rules.get(id);
-    if (!rule) throw Object.assign(new Error(`no rule "${id}"`), { code: 'invalid' });
+    if (!rule) throw fail('not-found', `no rule "${id}"`);
     return rule;
   };
 
@@ -352,11 +353,11 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 export async function activate(ctx) {
   const { config = {} } = ctx;
   const errors = new Map(); // id → { message, kind }: records the engine does not hold
-  const fail = (id, err, kind) => ctx.events.error('error', String(err?.message ?? err), { code: 'invalid', address: ruleKey(id), data: { rule: id, kind } });
+  const report = (id, err, kind) => ctx.events.error('error', String(err?.message ?? err), { code: 'invalid', address: ruleKey(id), data: { rule: id, kind } });
 
   const transport = zenohTransport({ now: () => ctx.bus.now() });
   const offSession = ctx.onSession((session) => (session ? transport.attach(session) : transport.detach()));
-  const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, onError: (id, err) => fail(id, err, 'run') });
+  const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, onError: (id, err) => report(id, err, 'run') });
 
   const load = (id, record) => {
     errors.delete(id);
@@ -365,7 +366,7 @@ export async function activate(ctx) {
       engine.deleteRule(id);
       // A parameter link is generated, so it is generated again; an old function has to be built anew.
       const link = record.link ? linkRule(record.link.target, record.link.source, record.name) : null;
-      if (link) return ctx.params.set(ruleKey(id), { ...link, enabled: record.enabled !== false }).catch((err) => fail(id, err, 'write'));
+      if (link) return ctx.params.set(ruleKey(id), { ...link, enabled: record.enabled !== false }).catch((err) => report(id, err, 'write'));
       errors.set(id, { message: TEXTS.oldFormat, kind: 'format' });
       return;
     }
@@ -374,7 +375,7 @@ export async function activate(ctx) {
     } catch (err) {
       // A rule somebody is still building is disabled: unfinished, not an error.
       errors.set(id, { message: err.message, kind: record.enabled ? 'rule' : 'draft' });
-      if (record.enabled) fail(id, err, 'rule');
+      if (record.enabled) report(id, err, 'rule');
     }
   };
   const offs = [
@@ -388,7 +389,7 @@ export async function activate(ctx) {
   ];
 
   const loaded = ({ id }) => {
-    if (errors.has(id)) throw Object.assign(new Error(errors.get(id).message), { code: 'invalid' });
+    if (errors.has(id)) throw fail('invalid', errors.get(id).message);
     return id;
   };
   await ctx.commands.registerAll({

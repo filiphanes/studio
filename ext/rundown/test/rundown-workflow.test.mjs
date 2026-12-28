@@ -543,7 +543,7 @@ test('rundown/@check: what each cue would run into is found before GO, and nothi
       ['song-gone', 'lyrics/song', 'invalid'],
       ['song-empty', 'lyrics/song', 'empty'],
       ['file-gone', 'probe/@fire/b', 'file-missing'],
-      ['channel-gone', 'media/nope/file', 'invalid'],
+      ['channel-gone', 'media/nope/file', 'not-found'],
       ['command-gone', 'lyrics/@command/nope', 'not-found'],
       ['nobody', 'nobody/level', 'offline'],
       ['nobody', 'nobody/mute', 'offline'],

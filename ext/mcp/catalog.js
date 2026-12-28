@@ -15,15 +15,13 @@
  * Pending nodes are not listed: nothing of a pending node reaches a station (docs/extensions.md).
  */
 
+import { fail } from '@studio/codes';
 import { isValidKey } from '@studio/keyexpr';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** The text `q` searches in an index entry: its words, not its JSON (field names and booleans match nothing). */
 const haystack = (e) => [e.id, e.name, e.description, ...e.commands, ...e.keys, ...e.panels, ...e.outputs].filter((t) => typeof t === 'string').join('\n').toLowerCase();
-
-/** A one-of-our-codes failure: the MCP layer reports its message and code to the agent. */
-export const failure = (code, message) => Object.assign(new Error(message), { code });
 
 /** Whether a catalog record is one a station may see: it has a resolved manifest. */
 const usable = (record) => isObj(record?.manifest);
@@ -120,7 +118,7 @@ export function createCatalog(ctx) {
     async read({ ext, q, limit } = {}, max = 100) {
       if (typeof ext === 'string' && ext) {
         const found = await one(ext);
-        if (!found) throw failure('not-found', `no extension "${ext}"`);
+        if (!found) throw fail('not-found', `no extension "${ext}"`);
         return detail(found.record, enabled(found.record, found.stored));
       }
       const [all, stored] = await Promise.all([records(), states()]);
