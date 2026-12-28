@@ -104,6 +104,16 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   };
   const selectInfo = () =>
     evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); return s ? { value: s.value, hidden: s.hidden, options: [...s.options].map((o) => o.value) } : null; })()`);
+  /** A refresh keeps the channel the panel was on, also when it is not the first one. */
+  const staysAfterReload = async (panel, channel) => {
+    await until(async () => (await evaluate('location.search')).includes(`=${channel}`), { what: `${panel} saves its channel` });
+    await evaluate('window.beforeReload = true');
+    await send('Page.reload');
+    await until(() => evaluate(`!window.beforeReload && !!document.querySelector('.panel-root') && !document.querySelector('.panel-loading')`), { what: `${panel} mounted again` });
+    await until(async () => (await selectInfo())?.options?.length >= 2, { what: `${panel} channels after a reload` });
+    await wait(300);
+    assert.equal((await selectInfo()).value, channel, `${panel} keeps its channel after a reload`);
+  };
   const clickChannelMenu = async () => {
     await wait(450); // a menu just closed suppresses an immediate reopen (openMenu's pickerDismissed guard)
     const clicked = await evaluate(`(async () => {
@@ -150,16 +160,20 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   })()`);
   assert.equal(renameStarted, true, `the rename input replaces the select; diag: ${JSON.stringify(diag)} errors: ${JSON.stringify(errors)}`);
   await until(async () => (await bus.kv.fetch(`channel/ograf/${ografChannel}`))?.name === 'Renamed', { what: 'the renamed OGraf channel' });
+  await staysAfterReload('ograf/sources', ografChannel);
 
   // Preview and Compositor follow the selected and then explicitly changed channel.
   await open('ograf/preview');
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'Preview channels' });
   await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = 'main'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await until(async () => (await evaluate(`document.querySelector('.og-preview iframe')?.src ?? ''`)).includes('renderer=main'), { what: 'Preview follows main' });
+  await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = ${JSON.stringify(ografChannel)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await staysAfterReload('ograf/preview', ografChannel);
   await open('ograf/compositor');
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'Compositor channels' });
   await evaluate(`(() => { const s = document.querySelector('.pane-toolbar select.tb-select'); s.value = ${JSON.stringify(ografChannel)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await until(async () => (await evaluate(`document.querySelector('.og-comp iframe')?.src ?? ''`)).includes(`renderer=${ografChannel}`), { what: 'Compositor follows the channel' });
+  await staysAfterReload('ograf/compositor', ografChannel);
 
   // Media: the menu adds a channel by kind and the select follows it.
   await open('media/media');
@@ -169,7 +183,9 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await evaluate(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => /Video|video/.test(e.textContent))?.click()`);
   await until(async () => (await bus.kv.keys('channel/media/*')).length >= 2, { what: 'a new media channel' });
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
-  assert.notEqual((await selectInfo()).value, 'program', 'the new media channel is selected');
+  const mediaChannel = (await selectInfo()).value;
+  assert.notEqual(mediaChannel, 'program', 'the new media channel is selected');
+  await staysAfterReload('media/media', mediaChannel);
 
   // Browser windows: the panel reads its own catalog (no raw keys such as "windows.add").
   await open('browser-windows/windows');

@@ -57,7 +57,7 @@ export function mount(el, ctx) {
   const selection = cueSelection(ctx);
 
   const activeId = van.state(null);
-  const record = van.state(null); // the active list with its cues (common.js watchRundowns)
+  const record = van.state(null); // the active list with its cues (watch.js)
   const selId = van.state(selection.get().cueId ?? null);
   const engineDown = van.state(!ctx.backend.online);
   const status = div({ class: 'visually-hidden', role: 'status' });

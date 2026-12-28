@@ -93,8 +93,8 @@ test('a set is answered with its own value, though the desk answers the next que
   desk.sets.length = 0;
   for (let i = 0; i < 20; i++) {
     const dB = -30 + i;
-    await audio.set('audio/desk/ch/9/fader', dB);
-    near(await audio.get('audio/desk/ch/9/fader'), dB, 0.1);
+    near((await audio.set('audio/desk/ch/9/fader', dB)).value, dB, 0.1);
+    await audio.nears('audio/desk/ch/9/fader', dB, 0.1);
   }
   assert.equal(desk.sets.length, 20, 'and is sent once');
 

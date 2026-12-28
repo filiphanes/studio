@@ -76,6 +76,21 @@ test('a record is taken back field by field: what others changed since stays', (
   assert.deepEqual(turned({ stamp: 9, size: 2.4 }, { stamp: 1, size: 2 }, { stamp: 0, size: 1 }, fields).value, { stamp: 9, size: 1.4 });
 });
 
+test('a new record of a key nobody watches is a step, also when the storage is read only after the write', async () => {
+  const { kv, undo, click } = setup({ watch: false });
+  const { fetchEntry } = kv;
+  kv.fetchEntry = async (key) => (await tick(10), fetchEntry(key));
+  click();
+  await kv.put('cue/1', { name: 'One' }, { create: true });
+  click();
+  await kv.put('fixture/801', { name: 'New' }, { create: true });
+  assert.deepEqual((await undo.undo()).changes.map((c) => c.key), ['fixture/801'], 'not the step before it');
+  assert.deepEqual([kv.get('fixture/801'), kv.get('cue/1')], [undefined, { name: 'One' }]);
+  click();
+  await assert.rejects(kv.put('cue/1', { name: 'Other' }, { create: true }), { code: 'exists' });
+  assert.deepEqual((await undo.undo()).changes.map((c) => c.key), ['cue/1'], 'a refused one is no step');
+});
+
 test('an edit, a new record and a deleted one: undo and redo', async () => {
   const { kv, undo, click } = setup();
   kv.direct('cue/1', { name: 'One', at: 1 });

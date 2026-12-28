@@ -278,6 +278,7 @@ A Node extension whose manifest says `"instances": "agent"` runs one instance on
 Machines that run a show in turns, or on both sides of a split, each have a saved copy of it. Of each key the write that was made last stays, a deletion too, whichever machine is switched on first and whichever one leads:
 
 - **A starting hub** puts its saved writes back with their original times, unless the show has a newer one of that key ([core/src/persist.rs](../core/src/persist.rs) `restore`).
+- **A running hub** that hears an older value of a key it knows as deleted sends the deletion again, with its own time: a storage may have taken that value ([core/src/persist.rs](../core/src/persist.rs) `delete_again`).
 - **A running controller or lighting engine** compares what it holds with the storage when another hub appears, and once more 15 s after that and after its own start, since storages that meet exchange what they have within 10 s. It puts back what the storage lacks, with the time it was written. When the storage has something newer, it exits, and its agent starts it again with that ([sdk/node/values.js](../sdk/node/values.js) `reconcile`, [main.c](../ext/dmx/engine/host/main.c) `compare_stored`).
 
 So a machine with newer changes that is switched on during a show brings them in, and the backends concerned start over: the lights hold their last values for about a second. The times are the show clock's. The merge is by key: two changes to one cue do not mix, but changes to two cues both stay.

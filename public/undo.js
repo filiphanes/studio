@@ -242,7 +242,8 @@ export function createUndo({ kv, about, parts = () => [], restorable = () => tru
     const what = about(key);
     if (!what) return send();
     const asked = clone(value);
-    const { state, guess } = stateOf(key);
+    // A key that could be created was not there. Reading it would race with the write, and one read too late loses the step.
+    const { state, guess } = opts.create ? { state: NONE, guess: NONE } : stateOf(key);
     if (state instanceof Promise) state.catch(() => {});
     const kept = asked === undefined ? partsOf(key, opts.along) : null; // read before the delete is on its way
     const sent = send();

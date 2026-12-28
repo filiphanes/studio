@@ -286,8 +286,32 @@ export class Kv {
     const q = qos('state');
     // A value is JSON; raw bytes another client stored stay raw bytes when they are edited.
     const { data, encoding } = value instanceof Uint8Array ? encodePayload(value) : { data: encodeJSON(value), encoding: JSON_ENCODING };
-    await session.put(this.wire(key), data, { encoding, timestamp, congestionControl: q.congestionControl, priority: q.priority });
+    const undo = this._hold(key, value, timestamp);
+    try {
+      await session.put(this.wire(key), data, { encoding, timestamp, congestionControl: q.congestionControl, priority: q.priority });
+    } catch (err) {
+      undo();
+      throw err;
+    }
     return { ok: true, revision: revisionOf(timestamp) };
+  }
+
+  /**
+   * A write of our own is in the cache from the moment it is sent. The echo of the write before it, still on its way, is older
+   * then and reports this value: a panel that keeps its records by the watch would otherwise take back what was just typed, and
+   * save the next field on top of that. Our own echo reports it as any other. Returns what takes it out again (it was not sent).
+   */
+  _hold(key, value, timestamp) {
+    const before = this.cache.get(key);
+    const revision = revisionOf(timestamp);
+    if (!this.watched(key) || newerRevision(before?.revision, revision)) return () => {};
+    const entry = { value: structuredClone(value), revision, updated: updatedOf(timestamp) };
+    this.cache.set(key, entry);
+    return () => {
+      if (this.cache.get(key) !== entry) return;
+      if (before) this.cache.set(key, before);
+      else this.cache.delete(key);
+    };
   }
 
   async _remove(key, opts) {

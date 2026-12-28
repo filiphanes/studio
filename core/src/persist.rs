@@ -64,6 +64,8 @@ const ALIVE_EVERY: Duration = Duration::from_secs(3600);
 const ALIVE_FILE: &str = "alive";
 /// How long a hub whose saved state is past the retention window waits for another hub before restoring it anyway.
 const PEER_WAIT: Duration = Duration::from_secs(4);
+/// The storages have taken an older write by then, so a deletion sent again comes after it (`delete_again`).
+const REVIVED_WAIT: Duration = Duration::from_millis(300);
 
 /// A timestamp as the files store it: the NTP64 time (8 bytes, big-endian), then the writer's id (its significant
 /// little-endian bytes, 1 to 16).
@@ -219,6 +221,11 @@ impl Shard {
         self.live_bytes += item.len(key);
         self.live.insert(k.clone(), item);
         Some(k)
+    }
+
+    /// Whether a write is older than the deletion this key has here.
+    fn deleted_since(&self, key: &str, ts: &Timestamp) -> bool {
+        self.live.get(key).is_some_and(|i| i.value.is_none() && i.ts > *ts)
     }
 
     /// Drops the tombstones older than `cutoff`; true when one was dropped.
@@ -572,9 +579,29 @@ impl Persist {
         if !st.shards.contains_key(owner) {
             st.shards.insert(owner.to_string(), Shard::default());
         }
-        if st.shards.get_mut(owner).is_some_and(|shard| shard.set(key, value, ts)) {
+        let Some(shard) = st.shards.get_mut(owner) else { return };
+        let revived = self.replicas.on && value.is_some() && shard.deleted_since(key, &ts);
+        if shard.set(key, value, ts) {
             self.arm(&mut st);
         }
+        if revived {
+            self.delete_again(key.to_string());
+        }
+    }
+
+    /// A replica that was away put back a key that was deleted since. The storage should ignore that, but Zenoh 1.10.2's
+    /// takes an older write while the newer one is not in its replication log yet, up to 10 s (storages_mgt/service.rs
+    /// `guard_cache_if_latest`), and then knows of no deletion any more. So it gets the deletion again, with its own time.
+    fn delete_again(&self, key: String) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(REVIVED_WAIT).await;
+            let deleted = me.st.lock().unwrap().shards.get(owner(&key)).and_then(|s| s.live.get(key.as_str())).filter(|i| i.value.is_none()).map(|i| i.ts);
+            let Some(ts) = deleted else { return }; // written anew meanwhile
+            if let Err(e) = me.kv.delete_at(&key, ts).await {
+                warn!("{key} was deleted, and an older value came back: {e}");
+            }
+        });
     }
 
     /// Schedules a save `every` from now, unless one is already scheduled.
@@ -995,6 +1022,7 @@ mod tests {
         assert_eq!(shard.live["dmx/gm"].value.as_deref(), Some(&b"1"[..]));
         assert!(shard.set("dmx/gm", None, ts(6)));
         assert!(!shard.set("dmx/gm", Some(b"1"), ts(5)), "an older value does not bring a deleted key back");
+        assert!(shard.deleted_since("dmx/gm", &ts(5)) && !shard.deleted_since("dmx/gm", &ts(6)) && !shard.deleted_since("dmx/other", &ts(5)));
         assert!(shard.set("dmx/gm", Some(b"2"), ts(7)), "a newer one does");
     }
 

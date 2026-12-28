@@ -951,7 +951,9 @@ export function mount(el, ctx) {
   visible.observe(root);
 
   // Kernel: channel list (channel/media/<id>); the picker sorts by order, then name.
-  const instanceMap = ctx.kv.map('channel/media/*', () => refreshChannels());
+  // They arrive one at a time: until all are here, a saved channel that is missing is no reason to take another.
+  let channelsReady = false;
+  const instanceMap = ctx.kv.map('channel/media/*', () => channelsReady && refreshChannels());
   const setChannels = (list) => {
     const next = (Array.isArray(list) ? list : [])
       .filter((c) => c && typeof c.id === 'string' && c.id)
@@ -962,8 +964,10 @@ export function mount(el, ctx) {
     else renderGrid();
   };
   const refreshChannels = () => setChannels([...instanceMap].map(([id, rec]) => ({ ...rec, id })));
-  // The channel watch may have replayed before the selector existed.
-  if (channels.val.length) setChannels(channels.val);
+  instanceMap.ready.then(() => {
+    channelsReady = true;
+    refreshChannels();
+  });
 
   async function upload(list) {
     if (!list?.length) return;

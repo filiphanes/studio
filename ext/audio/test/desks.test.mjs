@@ -136,7 +136,7 @@ test('a third desk comes and goes while the show runs; a name alone reconnects n
   await set('audio/monitors/layer/x', { name: 'X', strips: [] });
 
   await bus.kv.delete('channel/audio/monitors');
-  assert.deepEqual([...(await bus.kv.fetchAll('audio/monitors/**')).keys()], [], 'everything of it is gone');
+  await until(async () => (await bus.kv.fetchAll('audio/monitors/**')).size === 0, { ...WAIT, what: 'everything of it to go' }); // the storage may answer before it has deleted
   await refused(set('audio/monitors/ch/1/mute', false), 'not-found');
   await refused(check('audio/monitors/ch/1/mute', false), 'not-found');
   await wait(300);

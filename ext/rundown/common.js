@@ -9,15 +9,16 @@
  */
 import { commandText, contributions, extensionTitle } from '@studio/extensions';
 import { ownText } from '@studio/i18n';
-import { isObj, patchOf, same } from '@studio/util';
+import { isObj, patchOf } from '@studio/util';
 import { commandIdOf, matchKey } from '@studio/keyexpr';
 import { formatDuration, formatRunningTime, parseDuration as parseTime, shortFieldLabel } from '@studio/schema-form';
 import { deref } from '@studio/schema-registry';
 import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
-import { addressKind, isValidAddress, normalizeAction, normalizeList, opOf } from './address.js';
+import { addressKind, isValidAddress, normalizeAction, opOf } from './address.js';
 import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, takesTransition, targetsOfAction } from './cues.js';
 import { isGroup } from './groups.js';
-import { arrange, assemble, cueKey, cueOf, cuePrefix, cueValue, LIST, listKey, listOf, placeIn, split } from './store.js';
+import { arrange, cueKey, cuePrefix, cueValue, listKey, placeIn, split } from './store.js';
+import { rundownKeys } from './watch.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
 export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, takesTransition, targetsOfAction };
@@ -236,51 +237,6 @@ export function cueSelection(ctx) {
   };
 }
 
-/**
- * Every rundown as one record, from its keys (store.js): `fn(lists)` with [{ id, name, …, items: [{ id, order, …cue }] }]
- * by name, whenever a list changes (one watch of `rundown/list/**`). A change that leaves a list as it was (an edit of this station echoing back,
- * already made to the record in place) is not reported, so the rows keep their nodes (focus, scroll). Returns off(),
- * with `ready` once both watches have replayed.
- */
-export function watchRundowns(ctx, fn) {
-  const fields = new Map(); // list id → its own fields
-  const cues = new Map(); // list id → Map(cue id → value)
-  const built = new Map(); // list id → the record last reported
-  const dirty = new Set();
-  const byName = (a, b) => String(a.name ?? a.id).localeCompare(String(b.name ?? b.id), undefined, { numeric: true });
-  const report = () => {
-    let changed = false;
-    for (const id of dirty) {
-      const next = fields.has(id) ? normalizeList(assemble(id, fields.get(id), cues.get(id) ?? [])) : null; // actions in the current shape
-      const cur = built.get(id);
-      if (next ? cur && same(cur, next) : !cur) continue;
-      if (next) built.set(id, next);
-      else built.delete(id);
-      changed = true;
-    }
-    dirty.clear();
-    if (changed) fn([...built.values()].sort(byName));
-  };
-  const onKey = (key, value) => {
-    const list = listOf(key);
-    const cue = list ? null : cueOf(key);
-    const id = list ?? cue?.list;
-    if (!id) return;
-    if (list) value == null ? fields.delete(id) : fields.set(id, value);
-    else {
-      const map = cues.get(id) ?? cues.set(id, new Map()).get(id);
-      if (value == null) map.delete(cue.cue);
-      else map.set(cue.cue, value);
-    }
-    if (!dirty.size) queueMicrotask(report);
-    dirty.add(id);
-  };
-  const watch = ctx.kv.watch(`${LIST}**`, onKey); // the lists and their cues
-  const off = () => watch();
-  off.ready = watch.ready.then(report);
-  return off;
-}
-
 export function rundown(ctx) {
   ctx.ui.injectCss('rundown-panels', CSS);
   // Reads from other extensions (a dynamic schema, an import) are requests to the endpoints they declare.
@@ -357,7 +313,8 @@ export function rundown(ctx) {
   const failed = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
   let queue = Promise.resolve();
   const queued = (fn) => (queue = queue.then(fn).catch(failed));
-  const write = (key, value, opts) => (value === undefined ? ctx.kv.delete(key, opts) : ctx.kv.put(key, value, opts)).catch(failed);
+  const keys = rundownKeys(ctx.kv);
+  const write = (key, value, opts) => keys.write(key, value, opts).catch(failed);
   /** The keys that go with a cue when it is deleted, for the undo (public/undo.js `along`). */
   const subcuesOf = (list, id) => [{ keys: `${cuePrefix(list)}*`, where: { parent: id } }];
   const cues = {
@@ -373,7 +330,7 @@ export function rundown(ctx) {
         if (Array.isArray(cue.actions)) cue.actions = cue.actions.map(normalizeAction); // an older action shape is written in the current one
         const after = fn(cue);
         const patch = after && patchOf(before, after);
-        if (patch) await ctx.kv.put(key, patch, { merge: true });
+        if (patch) await keys.write(key, patch, { merge: true });
       }),
     /** Delete a cue, and a group with its subcues: the owner deletes them. */
     remove: (list, id) => write(cueKey(list, id), undefined, { along: subcuesOf(list, id) }),
@@ -400,7 +357,8 @@ export function rundown(ctx) {
       return place(list, items, cue, at, { merge: true, ...(joins && { patch: { parent } }) });
     },
   };
-  async function place(list, others, cue, at, { patch = {}, ...opts }) {
+  const place = (...args) => keys.hold(() => placeNow(...args)); // the cues numbered again and the cue: one edit
+  async function placeNow(list, others, cue, at, { patch = {}, ...opts }) {
     const { order, moved } = placeIn(others, cue, at);
     cue.order = order; // the local copies too, so the echo leaves the rows as they are
     for (const { id, order: n } of moved) others.find((x) => x.id === id).order = n;
@@ -424,7 +382,7 @@ export function rundown(ctx) {
     request,
     cue: cues,
     list: lists,
-    watch: (fn) => watchRundowns(ctx, fn),
+    watch: keys.watch,
     cues: cueItems,
     /** The cue a dropped payload names (ui-kit's `cueDrop`), or null when it names no cue item. */
     cueFrom: (payload) => cueFromDrop(payload, { items: cueItems.list(), channelOf }),

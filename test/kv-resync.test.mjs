@@ -179,3 +179,39 @@ test('a watch that is inactive from the start is ready once it has been given it
   await until(() => first.seen.length === 3, { what: 'the change' });
   assert.deepEqual(first.seen.at(-1), ['resync/a', 5, false], 'from here on a change is a live one');
 });
+
+test('the echo of an earlier write does not take back the one after it', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  const { kv } = bus;
+  // Echoes come when the test lets them.
+  const echoes = [];
+  const onSample = kv._onSample.bind(kv);
+  kv._onSample = (...args) => echoes.push(args);
+  const seen = [];
+  const map = kv.map('config/resync/*', (_id, value) => seen.push(value));
+  await map.ready;
+  const key = 'config/resync/a';
+  const record = { name: 'iPad', host: '' };
+  await kv.put(key, record);
+  record.host = 'changed later';
+  assert.deepEqual(kv.get(key), { name: 'iPad', host: '' }, 'a copy');
+  await kv.put(key, { name: 'iPad', host: '127.0.0.1' });
+  await until(() => echoes.length === 2, { what: 'both echoes' });
+  onSample(...echoes[0]);
+  assert.equal(map.get('a').host, '127.0.0.1');
+  onSample(...echoes[1]);
+  assert.deepEqual(seen, [{ name: 'iPad', host: '127.0.0.1' }], 'reported once');
+
+  // A write that could not be sent leaves what was there.
+  const put = kv._session.put;
+  kv._session.put = () => Promise.reject(new Error('closed'));
+  await assert.rejects(kv.put(key, { name: 'lost' }), /closed/);
+  kv._session.put = put;
+  assert.equal(kv.get(key).name, 'iPad');
+});
