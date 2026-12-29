@@ -1,5 +1,5 @@
 /**
- * The Logic engine: rules (common.js) evaluated whenever one of their sources changes, and the backend that feeds it
+ * The Logic engine: rules (public/rule.js) evaluated whenever one of their sources changes, and the backend that feeds it
  * the records `logic/rule/<id>`.
  *
  * The engine works on a transport (transport.js in the studio, an in-memory one in the benchmark):
@@ -15,6 +15,9 @@
  *   serve?(key, fn) => () => void                         answers a get on a stream a rule publishes
  *   now?() => ms
  *
+ * A rule that holds (`hold: true`) writes nothing: while its conditions are met it is a playback (`playback/logic/<rule>`,
+ * docs/MESH.md "Held values"), and the owners of its targets work out the values from its sources themselves.
+ *
  * What arrives together is one batch: every rule with a source that changed runs once when it is taken in, and a rule
  * fed by another's target runs in the same batch. A rule that runs more than `maxRunsPerSecond` times a second is
  * stopped as a loop until it is edited.
@@ -28,9 +31,10 @@
  * turn its cause came in.
  */
 import { createRequire } from 'node:module';
-import { compileRule, isOldRule, ruleProblems, valueIn } from './common.js';
+import { compileRule, GIVEN, isOldRule, ruleProblems, valueIn } from '@studio/rule';
 import { fail } from '@studio/codes';
 import { isStateKey } from '@studio/keyexpr';
+import { same as sameRecord } from '@studio/util';
 import { linkRule, ruleKey, RULE_PREFIX } from '@studio/link-rule';
 import { zenohTransport } from './transport.js';
 
@@ -57,7 +61,11 @@ const same = (a, b) => {
   return true;
 };
 
-export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond = 200, onError = (id, err) => console.warn(`[logic:${id}]`, err?.message ?? err) } = {}) {
+/** What a rule holds while its conditions are met. */
+const playbackOf = ({ name, fadeIn = 0, fadeOut = fadeIn, in: sources, then }) => ({ name, band: 'auto', fadeIn, fadeOut, ...(sources && { in: sources }), then });
+
+/** `hold(id, playback)`: what a rule holds from now on, null when nothing. */
+export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond = 200, hold: keep = () => {}, onError = (id, err) => console.warn(`[logic:${id}]`, err?.message ?? err) } = {}) {
   const clock = transport.now ?? (() => performance.now());
   const delay = Math.max(0, Math.floor(Number(debounceMs) || 0));
   const burst = Math.max(1, Math.floor(Number(maxRunsPerSecond) || 200));
@@ -141,6 +149,12 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     const met = plan.met(values);
     const began = met && !rule.met;
     rule.met = met;
+    if (plan.hold) {
+      if (met === rule.holds) return;
+      rule.holds = met;
+      if (met) rule.acted++;
+      return keep(rule.id, met ? rule.playback : null);
+    }
     const counts = message !== undefined || rule.primed;
     rule.primed ||= isPrimed(rule);
     if (!plan.once) {
@@ -238,7 +252,8 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     out.put.release();
   };
 
-  const deleteRule = (id) => {
+  const deleteRule = (id, { by = null } = {}) => {
+    if (!disposed && !(by?.enabled && by.plan.hold)) keep(id, null); // a new version that holds takes over from this one
     const rule = rules.get(id);
     if (!rule) return;
     rules.delete(id);
@@ -274,7 +289,9 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       plan,
       values: plan.sources.map((s) => s.def), // each source's value for this rule: a stream's is that of the message it is at
       readers: [], // { rule, topic, sources }: the keys it reads, and which of its sources (by position) are in each
-      outputs: plan.targets.map(acquireOutput),
+      outputs: plan.hold ? [] : plan.targets.map(acquireOutput),
+      playback: plan.hold ? playbackOf(record) : null,
+      holds: null,
       messages: [], // the stream messages a rule that acts once has still to look at: { reader, value }
       hydrated: false,
       looked: false,
@@ -297,7 +314,7 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
       fill(reader, topic.value);
     }
     if (rule.enabled) for (const out of rule.outputs) hold(out, 1);
-    deleteRule(id); // after the new version has its keys: what both use stays subscribed
+    deleteRule(id, { by: rule }); // after the new version has its keys: what both use stays subscribed
     rules.set(id, rule);
     schedule(rule);
   };
@@ -308,20 +325,21 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     return rule;
   };
 
-  /** What a rule would write now, writing nothing: `given` replaces sources by name or address. */
+  /** What a rule would write now, writing nothing: `given` replaces sources by name or address, and says `under` and `t` of one that holds. */
   const evaluate = (id, given) => {
     const { plan } = ruleOf(id);
     const values = plan.read(current);
     plan.sources.forEach((s, i) => {
       for (const k of [s.path ? `${s.key}#${s.path}` : s.key, s.name]) if (Object.hasOwn(given ?? {}, k)) values[i] = given[k];
     });
-    const writes = plan.writes(values);
+    const writes = plan.hold ? plan.results(values, () => GIVEN.map((name) => given?.[name])) : plan.writes(values);
     return { met: plan.met(values), outputs: plan.targets.map((t, i) => ({ to: t.to, value: writes[i] })).filter((o) => o.value !== undefined) };
   };
 
   /** Write a rule's targets now, whatever its conditions say and also when it is disabled. */
   const run = (id) => {
     const rule = ruleOf(id);
+    if (rule.plan.hold) throw fail('unsupported', `${id} holds its targets while its conditions are met: there is nothing to run`);
     const result = evaluate(id);
     apply(rule, rule.plan.read(current), true);
     return result;
@@ -357,7 +375,15 @@ export async function activate(ctx) {
 
   const transport = zenohTransport({ now: () => ctx.bus.now() });
   const offSession = ctx.onSession((session) => (session ? transport.attach(session) : transport.detach()));
-  const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, onError: (id, err) => report(id, err, 'run') });
+  await ctx.params.start(); // the playbacks that were started before
+  /** What is held already goes on as it is: a restart of this backend is not heard or seen. */
+  const hold = (id, playback) => {
+    const { startedAt, releasedAt, ...now } = ctx.playbacks.get(id) ?? {};
+    const holds = startedAt !== undefined && releasedAt == null;
+    if (playback ? holds && sameRecord(now, playback) : !holds) return;
+    (playback ? ctx.playbacks.start(id, playback) : ctx.playbacks.release(id)).catch((err) => report(id, err, 'write'));
+  };
+  const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, hold, onError: (id, err) => report(id, err, 'run') });
 
   const load = (id, record) => {
     errors.delete(id);
@@ -378,6 +404,11 @@ export async function activate(ctx) {
       if (record.enabled) report(id, err, 'rule');
     }
   };
+  // A rule deleted or switched off while this backend was down holds nothing any more.
+  for (const [id] of ctx.playbacks.entries()) {
+    const rule = ctx.params.get(ruleKey(id));
+    if (!rule?.enabled || !rule.hold) hold(id, null);
+  }
   const offs = [
     transport.sub(`${RULE_PREFIX}*`, (record, key) => load(key.slice(RULE_PREFIX.length), record)),
     transport.serve('logic/@status', () => {

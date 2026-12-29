@@ -1,4 +1,4 @@
-/* commands.c — set/dmx/<key>, dmx/@program and dmx/@command/<id> (see host.h). Show
+/* commands.c — set/dmx/<key>, set/held/dmx/<key>, dmx/@program and dmx/@command/<id> (see host.h). Show
  * files and GDTF import are the dmx-files extension's, not the engine's.
  *
  * A set request (docs/MESH.md "Rule 1") carries the value as its payload
@@ -199,15 +199,17 @@ static void set_request(result_t *r, const char *key, const char *params, const 
 {
     char buf[64];
     if (unknown_param(params, SET_PARAMS, buf, sizeof buf))
-        return fail(r, "unsupported", "dmx/%s: no parameter \"%s\" (one of delete, merge, create, check, lead, startAt)", key, buf);
+        return fail(r, "unsupported", "%s: no parameter \"%s\" (one of delete, merge, create, check, lead, startAt)", key, buf);
     int deleting = param(params, "delete", buf, sizeof buf) != NULL;
     int merge = param(params, "merge", buf, sizeof buf) != NULL;
     int create = param(params, "create", buf, sizeof buf) != NULL;
     int check = param(params, "check", buf, sizeof buf) != NULL;
-    if (deleting && (merge || create)) return fail(r, "invalid", "dmx/%s: delete takes no merge or create", key);
+    if (deleting && (merge || create)) return fail(r, "invalid", "%s: delete takes no merge or create", key);
     char *out = NULL;
     uint64_t rev = 0;
-    const char *code = rec_set(key, deleting ? NULL : (len ? payload : "null"), merge, create, check, &out, &rev, r->message, sizeof r->message);
+    const char *json = deleting ? NULL : (len ? payload : "null");
+    const char *code = !strncmp(key, "held/", 5) ? holds_set(key, json, merge, check || create, &out, &rev, r->message, sizeof r->message)
+                                                 : rec_set(key, json, merge, create, check, &out, &rev, r->message, sizeof r->message);
     if (code) {
         r->code = code;
         free(out);

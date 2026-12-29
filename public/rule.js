@@ -1,11 +1,12 @@
 /**
- * What a Logic rule is, shared by the engine (backend.js) and the panel: its shape, its checks, and compileRule,
- * the one evaluation both use, so the panel's live preview is what the backend does.
+ * What a Logic rule is, shared by its engine (ext/logic/backend.js), its panel and the owners that hold a value
+ * (playback.js): its shape, its checks, and the one evaluation all of them use, so the panel's live preview is what
+ * the backend does.
  *
  *   { name, enabled,
  *     in:   { <name>: "<address>" | ["<address>", <value while there is none>] },
  *     when: { all | any: [ { value: "<name>", is: "<operator>", to } | { formula } ] },      optional
- *     once: true,                                                                            optional
+ *     once: true,  or  hold: true, fadeIn?, fadeOut? (ms)                                    optional
  *     then: [ { to: "<address>", …conversion } ] }
  *
  * An address is `<key>` or `<key>#<field path>` (public/link.js): stored state, a stream (a key with an `@` chunk), or,
@@ -19,11 +20,13 @@
  *   { text: "Verse {index + 1}" }                           a text with formulas in it
  *   { value: … }                                            always the same
  *
- * Without `once`, the targets follow the sources while the conditions hold. With it, they are written once each time
- * the conditions become true (without conditions: each time a source changes).
+ * Without `once`, the targets follow the sources while the conditions are met. With it, they are written once each time
+ * the conditions become true (without conditions: each time a source changes). With `hold` they are held at the values
+ * while the conditions are met, and go back afterwards (playback.js); the formulas then also have `under`, the value a target
+ * has without the rule, and `t`, the seconds since the conditions were met.
  */
-import { keyKind } from '@studio/keyexpr';
-import { fieldAt, parseLink } from '@studio/link';
+import { keyKind } from './keyexpr.js';
+import { fieldAt, parseLink } from './link.js';
 import { compileFormula, compileText, contains, equal, isReserved, order, renameIn, renameInText, round, scale } from './formula.js';
 
 /** A fresh, disabled rule. */
@@ -73,13 +76,20 @@ function addressOf(text, { target = false } = {}) {
   return { ...link, kind };
 }
 
+/** The names a line of a rule that holds has besides its sources. */
+export const GIVEN = ['under', 't'];
+
 const isRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite);
 
-/** What keeps a rule from running: [{ field, key, params }], `key` a locale key, `field` where it is. */
-export function ruleProblems(rule) {
+/**
+ * What keeps a rule from running: [{ field, key, params }], `key` a locale key, `field` where it is. `canHold(key)`: whether
+ * a key can be held, where that is known.
+ */
+export function ruleProblems(rule, { canHold = () => true } = {}) {
   const out = [];
   const add = (field, key, params = {}) => out.push({ field, key: `problem.${key}`, params });
   const names = Object.keys(rule?.in ?? {});
+  const known = rule?.hold ? [...names, ...GIVEN] : names;
   const source = (field, name) => names.includes(name) || add(field, 'source');
   const parses = (field, fn) => {
     try {
@@ -102,17 +112,20 @@ export function ruleProblems(rule) {
   });
   const then = Array.isArray(rule?.then) ? rule.then : [];
   if (!then.length) add('then', 'nothing');
+  if (rule?.hold && rule.once) add('hold', 'holdOnce');
   then.forEach((item, i) => {
     const field = `then.${i}`;
     const target = addressOf(item.to, { target: true });
     if (!target) add(field, 'address');
+    else if (rule.hold && (target.kind !== 'kv' || target.path || !canHold(target.key))) add(field, 'hold');
+    else if (rule.hold && sourceAddresses(rule).some((s) => overlaps(s, item.to))) add(field, 'holdSelf');
     else if (target.kind === 'command' && !rule.once) add(field, 'command');
     const kind = conversionOf(item);
     if (kind === 'copy' || kind === 'scale' || kind === 'table') source(field, item.from);
     if (kind === 'scale' && !(isRange(item.scale?.in) && isRange(item.scale?.out))) add(field, 'scale');
     if (kind === 'table' && !(Array.isArray(item.table) && item.table.length && item.table.every((row) => Array.isArray(row) && row.length === 2))) add(field, 'table');
-    if (kind === 'formula') parses(field, () => compileFormula(item.formula, names));
-    if (kind === 'text') parses(field, () => compileText(item.text, names));
+    if (kind === 'formula') parses(field, () => compileFormula(item.formula, known));
+    if (kind === 'text') parses(field, () => compileText(item.text, known));
   });
   return out;
 }
@@ -128,7 +141,8 @@ function condition(c, names) {
   return (values) => values[at] !== undefined && compare(values[at], c.to);
 }
 
-function conversion(item, names) {
+/** One `then` line as a function of its sources' values, in the order of `names`. */
+export function compileLine(item, names) {
   const at = names.indexOf(item.from);
   switch (conversionOf(item)) {
     case 'scale': {
@@ -177,26 +191,31 @@ export const valueIn = (source, value) => {
   return v === undefined ? source.def : v;
 };
 
+/** A rule's sources, ready to read: [{ name, key, path, fields, kind, hasDefault, def }]; `fields` is the path, split. */
+export const compileSources = (sources) =>
+  Object.entries(sources ?? {}).map(([name, spec]) => {
+    const { address, hasDefault, def } = sourceOf(spec);
+    const at = addressOf(address);
+    return { name, ...at, fields: at?.path ? at.path.split('.') : null, hasDefault, def };
+  });
+
 /**
  * A rule without problems, ready to evaluate. `values` are its sources' values, in the order of `sources`:
  *
- *   sources               [{ name, key, path, fields, kind, hasDefault, def }]; fields: the path, split
+ *   sources               compileSources
  *   read(get)             the values from get(key), the value of a key (undefined: none)
  *   checks(values)        each condition's result; met(values): whether the rule applies
- *   results(values)       what each `then` line gives (undefined: nothing to write)
+ *   results(values, given)   what each `then` line gives (undefined: nothing to write); `given(key)`: the values of GIVEN there,
+ *                         for a rule that holds
  *   targets               [{ to, key, path, kind }]: what is written, and writes(values) the value of each.
  *                         Lines that fill fields of one command are one target: a single call
  */
 export function compileRule(rule) {
   const names = Object.keys(rule.in ?? {});
-  const sources = Object.entries(rule.in ?? {}).map(([name, spec]) => {
-    const { address, hasDefault, def } = sourceOf(spec);
-    const at = addressOf(address);
-    return { name, ...at, fields: at?.path ? at.path.split('.') : null, hasDefault, def };
-  });
+  const sources = compileSources(rule.in);
   const { any, list } = conditionsOf(rule);
   const conditions = list.map((c) => condition(c, names));
-  const lines = rule.then.map((item) => conversion(item, names));
+  const lines = rule.then.map((item) => compileLine(item, rule.hold ? [...names, ...GIVEN] : names));
   const targets = [];
   const parts = []; // target → [{ line, path }]
   rule.then.forEach((item, i) => {
@@ -210,13 +229,14 @@ export function compileRule(rule) {
   const writers = parts.map(valueOf);
   return {
     once: !!rule.once,
+    hold: !!rule.hold,
     conditional: conditions.length > 0,
     sources,
     targets,
     read: (get) => sources.map((s) => valueIn(s, get(s.key))),
     checks: (values) => conditions.map((test) => test(values)),
     met: (values) => (any && conditions.length ? conditions.some((test) => test(values)) : conditions.every((test) => test(values))),
-    results: (values) => lines.map((line) => line(values)),
+    results: (values, given = () => []) => lines.map((line, i) => line(rule.hold ? [...values, ...given(rule.then[i].to)] : values)),
     writes: (values) => writers.map((write) => write(values)),
   };
 }

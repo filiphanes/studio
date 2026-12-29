@@ -142,6 +142,30 @@ test(
     await page.eval(`(() => { const t = document.querySelector('.px [data-inspector-record^="playout/input/"] textarea[id$="-text"]'); t.value = 'Hello & <world>\\nsecond line'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(textInput.key))?.text === 'Hello & <world>\nsecond line', { timeout: 5000, what: 'the text write' });
 
+    // ── an AES67 input: the kind's schema defaults, and its fields show only on it ──
+    await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'AES67')`), { timeout: 10_000, what: 'the AES67 input item' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'AES67').click()`);
+    const aesInput = await until(async () => {
+      for (const key of await bus.kv.keys('playout/input/**')) {
+        const rec = await bus.kv.fetch(key);
+        if (rec?.kind === 'aes67') return { key, rec };
+      }
+      return null;
+    }, { timeout: 10_000, what: 'the aes67 input record' });
+    assert.equal(aesInput.rec.name, 'AES67 1');
+    assert.equal(aesInput.rec.address, '239.69.1.1');
+    assert.equal(aesInput.rec.port, 5004);
+    assert.equal(aesInput.rec.encoding, 'L24');
+    assert.equal(aesInput.rec.channels, 2);
+    assert.equal(aesInput.rec.sampleRate, 48000);
+    assert.equal(aesInput.rec.payload, 96);
+    assert.equal(aesInput.rec.latency, 10);
+    const aesFields = await shown();
+    for (const id of ['address', 'port', 'encoding', 'channels', 'sampleRate', 'payload', 'latency']) assert.ok(aesFields.includes(id), `an AES67 input shows ${id}: ${aesFields}`);
+    for (const id of ['uri', 'pipeline', 'device', 'color', 'text', 'passphrase']) assert.ok(!aesFields.includes(id), `an AES67 input hides ${id}: ${aesFields}`);
+
     // ── an extension output page as an input: the OGraf renderer through the Add menu ──
     await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
@@ -295,6 +319,27 @@ test(
     // A monitor plugged in later reaches the open form.
     await engine(screens('Built-in', 'Projector'));
     await until(() => page.eval(`${form}.textContent.includes('Projector')`), { what: 'the new monitor' });
+
+    // The switch that opens the window is made from the declared `on`: on at once, off by a second click.
+    const on = `document.querySelector('.px [data-inspector-live="playout/main/output/screen-1"] [data-live="on"] .sc-btn')`;
+    const written = (value) => until(async () => (await bus.kv.fetch('playout/main/output/screen-1/on')) === value, { what: `the output ${value ? 'on' : 'off'}` });
+    const lit = (value) => until(() => page.eval(`${on}.getAttribute('aria-pressed') === '${value}'`), { what: `the switch ${value ? 'lit' : 'dark'}` });
+    assert.equal(await page.eval(`${on}.textContent`), 'On');
+    await lit(false);
+    await page.shot('screen-output-off');
+    await page.eval(`${on}.click()`);
+    await written(true);
+    await lit(true);
+    await page.shot('screen-output-on');
+    await page.eval(`${on}.click()`);
+    await wait(300);
+    assert.equal(await bus.kv.fetch('playout/main/output/screen-1/on'), true, 'one click leaves the window open');
+    await page.key('Escape');
+    await page.confirm(on);
+    await written(false);
+    await lit(false);
+    await bus.kv.put('playout/main/output/screen-1/on', true); // from another station
+    await lit(true);
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
   },
 );

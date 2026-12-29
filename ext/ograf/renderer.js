@@ -67,6 +67,7 @@ let frameRate = 60;
 let renderType = 'realtime';
 // The hub clock (bus.now) once the page is connected; a thumbnail render has none and keeps the graphic's own.
 let hubClock = null;
+let mediaFollows = null; // (inst, el) → whether this page starts that clip, in step with its media channel
 
 /** Fit the stage into the window (1:1 when the browser source has the renderer's size). */
 function fit() {
@@ -128,6 +129,7 @@ function createInstance(l, info, { autoplay }) {
       const res = asResult(await inst.el.load({ data: structuredClone(l.data ?? {}), renderType, renderCharacteristics: characteristics() }));
       // Graphics of this runtime read the hub clock, so a timed graphic counts from the same moment in every window.
       if (hubClock && typeof inst.el.clock === 'function') inst.el.clock = hubClock;
+      if (mediaFollows && typeof inst.el.follows === 'function') inst.el.follows = (el) => mediaFollows(inst, el);
       // A page that opens late lands on the step and its origin (a timed graphic computes where it has got to since).
       const timing = l.stepAt ? { v_timing: { atEpoch: l.stepAt } } : {};
       if (autoplay && renderType === 'realtime' && l.playing) await inst.el.playAction(l.step == null ? { goto: 0, skipAnimation: true } : { goto: l.step, skipAnimation: true, ...timing });
@@ -257,7 +259,7 @@ if (thumbId) {
       const wasPlaying = inst.playing === true;
       inst.playing = !!l.playing;
       // Shown again after a stop/hide: its element is stale, so treat the next frame like a
-      // freshly joined window instead of waiting for a rate nudge to close the gap.
+      // freshly joined window, which seeks once.
       if (!wasPlaying && inst.playing) inst.follower?.reset();
       // The link row keeps its identity while the source's links are unchanged (state.js assembler).
       const linkRow = next?.links?.[l.key] ?? null;
@@ -298,6 +300,8 @@ if (thumbId) {
       } catch (err) {
         console.error(`[ograf] ${method} failed`, err);
         return thrown(err);
+      } finally {
+        requestSync(); // a file may have come or gone
       }
     });
     inst.chain = run.catch(() => {});
@@ -308,13 +312,36 @@ if (thumbId) {
   // A timed transport stores the moment playback began, not a stream of elapsed reports. Every page
   // derives the same position from that origin and the hub clock, so two windows and a fresh page
   // converge without feedback. The per-element state machine lives in public/media-follower.js:
-  // this loop only snapshots the element, steps its follower and applies the actions. A target
-  // command gets one seek; smaller drift is smoothed with a small playbackRate nudge; a held item
-  // is frozen on its frame. It never seeks per frame or forces play.
+  // this loop only snapshots the element, steps its follower and applies the actions. It starts the
+  // clips too, each cued on its frame and played ahead by what this browser needs to start one; a clip
+  // that plays is left alone, never sped up or slowed down; a held item is frozen on its frame.
   const mediaLive = new Map(); // live record key → record
   const liveOffs = new Map(); // live record key → kv.watch unsubscribe
   let syncRaf = 0;
   let syncRetry = 0;
+  // How long this browser takes from play() to a moving clip (ms): the middle one of its last starts, so that one slow
+  // start does not spoil the next. Kept for the pages after this one.
+  const LATENCY_KEY = 'ograf.mediaStartLatency';
+  const STARTS_KEPT = 7;
+  let starts = [];
+  try {
+    starts = (JSON.parse(localStorage.getItem(LATENCY_KEY)) ?? []).filter(Number.isFinite).slice(-STARTS_KEPT);
+  } catch {
+    /* no storage: learned again */
+  }
+  const startLatency = () => {
+    const of = starts.length < 3 ? [...starts, 20] : [...starts]; // the first start of a page is often a slow one
+    return of.sort((a, b) => a - b)[(of.length - 1) >> 1];
+  };
+  function learned(ms) {
+    starts = [...starts, Math.round(ms * 10) / 10].slice(-STARTS_KEPT);
+    try {
+      localStorage.setItem(LATENCY_KEY, JSON.stringify(starts));
+    } catch {
+      /* no storage */
+    }
+  }
+  const FOLLOW_WAIT = 1500; // ms a clip waits for its channel's record before it starts without it
 
   /** The live record whose file feeds a source (a `<ext>/<ch>/live#file` link), or null. */
   function mediaLiveOf(links) {
@@ -361,6 +388,27 @@ if (thumbId) {
     return inst.follower;
   }
 
+  /** Whether an element plays the file of the channel's record: the two arrive one after the other. */
+  function playsFile(inst, el, live) {
+    const src = el.getAttribute('src') || el.src || '';
+    const file = inst.el?.url?.(live.file) ?? live.file;
+    return src === file || new URL(src, location.href).href === new URL(file, location.href).href;
+  }
+  const isImage = (live) => (live.itemKind ?? mediaKindOfFile(live.file)) === 'image';
+  /** What a graphic asks before it starts a clip (`el`, or null: the one that comes): true, this page starts it. */
+  mediaFollows = (inst, el) => {
+    if (!inst.liveKey || document.hidden || renderType === 'non-realtime') return false; // a hidden page has no frames to follow with
+    const live = mediaLive.get(inst.liveKey);
+    if (live?.file && isImage(live) && (!el || playsFile(inst, el, live))) return false;
+    if (!el) return !!live?.file;
+    setTimeout(() => {
+      const now = mediaLive.get(inst.liveKey);
+      if (instances.get(inst.id) === inst && inst.playing && inst.el?.mediaEl?.() === el && el.paused && !(now?.file && playsFile(inst, el, now))) playMedia(el);
+    }, FOLLOW_WAIT);
+    requestSync();
+    return true;
+  };
+
   /** Snapshot the element, step its follower, apply the actions. */
   function syncFrame(inst, el, live, now) {
     const at = performance.now();
@@ -369,6 +417,7 @@ if (thumbId) {
       now,
       at,
       frameRate,
+      latency: startLatency(),
       media: {
         src: el.getAttribute('src') || el.src || '',
         currentTime: el.currentTime,
@@ -382,13 +431,21 @@ if (thumbId) {
     if (actions.pause && !el.paused) {
       try { el.pause(); } catch { /* ignore */ }
     }
-    if (actions.seek != null && Math.abs(el.currentTime - actions.seek) >= 0.001) {
+    if (actions.seek != null) {
       try { el.currentTime = actions.seek; } catch { /* not seekable yet */ }
     }
     if (actions.rate != null && Math.abs(el.playbackRate - actions.rate) >= 0.0005) {
       try { el.playbackRate = actions.rate; } catch { /* ignore */ }
     }
-    if (actions.play) playMedia(el);
+    if (actions.learned != null) learned(actions.learned);
+    if (actions.play) {
+      const { follower } = inst;
+      const go = () => {
+        if (inst.playing && inst.follower === follower && inst.followerEl === el && !follower.held && !follower.cue && el.paused) playMedia(el);
+      };
+      if (actions.playIn > 1) setTimeout(go, actions.playIn);
+      else go();
+    }
     if (actions.retry) requestSync(300);
     return actions.active;
   }
@@ -402,10 +459,16 @@ if (thumbId) {
       if (!inst.liveKey || inst.playing !== true) continue;
       const live = mediaLive.get(inst.liveKey);
       if (!live?.file) continue;
-      if ((live.itemKind ?? mediaKindOfFile(live.file)) === 'image') continue;
+      if (isImage(live)) continue;
       const el = mediaElement(inst);
       if (!el || el.readyState < 1) {
-        waiting = true; // metadata not in yet; retry shortly
+        // Metadata not in yet: soon, for a clip that is due.
+        if (el && now - live.startedAt < 5000) playing = true;
+        else waiting = true;
+        continue;
+      }
+      if (!playsFile(inst, el, live)) {
+        waiting = true;
         continue;
       }
       if (syncFrame(inst, el, live, now)) playing = true;
@@ -430,7 +493,13 @@ if (thumbId) {
     });
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) requestSync();
+    if (!document.hidden) return requestSync();
+    // No frames any more: a clip that waits for its start gets it now.
+    for (const inst of instances.values()) {
+      if (!inst.follower?.cue || !inst.playing) continue;
+      inst.follower.cue = null;
+      playMedia(inst.followerEl);
+    }
   });
 
   let chain = Promise.resolve();

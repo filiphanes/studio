@@ -19,7 +19,7 @@ import { byOrder, engineBanner, freeId, freeSrtPort, kindLabel, inputStateLabel,
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
-const INPUT_KINDS = ['color', 'text', 'stream', 'device', 'decklink', 'custom'];
+const INPUT_KINDS = ['color', 'text', 'stream', 'aes67', 'device', 'decklink', 'custom'];
 
 const CSS = `
 .pi { position:relative; }
@@ -180,6 +180,8 @@ export function mount(container, ctx) {
     if (kind === 'color') return { color: '#ff0000' };
     if (kind === 'text') return { text: name, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
     if (kind === 'stream') return { uri: `srt://0.0.0.0:${freeSrtPort(values().map((rec) => rec?.uri), 9000)}` };
+    // The AES67 fields' defaults come from the manifest schema; a 10 ms RTP jitter buffer is the live starting point.
+    if (kind === 'aes67') return { latency: 10 };
     // A custom input is a gst-launch bin description the operator edits; start from the draft the pipeline
     // templates define (../pipelines.js), so the panel and the server builders share one value.
     if (kind === 'custom') {

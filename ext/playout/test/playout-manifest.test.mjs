@@ -258,6 +258,15 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.match(inWrite(input({ uri: 'ndi://' }))?.message, /needs a name/);
   assert.match(inWrite(input({ uri: 'ndi://x', bandwidth: 101 }))?.message, /bandwidth/);
   assert.match(inWrite(input({ kind: 'decklink', audioChannels: 4 }))?.message, /audioChannels/);
+  const aes = { name: 'AES', order: 1, kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 10, multicastIface: 'en0', audio: { gain: 0, delay: 0 } };
+  assert.equal(inWrite(aes), null);
+  assert.match(inWrite({ ...aes, address: 'not-an-ip' })?.message, /address/);
+  assert.match(inWrite({ ...aes, port: 70000 })?.message, /port/);
+  assert.match(inWrite({ ...aes, encoding: 'L32' })?.message, /encoding/);
+  assert.match(inWrite({ ...aes, channels: 33 })?.message, /channels/);
+  assert.match(inWrite({ ...aes, sampleRate: 32000 })?.message, /sampleRate/);
+  assert.match(inWrite({ ...aes, payload: 95 })?.message, /payload/);
+  assert.match(inWrite({ ...aes, multicastIface: 'en0 en1' })?.message, /multicastIface/);
 });
 
 test('channels: main is seeded and validates', () => {

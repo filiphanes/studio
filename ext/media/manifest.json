@@ -2,15 +2,28 @@
   "id": "media",
   "name": "Media",
   "version": "1.0.0",
-  "description": "Media channels: user-named players that switch images and videos, with a playback timeline and transport controls. The panel is independent of OGraf; any OGraf source linked to a channel consumes its live values.",
+  "description": "Media channels: user-named players that switch images and videos, with a playback timeline and transport controls in the Player panel. Their files, playlists and downloads from YouTube are in the Library. Independent of OGraf; any OGraf source linked to a channel consumes its live values.",
   "i18n": {
     "sk": {
       "name": "Médiá",
-      "description": "Mediálne kanály: používateľom pomenované prehrávače na prepínanie obrázkov a videí s časovou osou a ovládaním prehrávania. Panel je nezávislý od OGraf; hodnoty kanála preberajú zdroje OGraf, ktoré sú naň prepojené."
+      "description": "Mediálne kanály: používateľom pomenované prehrávače na prepínanie obrázkov a videí s časovou osou a ovládaním prehrávania v paneli Prehrávač. Ich súbory, playlisty a sťahovanie z YouTube sú v Knižnici. Nezávislé od OGraf; hodnoty kanála preberajú zdroje OGraf, ktoré sú naň prepojené."
     }
   },
   "author": "Studio",
   "contributes": {
+    "shell.library": {
+      "media": {
+        "icon": "media",
+        "module": "library-media.js",
+        "order": 20
+      },
+      "online": {
+        "icon": "headphones",
+        "module": "library-online.js",
+        "onEnter": true,
+        "order": 90
+      }
+    },
     "rundown.cue": {
       "media": {
         "icon": "media",
@@ -21,15 +34,29 @@
         "show": "file",
         "duration": "media",
         "required": true,
-        "files": { "in": "ograf", "folder": "media" },
+        "files": {
+          "in": "ograf",
+          "folder": "media"
+        },
         "running": {
           "on": "media/{channel}/live#visible",
           "content": "media/{channel}/live#file",
           "clock": "media/{channel}/live",
-          "stop": { "address": "media/@command/stop", "value": { "channel": "{channel}" } },
+          "stop": {
+            "address": "media/@command/stop",
+            "value": {
+              "channel": "{channel}"
+            }
+          },
           "pause": "media/{channel}/paused"
         },
-        "transition": { "address": "media/@command/take", "value": { "channel": "{channel}", "file": "{value}" } }
+        "transition": {
+          "address": "media/@command/take",
+          "value": {
+            "channel": "{channel}",
+            "file": "{value}"
+          }
+        }
       }
     }
   },
@@ -88,10 +115,12 @@
     "media/*/blank": {
       "type": "boolean",
       "titleKey": "schemas.blank",
-      "descriptionKey": "schemas.blank.description"
+      "descriptionKey": "schemas.blank.description",
+      "hold": true
     },
     "media/*/position": {
       "type": "number",
+      "x-ui": { "live": false },
       "minimum": 0,
       "titleKey": "schemas.position",
       "descriptionKey": "schemas.position.description"
@@ -100,13 +129,32 @@
       "type": "boolean",
       "titleKey": "schemas.loop"
     },
+    "media/*/stream": {
+      "type": "string",
+      "enum": [
+        "audio_video",
+        "video",
+        "audio"
+      ],
+      "default": "audio_video",
+      "titleKey": "schemas.stream",
+      "descriptionKey": "schemas.stream.description",
+      "x-ui": {
+        "labels": {
+          "audio_video": "stream.audio_video",
+          "video": "stream.video",
+          "audio": "stream.audio"
+        }
+      }
+    },
     "media/*/volume": {
       "type": "number",
       "minimum": 0,
       "maximum": 100,
       "titleKey": "schemas.volume",
       "descriptionKey": "schemas.volume.description",
-      "default": 100
+      "default": 100,
+      "hold": true
     },
     "media/*/speed": {
       "type": "number",
@@ -130,6 +178,7 @@
     },
     "media/*/duration": {
       "type": "number",
+      "x-ui": { "live": false },
       "minimum": 0,
       "titleKey": "schemas.duration",
       "descriptionKey": "schemas.duration.description"
@@ -200,6 +249,22 @@
             "link": true
           }
         },
+        "stream": {
+          "type": "string",
+          "enum": [
+            "audio_video",
+            "video",
+            "audio"
+          ],
+          "titleKey": "schemas.stream",
+          "x-ui": {
+            "labels": {
+              "audio_video": "stream.audio_video",
+              "video": "stream.video",
+              "audio": "stream.audio"
+            }
+          }
+        },
         "volume": {
           "type": "number",
           "minimum": 0,
@@ -230,16 +295,111 @@
           "type": "boolean"
         }
       }
+    },
+    "media/job/*": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.job",
+      "descriptionKey": "schemas.job.description",
+      "required": [
+        "id",
+        "itemId",
+        "format",
+        "title",
+        "status",
+        "progress",
+        "stage",
+        "error",
+        "file",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "error"
+          ]
+        },
+        "progress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "downloading",
+            "processing",
+            "uploading",
+            "done",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "file": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "number",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     }
   },
   "config": {
+    "startDelayMs": 150,
     "channels": [
       {
         "id": "program",
         "name": "Program",
         "kind": "any"
       }
-    ]
+    ],
+    "ytDlp": "",
+    "ffmpeg": "",
+    "maxItems": 100,
+    "searchLimit": 12,
+    "maxJobs": 50,
+    "maxConcurrent": 1,
+    "timeoutMs": 20000,
+    "downloadTimeoutMs": 900000,
+    "uploadTimeoutMs": 600000,
+    "maxFileMb": 2048,
+    "videoHeight": 720
   },
   "$defs": {
     "transition": {
@@ -289,6 +449,140 @@
           }
         }
       }
+    },
+    "localFile": {
+      "type": "object",
+      "titleKey": "schemas.localFile",
+      "descriptionKey": "schemas.localFile.description",
+      "required": [
+        "file",
+        "name"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "titleKey": "schemas.source",
+      "descriptionKey": "schemas.source.description",
+      "required": [
+        "query",
+        "url",
+        "kind",
+        "title",
+        "subtitle",
+        "thumbnail",
+        "updatedAt",
+        "items"
+      ],
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "playlist",
+            "video",
+            "search"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "thumbnail": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedAt": {
+          "type": "number",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "id",
+              "title",
+              "artist",
+              "durationMs",
+              "thumbnail",
+              "pageUrl",
+              "live",
+              "formats"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "id": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "artist": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "thumbnail": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "pageUrl": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "live": {
+                "type": "boolean"
+              },
+              "formats": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "audio": {
+                    "$ref": "#/$defs/localFile"
+                  },
+                  "video": {
+                    "$ref": "#/$defs/localFile"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "commands": {
@@ -340,7 +634,90 @@
     },
     "restart": {
       "input": {
+        "x-ui": { "for": "channel/media/{channel}", "icon": "skipBack" },
         "$ref": "#/$defs/channelArg"
+      }
+    },
+    "resolve": {
+      "titleKey": "commands.resolve",
+      "descriptionKey": "commands.resolve.description",
+      "input": {
+        "type": "object",
+        "required": [
+          "input"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "search": {
+      "titleKey": "commands.search",
+      "descriptionKey": "commands.search.description",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "download": {
+      "titleKey": "commands.download",
+      "descriptionKey": "commands.download.description",
+      "input": {
+        "type": "object",
+        "required": [
+          "url",
+          "format"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "audio",
+              "video"
+            ]
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 144,
+            "maximum": 2160,
+            "titleKey": "schemas.download.height"
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "string"
       }
     }
   },

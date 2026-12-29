@@ -11,9 +11,9 @@ export const role = 'configure';
 
 import { idFrom } from '@studio/keyexpr';
 import { CSS } from '../style.js';
-import { ruleBuilder } from '../builder.js';
-import { emptyRule, feedsItself, isOldRule, ruleProblems, sourceAddresses, targetAddresses } from '../common.js';
-import { FUNCTION_NAMES } from '../formula.js';
+import { ruleBuilder, ruleProblems } from '../builder.js';
+import { emptyRule, feedsItself, isOldRule, sourceAddresses, targetAddresses } from '@studio/rule';
+import { FUNCTION_NAMES } from '@studio/formula';
 import { REVEAL_CHANNEL, ruleKey } from '@studio/link-rule';
 
 const SAVE_MS = 450;
@@ -62,6 +62,9 @@ export function mount(el, ctx) {
   const currentStatus = (id = openId) => (id ? statuses[id] : null);
   const isOnline = () => ctx.backend.online;
   const canSave = () => !!draft && !isOldRule(draft) && !!draft.name?.trim() && (!draft.enabled || ruleProblems(draft).length === 0);
+
+  /** Whether a rule holds its targets: it is there while its conditions are met, so there is nothing to run by hand. */
+  const holds = (id) => !!(id === openId && draft ? draft : rules.get(id))?.hold;
 
   // ── small status helpers ────────────────────────────────────────────
   const statusInfo = (id) => {
@@ -319,6 +322,7 @@ export function mount(el, ctx) {
     if (view.flowEl) put(view.flowEl, 'textContent', flowOf(source));
     view.root.classList.toggle('off', !source.enabled);
     toggleClass(view.enBtn, source.enabled);
+    put(view.run, 'hidden', holds(id));
     put(view.enBtn, 'ariaPressed', String(!!source.enabled));
     put(view.enBtn, 'title', t(source.enabled ? 'disable' : 'enable'));
     const info = rowStatus(id);
@@ -388,6 +392,7 @@ export function mount(el, ctx) {
       );
     }
     const run = ctx.ui.Btn({ class: 'lg-run', size: 'sm', icon: 'play', label: t('run'), title: t('runTitle'), onClick: () => runRule(id) });
+    run.hidden = holds(id);
     const actions = div(
       { class: 'lg-acts' },
       ctx.ui.IconBtn({ class: 'lg-act', icon: 'copy', title: t('duplicate'), onClick: () => duplicate(id) }),
@@ -400,7 +405,7 @@ export function mount(el, ctx) {
       e.target.closest?.('input, textarea')
         ? [] // the name field keeps the browser's own menu (copy, paste)
         : [
-            { icon: 'play', label: t('run'), onClick: () => runRule(id) },
+            ...(holds(id) ? [] : [{ icon: 'play', label: t('run'), onClick: () => runRule(id) }]),
             { icon: isOpen ? 'chevronDown' : 'chevronRight', label: t(isOpen ? 'collapse' : 'open'), onClick: () => toggleOpen(id) },
             { icon: 'dot', label: t((id === openId && draft ? draft : rules.get(id))?.enabled ? 'disable' : 'enable'), onClick: () => toggleEnabled(id) },
             { icon: 'copy', label: t('duplicate'), onClick: () => duplicate(id) },
@@ -410,7 +415,7 @@ export function mount(el, ctx) {
     );
     const body = div({ class: 'lg-fn-body', id: `lg-body-${id}`, hidden: !isOpen });
     root.append(head, body);
-    rowViews.set(id, { root, nameEl, flowEl, nameInput, statusEl: status, enBtn: en, body });
+    rowViews.set(id, { root, nameEl, flowEl, nameInput, statusEl: status, enBtn: en, run, body });
     if (isOpen) buildEditor(body);
     return root;
   };

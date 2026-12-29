@@ -42,6 +42,7 @@ Studio can run a whole live venue by itself: sound, screens, stream and light, f
 | It is… | Use | Example |
 | --- | --- | --- |
 | a change of state | a **parameter**: a key only its owner writes. Any client asks with a `set/<key>` request (`kv.put`), and every applied request is a take | `lyrics/index` |
+| a value for as long as something lasts | a **playback**: it covers what is there, and that comes back ([docs/MESH.md](docs/MESH.md#held-values)) | a cue that takes the music down |
 | a value the owner derives | a **read-only property** (`readOnly` in the schema) | `lyrics/live` |
 | a unit operators create | a **channel** record `channel/<ext>/<id>` | media channels, OGraf renderers, desks |
 | a relative or compound change | a **command**: a query on `<ext>/@command/<id>`, declared in the manifest, served by the backend | NEXT, BLACKOUT |
@@ -52,7 +53,8 @@ Studio can run a whole live venue by itself: sound, screens, stream and light, f
 
 - **State is the source of truth; commands only change it.** Whatever changes what the audience sees ends in KV, so a station that connects later sees the same. Panels render from KV, never from a mirror of their own. `ctx.state` holds only how a panel looks at the show (its channel, its view). It is part of the layout, so every station shares it, and that is meant.
 - **The key is the unit of atomic change.** Values that change together are one record; everything else has its own key. Edit part of a record with `kv.put(…, { merge: true })`; there is no compare-and-set.
-- **One writer per key.** Only the owner writes `<ext>/…` and `channel/<ext>/…`. It validates each request, applies it, writes and replies, or refuses with a code of `public/codes.js` and writes nothing. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) are put directly, and the last write wins. Never write another node's key with `kv.write`.
+- **One writer per key.** Only the owner writes `<ext>/…` and `channel/<ext>/…`. It validates each request, applies it, writes and replies, or refuses with a code of `public/codes.js` and writes nothing. `held/<key>` belongs to the owner of `<key>`, `playback/<ext>/…` to who starts it. Documents (`layout`, `keymap`, `config`, `timer`, `palette`, `ext`) are put directly, and the last write wins. Never write another node's key with `kv.write`.
+- **What is meant to go back is held, not set and set again.** `"hold"` in the manifest lets cues and rules do it, and the SDK does the rest. Never keep an "old value" to restore in an extension.
 - **A fault is found before GO.** A parameter that can name something missing (a file, a channel, a graphic) refuses it in the `check` of `ctx.params.on`; a fault of a machine or device is a `rundown.check` contribution. The Rundown's show check asks for both.
 - **A key is state** unless it has an `@` chunk or a bus root (`set/`, `event/`, `svc/`, `hub/`…). Watch a domain (`lyrics/**`), never `**`.
 - **The manifest schema is the declaration.** Requests are checked against it, and forms, the Inspector and the cue editor are built from it. Never hard-code a record's shape in a panel when the extension can declare it.

@@ -118,6 +118,14 @@ test('a media input takes the channel’s live file, freezes a still and keeps a
   const audio = inputProducer('playback', input, MAC, [], { ...OPTS, live: { file: 'ograf/media/track.mp3', itemKind: 'audio' } })[0].value;
   assert.equal(audio.has_video, false);
   assert.equal(audio.has_audio, true);
+  const only = (stream, more) => inputProducer('playback', input, MAC, [], { ...OPTS, live: { ...live, stream }, ...more })[0].value;
+  const picture = only('video');
+  assert.deepEqual([picture.has_video, picture.has_audio], [true, false]);
+  assert.match(picture.pipeline, /src\. ! audio\/x-raw\(ANY\) ! fakesink/, 'something takes the sound');
+  assert.equal(only('video', { hasAudio: false }).pipeline, video.pipeline, 'a silent clip has none to take');
+  const sound = only('audio');
+  assert.deepEqual([sound.has_video, sound.has_audio], [false, true]);
+  assert.match(sound.pipeline, /src\. ! video\/x-raw\(ANY\) ! fakesink/);
   const blank = inputProducer('playback', input, MAC, [], { ...OPTS, live: { file: 'ograf/media/still.png', itemKind: 'image', blank: true } })[0].value;
   assert.match(blank.pipeline, /videotestsrc .*pattern="?solid-color"?/);
   assert.equal(blank.has_audio, false);
@@ -183,6 +191,42 @@ test('a text input record is checked before a graph is built', () => {
   assert.match(inputRecordProblem({ kind: 'text', color: 'red' }), /color/);
 });
 
+test('an aes67 input is an audio producer receiving RTP PCM through the jitter buffer, with its channel count', () => {
+  const RTP = { ...MAC, elements: { ...MAC.elements, udpsrc: true, rtpjitterbuffer: true, rtpL16depay: true, rtpL24depay: true } };
+  const spec = inputProducer('stream1', {
+    kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 16, multicastIface: 'en0',
+  }, RTP, [], OPTS)[0].value;
+  assert.equal(spec.id, 'in=stream1');
+  assert.equal(spec.has_video, false);
+  assert.equal(spec.has_audio, true);
+  assert.equal(spec.audio_channels, 8);
+  assert.equal(
+    spec.pipeline,
+    'udpsrc address="239.69.1.1" port=5004 multicast-iface="en0" caps="application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,encoding-params=(string)8,channels=8,payload=96" ! rtpjitterbuffer latency=16 mode="slave" drop-on-latency=true ! rtpL24depay',
+  );
+  const l16 = inputProducer('l16', { kind: 'aes67', address: '0.0.0.0', port: 5006, encoding: 'L16', channels: 2, sampleRate: 44100, payload: 97, latency: 5 }, RTP, [], OPTS)[0].value;
+  assert.equal(l16.audio_channels, 2);
+  assert.match(l16.pipeline, /^udpsrc address="0\.0\.0\.0" port=5006 caps="application\/x-rtp,media=audio,clock-rate=44100,encoding-name=L16,encoding-params=\(string\)2,channels=2,payload=97" ! rtpjitterbuffer latency=5 mode="slave" drop-on-latency=true ! rtpL16depay$/);
+  const defaults = inputProducer('defaults', { kind: 'aes67' }, RTP, [], OPTS)[0].value;
+  assert.match(defaults.pipeline, /^udpsrc address="239\.69\.1\.1" port=5004 caps="application\/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,encoding-params=\(string\)2,channels=2,payload=96" ! rtpjitterbuffer latency=10 /);
+  // A machine without the RTP pieces reports what to install instead of failing in the engine.
+  assert.throws(
+    () => inputProducer('aes', { kind: 'aes67' }, { ...MAC, elements: {} }, [], OPTS),
+    (err) => err.code === 'unavailable' && err.runtime === 'aes67-runtime' && /rtpL24depay/.test(err.message),
+  );
+  assert.equal(inputRecordProblem({ kind: 'aes67' }), null);
+  for (const [bad, why] of [
+    [{ address: '239.69.1.999' }, /IPv4/],
+    [{ port: 0 }, /port/],
+    [{ encoding: 'L32' }, /encoding/],
+    [{ channels: 33 }, /channels/],
+    [{ sampleRate: 32000 }, /sample rate/],
+    [{ payload: 95 }, /payload/],
+    [{ latency: -1 }, /latency/],
+    [{ multicastIface: 'en0 en1' }, /multicastIface/],
+  ]) assert.match(inputRecordProblem({ kind: 'aes67', ...bad }), why, JSON.stringify(bad));
+});
+
 test('ndi and decklink producers keep their stream modes and refuse a missing runtime', () => {
   const FULL = { ...MAC, elements: { ...MAC.elements, ndisrc: true, ndisrcdemux: true, ndisink: true, ndisinkcombiner: true, decklinkvideosrc: true, decklinkaudiosrc: true, decklinkvideosink: true, decklinkaudiosink: true } };
   const ndi = inputProducer('cam', { kind: 'stream', uri: 'ndi://HOST (Camera)', bandwidth: 100 }, FULL, [], OPTS)[0].value;
@@ -198,10 +242,12 @@ test('ndi and decklink producers keep their stream modes and refuse a missing ru
 });
 
 test('what a node can run is what its engine reports: the add menus mark a kind whose runtime is missing', () => {
-  const FULL = { elements: { ndisrc: true, ndisrcdemux: true, ndisink: true, decklinkvideosrc: true, decklinkvideosink: true, textrender: true, glimagesink: true } };
+  const FULL = { elements: { ndisrc: true, ndisrcdemux: true, ndisink: true, decklinkvideosrc: true, decklinkvideosink: true, textrender: true, glimagesink: true, udpsrc: true, rtpjitterbuffer: true, rtpL16depay: true, rtpL24depay: true } };
   for (const side of ['input', 'output']) for (const kind of ['ndi', 'decklink', 'text', 'screen', 'srt']) assert.deepEqual(missingFactories(FULL, side, kind), []);
-  const bare = { elements: { textrender: true, ndisrc: false } };
+  assert.deepEqual(missingFactories(FULL, 'input', 'aes67'), []);
+  const bare = { elements: { textrender: true, ndisrc: false, udpsrc: true } };
   assert.deepEqual(missingFactories(bare, 'input', 'ndi'), ['ndisrc', 'ndisrcdemux']);
+  assert.deepEqual(missingFactories(bare, 'input', 'aes67'), ['rtpjitterbuffer', 'rtpL16depay', 'rtpL24depay']);
   assert.deepEqual(missingFactories(bare, 'input', 'text'), []);
   assert.deepEqual(missingFactories(bare, 'output', 'screen'), ['glimagesink']);
   assert.deepEqual(missingFactories(bare, 'output', 'srt'), [], 'a kind with no optional runtime is never marked');

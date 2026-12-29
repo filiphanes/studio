@@ -128,13 +128,38 @@ test(
     await until(() => page.eval(`document.querySelectorAll('.px [data-inspector-record]').length === 6`), { what: 'the layer forms in the Inspector' });
     assert.deepEqual(
       await page.eval(`[...document.querySelectorAll('.px [data-inspector-record] .sc-sec-h')].map((e) => e.textContent)`),
-      ['Transform', 'Transition', 'Gate', 'Compressor', 'Equalizer'],
+      ['Transform', 'Transition', 'Fade', 'Gate', 'Compressor', 'Equalizer'],
     );
     await page.shot('02-layers-inspector');
-    await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout/main/layer/10/label"] input'); i.value = 'Overture'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.eval(`(() => { const i = document.querySelector('[data-inspector-live="playout/main/layer/10"] input[id$="-label"]'); i.value = 'Overture'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/10/label')) === 'Overture', { timeout: 5000, what: 'the label write' });
     await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="playout/main/layer/10/transform"] input[id$="-transform-root-x"]'); i.value = '0.25'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/10/transform'))?.x === 0.25, { timeout: 5000, what: 'the transform form write' });
+
+    // What operates a layer is made from the manifest: its takes, its switches, and for a clip its loop, speed and trim.
+    const live = (n) => `document.querySelector('.px [data-inspector-live="playout/main/layer/${n}"]')`;
+    const offered = (n) => page.eval(`[...${live(n)}.querySelectorAll('[data-command], [data-live], .sc-field-label')].filter((e) => e.checkVisibility()).map((e) => e.dataset.command ?? e.dataset.live ?? e.textContent)`);
+    const layerControls = ['playout.play', 'playout.cut', 'playout.stop', 'playout.clear', 'on', 'mute', 'Label', 'Blend', 'Volume'];
+    assert.deepEqual(await offered(10), layerControls);
+    await page.eval(`document.querySelector('.pl-row[data-layer="20"] .pl-label').click()`);
+    await until(() => page.eval(`!!${live(20)}`), { what: 'the clip in the Inspector' });
+    assert.deepEqual((await offered(20)).sort(), [...layerControls, 'loop', 'paused', 'In point', 'Out point', 'Speed'].sort());
+    await page.shot('02-clip-inspector');
+    await page.eval(`${live(20)}.querySelector('[data-live="loop"] .sc-btn').click()`);
+    await until(async () => (await bus.kv.fetch('playout/main/layer/20/loop')) === true, { what: 'the loop write' });
+    assert.equal(await page.eval(`${live(20)}.querySelector('[data-live="on"] .sc-btn').getAttribute('aria-pressed')`), 'true', 'a layer is on until it is switched off');
+    if (commandsReady) {
+      // CUT is for the layer in the Inspector, not for the one that the Switcher (used last) is on.
+      await bus.kv.put('playout/main/layer/20/next', red);
+      await page.eval(`document.querySelector('.sw').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+      await page.eval(`${live(20)}.querySelector('[data-command="playout.cut"]').click()`);
+      await until(async () => (await bus.kv.fetch('playout/main/layer/20/producer'))?.color === red.color, { what: 'the cut on layer 20' });
+      assert.deepEqual(await bus.kv.fetch('playout/main/layer/10/next'), green, 'layer 10 keeps what is next');
+      await until(async () => !(await offered(20)).includes('loop'), { what: 'no clip, no loop' });
+      await bus.kv.put('playout/main/layer/20/next', { type: 'media', file: 'ograf/media/clip.mp4' });
+      await bus.request('playout/@command/cut', { channel: 'main', layer: 20 });
+      await until(async () => (await offered(20)).includes('loop'), { what: 'the clip again' });
+    }
 
     // The media transport's mini play/pause writes the layer's `paused` key.
     await page.eval(`document.querySelector('.pl-row[data-layer="20"] [data-playpause]').click()`);
@@ -333,6 +358,13 @@ test(
     await page.eval(`(() => { const i = document.querySelector('[data-inspector-record="${key}"] input[id$="-name"]'); i.value = 'Stage'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch(key))?.name === 'Stage', { timeout: 5000, what: 'the channel name write' });
     await until(() => page.eval(`[...document.querySelectorAll('.ch-tbl .sc-tbl-body [data-col="name"]')].some((e) => e.textContent === 'Stage')`), { what: 'the renamed row' });
+
+    // Its master and what stops its outputs, but no stinger: it has none.
+    const live = `document.querySelector('[data-inspector-live="${key}"]')`;
+    assert.deepEqual(await page.eval(`[...${live}.querySelectorAll('[data-command], [data-live], .sc-field-label')].filter((e) => e.checkVisibility()).map((e) => e.dataset.command ?? e.dataset.live ?? e.textContent)`), ['playout.stopOutputs', 'masterMute', 'Master volume']);
+    await page.shot('channel-inspector');
+    await page.eval(`${live}.querySelector('[data-live="masterMute"] .sc-btn').click()`);
+    await until(async () => (await bus.kv.fetch(`playout/${key.split('/').at(-1)}/masterMute`)) === true, { timeout: 5000, what: 'the master mute write' });
 
     // Removal takes a second click, like an input or a layer.
     await page.confirm(`[...document.querySelectorAll('.ch-tbl .sc-tbl-row')].find((r) => r.querySelector('[data-col="name"]')?.textContent === 'Stage').querySelector('.sc-row-actions button')`);

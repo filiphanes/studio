@@ -91,7 +91,7 @@ export function createApi(ctx, og) {
     presets: () => presetsList(),
     presetSave: (d) => savePreset(d),
     presetDelete: (d) => deletePreset(d),
-    // The Graphics panel's Rename and Delete: state, never the graphic's files (a bundled graphic would come back
+    // Rename and Delete in the Library: state, never the graphic's files (a bundled graphic would come back
     // with the next seeding, and a graphic's files may be shared). Rename gives it the operator's name (empty: the
     // manifest's again); Delete hides it like the Server API's DELETE (on-air instances keep working).
     graphicRename: async (d) => {

@@ -18,6 +18,8 @@
  * Rows are keyed by `id` and drawn again when their record changes; `rowKey` and `rowVersion` override that. What a panel
  * shows beside the record (the live row, the selected one) belongs in `rowClass` and `rowSelected`, asked on every setRows.
  */
+import { followHeld } from './held.js';
+import { holdOf } from './playback.js';
 import { createTable } from './table.js';
 import { optionLabel, schemaEditor } from './schema-form.js';
 import { deref } from './schema-registry.js';
@@ -52,7 +54,7 @@ function fieldColumns(ctx, { keyOf, form, fields = [], hide = [], cells = {}, te
 /**
  * One column per live parameter declared beside the record (`dmx/group/*\/master`), a number as a knob with its value:
  * turned in the cell, typed by a double-click on the value. A cell is built once per row, so a re-render never drops a
- * drag; `sync(rows)` feeds the live values of the rows shown.
+ * drag; `sync(rows)` feeds the live values of the rows shown. One that is held has the mark of it in its corner.
  */
 function parameterColumns(ctx, { keyOf, cells = {} }) {
   const form = parametersOf(keyOf({ id: 1 }));
@@ -75,6 +77,7 @@ function parameterColumns(ctx, { keyOf, cells = {} }) {
         const key = at(r, name);
         const control = schemaEditor(name, p, valueOf(r, name), { knob: true, t: form.t, idPrefix: `${ctx.instanceId}-${key.replaceAll('/', '-')}`, onChange: (_name, v) => write(key, v) });
         controls.set(key, { ...control, r, name });
+        if (holdOf(p)) control.el.append(followHeld(ctx).badge(() => [key]).el);
         return control.el;
       },
       edit: (r) => valueEdit(at(r, name), valueOf(r, name), (v) => write(at(r, name), v)),

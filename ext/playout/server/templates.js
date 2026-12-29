@@ -14,7 +14,7 @@
  * pipelines name their `in_v` / `in_a` entry elements, which the engine links to a channel's mix. The validation
  * helpers (SRT, NDI, DeckLink, encoder choice, files/pages) are the same ones the UI uses for write checks.
  */
-import { mediaKindOfFile } from '@studio/media-channel';
+import { mediaCarries, mediaItemKind, mediaKindOfFile } from '@studio/media-channel';
 import { filesRelative } from '@studio/node/files';
 import { element, props, RUNTIME_FACTORIES, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
@@ -825,6 +825,53 @@ export function streamSettings(input, where = 'stream input') {
   return { protocol: 'srt', uri, latency: srt.latency, stream };
 }
 
+// ── AES67 ──
+
+/** What AES67 allows and the engine's Producer/channel paths carry (`audio_channels` 1..=32). */
+const AES67_ENCODINGS = ['L16', 'L24'];
+const AES67_SAMPLE_RATES = [44100, 48000, 96000];
+const AES67_DEFAULT = Object.freeze({ address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 2, sampleRate: 48000, payload: 96, latency: 10 });
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+/**
+ * An AES67 stream input, checked: `{ address, port, encoding, channels, sampleRate, payload, latency, multicastIface }`.
+ * The fields are the SDP's: `c=` address (a multicast group, or `0.0.0.0` for unicast), `m=` port and `a=rtpmap` payload,
+ * encoding (`L16`/`L24`), rate and channels. `latency` is the RTP jitter buffer in ms (10 by default).
+ */
+function aes67Settings(input, where = 'aes67 input') {
+  const at = whereAt(where);
+  const record = isObj(input) ? input : {};
+  const address = String(record.address ?? AES67_DEFAULT.address).trim();
+  if (!IPV4_RE.test(address)) fail('invalid', `${at}aes67 address ${JSON.stringify(record.address ?? address)} is not an IPv4 address (a multicast group, or 0.0.0.0 for unicast)`);
+  const port = record.port ?? AES67_DEFAULT.port;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) fail('invalid', `${at}aes67 port ${JSON.stringify(port)} is not a whole number from 1 to 65535`);
+  const encoding = record.encoding ?? AES67_DEFAULT.encoding;
+  if (!AES67_ENCODINGS.includes(encoding)) fail('invalid', `${at}aes67 encoding ${JSON.stringify(encoding)} is not L16 or L24`);
+  const channels = record.channels ?? AES67_DEFAULT.channels;
+  if (!Number.isInteger(channels) || channels < 1 || channels > 32) fail('invalid', `${at}aes67 channels ${JSON.stringify(channels)} is not a whole number from 1 to 32`);
+  const sampleRate = record.sampleRate ?? AES67_DEFAULT.sampleRate;
+  if (!AES67_SAMPLE_RATES.includes(sampleRate)) fail('invalid', `${at}aes67 sample rate ${JSON.stringify(sampleRate)} is not 44100, 48000 or 96000`);
+  const payload = record.payload ?? AES67_DEFAULT.payload;
+  if (!Number.isInteger(payload) || payload < 96 || payload > 127) fail('invalid', `${at}aes67 payload type ${JSON.stringify(payload)} is not a whole number from 96 to 127`);
+  const latency = record.latency ?? AES67_DEFAULT.latency;
+  if (!Number.isInteger(latency) || latency < 0) fail('invalid', `${at}aes67 latency ${JSON.stringify(latency)} is not a whole number of milliseconds from 0 up`);
+  if (record.multicastIface !== undefined && record.multicastIface !== null && typeof record.multicastIface !== 'string') fail('invalid', `${at}aes67 multicastIface is not a string`);
+  const multicastIface = typeof record.multicastIface === 'string' ? record.multicastIface.trim() : '';
+  if (multicastIface && !/^[A-Za-z0-9_.:,-]+$/.test(multicastIface)) fail('invalid', `${at}aes67 multicastIface ${JSON.stringify(record.multicastIface)} is not a network interface name or comma-separated list`);
+  return { address, port, encoding, channels, sampleRate, payload, latency, multicastIface };
+}
+
+/** The AES67 input: RTP PCM over UDP through the RTP jitter buffer and its L16/L24 depayloader. */
+function aes67Pipeline(input, status, where) {
+  const s = aes67Settings(input, where);
+  requireFactories(status, RUNTIME_FACTORIES.input.aes67, 'aes67-runtime', where, 'GStreamer’s UDP and RTP plugins (gst-plugins-good: udpsrc, rtpjitterbuffer, rtpL16depay and rtpL24depay)');
+  const caps = `application/x-rtp,media=audio,clock-rate=${s.sampleRate},encoding-name=${s.encoding},encoding-params=(string)${s.channels},channels=${s.channels},payload=${s.payload}`;
+  const src = element('udpsrc', { address: s.address, port: s.port, ...(s.multicastIface ? { 'multicast-iface': s.multicastIface } : {}), caps });
+  const jitter = element('rtpjitterbuffer', { latency: s.latency, mode: 'slave', 'drop-on-latency': true });
+  const depay = s.encoding === 'L16' ? 'rtpL16depay' : 'rtpL24depay';
+  return { pipeline: `${src} ! ${jitter} ! ${depay}`, has_video: false, has_audio: true, audio_channels: s.channels };
+}
+
 /** A short stable tag of a file path, used in a media input's source element name (a new file is a new decoder). */
 function fileTag(file) {
   let hash = 2166136261;
@@ -842,6 +889,8 @@ function fileTag(file) {
  *   `rtsp://` is rtspsrc itself: the record's latency (200 ms by default), a decodebin on each stream, and the
  *   transport as `protocols`. `ndi://` is ndisrc → ndisrcdemux, its `video`/`audio` sometimes pads into `in=<i>=v|a`;
  *   `bandwidth` is its receive mode. Every other one is fallbacksrc (reconnects, a dummy stream while the source is away).
+ * - `aes67`: RTP PCM audio (`udpsrc` → `rtpjitterbuffer` → `rtpL16depay`/`rtpL24depay`), audio only, its channel count
+ *   carried on the producer's `=a` output.
  * - `device`: the device's element with its props, from `devices` (`gst/devices`), by the record's `device` id.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
  *   same device; `stream` drops one branch. See `decklinkSettings`.
@@ -892,6 +941,7 @@ export function inputRecordProblem(record) {
     if (record.kind === 'custom') {
       if (typeof record.pipeline !== 'string' || !record.pipeline.trim()) fail('invalid', 'a custom input needs a "pipeline"');
     } else if (record.kind === 'stream') streamSettings(record);
+    else if (record.kind === 'aes67') aes67Settings(record);
     else if (record.kind === 'decklink') decklinkSettings(record, { where: 'decklink input' });
     else if (record.kind === 'page') pageUrl(record.pageUrl, 'http://localhost');
     else if (record.kind === 'media') {
@@ -1013,10 +1063,10 @@ export const OUTPUT_KINDS = Object.freeze(['stream', 'record', 'decklink', 'scre
 /** The producer types whose layer side carries audio into the channel. */
 export const AUDIO_TYPES = Object.freeze(['media', 'input', 'page']);
 
-/** The producer key and the `gst/producer/<id>` record. */
-const producer = (id, pipeline, hasVideo, hasAudio) => ({
+/** The producer key and the `gst/producer/<id>` record; `audioChannels` is left out when the spec uses the stereo default. */
+const producer = (id, pipeline, hasVideo, hasAudio, audioChannels) => ({
   key: `gst/producer/${id}`,
-  value: { owner: OWNER, id, pipeline, has_video: hasVideo, has_audio: hasAudio },
+  value: { owner: OWNER, id, pipeline, has_video: hasVideo, has_audio: hasAudio, ...(audioChannels !== undefined ? { audio_channels: audioChannels } : {}) },
 });
 
 /** A browser page as a producer pipeline: the engine's `pagesrc`, with the page's alpha and sound. */
@@ -1072,6 +1122,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     };
   }
   if (input.kind === 'stream') return streamPipeline(input, status, `input "${opts.id ?? ''}"`);
+  if (input.kind === 'aes67') return aes67Pipeline(input, status, `input "${opts.id ?? ''}"`);
   if (input.kind === 'device') {
     const list = Array.isArray(devices) ? devices : [];
     const device = list.find((d) => isObj(d) && d.id === input.device);
@@ -1122,7 +1173,6 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     const file = isObj(opts.live) ? opts.live.file : null;
     if (typeof file !== 'string' || !file) return null;
     const image = opts.live.itemKind === 'image' || mediaKindOfFile(file) === 'image';
-    const audioOnly = opts.live.itemKind === 'audio' || mediaKindOfFile(file) === 'audio';
     if (image && opts.live.blank === true) {
       return {
         pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb('#000000') })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=60/1 ! queue name=out`,
@@ -1134,7 +1184,14 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     if (image) {
       return { pipeline: `uridecodebin3 uri="${uri}" ! imagefreeze is-live=true`, has_video: true, has_audio: false };
     }
-    return { pipeline: `uridecodebin3 uri="${uri}"`, has_video: !audioOnly, has_audio: audioOnly ? true : hasAudio };
+    const { video, audio } = mediaCarries(opts.live);
+    const kind = mediaItemKind(opts.live);
+    const sound = kind === 'audio' || hasAudio;
+    const has = { has_video: video, has_audio: audio && sound };
+    // One stream of a video: a sink takes the other one, so that nothing waits for it.
+    const other = !video && kind === 'video' ? 'video' : !audio && sound ? 'audio' : null;
+    if (other) return { pipeline: `uridecodebin3 name=src uri="${uri}" src. ! ${other}/x-raw(ANY) ! fakesink sync=false async=false`, ...has };
+    return { pipeline: `uridecodebin3 uri="${uri}"`, ...has };
   }
   if (input.kind === 'color') {
     return {
@@ -1176,7 +1233,7 @@ export function inputProducer(id, input, status, devices = [], opts = {}) {
   if (!isObj(input)) fail('invalid', `input "${id}" has no record`);
   const made = inputPipeline(input, status, devices, { ...opts, id });
   if (!made) return [];
-  return [{ ...producer(`in=${id}`, made.pipeline, made.has_video, made.has_audio), id }];
+  return [{ ...producer(`in=${id}`, made.pipeline, made.has_video, made.has_audio, made.audio_channels), id }];
 }
 
 /** The `gst/producer/ly=<c>=<n>=<side>` of a layer side, or [] for a source that opens none. */

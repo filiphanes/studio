@@ -61,7 +61,7 @@ async function startHub({ prepare = null } = {}) {
   };
 }
 
-// The Graphics panel's Rename and Delete are library state, never the graphic's files: a name replaces the
+// Rename and Delete in the Library are library state, never the graphic's files: a name replaces the
 // manifest's everywhere (an empty one brings it back), and a deleted graphic is hidden like the Server API's DELETE.
 test('graphics library: rename gives a graphic the operator\'s name, delete hides it, the files stay', { timeout: 60_000 }, async (t) => {
   const hub = await startHub({ prepare: (home) => fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true }) });

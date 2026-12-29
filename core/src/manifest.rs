@@ -26,9 +26,9 @@ use std::sync::LazyLock;
 /// domain's storage, files/<id>, event/<id>/…, config/<id>/…, data/state/<id>.cbor), so it may not be a core domain
 /// or a reserved namespace (docs/MESH.md "Rule 2") or one of these: `agent` names the launch lists
 /// (`config/agent/<name>`), `core` the core's state file.
-const RESERVED: [&str; 26] = [
-    "agent", "bus", "catalog", "channel", "clock", "command", "config", "core", "event", "ext", "files", "hub", "keymap", "kv", "layout", "lead", "node",
-    "palette", "panel", "presence", "run", "set", "shared", "studio", "svc", "timer",
+const RESERVED: [&str; 28] = [
+    "agent", "bus", "catalog", "channel", "clock", "command", "config", "core", "event", "ext", "files", "held", "hub", "keymap", "kv", "layout", "lead", "node",
+    "palette", "panel", "playback", "presence", "run", "set", "shared", "studio", "svc", "timer",
 ];
 
 static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z0-9][a-z0-9_-]{0,63}$").unwrap());
@@ -258,11 +258,11 @@ impl Manifest {
             }
             true
         };
-        let own = [format!("{id}/"), format!("config/{id}/"), format!("channel/{id}/")];
+        let own = [format!("{id}/"), format!("config/{id}/"), format!("channel/{id}/"), format!("playback/{id}/")];
         for (pattern, schema) in &props {
             let wh = format!("property {pattern:?}");
             if !is_valid_key(pattern, true) || !own.iter().any(|p| pattern.starts_with(p.as_str())) {
-                issues.push(format!(r#"{wh} ignored: a property must start with "{id}/", "config/{id}/" or "channel/{id}/""#));
+                issues.push(format!(r#"{wh} ignored: a property must start with "{id}/", "config/{id}/", "channel/{id}/" or "playback/{id}/""#));
                 continue;
             }
             if let Some(persist) = schema.get("persist") {
@@ -270,6 +270,13 @@ impl Manifest {
                     None => issues.push(format!("{wh}: persist must be true or false")),
                     Some(false) if !pattern.starts_with(&format!("{id}/")) => issues.push(format!(r#"{wh}: only the extension's own keys ("{id}/…") can opt out of persistence"#)),
                     _ => {}
+                }
+            }
+            if let Some(hold) = schema.get("hold") {
+                if !hold.is_boolean() && !hold.is_object() {
+                    issues.push(format!("{wh}: hold must be true, false or an object"));
+                } else if hold != &Value::Bool(false) && (schema.get("readOnly") == Some(&Value::Bool(true)) || !pattern.starts_with(&format!("{id}/"))) {
+                    issues.push(format!(r#"{wh}: only a parameter ("{id}/…") can be held"#));
                 }
             }
             schema_ok(&mut issues, &wh, schema);
@@ -523,7 +530,7 @@ mod tests {
     fn issues() {
         let m = manifest(json!({
             "enabled": "yes",
-            "properties": { "lyrics/index": { "type": "integer" }, "lyrics.bad": {}, "config/lyrics/x": { "persist": false } },
+            "properties": { "lyrics/index": { "type": "integer" }, "lyrics.bad": {}, "config/lyrics/x": { "persist": false }, "playback/lyrics/*/level": {}, "playback/other/*/level": {} },
             "commands": { "next": { "input": { "$ref": "http://x" } }, "bad.id": {} },
             "events": { "lists": { "key": "lyrics/lists" }, "meter": { "key": "other/meter" } },
             "contributes": { "rundown.cue": { "song": {} }, "nodot": {} }
@@ -533,6 +540,8 @@ mod tests {
         assert!(text.contains(r#""enabled" ignored"#));
         assert!(text.contains(r#"property "lyrics.bad" ignored"#));
         assert!(text.contains(r#"property "config/lyrics/x": only the extension's own keys"#));
+        assert!(text.contains(r#"property "playback/other/*/level" ignored"#));
+        assert!(!text.contains(r#"property "playback/lyrics"#));
         assert!(text.contains(r#"command "next" input ignored"#));
         assert!(text.contains(r#"command "bad.id" ignored"#));
         assert!(text.contains(r#"event "meter" ignored"#));

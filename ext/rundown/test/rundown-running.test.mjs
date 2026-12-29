@@ -146,6 +146,56 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
     assert.equal(await bus.kv.fetch('ograf/main/cue/playing'), false);
   });
 
+  await t.test('a value that goes back: chosen in the Inspector, and the cue runs until it is stopped', async () => {
+    const fade = async () => (await readRundown(bus.kv, 'show')).items[3];
+    const labels = () => page.eval(`[...document.querySelectorAll('.rd-cue-form .sc-field-label b')].map((b) => b.textContent.trim())`);
+    await page.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-main').click()`);
+    await until(async () => (await labels()).includes('Goes back'), { what: 'the switch' });
+    assert.ok(!(await labels()).some((x) => x.startsWith('Fade')), 'nothing to fade yet');
+    await page.eval(`document.querySelector('.rd-action-b input[type=checkbox]').click()`);
+    await until(async () => (await fade()).actions[0].op === 'hold', { what: 'the cue holds it' });
+    await until(async () => (await labels()).includes('Fade in') && (await labels()).includes('Fade back'), { what: 'the fades' });
+    await bus.kv.put('rundown/list/show/cues/fade', { fadeIn: 200 }, { merge: true });
+    await bus.kv.put('media/program/volume', 90);
+    await bus.kv.put('rundown/cue', 'fade');
+    await runs([3], 'the cue that holds');
+    await until(async () => (await bus.kv.fetch('media/program/volume')) === 50, { what: 'its value' });
+    assert.match((await rows())[3].title, /Holds its values/);
+    // How strongly it holds: a fader above the form, there as long as the cue holds.
+    const strength = `[...document.querySelectorAll('.live-controls .sc-field')].find((f) => f.textContent.includes('Strength'))`;
+    await until(() => page.eval(`!!${strength}`), { what: 'the fader' });
+    await page.shot('36-holding');
+    const [x, y, width] = await page.eval(`(() => { const r = ${strength}.querySelector('.sf-slider').getBoundingClientRect(); return [r.x, r.y + r.height / 2, r.width]; })()`);
+    const at = (part) => Math.round(x + width * part);
+    await page.mouse('mouseMoved', at(0.9), y, { buttons: 0 });
+    await page.mouse('mousePressed', at(0.9), y); // a drag moves it from where it is: from 100 % by half of the bar
+    for (const part of [0.7, 0.5, 0.4]) await page.mouse('mouseMoved', at(part), y), await wait(30);
+    await page.mouse('mouseReleased', at(0.4), y, { buttons: 0 });
+    const level = await until(async () => { const v = await bus.kv.fetch('playback/rundown/show.fade/level').catch(() => null); return v > 0.4 && v < 0.6 ? v : null; }, { what: 'the strength' });
+    await until(async () => Math.abs((await bus.kv.fetch('media/program/volume')) - (90 - 40 * level)) <= 1, { what: 'half way' });
+    await bus.kv.put('playback/rundown/show.fade/level', 1);
+    await until(async () => (await bus.kv.fetch('media/program/volume')) === 50, { what: 'in full again' });
+    await page.eval(`document.querySelectorAll('.rd-rows .rd-cue')[3].querySelector('.rd-act.stop').click()`);
+    await runs([], 'stopped');
+    await until(async () => (await bus.kv.fetch('media/program/volume')) === 90, { what: 'the value it had' });
+
+    // Counted from what is beneath: the formula takes the place of the value, and emptied gives it back.
+    const formula = (text) => page.eval(`(() => { const i = document.querySelector('.rd-formula'); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    assert.ok((await labels()).includes('Volume') && (await labels()).includes('Formula'), (await labels()).join());
+    await formula('under - 30');
+    await until(async () => !(await labels()).includes('Volume'), { what: 'no value beside a formula' });
+    assert.equal((await fade()).actions[0].formula, 'under - 30');
+    await bus.kv.put('rundown/cue', 'fade');
+    await until(async () => (await bus.kv.fetch('media/program/volume')) === 60, { what: '90 − 30' });
+    await bus.request('rundown/@command/stop', 'fade');
+    await until(async () => (await bus.kv.fetch('media/program/volume')) === 90, { what: 'back again' });
+    await formula('');
+    await until(async () => (await labels()).includes('Volume') && !('formula' in (await fade()).actions[0]), { what: 'the value counts again' });
+    assert.equal((await fade()).actions[0].value, 50);
+    await page.eval(`document.querySelector('.rd-action-b input[type=checkbox]').click()`);
+    await until(async () => (await fade()).actions[0].op === 'set', { what: 'it stays again' });
+  });
+
   const actions = async () => (await readRundown(bus.kv, 'show')).items[4].actions.map((a) => [a.key.replace('ograf/main/', ''), a.value]);
   const menu = `[...document.querySelectorAll('.picker:popover-open .picker-item')]`;
   const addField = async (label) => {

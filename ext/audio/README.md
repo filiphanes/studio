@@ -83,7 +83,7 @@ The drivers have been tested on a full-size WING with firmware 3.1.1 and on an X
 
 **Scenes** need a second click, because a scene moves everything at once. An SQ gives no list, so its scenes are recalled by number.
 
-**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. Each has a field for the desk: a new cue is for the first one, and a scene or preset that names none is too. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A fader jumps to its level: there is no fade. A cue that runs while the desk is away fails, and is not caught up later.
+**In a rundown**, a cue can recall a scene, put a preset on a strip or an effect unit, set a mute group, a mute or a fader. Each has a field for the desk: a new cue is for the first one, and a scene or preset that names none is too. A new mute, mute group or fader cue has no strip or group chosen, and a fader no level: it is marked ⚠ and does nothing until you choose them. A set fader jumps to its level. With **Goes back** the cue fades it there and brings it back when it is over; a hand on the desk ends that for the fader it touches. A cue that runs while the desk is away fails, and is not caught up later.
 
 When the desk is lost, the panels say so, keep the last known levels on show without meters, and take no input until it is back.
 

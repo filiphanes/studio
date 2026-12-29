@@ -3,6 +3,8 @@
  * source selected in Sources or the Compositor of the same layout, mounted by the shell's Inspector.
  *
  *  - Header: play, stop, presets, then one button per custom action from the graphic's manifest.
+ *  - Graphic: what the manifest declares for operating a source (@studio/live-controls: shown or hidden, its label, the steps),
+ *    and its layer number.
  *  - Data: a form generated from the manifest schema (OGraf GDD types, plus SPX `v_procue` field types and
  *    plain JSON-schema types as fallbacks). Edits are applied live (updateAction). The field rows and the
  *    live-link chrome are the shared inspector kit (public/schema-form.js): the label (whose title carries the
@@ -15,6 +17,7 @@
  *    value's truthiness (`x-ui.link: "visible"`, e.g. lyrics/live#visible).
  *  - Transform: position, size, rotation, opacity and crop (the Compositor edits the same values).
  */
+import { liveControls } from '@studio/live-controls';
 import { createParamLinks } from '@studio/param-links';
 import { createFilePicker, fieldRow, linkActionButton, pairEditor, paramSlider, recordForm, schemaEditor, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, emptyValue, validate } from '@studio/schema-registry';
@@ -37,6 +40,7 @@ export function mount(el, ctx) {
   const body = div({ class: 'sc-scroll' });
   const editors = new Map(); // field key → { set(value) }
   let timeRow = null;
+  let live = null; // the source's live controls: what the manifest declares for it
   const pending = {};
   const flush = ctx.ui.debounce(() => {
     if (!layer) return;
@@ -230,11 +234,16 @@ export function mount(el, ctx) {
   function renderForm() {
     editors.clear();
     linkSyncs = [];
+    live?.dispose();
+    live = null;
     if (!layer || !g) {
       body.replaceChildren();
       return;
     }
     const r = state.id;
+    // Play and stop are in the header, the layer number is taken as a whole below, and only a graphic with steps has a next one.
+    const own = ['graphic', 'playing', 'layer', ...(g.stepCount > 1 || g.stepCount === -1 ? [] : ['ograf.prevStep', 'ograf.nextStep'])];
+    live = liveControls(ctx, `ograf/${r}/${layer.key}`, { shows: (name) => !own.includes(name) });
     const props = Object.entries(g.manifest?.schema?.properties ?? {});
     const fields = props.map(([key, p]) => {
       const ed = Editor(key, p ?? {}, layer.data?.[key]);
@@ -333,6 +342,7 @@ export function mount(el, ctx) {
       ctx.ui.Section(
         { title: t('inspector.graphic') },
         div({ class: 'sc-row-t' }, layer.label ?? layer.name),
+        live?.el ?? null,
         ctx.ui.Field({ label: t('inspector.layer'), control: layerInput }),
         timeRow,
       ),
@@ -356,7 +366,7 @@ export function mount(el, ctx) {
   // ── presets ──
   // Save the selected source's schema-declared, unlinked data under a default name (the source's label):
   // the record is created at once, so no form stands between the operator and the show; it is renamed or
-  // given a thumbnail from its card's ⋯ menu in the Graphics panel. Factory presets from the graphic's manifest and user
+  // given a thumbnail from its menu in the Library. Factory presets from the graphic's manifest and user
   // presets from KV are applied through the backend so linked fields are restored.
   async function createPreset() {
     if (!layer || !g) return;
@@ -450,6 +460,7 @@ export function mount(el, ctx) {
     offState?.();
     offPresets();
     offLinks();
+    live?.dispose();
     fns.dispose();
     flush.cancel?.();
   };

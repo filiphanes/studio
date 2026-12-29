@@ -1,7 +1,7 @@
 //! The bus: a real Zenoh router inside the hub process, with its plugins linked statically.
 //!
 //!   storage_manager  the KV, by domain (docs/MESH.md "Rule 3"): a memory storage on each core domain
-//!                    (`layout/**`, `keymap/**`, `config/**`, `channel/**`, `timer/**`, `palette/**`, `ext/**`,
+//!                    (`layout/**`, `keymap/**`, `config/**`, `channel/**`, `playback/**`, `held/**`, `timer/**`, `palette/**`, `ext/**`,
 //!                    `catalog/**`) and one on `<id>/**` for each extension, added when it is discovered
 //!                    (Domains::ensure). Each is complete, so it answers for every key it covers. A put outside
 //!                    every domain is not stored, and no wildcard reaches a key with a verbatim `@` chunk.
@@ -19,8 +19,8 @@ use zenoh::internal::runtime::{Runtime, RuntimeBuilder};
 use zenoh::query::QueryTarget;
 
 /// The core domains: documents (`layout`, `keymap`, `config`, `timer`, `palette`), the channel records of every
-/// extension (`channel/<ext>/<id>`), the hub's extension records (`ext/<id>`) and the catalog (`catalog/<id>`, catalog.rs).
-pub const CORE_DOMAINS: [&str; 8] = ["layout", "keymap", "config", "channel", "timer", "palette", "ext", "catalog"];
+/// extension (`channel/<ext>/<id>`), what is held (`playback/<ext>/<id>`, `held/<key>`: docs/MESH.md "Held values"), the hub's extension records (`ext/<id>`) and the catalog (`catalog/<id>`, catalog.rs).
+pub const CORE_DOMAINS: [&str; 10] = ["layout", "keymap", "config", "channel", "playback", "held", "timer", "palette", "ext", "catalog"];
 
 /// One memory storage on `key_expr`, complete; replicated unless --no-replicate.
 /// A storage on `key_expr`. With replication, the storage remembers each key's latest change, deletions included,

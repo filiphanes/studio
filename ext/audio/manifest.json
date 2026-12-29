@@ -521,7 +521,8 @@
     "audio/*/*/*/mute": {
       "type": "boolean",
       "persist": false,
-      "titleKey": "schemas.mute"
+      "titleKey": "schemas.mute",
+      "hold": true
     },
     "audio/*/*/*/fader": {
       "type": "number",
@@ -532,6 +533,9 @@
         "remote": true,
         "unit": "dB",
         "step": 0.1
+      },
+      "hold": {
+        "mix": "fader"
       }
     },
     "audio/*/*/*/send/*/*/level": {
@@ -543,6 +547,9 @@
         "remote": true,
         "unit": "dB",
         "step": 0.1
+      },
+      "hold": {
+        "mix": "fader"
       }
     },
     "audio/**": {
@@ -678,6 +685,7 @@
     },
     "sceneNext": {
       "input": {
+        "x-ui": { "for": "channel/audio/{channel}", "icon": "chevronRight", "confirm": true, "order": 2 },
         "type": [
           "object",
           "null"
@@ -696,6 +704,7 @@
     },
     "scenePrev": {
       "input": {
+        "x-ui": { "for": "channel/audio/{channel}", "icon": "chevronLeft", "confirm": true, "order": 1 },
         "type": [
           "object",
           "null"

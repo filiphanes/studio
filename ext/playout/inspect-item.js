@@ -8,10 +8,14 @@
  * into the record now in KV at write time and debounced per key, so an operator edits the selected item in one
  * place and a station that connects later converges on the same KV state. The panel owns no state beyond its
  * pending edits: it watches the selected keys, and a selection change replaces the editors at once.
+ *
+ * Above the records stands what the manifest declares for operating the item (@studio/live-controls): an output's switch, a
+ * layer's takes, its switches and its clip's loop, speed and trim, a channel's master. A new one needs no code here.
  */
 import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
+import { liveControls } from '@studio/live-controls';
 import { createParamLinks } from '@studio/param-links';
-import { fieldRow, recordForm, schemaEditor } from '@studio/schema-form';
+import { recordForm } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from './audio.js';
 import { playoutSelection } from './selection.js';
@@ -21,8 +25,10 @@ import { isObj } from '@studio/util';
 import { copyText } from '@studio/ui-kit';
 
 /** The layer records the Inspector edits, picture first and sound second (the selecting panel flips the order). */
-const LAYER_RECORDS = ['transform', 'transition', 'gate', 'comp', 'eq'];
+const LAYER_RECORDS = ['transform', 'transition', 'fade', 'gate', 'comp', 'eq'];
 const AUDIO_RECORDS = ['gate', 'comp', 'eq'];
+/** The live values of a layer that only a clip has a use for. */
+const CLIP_VALUES = ['paused', 'loop', 'speed', 'in', 'out'];
 
 const CSS = `
 .px { --field-label: clamp(64px, 34%, 138px); }
@@ -51,7 +57,8 @@ export function mount(container, ctx) {
     if (!disposed && selection.get().kind === 'input' && !body.contains(document.activeElement)) renderSelection();
   });
   const records = new Map(); // key → value (the selected item's records and its channel)
-  const editors = new Map(); // key → { set(value) } (one schema form or the label field)
+  const editors = new Map(); // key → { set(value) }
+  let live = null; // the selected item's live controls
   const pending = new Map(); // key → { value, edits } (a debounced form write)
   let offs = [];
   let disposed = false;
@@ -84,9 +91,7 @@ export function mount(container, ctx) {
   };
   const flushPending = () => {
     for (const [key, entry] of pending) {
-      if (entry.value === undefined) continue;
-      if (entry.scalar) write(key, entry.value, { latest: true });
-      else write(key, mergedValue(key, entry));
+      if (entry.value !== undefined) write(key, mergedValue(key, entry));
     }
     pending.clear();
   };
@@ -187,9 +192,16 @@ export function mount(container, ctx) {
       ctx.kv.watch(`${prefix}/**`, (key, value) => {
         records.set(key, value);
         if (value !== undefined && !pending.has(key)) editors.get(key)?.set(value);
+        live?.update(); // another producer: a clip has more to operate
         updateHead();
       }),
     );
+  }
+
+  /** What operates the item at `key`, from the manifest; nothing where it declares nothing. */
+  function liveSection(key, shows) {
+    live = liveControls(ctx, key, { shows });
+    if (live) body.append(ctx.ui.Section({ 'data-inspector-live': key }, live.el));
   }
 
   /**
@@ -286,43 +298,6 @@ export function mount(container, ctx) {
     });
   }
 
-  /** The layer's label: a plain string field, written latest-wins while typing. */
-  function labelSection(key) {
-    const hit = schemaFor(key);
-    const sec = ctx.ui.Section({ 'data-inspector-record': key });
-    if (!hit) {
-      sec.append(ctx.ui.Empty(t('inspector.noSchema')));
-      body.append(sec);
-      return;
-    }
-    let value = ctx.kv.get(key);
-    value = typeof value === 'string' ? value : '';
-    const commit = ctx.ui.debounce(() => {
-      const entry = pending.get(key);
-      if (!entry?.scalar) return;
-      pending.delete(key);
-      write(key, entry.value, { latest: true });
-    }, 180);
-    const p = deref(hit.schema, hit.root);
-    const ed = schemaEditor('label', p, value, {
-      idPrefix: `px-${sanitize(ctx.instanceId)}-${sanitize(key)}`,
-      t,
-      onChange: (_k, next) => {
-        value = next;
-        pending.set(key, { value, scalar: true });
-        commit();
-      },
-    });
-    sec.append(fieldRow('label', p, ed, { t }).el);
-    body.append(sec);
-    editors.set(key, {
-      set(next) {
-        value = typeof next === 'string' ? next : '';
-        ed.set(value);
-      },
-    });
-  }
-
   /** The input's record form: the backend's capture-device catalog becomes the device field's enum when known. */
   function inputSection(key) {
     recordSection(key, t('inputs.details'), {
@@ -390,6 +365,8 @@ export function mount(container, ctx) {
     records.clear();
     editors.clear();
     pending.clear();
+    live?.dispose();
+    live = null;
     sel = selection.get();
     body.replaceChildren();
     updateHead();
@@ -398,6 +375,9 @@ export function mount(container, ctx) {
       const key = `channel/playout/${sel.channel}`;
       if (!sel.channel) return;
       watch(key, { clear: true });
+      const stinger = `playout/${sel.channel}/stinger`;
+      liveSection(key, (name) => name !== 'playout.stinger' || isObj(ctx.kv.get(stinger))); // a channel without a stinger has none to play
+      offs.push(ctx.kv.watch(stinger, () => live?.update()));
       recordSection(key, t('schemas.channel'));
       return;
     }
@@ -406,6 +386,7 @@ export function mount(container, ctx) {
       watch(key, { clear: true });
       watch(`${key}/status`, { set: false });
       watch(`${key}/tally`, { set: false });
+      liveSection(key);
       inputSection(key);
       return;
     }
@@ -417,12 +398,14 @@ export function mount(container, ctx) {
       watch(key, { clear: true });
       watch(`${key}/on`, { set: false });
       watch(`${key}/status`, { set: false });
+      liveSection(key);
       outputSection(key);
     } else if (sel.kind === 'layer') {
       if (!Number.isInteger(sel.id) || sel.id < 1) return;
       const prefix = `playout/${sel.channel}/layer/${sel.id}`;
       watchPrefix(prefix);
-      labelSection(`${prefix}/label`);
+      const hasClip = () => ctx.kv.get(`${prefix}/producer`)?.type === 'media' || !!ctx.kv.get(`${prefix}/live`)?.file;
+      liveSection(prefix, (name) => !CLIP_VALUES.includes(name) || hasClip());
       // A layer picked in Audio opens on its sound first; the same layer picked in Layers opens on its picture.
       const order = sel.focus === 'audio' ? [...AUDIO_RECORDS, ...LAYER_RECORDS.filter((p) => !AUDIO_RECORDS.includes(p))] : LAYER_RECORDS;
       const level = levelSource(sel.channel, sel.id);
@@ -430,6 +413,7 @@ export function mount(container, ctx) {
     } else if (sel.kind === 'master') {
       watch(`playout/${sel.channel}/master`, { set: false });
       watch(`playout/${sel.channel}/masterProcessor`);
+      liveSection(`playout/${sel.channel}`);
       recordSection(`playout/${sel.channel}/masterProcessor`, t('schemas.masterProcessor'));
     }
     updateHead();
@@ -473,6 +457,7 @@ export function mount(container, ctx) {
     mediaChannels.stop();
     offDisplays();
     for (const off of offs.splice(0)) off();
+    live?.dispose();
     links?.dispose();
     flushPending();
   };

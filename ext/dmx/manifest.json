@@ -696,7 +696,8 @@
       "x-ui": {
         "unit": "%",
         "factor": 100
-      }
+      },
+      "hold": true
     },
     "dmx/preset/*": {
       "type": "object",
@@ -842,7 +843,8 @@
       "x-ui": {
         "unit": "%",
         "factor": 100
-      }
+      },
+      "hold": true
     },
     "dmx/cuelist/*/current": {
       "type": "number",
@@ -852,6 +854,9 @@
       "descriptionKey": "schemas.current.description",
       "x-ui": {
         "widget": "dmxCue"
+      },
+      "hold": {
+        "mix": "switch"
       }
     },
     "dmx/cuelist/*/live": {
@@ -1528,7 +1533,8 @@
         "unit": "%",
         "factor": 100,
         "reset": 1
-      }
+      },
+      "hold": true
     },
     "dmx/effect/*/live": {
       "type": "object",
@@ -1649,12 +1655,14 @@
       "x-ui": {
         "unit": "%",
         "factor": 100
-      }
+      },
+      "hold": true
     },
     "dmx/blackout": {
       "type": "boolean",
       "default": false,
-      "titleKey": "schemas.blackout"
+      "titleKey": "schemas.blackout",
+      "hold": true
     },
     "dmx/bpm": {
       "type": "number",

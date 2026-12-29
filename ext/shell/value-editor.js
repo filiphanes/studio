@@ -2,11 +2,14 @@
  * The Inspector's editor of one KV value, or of a field inside it: `{ key, path }`. A value its extension declares is a form
  * of its schema (one that only its owner writes: the same form, to read), which the JSON button of the header turns into the
  * raw text. A value whose schema is missing, or says nothing about what is in it, is always the text: JSON, or hex for raw bytes.
+ * Above a whole value stands what its extension declares for that object: its commands, and the live values under its key
+ * (public/live-controls.js).
  *
  * Text is written when the operator leaves it (or presses Ctrl/⌘+Enter); Escape brings the value back. A change from elsewhere
  * shows at once, except over what is being typed.
  */
 import { fieldAt } from '@studio/link';
+import { liveControls } from '@studio/live-controls';
 import { createFilePicker, recordForm } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, schemaAt } from '@studio/schema-registry';
 import { schemaFor, schemaT } from '@studio/schemas';
@@ -29,11 +32,13 @@ function draws(schema, root, value) {
 export function valueEditor(host, ctx, { key, path = [] }) {
   const { h, debounce, Section } = ctx.ui;
   const t = ctx.t;
+  const top = h('div');
   const box = h('div');
-  host.append(Section({ title: h('span', { class: 'mono' }, [key, ...path].join(' › ')) }, box));
+  host.append(Section({ title: h('span', { class: 'mono' }, [key, ...path].join(' › ')) }, top, box));
 
   let extId = null; // whose schema this is
   let view = null; // () → writes what is not written yet, and ends
+  let live = null; // the live controls of the object
   let stale = false; // the schema changed under the operator's hands
   let raw = false; // the JSON button
   let formed = false; // a form can show the value
@@ -170,10 +175,17 @@ export function valueEditor(host, ctx, { key, path = [] }) {
     view = form && !raw ? formView({ schema: at.schema, root: hit.root, readOnly }) : rawView(readOnly);
   }
 
+  function buildLive() {
+    live?.dispose();
+    live = path.length ? null : liveControls(ctx, key);
+    top.replaceChildren(...(live ? [live.el] : []));
+  }
+
   // The form against a changed schema, never under the operator's hands: with the focus inside it waits.
   box.addEventListener('focusout', (e) => {
     if (stale && !box.contains(e.relatedTarget)) queueMicrotask(() => stale && box.isConnected && build());
   });
+  buildLive();
   build();
   // A value of another kind (or the first one to arrive) may need the other editor.
   const off = watch(() => declared().form !== formed && !box.contains(document.activeElement) && build());
@@ -181,11 +193,13 @@ export function valueEditor(host, ctx, { key, path = [] }) {
   return {
     schemaChanged(id) {
       if (id !== extId && schemaFor(key)?.extId !== id) return;
+      buildLive();
       if (box.contains(document.activeElement)) stale = true;
       else build();
     },
     dispose() {
       off();
+      live?.dispose();
       view?.();
       view = null;
       stale = false;

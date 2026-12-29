@@ -22,7 +22,11 @@
         "tabs": [
           {
             "id": "tpmkb7",
-            "panel": "lyrics/songs"
+            "panel": "shell/library",
+            "state": {
+              "source": "lyrics/songs",
+              "path": ""
+            }
           }
         ],
         "activePanel": "tpmkb7"

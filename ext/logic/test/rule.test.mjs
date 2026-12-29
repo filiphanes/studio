@@ -1,11 +1,11 @@
 /**
- * The pure half of Logic: the formula language (formula.js) and what a rule evaluates to (common.js), which the
+ * The pure half of Logic: the formula language (public/formula.js) and what a rule evaluates to (public/rule.js), which the
  * backend and the panel's preview share.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compileRule, feedsItself, nameFor, renameSource, ruleProblems } from '../common.js';
-import { compileFormula, compileText } from '../formula.js';
+import { compileRule, feedsItself, nameFor, renameSource, ruleProblems } from '@studio/rule';
+import { compileFormula, compileText } from '@studio/formula';
 
 const calc = (text, values = {}) => compileFormula(text, Object.keys(values))(Object.values(values));
 
@@ -143,4 +143,14 @@ test('a loop through other rules is found, fields apart are none', () => {
   assert.equal(feedsItself(rules({ a: rule('x/1', 'x/2'), b: rule('x/2', 'x/1', false) }), 'a'), false);
   assert.equal(feedsItself(rules({ a: rule('x/r#in', 'x/r#out') }), 'a'), false);
   assert.equal(feedsItself(rules({ a: rule('x/r', 'x/r#out') }), 'a'), true);
+});
+
+test('a rule that holds: whole values that can go back, no action, not its own target', () => {
+  const problems = (rule, opts) => ruleProblems({ name: 'x', hold: true, in: { on: 'mic/on' }, ...rule }, opts).map((p) => `${p.field} ${p.key}`);
+  assert.deepEqual(problems({ then: [{ to: 'desk/fader', formula: 'if(on, under - 12, under) + t' }] }), []);
+  assert.deepEqual(ruleProblems({ name: 'x', then: [{ to: 'desk/fader', formula: 'under' }] }).length, 1, 'only one that holds has under');
+  assert.deepEqual(problems({ then: [{ to: 'desk/rec#field', value: 1 }, { to: 'desk/@stream', value: 1 }, { to: 'desk/@command/go', value: 1 }, { to: 'mic/on', from: 'on' }] }), ['then.0 problem.hold', 'then.1 problem.hold', 'then.2 problem.hold', 'then.3 problem.holdSelf']);
+  assert.deepEqual(problems({ once: true, then: [{ to: 'desk/fader', value: 1 }] }), ['hold problem.holdOnce']);
+  const canHold = (key) => key !== 'desk/name';
+  assert.deepEqual(problems({ then: [{ to: 'desk/fader', from: 'on' }, { to: 'dmx/gm', value: 0 }, { to: 'desk/name', value: 'x' }] }, { canHold }), ['then.2 problem.hold']);
 });

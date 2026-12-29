@@ -176,7 +176,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await staysAfterReload('ograf/compositor', ografChannel);
 
   // Media: the menu adds a channel by kind and the select follows it.
-  await open('media/media');
+  await open('media/player');
   await until(async () => (await selectInfo())?.options?.includes('program'), { what: 'Media channels' });
   await clickChannelMenu();
   assert.ok((await menuTexts()).some((text) => /Video|video/.test(text)), 'the Media menu adds a video channel');
@@ -185,7 +185,7 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
   const mediaChannel = (await selectInfo()).value;
   assert.notEqual(mediaChannel, 'program', 'the new media channel is selected');
-  await staysAfterReload('media/media', mediaChannel);
+  await staysAfterReload('media/player', mediaChannel);
 
   // Browser windows: the panel reads its own catalog (no raw keys such as "windows.add").
   await open('browser-windows/windows');

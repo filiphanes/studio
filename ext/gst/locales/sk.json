@@ -62,6 +62,8 @@
   "schemas.producerSpec.pipeline.description": "Popis binu gst-launch bez koncov intersink. Súbor sa uvádza ako studio-file:<menný priestor>/<cesta>: engine ho číta zo svojho priečinka súborov, inak cez svojho agenta.",
   "schemas.producerSpec.has_video": "Má video",
   "schemas.producerSpec.has_audio": "Má zvuk",
+  "schemas.producerSpec.audio_channels": "Zvukové kanály",
+  "schemas.producerSpec.audio_channels.description": "Kanály zvukového výstupu =a producenta (1–32, predvolené 2); viackanálový vstup, napríklad AES67, ho nastaví na počet kanálov streamu.",
   "schemas.channel": "Kanál",
   "schemas.channel.description": "Stavba a mix: vetvy vrstiev sa za behu pripájajú do jedného glvideomixeru.",
   "schemas.channelSpec.id": "Id",

@@ -44,7 +44,7 @@ reshuffles the list.
   | `…/transform` | `{ x, y, w, h, rotation, opacity, crop: { l, t, r, b } }`; `null` fits the frame |
   | `…/data/<field>` | a data field. Writes that arrive together become one `updateAction` |
   | `…/link/<field>` | the key that feeds the field; `$visible` is written `=24visible` ([Source links](#source-links)) |
-  | `…/state` | read-only: `{ graphicId, instanceId, name, step, stepAt, action, loadedAt, activeAt }` |
+  | `…/state` | read-only: `{ graphicId, instanceId, name, step, stepAt, action, loadedAt, activeAt, more }`; `more` is whether there is another step. With an open count (`stepCount: -1`) that is known only once the graphic was asked to go past its last one |
 
   A field name with characters outside `[A-Za-z0-9_-]` is encoded in its key as `=` + the UTF-8 bytes in hex.
 - **From outside:** `curl -d '"Hello"' http://studio.local:8000/set/ograf/main/lyrics/data/line_one`. A take from a rundown cue is a few
@@ -74,11 +74,12 @@ linked and how a link behaves is in [docs/extensions.md](../../docs/extensions.m
 
 ## Graphics
 
-The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ograf/paper-shaders/`, watched for changes (⟳ rescans
-on demand).
+The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ograf/paper-shaders/`, watched for changes (⟳ in
+the Library rescans on demand). The Library shows them under **OGraf**, a folder for each category, with the presets they ship with;
+your own presets stand at the top ([library-ograf.js](library-ograf.js)).
 
 **The graphics pack** is Studio's own 20 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
-they appear in the Graphics panel. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
+they appear in the Library. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
 show a media channel, a verse or a title with, only your own. Its source is [ograf/](../../ograf/) in the repository; in a checkout,
 copy it in with `mkdir -p files && cp -R ograf files/`. In `graphics/`, by category:
 
@@ -95,7 +96,7 @@ schema, and Studio reads a few fields of its own:
 
 | Field | Meaning |
 | --- | --- |
-| `v_category` | the category in the Graphics panel, else the folder |
+| `v_category` | the category, its folder in the Library; else the folder it is in |
 | `v_presets` | `[{ id?, name, data?, thumbnail?, description? }]`: read-only presets the graphic ships with |
 | `mediaKind` | `image`, `video`, `audio`, `any` (default) or `external`: what a media graphic plays |
 | `v_step` on a custom action | an integer other than 0 makes the action a step (`-1` back, `1` forward) |
@@ -142,7 +143,7 @@ away, with a message saying so; the page catches up when it opens.
 | `server/api.js` | Bus requests `ograf/@<op>` and the Server API's routes |
 | `keys.js`, `state.js` | The key layout, and the ordered view of it for the backend, the panels and the renderer pages |
 | `renderer.html`, `renderer.js` | The renderer page |
-| `panels/`, `inspect-source.js` | Graphics, Sources, Compositor and Preview; the source's editor in the Inspector |
+| `panels/`, `inspect-source.js` | Sources, Compositor and Preview; the source's editor in the Inspector |
 
 The server modules share one object, `og`: each adds its functions to it, and lists the names it uses from the other modules at its top
 (destructured from modules created earlier, late-bound for `links.js`, which `composition.js` calls back into).
@@ -166,10 +167,15 @@ The server modules share one object, `og`: each adds its functions to it, and li
 - **Links to a channel's `#file`** are known by the shape of the key (`<ext>/<channel>/live`) or of the record (`file` plus
   `startedAt`/`itemKind`/`paused`), so a live record from any extension works and nothing knows the media extension's id or a list of
   graphics.
-- **Media keep time without feedback.** Players derive the elapsed time from the channel's `startedAt` and the hub clock. Each page aligns
-  its media elements every animation frame: one seek when the playhead moves, a small `playbackRate` nudge for remaining drift
-  (`MediaFollower`; never a seek per frame, which would keep long clips buffering), so several windows stay within about one source frame
-  of each other.
+- **Media keep time without feedback.** Players derive the elapsed time from the channel's `startedAt` and the hub clock, and the page
+  starts the clips (`MediaFollower`): a clip waits on its first frame, and `play()` comes ahead of `startedAt` by what this browser needs
+  to start one, which it learns from its own starts and remembers. A page that joins a running clip cues it 0.6 s ahead of the clock and
+  starts when that catches up. What was on screen before a cut stays until the new clip runs. A clip that plays is left alone, never sped
+  up or slowed down, since that makes the sound drop out (in Safari above all); only one that is more than 5 s off is aimed again.
+- **A graphic with a clip of its own** lets the page start it with `mediaEl()` (the element that plays) and `follows(el)`, which the page
+  replaces: when it returns true, the graphic does not call `play()`.
+- **Only the picture or the sound of a video:** a link to `#file` also brings the live record's `stream`, as the data field `fileStream`
+  (`video`, `audio`, null for both). The media graphics mute the element or hide it; it plays on, so a change is seamless.
 - **The way into a file:** a link to `#file` also brings the live record's `transition` (`{ style, duration }`, null for a cut), as the data
   field `fileTransition`. The media graphics (`ograf/graphics/_media.mjs`) then load the new file unseen, at most 3 s, while the old
   one stays, and the two change places (`_transition.mjs`); the sound goes over with them. A take in the middle

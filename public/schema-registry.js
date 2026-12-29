@@ -23,9 +23,9 @@ const matchesType = (v, t) => {
   return typeof v === t;
 };
 
-/** The extension a schema belongs to: `<id>/…`, `config/<id>/…` or `channel/<id>/…`. */
+/** The extension a schema belongs to: `<id>/…`, `config/<id>/…`, `channel/<id>/…`, or `playback/<id>/…` (playback.js playbackProperties). */
 const ownsKey = (id, pattern) =>
-  pattern.startsWith(`${id}/`) || pattern.startsWith(`config/${id}/`) || pattern === `config/${id}` || pattern.startsWith(`channel/${id}/`);
+  pattern.startsWith(`${id}/`) || pattern.startsWith(`config/${id}/`) || pattern === `config/${id}` || pattern.startsWith(`channel/${id}/`) || pattern.startsWith(`playback/${id}/`);
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -226,17 +226,50 @@ export function linkableRecords(entries = []) {
   return out;
 }
 
+/** A single value, as one control shows it: a number, a switch, or a text (which may also be null). */
+const SINGLE = new Set(['number', 'integer', 'boolean', 'string', 'string,null', 'null,string']);
+
 /**
- * The parameters of a record: the single values declared beside it, a key each (`dmx/group/*\/master` beside
- * `dmx/group/*`), that can be written. They come as one object schema, `{ extId, schema }`, a property per key, for a form
- * or the columns of a table to show; null where nothing is declared.
+ * The parameters of an object: the single values declared right under its key, a key each (`dmx/group/*\/master` beside
+ * `dmx/group/*`), that can be written. The key itself need not hold a record (`playout/main/layer/10`). They come as one object
+ * schema, `{ extId, schema }`, a property per key, for a form or the columns of a table to show; null where nothing is declared.
+ * `x-ui.live: false` leaves one out: a playhead that moves on by itself, a length somebody measured.
  */
 export function parametersBeside(entries, key) {
-  const record = matchSchema(entries, 'kv', key);
-  const base = record && `${record.pattern}/`;
-  const beside = record ? entries.filter((e) => e.kind === 'kv' && e.pattern.startsWith(base) && !/[/*]/.test(e.pattern.slice(base.length)) && !isReadOnly(e.schema)) : [];
-  const properties = beside.map((e) => [e.pattern.slice(base.length), deref(e.schema, e.root)]).filter(([, p]) => ['number', 'integer', 'boolean', 'string'].includes(p.type));
-  return properties.length ? { extId: record.extId, schema: { type: 'object', properties: Object.fromEntries(properties) } } : null;
+  const properties = {};
+  let extId = null;
+  for (const { kind, pattern } of entries) {
+    const at = pattern.lastIndexOf('/');
+    const name = pattern.slice(at + 1);
+    if (kind !== 'kv' || at < 0 || name.includes('*') || name in properties || !matchKey(pattern.slice(0, at), key)) continue;
+    const entry = matchSchema(entries, 'kv', `${key}/${name}`);
+    const p = deref(entry.schema, entry.root);
+    if (isReadOnly(p) || !SINGLE.has(String(p.type)) || p['x-ui']?.live === false) continue;
+    properties[name] = p;
+    extId ??= entry.extId;
+  }
+  return extId && { extId, schema: { type: 'object', properties } };
+}
+
+/**
+ * The commands for one object: those whose input says which key they act on (`"x-ui": { "for": "playout/{channel}/layer/{layer}" }`,
+ * a `{name}` for each argument) and that need no other argument. `[{ id, arg, icon, confirm }]`, by `x-ui.order`.
+ */
+export function commandsFor(entries, key) {
+  const chunks = key.split('/');
+  const found = [];
+  for (const { kind, pattern, schema, root } of entries) {
+    if (kind !== 'command') continue;
+    const input = deref(schema, root);
+    const ui = input['x-ui'];
+    const parts = typeof ui?.for === 'string' ? ui.for.split('/') : [];
+    const names = parts.map((part) => /^\{([\w-]+)\}$/.exec(part)?.[1]);
+    if (parts.length !== chunks.length || !parts.every((part, i) => names[i] || part === chunks[i])) continue;
+    const arg = Object.fromEntries(names.flatMap((name, i) => (name ? [[name, coerce(chunks[i], input.properties?.[name] ?? {}, root).value]] : [])));
+    if ((input.required ?? []).some((name) => !(name in arg))) continue;
+    found.push({ id: pattern, arg, icon: ui.icon, confirm: ui.confirm === true, order: ui.order ?? 0 });
+  }
+  return found.sort((a, b) => a.order - b.order).map(({ order, ...command }) => command);
 }
 
 /** A default value for a schema: an object/array is always created, so a form has something to edit. */

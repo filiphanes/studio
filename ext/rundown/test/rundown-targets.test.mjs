@@ -97,7 +97,7 @@ test('rundown cues: the target of a cue is chosen in the Inspector and named in 
   await t.test('an unchosen strip is marked, refused by the engine, and picked by its name', async () => {
     await open(0);
     assert.equal(await page.eval(`document.querySelector('.rd-action-b').classList.contains('incomplete')`), true);
-    assert.deepEqual(await labels(), ['Desk', 'Strip', 'Fader']);
+    assert.deepEqual(await labels(), ['Desk', 'Strip', 'Fader', 'Goes back']);
     assert.match(await page.eval(`document.querySelector('.rd-action-b').textContent`), /—/, 'no level is shown as none, not as 0 dB');
     assert.doesNotMatch(await page.eval(`document.querySelector('.rd-action-b').textContent`), /Invalid/);
     assert.deepEqual(await marked(), ['Strip', 'Fader']);

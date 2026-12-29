@@ -70,5 +70,21 @@
   "channels.none": "No channels",
   "channels.noneHint": "Extensions add channels: playout programs, media players, graphics renderers, display windows.",
   "channels.noMatch": "No channel matches the filter",
-  "channels.openOutput": "Open {page} in a new tab"
+  "channels.openOutput": "Open {page} in a new tab",
+  "panels.library": "Library",
+  "panels.library.description": "Everything there is to show or to play: OGraf graphics, media and songs, in folders and with one search across all of them",
+  "library.search": "Search the library…",
+  "library.path": "Folder path",
+  "library.empty": "Nothing here yet.",
+  "library.noMatches": "No matches.",
+  "library.searching": "Searching…",
+  "library.retry": "Retry",
+  "library.failed": "{library}: {error}",
+  "library.useTip": "Double-click: {what}",
+  "library.rename": "Rename",
+  "library.refresh": "Look for new files",
+  "library.rows": "Show as rows",
+  "library.cards": "Show as cards",
+  "commands.searchLibrary": "Search the library",
+  "commands.searchLibrary.description": "Move the cursor to the search of the Library panel"
 }

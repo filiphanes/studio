@@ -2,15 +2,18 @@
   "id": "lyrics",
   "name": "Lyrics",
   "version": "1.0.0",
-  "description": "Song lyrics presenter over the show's song library (files/lyrics/songs). The Songs panel browses the whole song collection for ad-hoc songs, the Song panel searches it from the header, and Rundown cues load songs during the service. Output pages are registered as Web panel shortcuts.",
+  "description": "Song lyrics presenter over the show's song library (files/lyrics/songs). The Library has the whole song collection for ad-hoc songs, the Song panel searches it from the header, and Rundown cues load songs during the service. Output pages are registered as Web panel shortcuts.",
   "i18n": {
     "sk": {
       "name": "Texty piesní",
-      "description": "Premietanie textov piesní z knižnice piesní show (files/lyrics/songs). Panel Piesne prehliada celú zbierku piesní, panel Pieseň ju vyhľadáva v hlavičke a počas bohoslužby načítavajú piesne narážky v paneli Scenár. Výstupné stránky sú dostupné ako skratky panelu Web."
+      "description": "Premietanie textov piesní z knižnice piesní show (files/lyrics/songs). Celá zbierka piesní je v Knižnici, panel Pieseň ju vyhľadáva v hlavičke a počas bohoslužby načítavajú piesne narážky v paneli Scenár. Výstupné stránky sú dostupné ako skratky panelu Web."
     }
   },
   "author": "Studio",
   "contributes": {
+    "shell.library": {
+      "songs": { "icon": "lyrics", "module": "library-songs.js", "order": 30 }
+    },
     "rundown.cue": {
       "song": {
         "icon": "lyrics",
@@ -29,7 +32,8 @@
         "running": {
           "on": "lyrics/live#visible",
           "content": "lyrics/live#path",
-          "stop": { "address": "lyrics/blank", "value": true }
+          "stop": { "address": "lyrics/blank", "value": true },
+          "next": { "address": "lyrics/@command/next" }
         },
         "match": "lyrics/**",
         "order": 10
@@ -91,7 +95,8 @@
     },
     "lyrics/blank": {
       "type": "boolean",
-      "titleKey": "schemas.blank"
+      "titleKey": "schemas.blank",
+      "hold": true
     },
     "lyrics/current": {
       "type": "object",

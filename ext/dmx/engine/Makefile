@@ -7,7 +7,8 @@
 #                        manifest it carries, manifest-c.mjs); the first build also cmake, curl and tar
 #   make check           only checks that those are there
 #   make TARGET=darwin-amd64   the other architecture of a Mac (clang -arch)
-#   make test            the core test, src/test_core.c, under AddressSanitizer (no zenoh-pico needed)
+#   make test            src/test_core.c (the core) and src/test_formula.c (the formula language, compared with
+#                        public/formula.js), under AddressSanitizer; no zenoh-pico needed
 #   make notices         the C libraries that dmx-host links, for the release's THIRD_PARTY_NOTICES.txt: name, licence,
 #                        source and notice files, with tabs between them
 #   make clean           objects and binaries (keeps the downloads)
@@ -188,8 +189,14 @@ $(B)/sacn.o: src/sacn.c src/sacn.h | $(B)/CACHEDIR.TAG
 SAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g
 $(B)/test_core: src/test_core.c src/dmx_show.c src/dmxe.c src/sacn.c src/sacn.h src/tc_clock.c src/tree.c $(TREE_HDR) | $(B)/CACHEDIR.TAG
 	$(CC) $(filter-out -O2,$(CFLAGS)) -O1 $(SAN) $(INC) -o $@ src/test_core.c src/dmx_show.c src/dmxe.c src/sacn.c src/tc_clock.c src/tree.c -lm
-test: $(B)/test_core
+# The formula language against public/formula.js.
+$(B)/test_formula: src/test_formula.c host/formula.c host/formula.h | $(YY_SRC)/LICENSE $(B)/CACHEDIR.TAG
+	$(CC) $(filter-out -O2,$(HOST_CFLAGS)) -O1 $(SAN) -Ihost -I$(YY_SRC)/src -o $@ src/test_formula.c host/formula.c $(YY_SRC)/src/yyjson.c -lm
+$(B)/formula-cases.json: formula-cases.mjs ../../../public/formula.js | $(B)/CACHEDIR.TAG
+	node --import ../../../sdk/node/names.js formula-cases.mjs $@
+test: $(B)/test_core $(B)/test_formula $(B)/formula-cases.json
 	$(B)/test_core
+	$(B)/test_formula $(B)/formula-cases.json
 
 clean:
 	rm -rf $(B)

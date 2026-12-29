@@ -21,7 +21,7 @@
  *   transport at all: its graph is an `imagefreeze` stream, so a viewer that connects after the decode still sees it.
  * - **any other producer** (or none) has no transport.
  */
-import { MEDIA_DEFAULTS, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
+import { MEDIA_DEFAULTS, mediaCarries, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { inputProducerId, layerProducerId } from './names.js';
 import { isObj, num } from '@studio/util';
 
@@ -39,12 +39,12 @@ export const INPUT_HOLD_SECONDS = 0.04;
 /**
  * Whether a media input has reached the end of a non-looping video: its last frame must be held for every viewer
  * (a paused graph keeps the frame only for consumers already attached, so a new Multiview cell or a channel
- * rebuild would see black). Stills are excluded (imagefreeze) and audio files end normally.
+ * rebuild would see black). Stills are excluded (imagefreeze), and what plays only sound ends normally.
  */
 export function inputHold(input, live, now = Date.now()) {
   if (!isObj(input) || input.kind !== 'media' || !isObj(live)) return false;
   if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') return false;
-  if (live.itemKind === 'audio' || mediaKindOfFile(live.file) === 'audio') return false;
+  if (!mediaCarries(live).video) return false;
   if (live.loop === true || live.paused === true || live.blank === true) return false;
   return mediaEnded(live, now);
 }

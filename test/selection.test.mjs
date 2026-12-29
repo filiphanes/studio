@@ -46,6 +46,15 @@ test('an item may bring another one that is remembered, in one change', async ()
   assert.deepEqual([s.get().kind, s.get('dmx').kind, s.get('dmx.fixture').ids, calls], ['dmx.effect', 'dmx.effect', [3, 4], 1]);
 });
 
+test('an item that is noted is remembered, not selected', async () => {
+  const s = (await load()).selectionFor('noted');
+  const heard = [];
+  s.set(layer);
+  s.on((item, { ext }) => heard.push([item.kind, ext]));
+  s.note({ kind: 'media.player', channel: 'foyer' });
+  assert.deepEqual([s.get().kind, s.get('media.player').channel, heard], ['playout.layer', 'foyer', [['playout.layer', 'media']]]);
+});
+
 test('a reload of the page finds the selection of each layout again', async () => {
   const before = (await load()).selectionFor('layout:a');
   before.set(fixtures);

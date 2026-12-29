@@ -1,7 +1,7 @@
 /**
- * The Songs panel: songs and folders are renamed in their rows. Its folder path: an icon for the top level (the panel's own name is not repeated), then the folders.
+ * The songs in the Library: the folder path, renames in the rows, undo, and what a click, a double-click and the menu do.
  *
- *   node test/run.mjs ext/lyrics/test/songs-panel.test.mjs     (SHOTS=<dir> for a screenshot)
+ *   node test/run.mjs ext/lyrics/test/library-songs.test.mjs     (SHOTS=<dir> for a screenshot)
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -11,7 +11,7 @@ import { startStation } from '../../../test/helpers/station.mjs';
 test('songs: the folder path leads back up, and its top level is an icon', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
   const { page } = await startStation(t, {
     prefix: 'studio-songs-',
-    layout: 'panel.html?panel=lyrics/songs',
+    layout: 'panel.html?panel=shell/library&source=lyrics/songs',
     width: 500,
     height: 400,
     ready: async (bus) => {
@@ -19,30 +19,31 @@ test('songs: the folder path leads back up, and its top level is an icon', { tim
       await bus.request('lyrics/@upload', { folder: 'Band/Slow', name: 'one.txt', text: 'First line\n\nSecond verse' });
     },
   });
-  const folders = `[...document.querySelectorAll('.lyr-fname')].map((e) => e.textContent)`;
-  const path = `document.querySelector('.lyr-crumbs')?.textContent.trim() ?? null`;
+  const folders = `[...document.querySelectorAll('.lib-item.is-folder .lib-name')].map((e) => e.textContent)`;
+  const path = `[...document.querySelectorAll('.lib-crumbs:not([hidden]) .lib-crumb')].map((e) => e.textContent.trim()).join('›')`;
   const open = async (name) => {
     await until(() => page.eval(`${folders}.includes(${JSON.stringify(name)})`), { what: `the folder ${name}` });
-    await page.eval(`[...document.querySelectorAll('.lyr-folder')].find((f) => f.querySelector('.lyr-fname').textContent === ${JSON.stringify(name)}).click()`);
+    await page.eval(`[...document.querySelectorAll('.lib-item.is-folder')].find((f) => f.querySelector('.lib-name').textContent === ${JSON.stringify(name)}).click()`);
   };
   await open('Band');
-  assert.equal(await page.eval(path), '›Band');
+  await until(async () => (await page.eval(path)) === '›Songs›Band', { what: 'the path' });
   await open('Slow');
-  await until(() => page.eval(`document.querySelectorAll('.lyr-song').length === 1`), { what: 'the song' });
-  assert.equal(await page.eval(path), '›Band›Slow');
-  assert.equal(await page.eval(`document.querySelector('.lyr-root').title`), 'All songs');
+  await until(() => page.eval(`document.querySelectorAll('.lib-item:not(.is-folder)').length === 1`), { what: 'the song' });
+  assert.equal(await page.eval(path), '›Songs›Band›Slow');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.lib-crumb')].map((e) => [e.title, e.getAttribute('aria-current')])`), [['Library', null], ['', null], ['', null], ['', 'location']]);
   await page.shot('songs-path');
-  await page.eval(`document.querySelector('button.lyr-crumb').click()`);
-  await until(async () => (await page.eval(path)) === '›Band', { what: 'one folder up' });
-  await page.eval(`document.querySelector('.lyr-root').click()`);
-  await until(async () => (await page.eval(path)) === null && (await page.eval(folders)).includes('Band'), { what: 'the top level' });
+  await page.eval(`document.querySelectorAll('.lib-crumb')[2].click()`);
+  await until(async () => (await page.eval(path)) === '›Songs›Band', { what: 'one folder up' });
+  await until(() => page.eval(`${folders}.includes('Slow') && document.activeElement?.closest('.lib-item')`), { what: 'its folders, and the focus in the list' });
+  await page.eval(`document.querySelector('.lib-crumb').click()`);
+  await until(async () => (await page.eval(path)) === '' && (await page.eval(folders)).includes('Songs'), { what: 'the top level' });
   assert.deepEqual(page.errors(), []);
 });
 
 test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
   const { page, bus } = await startStation(t, {
     prefix: 'studio-songs-rename-',
-    layout: 'panel.html?panel=lyrics/songs',
+    layout: 'panel.html?panel=shell/library&source=lyrics/songs',
     width: 500,
     height: 400,
     ready: async (b) => {
@@ -52,10 +53,10 @@ test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, 
     },
   });
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const names = () => page.eval(`[...document.querySelectorAll('.lyr-fname, .lyr-t')].map((e) => e.querySelector('input') ? '[' + e.querySelector('input').value + ']' : e.textContent)`);
+  const names = () => page.eval(`[...document.querySelectorAll('.lib-name')].map((e) => e.querySelector('input') ? '[' + e.querySelector('input').value + ']' : e.textContent)`);
   const shows = (want) => until(async () => JSON.stringify(await names()) === JSON.stringify(want), { timeout: 6000, what: want.join(', ') }).catch(async (err) => assert.deepEqual(await names(), want, err.message));
-  const row = (name) => `[...document.querySelectorAll('.lyr-folder, .lyr-song')].find((r) => r.querySelector('.lyr-fname, .lyr-t').textContent === ${JSON.stringify(name)})`;
-  const field = `document.querySelector('.lyr-songs .inline-edit')`;
+  const row = (name) => `[...document.querySelectorAll('.lib-item')].find((r) => r.querySelector('.lib-name').textContent === ${JSON.stringify(name)})`;
+  const field = `document.querySelector('.lib-list .inline-edit')`;
   /** Rename from the row's menu: the field is open, its text selected. */
   const rename = async (name) => {
     await page.eval(`${row(name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 60 }))`);
@@ -84,7 +85,7 @@ test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, 
   // A click in the field or beside it, in the row, loads nothing; another station's change waits for the name.
   await rename('one');
   await type('Uno');
-  for (const target of [field, `${field}.closest('.lyr-song')`]) {
+  for (const target of [field, `${field}.closest('.lib-item')`]) {
     const at = await page.eval(`(() => { const b = ${target}.getBoundingClientRect(); return { x: b.left + 3, y: b.top + b.height / 2 }; })()`);
     for (const clickCount of [1, 2]) for (const kind of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type: kind, ...at, button: 'left', clickCount });
   }
@@ -137,7 +138,7 @@ test('songs: a song and a folder are renamed in their rows', { timeout: 60_000, 
 test('songs: Ctrl+Z gives a deleted song back, and takes a rename back', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
   const { page, bus } = await startStation(t, {
     prefix: 'studio-songs-undo-',
-    layout: 'panel.html?panel=lyrics/songs',
+    layout: 'panel.html?panel=shell/library&source=lyrics/songs',
     width: 500,
     height: 400,
     ready: async (b) => {
@@ -146,9 +147,9 @@ test('songs: Ctrl+Z gives a deleted song back, and takes a rename back', { timeo
     },
   });
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const names = () => page.eval(`[...document.querySelectorAll('.lyr-t')].map((e) => e.textContent).join()`);
+  const names = () => page.eval(`[...document.querySelectorAll('.lib-name')].map((e) => e.textContent).join()`);
   const shows = (want) => until(async () => (await names()) === want, { timeout: 6000, what: want }).catch(async (err) => assert.equal(await names(), want, err.message));
-  const row = (name) => `[...document.querySelectorAll('.lyr-song')].find((r) => r.querySelector('.lyr-t').textContent === ${JSON.stringify(name)})`;
+  const row = (name) => `[...document.querySelectorAll('.lib-item')].find((r) => r.querySelector('.lib-name').textContent === ${JSON.stringify(name)})`;
   const press = async (key, modifiers) => {
     const event = { key, code: 'KeyZ', modifiers, windowsVirtualKeyCode: 90 };
     await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
@@ -172,12 +173,51 @@ test('songs: Ctrl+Z gives a deleted song back, and takes a rename back', { timeo
 
   await menu('two', 'Rename');
   await page.eval(`[...document.querySelectorAll('.picker-item')].find((x) => x.offsetHeight && x.textContent.trim() === 'Rename').click()`);
-  await until(() => page.eval(`!!document.querySelector('.lyr-songs .inline-edit')`), { what: 'the field' });
+  await until(() => page.eval(`!!document.querySelector('.lib-list .inline-edit')`), { what: 'the field' });
   await page.send('Input.insertText', { text: 'zwei' });
   await page.key('Enter');
   await shows('one,zwei');
   await wait(300);
   await press('z', 2);
   await shows('one,two');
+  assert.deepEqual(page.errors(), []);
+});
+
+test('songs: a click selects, a double-click loads without going live, the menu does both', { timeout: 60_000, skip: !CHROME && 'no Chromium found' }, async (t) => {
+  const { page, bus } = await startStation(t, {
+    prefix: 'studio-songs-use-',
+    layout: 'panel.html?panel=shell/library&source=lyrics/songs',
+    width: 500,
+    height: 400,
+    ready: async (b) => {
+      await until(async () => (await b.kv.fetch(`ext/lyrics/${b.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'lyrics running' });
+      for (const name of ['one', 'two']) await b.request('lyrics/@upload', { folder: '', name: `${name}.txt`, text: `Words of ${name}\n\nMore of ${name}` });
+    },
+  });
+  const row = (name) => `[...document.querySelectorAll('.lib-item')].find((r) => r.querySelector('.lib-name').textContent === ${JSON.stringify(name)})`;
+  const press = async (name, clicks) => {
+    const at = await until(() => page.eval(`(() => { const b = ${row(name)}?.getBoundingClientRect(); return b && { x: b.left + 30, y: b.top + b.height / 2 }; })()`), { what: name });
+    for (let clickCount = 1; clickCount <= clicks; clickCount++) for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount });
+  };
+  const song = () => bus.kv.fetch('lyrics/song').catch(() => null);
+  const live = () => bus.kv.fetch('lyrics/live').catch(() => null);
+  await press('one', 1);
+  await until(() => page.eval(`${row('one')}.classList.contains('is-sel')`), { what: 'the song selected' });
+  assert.deepEqual(await page.eval(`import('/selection.js').then((m) => m.selectionFor('panel-page').get().id)`), 'one.txt', 'the Inspector has it');
+  await wait(400);
+  assert.ok(!(await song()), 'a click loads nothing');
+  await press('one', 2);
+  await until(async () => (await song()) === 'one.txt', { what: 'the song loaded' });
+  await wait(300);
+  assert.ok(!(await live())?.visible, 'and nothing is on air');
+
+  await page.eval(`${row('two')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 60 }))`);
+  await until(() => page.eval(`!!document.querySelector('.picker:popover-open .picker-item')`), { what: 'the menu' });
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim())`), ['Load the song', 'Add to the Rundown', 'Load and go live', 'Edit lyrics…', 'Rename', 'Delete']);
+  await page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Load and go live').click()`);
+  await until(async () => (await live())?.visible && (await live()).text === 'Words of two', { what: 'its first verse on air' });
+  await until(() => page.eval(`${row('two')}.classList.contains('is-live') && !${row('one')}.classList.contains('is-live')`), { what: 'the red mark' });
+  await bus.kv.put('lyrics/blank', true);
+  await until(() => page.eval(`!document.querySelector('.lib-item.is-live')`), { what: 'no mark while it is off' });
   assert.deepEqual(page.errors(), []);
 });

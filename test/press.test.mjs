@@ -329,10 +329,9 @@ test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME
   });
 
   await t.test("a source's menu in the Compositor outlives the release", async () => {
-    await page.navigate(`${origin}/panel.html?panel=ograf/graphics`);
-    await at('.og-card');
-    await wait(500);
-    await page.eval(`document.querySelector('.og-card').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await page.navigate(`${origin}/panel.html?panel=shell/library&source=ograf/ograf&path=broadcast`);
+    const [left, top] = await at('.lib-item');
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: left + 20, y: top + 20, button: 'left', clickCount });
     await wait(1000);
     await page.navigate(`${origin}/panel.html?panel=ograf/compositor`);
     const [x, y, w, h] = await at('.og-box');

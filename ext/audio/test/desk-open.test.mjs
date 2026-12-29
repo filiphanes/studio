@@ -23,6 +23,7 @@ function setUp(t, at) {
     set: async (key, value) => void values.set(key, value),
     delete: async (key) => void values.delete(key),
     entries: (prefix) => [...values].filter(([key]) => key.startsWith(prefix)),
+    heard() {},
     start: async () => {},
   };
   const view = (alive) => watchers.forEach((fn) => fn(TOKEN, alive));

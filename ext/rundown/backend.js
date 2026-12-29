@@ -27,7 +27,10 @@
  *   rundown/running  [{ list, cue, since, of, on: { "<address>": <content> }, clock? }] — the cues whose content is still
  *                    on air, in the order they were fired (running.js): any number of them, while the playhead only says
  *                    what GO fires next. `since` is when it began (hub ms), `of` how many things the cue puts on air and
- *                    `on` those that are, `clock` the transport of its clip (public/media-channel.js).
+ *                    `on` those that are, `clock` the transport of its clip (public/media-channel.js); `held`: since when it
+ *                    holds values.
+ *   playback/rundown/<list>.<cue>   the values a cue holds while it runs (its actions with `op: "hold"`; docs/MESH.md "Held
+ *                    values"), from GO until it is stopped or all it put on air is gone
  *   rundown/planned  { list, cue, at } — the active rundown's next planned cue and when it fires (show ms), null when
  *                    none is ahead. A planned cue (`plannedTime`, planned.js) fires by itself at its time and takes the
  *                    playhead there, past the cues before it. One the playhead has passed does not fire again; one
@@ -41,7 +44,7 @@
  * Records (KV; any client sets them, a merge for an edit of some fields, store.js)
  *   rundown/list/<list>             { name, loop?, date?, transition?, transitionDuration? }
  *   rundown/list/<list>/cues/<cue>  { order, title?, plannedTime?, actions: [{ op, key, value }], continue: manual|follow|end,
- *                                   postWait, duration?, transition?, transitionDuration?, enabled,
+ *                                   postWait, duration?, transition?, transitionDuration?, fadeIn?, fadeOut?, enabled,
  *                                   group?: step|playlist|together, loop?, hold?, parent? }
  *   A cue with `group` holds those whose `parent` it is (groups.js); a group deleted takes them along.
  *   A list's cues are its cue keys by `order`, so a move writes one cue's `order` and two operators who edit
@@ -57,19 +60,20 @@
  * Commands  rundown/@command/go (fire the next enabled cue and advance) | back (playhead back, no fire) | reset |
  *           hold (planned cues: true, false, or the other way round) | stop (a running cue by its id, or every one:
  *           what it put on air goes off, and an automatic continue that waits is cancelled; a group's id stops the group) |
- *           next | previous (a playing group's next or previous subcue) | playPause (a cue's clip by the cue's id,
+ *           next (the next step of what came on last: a verse, a bullet point of a graphic, the next subcue of a group that
+ *           plays by itself; or of the cue or group with that id) | prev (a playing group's previous subcue) | playPause (a cue's clip by the cue's id,
  *           or a playing group by its id or that of its subcue, else the one started last; what is not playing is started,
  *           unless { cue, paused } says which of the two is meant)
  * Requests  rundown/@create { name, cues: [cue payload], loop?, transition?, transitionDuration? } → { id, name, url, n }
  *           — a new rundown of those cues (its file written before the reply, so `url` plays at once); it does not
- *           become the active one. The Media panel makes its playlists this way.
+ *           become the active one. The Library's media playlists are made this way.
  *           rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? } → { id, key, list, rundown, title } — append
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
  *           `parent` puts it in that group, `at` its place there.
  *           A payload may carry the cue's own fields too: plannedTime, continue, postWait, duration, transition,
- *           transitionDuration, enabled.
+ *           transitionDuration, fadeIn, fadeOut, enabled.
  *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the last cue fired, or
  *           one still running, wrote it (an action with that address, and that value when given)
@@ -95,6 +99,8 @@ import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, D
 import { idFrom, isStateKey, ownerOf } from '@studio/keyexpr';
 import { formatTimeOfDay, isObj, same } from '@studio/util';
 import { resolveLink, splitLink } from '@studio/link';
+import { heldKey, holdOfKey, playbackKey } from '@studio/playback';
+import { schemaEntries } from '@studio/schema-registry';
 import { followAgents, isLive } from '@studio/agent-records';
 
 /** How long a cue waits for a command action's reply before reporting it failed (and moving on). */
@@ -108,7 +114,7 @@ const PLANNED_RECHECK = 60_000;
 /** How long an extension's own show check may take (a machine asks its system for its displays). */
 const CHECK_TIMEOUT = 10_000;
 
-export async function activate({ bus, session, kv, config, log, warn, commands, params, events, extension, createPresenter, files }) {
+export async function activate({ bus, session, kv, config, log, warn, commands, params, playbacks, events, extension, createPresenter, files }) {
   // A file names the media each cue shows (`media`, see the format): it comes from the cue items' declarations, which
   // are read below; until then lists are written without it, and refreshed once they are known.
   let mediaItems = null;
@@ -193,11 +199,16 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
    */
   const fire = (list, item, due = null) => {
     const lanes = new Map(); // owner → its actions, in the cue's order
+    const holds = []; // the values it holds while it runs: one playback
     const way = wayOf(list, item);
     for (const raw of Array.isArray(item?.actions) ? item.actions : []) {
       const own = normalizeAction(raw);
       const address = typeof own?.key === 'string' ? own.key.trim() : '';
       if (!address) continue; // an action still being written in the cue editor
+      if (own.op === 'hold') {
+        holds.push({ action: own, address });
+        continue;
+      }
       const action = withTransition(own, way, itemsNow());
       const key = action.key.trim();
       const owner = actionOwner(key);
@@ -206,8 +217,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     }
     const now = bus.now();
     // One owner needs no lead: its actions start when they arrive.
-    const at = Math.max(due ?? now, now + (lanes.size > 1 ? LEAD : 0));
+    const at = Math.max(due ?? now, now + (new Set([...lanes.keys(), ...holds.map((x) => actionOwner(x.address))]).size > 1 ? LEAD : 0));
     const failed = new Set();
+    const playback = holds.length ? holdValues(list, item, holds, at, failed) : null;
     const done = [...lanes].map(([owner, actions]) => {
       const tail = Promise.resolve(busy.get(owner)).then(() => runLane(list, item, actions, at, failed));
       busy.set(owner, tail);
@@ -215,8 +227,39 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
         if (busy.get(owner) === tail) busy.delete(owner);
       });
     });
-    return { at, done: Promise.all(done).then(() => failed) };
+    return { at, playback, done: Promise.all([...done, playback?.written]).then(() => failed) };
   };
+  /** A cue's playback: its name is one chunk, and neither id has a dot in it. */
+  const playbackOf = (list, cue) => `${list}.${cue}`;
+  /**
+   * The values a cue holds, from `at` on; their owners fade to them. Returns `{ name, key, startedAt, written }`, or null when there
+   * is none that can be held.
+   */
+  const holdValues = (list, item, holds, at, failed) => {
+    const schemas = schemasNow();
+    const then = [];
+    for (const { action, address } of holds) {
+      try {
+        if (isUnchosen(address)) throw new Error(`nothing chosen for ${address.match(/\{[^/]*\}/)[0]}`);
+        if (!holdOfKey(schemas, address)) throw new Error('its value cannot be held');
+        then.push(typeof action.formula === 'string' ? { to: address, formula: action.formula } : { to: address, value: action.value ?? null });
+      } catch (err) {
+        failed.add(address);
+        report(item, list, address, err);
+      }
+    }
+    if (!then.length) return null;
+    const name = playbackOf(list.id, item.id);
+    const fadeIn = Math.max(0, Number(item.fadeIn) || 0);
+    const startedAt = Math.round(at);
+    const record = { ...(item.title && { name: item.title.slice(0, 120) }), band: 'cue', startedAt, fadeIn, fadeOut: Math.max(0, Number(item.fadeOut ?? fadeIn) || 0), then };
+    const written = playbacks.start(name, record).catch((err) => {
+      for (const { to } of then) failed.add(to);
+      report(item, list, playbackKey(extension.id, name), err);
+    });
+    return { name, key: playbackKey(extension.id, name), startedAt, written };
+  };
+  const release = (name) => playbacks.release(name).catch((err) => warn(`${name}: ${err.message}`));
   const busy = new Map(); // owner → the end of its actions fired so far
   /** Until `at` on the show clock (a timer may fire early). */
   const reached = async (at) => {
@@ -253,6 +296,8 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
           const next = value === undefined ? null : value; // set (or a put of state)
           if (!requested(key)) await reached(at);
           await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next, { startAt }));
+          // A set is for good: something that holds the key would otherwise take it along when it goes.
+          if (heldValues.get(key)?.by) await kv.put(heldKey(key), { under: next }, { merge: true }).catch((err) => err.code !== 'not-found' && Promise.reject(err));
         } else {
           await reached(at);
           if (bus.publish(key, value) === false) throw new Error(`could not publish "${key}"`);
@@ -287,7 +332,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const fireCue = (list, item, due = null) => {
     const fired = fire(list, item, due);
     const tracked = cueItems()
-      .then((items) => running.fired(list.id, item, items, fired.at, fired.done))
+      .then((items) => running.fired(list.id, item, items, fired.at, fired.done, fired.playback))
       .catch((err) => warn(`running cues: ${err.message}`));
     return { ...fired, tracked };
   };
@@ -479,6 +524,14 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const next = subcueFrom(list.items, group, index >= 0 ? index : g.index - (delta > 0 ? 1 : 0), delta);
     return next ? playSubcue(list, group, next, { paused: g.paused }) : null;
   };
+  /** NEXT: what came on last goes one step on. Content on its last step is passed over, so NEXT never takes anything off air. */
+  const nextOnce = (id) => {
+    const g = playingGroup(id);
+    const content = running.steps(id ?? null);
+    if (g && (id ? g.group === id || !content : !content || (content.cue !== g.cue && content.since < g.at))) return stepBy(1)(id);
+    if (content) return fire({ id: content.list }, { id: content.cue, actions: [content.action] });
+    if (!g) throw fail('not-found', 'nothing that runs has another step');
+  };
   /**
    * Hold a playing group or a cue's clip, or let it go on. Told which (`paused`), it does only that; else it does the other
    * of the two, and starts a cue that has nothing to hold.
@@ -601,6 +654,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     running
       .stops(ids)
       .filter(({ list }) => !inList || list === inList)
+      .map(({ list, cue, actions, playback }) => (playback && release(playback), { list, cue, actions }))
       .map(({ list, cue, actions }) => fire({ id: list }, { ...readList(list)?.items.find((x) => x.id === cue), id: cue, actions }).done);
   /**
    * Take a running cue off air (every one without an id), and with it the automatic continue it was waiting for. A group
@@ -636,6 +690,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     lost(list, cue) {
       for (const g of groups.values()) if (g.list === list && g.cue === cue) g.had = true; // it had its place, however shortly
     },
+    release,
   });
   // The playhead is the only output of its own; there is nothing to blank.
   p = await createPresenter({ id: 'rundown', idle: { cue: null, index: -1, followAt: 0, followDuration: 0 }, blank: false, onUpdate: () => replan() });
@@ -690,7 +745,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     await Promise.race([fired?.done, new Promise((resolve) => (timer = setTimeout(resolve, REPLY_WAIT)))]);
     clearTimeout(timer);
   };
-  const run = { go: () => answered(goOnce), stop: (id) => answered(() => stopOnce(typeof id === 'string' && id ? id : null)), back: () => serialized(backOnce), next: (id) => answered(() => stepBy(1)(id)), prev: (id) => answered(() => stepBy(-1)(id)), playPause: (id) => answered(() => playPauseOnce(id)), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
+  const run = { go: () => answered(goOnce), stop: (id) => answered(() => stopOnce(typeof id === 'string' && id ? id : null)), back: () => serialized(backOnce), next: (id) => answered(() => nextOnce(id)), prev: (id) => answered(() => stepBy(-1)(id)), playPause: (id) => answered(() => playPauseOnce(id)), reset: () => serialized(resetOnce), hold: (value) => params.set('rundown/hold', typeof value === 'boolean' ? value : params.get('rundown/hold') !== true) };
   await commands.registerAll(run); // keys: the manifest's "commands"
 
   // rundown/@continue: the content a cue put on air has run out (a Bible passage's last page, and NEXT). The show
@@ -727,7 +782,9 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const records = kv.map('catalog/*'); // ext id → catalog/<id>
   const channels = kv.map('channel/**'); // <ext>/<id> → record
   const services = new Set(); // svc/<ext>/<zid>: the backends that answer
+  const heldValues = kv.map('held/**'); // the keys whose value is held now
   const watched = [
+    heldValues,
     statuses,
     records,
     channels,
@@ -742,6 +799,13 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const disabled = (extension) => {
     const recs = [...statuses].filter(([key, rec]) => key.startsWith(`${extension}/`) && isLive(rec, agents.zids)).map(([, rec]) => rec);
     return recs.length > 0 && recs.every((rec) => rec?.enabled === false);
+  };
+  /** What the running extensions declare of their keys. */
+  let declared = { manifests: [], entries: [] };
+  const schemasNow = () => {
+    const manifests = [...records].filter(([id]) => !disabled(id)).map(([id, rec]) => [id, rec.manifest]);
+    if (manifests.length !== declared.manifests.length || manifests.some(([, m], i) => m !== declared.manifests[i][1])) declared = { manifests, entries: schemaEntries(manifests.map(([id, m]) => ({ ...m, id }))) };
+    return declared.entries;
   };
   const itemsNow = () => {
     const entries = [];
@@ -763,7 +827,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const extrasOf = (payload) => {
     const out = {};
     if (['manual', 'follow', 'end'].includes(payload?.continue)) out.continue = payload.continue;
-    for (const k of ['postWait', 'transitionDuration']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = Math.max(0, Math.round(Number(payload[k])));
+    for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = Math.max(0, Math.round(Number(payload[k])));
     if (Number(payload?.duration) > 0) out.duration = Math.round(Number(payload.duration) * 1000) / 1000;
     if (typeof payload?.transition === 'string' && TRANSITIONS.has(payload.transition) && payload.transition) out.transition = payload.transition;
     if (isPlannedTime(payload?.plannedTime)) out.plannedTime = payload.plannedTime;
@@ -802,7 +866,8 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const list = readList(id);
     if (!list) throw fail('not-found', `no rundown "${id}"`);
     const enabled = list.items.filter((cue) => cue && !isGroup(cue) && isOn(list.items, cue));
-    const [found, show] = await Promise.all([checkCues(enabled, { items, request: bus.request, hub: process.env.STUDIO_HTTP_URL, declares }), checkShow()]);
+    const schemas = schemasNow();
+    const [found, show] = await Promise.all([checkCues(enabled, { items, request: bus.request, hub: process.env.STUDIO_HTTP_URL, declares, canHold: (key) => !!holdOfKey(schemas, key) }), checkShow()]);
     return { list: id, checked: enabled.length, cues: found, show };
   });
 
@@ -851,7 +916,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     return queued(add);
   });
 
-  // A stored file renamed anywhere (the Media panel's Rename…, a rundown file renamed through the hub): every cue
+  // A stored file renamed anywhere (in the Library, a rundown file renamed through the hub): every cue
   // value that names it, or something in a renamed folder, follows it, so cues and playlists keep playing.
   bus.subscribe('event/*/file', (e, key) => {
     const d = e?.data ?? {};
@@ -964,7 +1029,11 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       const isIts = (rec) => rec.list === id && rec.cue === cueId;
       if (shown) record = [...record.filter((rec) => !isIts(rec)), { ...shown, ...record.find(isIts), on: shown.on }];
     }
-    running.restore(record, (list, id) => readList(list)?.items.find((x) => x.id === id) ?? null, items);
+    const holding = playbacks.entries().filter(([, rec]) => rec.releasedAt == null).map(([name, { startedAt }]) => {
+      const [list, cue] = name.split('.');
+      return { list, cue, name, key: playbackKey(extension.id, name), startedAt };
+    });
+    running.restore(record, (list, id) => readList(list)?.items.find((x) => x.id === id) ?? null, items, holding);
     for (const { list, group, cue, followAt, followDuration, paused = false, left = 0 } of playing) {
       const key = `${list}/${group}`;
       const now = bus.now();

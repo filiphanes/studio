@@ -298,15 +298,13 @@ export const CSS = `
 /* Panel roots are .sc-view and bodies .sc-scroll (styles.css kit); these are OGraf's own modifiers on top. */
 .og-panel { --field-label: clamp(58px, 30%, 120px); outline: none; }
 .og-form-acts { display: flex; gap: 1px; }
-.og-badge { display: inline-flex; align-items: center; gap: 3px; font: 700 10px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 3px 5px; background: var(--bg-deep); color: var(--text-faint); white-space: nowrap; }
-/* Icon-only buttons inside rows and cards: transparent until hovered, so the row or card is the hit area. */
+/* Icon-only buttons inside rows: transparent until hovered, so the row is the hit area. */
 .og-act { background: transparent; color: var(--text-dim); }
 .og-act:hover, .og-act:focus-visible { background: var(--header-2); color: var(--text); }
 .og-act.on { color: var(--tally); }
-/* Destructive hold action: out of the way until its row or card is hovered, but focusable by keyboard. */
+/* Destructive hold action: out of the way until its row is hovered, but focusable by keyboard. */
 .og-act.del { opacity: 0; transition: opacity .12s; }
-.og-row:hover .og-act.del, .og-row:focus-visible .og-act.del,
-.og-card:hover .og-act.del, .og-card:focus-visible .og-act.del, .og-act.del:focus-visible { opacity: 1; }
+.og-row:hover .og-act.del, .og-row:focus-visible .og-act.del, .og-act.del:focus-visible { opacity: 1; }
 @media (hover: none) { .og-act.del { opacity: 1; } }
 .og-act.del:hover { background: color-mix(in srgb, var(--err) 30%, transparent); color: var(--text); }
 .og-mini .sc-ico { width: 11px; height: 11px; }
@@ -317,21 +315,7 @@ export const CSS = `
 /* transparency checkerboard: the keyed graphic has no background, so the indicator is two neutral greys */
 .og-thumb, .og-frame { background-image: conic-gradient(var(--header) 25%, var(--panel) 0 50%, var(--header) 0 75%, var(--panel) 0); }
 
-/* browser */
-.og-grid { padding: 4px; }
-/* Rows view: one graphic per row, small thumbnail left, name + badge + actions right. */
-.og-grid.rows { grid-template-columns: 1fr; gap: 0; }
-.og-grid.rows .og-card { flex-direction: row; align-items: center; contain-intrinsic-size: auto 64px; }
-.og-grid.rows .og-thumb { flex: none; width: 96px; }
-.og-grid.rows .og-meta { flex: 1; min-width: 0; }
-.og-card { cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 140px; outline: none; user-select: none; -webkit-user-select: none; }
-.og-card:hover { border-color: var(--border-strong); }
-.og-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.og-card.sel { border-color: var(--accent); }
-/* Filtering keeps the card nodes (and their live thumbnail iframes); it only hides the non-matches.
-   .sc-card is a flex box, so its own display would beat the [hidden] attribute without this rule. */
-.og-card[hidden] { display: none; }
-.og-name { flex: 1; min-width: 0; }
+/* a graphic's picture */
 .og-thumb { position: relative; aspect-ratio: 16/9; overflow: hidden; container-type: inline-size; background-size: 16px 16px; }
 .og-thumb.missing { display: grid; place-items: center; padding: 8px; background: var(--bg-deep); color: var(--text-faint); font-size: 11.5px; text-align: center; }
 .og-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;

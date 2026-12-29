@@ -107,8 +107,8 @@ test('media transport keeps its position and restarts at the out point', { timeo
   await set('duration', 10);
   await changed((l) => Number(l.duration) === 10);
 
-  // Pausing captures the running position.
-  await wait(250);
+  // Pausing captures the running position (the clip starts 150 ms after the take).
+  await wait(500);
   await set('paused', true);
   const paused = await changed((l) => l?.paused === true);
   assert.ok(paused.position > 0.1 && paused.position < 0.9, `pause kept ${paused.position}`);
@@ -127,6 +127,11 @@ test('media transport keeps its position and restarts at the out point', { timeo
   const unchanged = await live();
   assert.equal(unchanged.volume, 100);
   assert.ok(Math.abs(unchanged.position - held) < 0.02);
+  await assert.rejects(set('stream', 'subtitles'), (err) => err.code === 'invalid');
+  await set('stream', 'audio');
+  const { stream, startedAt } = await changed((l) => l.stream === 'audio');
+  assert.deepEqual({ stream, startedAt }, { stream: 'audio', startedAt: unchanged.startedAt }, 'the clip plays on');
+  await set('stream', 'audio_video');
   await set('speed', 9);
   await changed((l) => l.speed === 4);
   await until(async () => (await bus.kv.fetch('media/program/speed')) === 4, { what: 'clamped speed written back' });
@@ -230,7 +235,7 @@ test('media/@suggest finds files of the shared media store by name and folder, f
   }
   const found = await suggest('intro');
   assert.deepEqual(found.map((x) => x.label), ['Intro loop.mp4', 'Intro still.png', 'Žalm intro.mp4'], 'names that start with the query come first');
-  assert.equal(found[0].value, '/files/ograf/media/Intro%20loop.mp4', 'the value is the URL the Media panel writes');
+  assert.equal(found[0].value, '/files/ograf/media/Intro%20loop.mp4', 'the value is the URL the Library writes');
   assert.deepEqual((await suggest('zalm')).map((x) => x.label), ['Žalm intro.mp4'], 'without diacritics');
   assert.deepEqual((await suggest('summer beach')).map((x) => [x.label, x.hint]), [['Beach.mp4', 'summer']], 'the folder counts');
   assert.deepEqual((await suggest('')).map((x) => x.label), ['Beach.mp4', 'Žalm intro.mp4', 'Intro still.png', 'Intro loop.mp4'], 'an empty field lists the media, the newest first, only media, and no recordings');

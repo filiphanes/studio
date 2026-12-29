@@ -179,10 +179,10 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   // A disabled extension's commands disappear at once, and come back with it.
   await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => !(await hasCommand('media.playPause')), { what: 'commands of a disabled extension removed' });
-  assert.equal(await catalog(`x.extensionPanel('media/media')`), null, 'the cached panel catalog drops a disabled extension at once');
+  assert.equal(await catalog(`x.extensionPanel('media/player')`), null, 'the cached panel catalog drops a disabled extension at once');
   await bus.kv.put('config/ext/media', { enabled: true });
   await until(() => hasCommand('media.playPause'), { timeout: 20_000, what: 'commands back once the backend runs' });
-  assert.ok(await catalog(`x.extensionPanel('media/media')`), 'the panel catalog includes the extension again');
+  assert.ok(await catalog(`x.extensionPanel('media/player')`), 'the panel catalog includes the extension again');
 
   // A crash is one error toast (the hub's event), and the restart is reported once the backend runs again.
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 20_000, what: 'media running before the crash' });

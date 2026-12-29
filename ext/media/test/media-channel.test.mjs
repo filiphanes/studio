@@ -79,25 +79,17 @@ test('an item is ended at its out point, before it or when looping is not', () =
   assert.equal(mediaEnded({ ...live, position: 0, blank: true }, 2500), false); // stopped at the start
 });
 
-test('frame sync seeks large jumps and nudges small drift', () => {
+test('frame sync seeks large jumps and leaves a playing clip at its speed', () => {
   const live = { file: 'clip.webm', blank: false, paused: false, position: 1, startedAt: 1000, speed: 1, start: 0, end: 0, loop: false, duration: 100 };
-  const locked = mediaSync(live, 2010, 2.01, 50); // exactly on target
-  assert.equal(locked.seek, false);
-  assert.equal(locked.rate, 1);
-  const nudge = mediaSync(live, 2010, 1.995, 50); // 15 ms behind at 50 fps: inside a frame
-  assert.equal(nudge.seek, false);
-  assert.ok(nudge.rate > 1 && nudge.rate <= 1.08);
-  const smooth = mediaSync(live, 2010, 1.9, 50); // 110 ms behind is still smoothed, not seeked
-  assert.equal(smooth.seek, false);
-  assert.ok(smooth.rate > 1.05 && smooth.rate <= 1.08);
-  assert.equal(mediaSync(live, 2010, 1.8, 50).seek, false); // 210 ms is still smoothed
-  assert.equal(mediaSync(live, 2010, 1.6, 50).seek, false); // 410 ms is residual, not a jump
+  for (const at of [2.01, 1.995, 1.9, 1.6, 2.4]) {
+    const sync = mediaSync(live, 2010, at, 50);
+    assert.equal(sync.seek, false, `at ${at}`);
+    assert.equal(sync.rate, 1, `at ${at}`);
+  }
+  assert.equal(mediaSync({ ...live, speed: 1.5 }, 2010, 1.9, 50).rate, 1.5);
   const seek = mediaSync({ ...live, position: 10 }, 2010, 0, 50); // a catastrophic drift
   assert.equal(seek.seek, true);
   assert.equal(seek.target, 11.01);
-  const coarse = mediaSync(live, 2010, 1.98, 25); // 30 ms drift is over half a frame at 25 fps
-  assert.equal(coarse.seek, false);
-  assert.ok(coarse.rate > 1);
   const held = mediaSync({ ...live, paused: true, position: 2 }, 9000, 2.1, 50);
   assert.equal(held.held, true);
   assert.equal(held.seek, true); // align the frozen frame
@@ -105,7 +97,7 @@ test('frame sync seeks large jumps and nudges small drift', () => {
   const looped = { ...live, loop: true, start: 1, end: 5, position: 1, startedAt: 1000 };
   const wrapped = mediaSync(looped, 5000, 4.95, 50); // 4.95 s vs 5 s: only 50 ms around the loop
   assert.equal(wrapped.seek, false);
-  assert.ok(wrapped.rate > 1 && wrapped.rate < 1.06);
+  assert.ok(Math.abs(wrapped.drift - 0.05) < 1e-6);
   const ended = mediaSync({ ...live, position: 99.95 }, 9000, 100, 50);
   assert.equal(ended.ended, true);
   assert.equal(ended.playing, false);

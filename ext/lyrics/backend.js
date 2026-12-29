@@ -352,7 +352,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   }
 
   /**
-   * Add (or replace) one song file in the library: `{ folder, name, text }`, from the Songs panel's upload. The
+   * Add (or replace) one song file in the library: `{ folder, name, text }`, from an upload in the Library. The
    * name keeps its extension (.txt .md .xml .json, the formats the library reads). A song that is loaded or on air
    * shows the new file. → { path, title, folder, verses }; an error message leaves out the file name (the caller has it).
    */

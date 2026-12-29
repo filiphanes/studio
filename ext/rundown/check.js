@@ -8,6 +8,7 @@
  * parameters), or an owner's refusal with its own `message`.
  */
 import { commandIdOf, isStateKey, ownerOf, setKey } from '@studio/keyexpr';
+import { playbackProblems } from '@studio/playback';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, opOf } from './address.js';
 import { isActionIncomplete } from './cues.js';
 
@@ -27,9 +28,9 @@ function filesIn(value, out = new Set()) {
 /**
  * `cues` (in order) → [{ cue, address, code, … }]. `items`: the cue items; `request`: the bus client's; `hub`: its URL;
  * `declares(<ext>.<id>)`: whether an extension of the show declares that command (nobody answers for one that does not
- * exist, which says nothing about its extension).
+ * exist, which says nothing about its extension). `canHold(key)`: whether a key can be held.
  */
-export async function checkCues(cues, { items, request, hub, declares }) {
+export async function checkCues(cues, { items, request, hub, declares, canHold = () => true }) {
   const once = new Map(); // what was asked → its answer: a song in ten cues is one question
   const ask = (what, fn) => once.get(what) ?? once.set(what, fn()).get(what);
 
@@ -62,19 +63,26 @@ export async function checkCues(cues, { items, request, hub, declares }) {
     });
   };
 
+  const formulaProblem = ({ key, formula }) => {
+    const [problem] = playbackProblems({ then: [{ to: key, formula }] });
+    return problem ? { code: 'invalid', message: `${formula}: ${problem.params?.message ?? problem.key.replace(/^problem\./, '')}` } : null;
+  };
+
   const lanes = new Map(); // owner → the end of its checks: one at a time, different owners at once (as GO does)
   const found = cues.flatMap((cue) =>
     (Array.isArray(cue?.actions) ? cue.actions : []).map((raw) => {
       const action = normalizeAction(raw);
       const address = typeof action?.key === 'string' ? action.key.trim() : '';
       if (isActionIncomplete(action, items)) return isValidAddress(address) || isUnchosen(address) || !address ? { cue: cue.id, address, code: 'empty' } : { cue: cue.id, address, code: 'invalid', message: `invalid address "${address}"` };
+      const op = action.op ?? opOf(address);
+      if (op === 'hold' && !canHold(address)) return { cue: cue.id, address, code: 'no-hold' };
       const owner = actionOwner(address);
       const lane = Promise.resolve(lanes.get(owner)).then(async () => {
         for (const file of filesIn(action.value)) {
           const problem = await fileProblem(file);
           if (problem) return problem;
         }
-        return ownerProblem(owner, action.op ?? opOf(address), address, action.value);
+        return op === 'hold' && typeof action.formula === 'string' ? formulaProblem(action) : ownerProblem(owner, op, address, action.value);
       });
       lanes.set(owner, lane);
       return lane.then((problem) => problem && { cue: cue.id, address, ...problem });

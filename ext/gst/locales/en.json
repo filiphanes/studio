@@ -62,6 +62,8 @@
   "schemas.producerSpec.pipeline.description": "A gst-launch bin description without the intersink tails. A file is named studio-file:<namespace>/<path>: the engine reads it from its own files folder, else through its agent.",
   "schemas.producerSpec.has_video": "Has video",
   "schemas.producerSpec.has_audio": "Has audio",
+  "schemas.producerSpec.audio_channels": "Audio channels",
+  "schemas.producerSpec.audio_channels.description": "Channels of the producer's =a output (1–32, default 2); a multichannel input such as AES67 sets it to its stream's channel count.",
   "schemas.channel": "Channel",
   "schemas.channel.description": "A stage and mixer: layer branches hot-plugged into one glvideomixer.",
   "schemas.channelSpec.id": "Id",

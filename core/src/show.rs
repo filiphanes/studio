@@ -17,18 +17,27 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 pub const FORMAT: u64 = 1;
-/// The core domains a show file holds: the documents and the channel records (not `ext`, not `catalog`).
+/// The core domains a show file holds: the documents and the channel records (not `ext`, not `catalog`, and not what is
+/// held just now: `playback`, `held`).
 const SHOW_CORE: [&str; 6] = ["layout", "keymap", "config", "channel", "timer", "palette"];
 
 pub async fn export(kv: &Kv, pers: &Persist, cfg: &Config) -> Value {
     let (ids, exts) = pers.saved_domains();
     let mut keys = Map::new();
+    // What is held just now is not the show: the file has the value beneath (docs/MESH.md "Held values").
+    let mut under = Map::new();
+    for e in kv.entries("held/**").await {
+        if let Some(v) = crate::payload::json(&e.value, &e.encoding).get("under") {
+            under.insert(e.key["held/".len()..].to_string(), v.clone());
+        }
+    }
     for d in SHOW_CORE.iter().map(|d| d.to_string()).chain(ids) {
         let mut entries = kv.entries(&format!("{d}/**")).await;
         entries.sort_by(|a, b| a.key.cmp(&b.key));
         for e in entries {
             if persisted(&e.key, &exts) || SHOW_CORE.iter().any(|c| e.key.starts_with(&format!("{c}/"))) {
-                keys.insert(e.key.clone(), crate::payload::json(&e.value, &e.encoding));
+                let value = under.remove(&e.key).unwrap_or_else(|| crate::payload::json(&e.value, &e.encoding));
+                keys.insert(e.key.clone(), value);
             }
         }
     }
@@ -46,7 +55,7 @@ pub fn import_keys(doc: &Value) -> Result<Vec<(String, Value)>, String> {
     let mut out = Vec::new();
     for (k, v) in keys {
         let root = k.split('/').next().unwrap_or("");
-        if !is_valid_kv_key(k) || k.contains("/@") || root == "ext" || root == "catalog" || !k.contains('/') {
+        if !is_valid_kv_key(k) || k.contains("/@") || ["ext", "catalog", "playback", "held"].contains(&root) || !k.contains('/') {
             return Err(format!("{k:?} is not a key a show file holds"));
         }
         out.push((k.clone(), v.clone()));
@@ -87,7 +96,7 @@ mod tests {
         for bad in [json!({ "keys": {} }), json!({ "studio-show": 2, "keys": {} }), json!({ "studio-show": 1 })] {
             assert!(import_keys(&bad).is_err(), "{bad}");
         }
-        for key in ["ext/lyrics", "catalog/lyrics", "lyrics/@search", "lyrics", "a/*"] {
+        for key in ["ext/lyrics", "catalog/lyrics", "playback/rundown/a.b", "held/dmx/gm", "lyrics/@search", "lyrics", "a/*"] {
             assert!(import_keys(&json!({ "studio-show": 1, "keys": { key: 1 } })).is_err(), "{key}");
         }
     }

@@ -7,39 +7,6 @@ export const SONG_KIND = 'lyrics.song';
 
 export const CSS = `
 .lyr-panel { outline:none; }
-.lyr-song { display:flex; align-items:stretch; gap:4px; padding:0 0 0 7px; min-height:max(28px, var(--target)); border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; user-select:none; -webkit-user-select:none; outline:none; }
-.lyr-song .lyr-main { flex:1; align-self:center; padding:3px 0; }
-/* a row's buttons (edit, "+ to the rundown"): squares as tall as the row; quiet until the row is hovered or focused, always there for touch and keyboard. */
-.lyr-add { flex:none; width:auto; min-width:28px; height:auto; aspect-ratio:1; padding:0; justify-content:center; color:var(--text-faint); background:transparent; }
-/* under the search: the open folder's path from the top level (an icon), every segment a way back */
-.lyr-crumbs { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:0 2px; padding:3px 4px; border-bottom:1px solid var(--border); font-size:12px; }
-.lyr-root { width:max(24px, var(--target)); height:max(22px, var(--target)); color:var(--text-dim); background:transparent; }
-.lyr-crumb { min-width:0; max-width:100%; padding:2px 3px; border:0; background:transparent; color:var(--text-dim); font:inherit; cursor:pointer;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-button.lyr-crumb:hover, button.lyr-crumb:focus-visible { color:var(--text); background:var(--panel-2); }
-button.lyr-crumb:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.lyr-crumb.current { color:var(--text); font-weight:600; cursor:default; }
-.lyr-crumb-sep { color:var(--text-faint); }
-.lyr-song:hover .lyr-add, .lyr-song:focus-within .lyr-add { color:var(--text); }
-.lyr-add:hover { background:var(--header-2); }
-/* song files dragged over the Songs list: the whole list is the drop target */
-.lyr-songs { position:relative; }
-.lyr-songs.lyr-dropping::after { content:attr(data-drop-hint); position:absolute; inset:4px; z-index:5; display:grid; place-items:center;
-  border:2px dashed var(--accent); background:color-mix(in srgb, var(--accent) 14%, var(--bg)); color:var(--text);
-  font:600 13px var(--sans); pointer-events:none; }
-.lyr-songs.lyr-uploading .sc-scroll { opacity:.6; }
-.lyr-song:hover { background:var(--panel-2); }
-.lyr-song:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.lyr-main { min-width:0; }
-.lyr-t { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-f { font-size:11px; color:var(--text-faint); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-snip { font-size:11px; color:var(--accent); font-style:italic; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-folder { display:flex; gap:6px; align-items:center; min-height:max(28px, var(--target)); box-sizing:border-box; padding:0 8px 0 7px; border-bottom:1px solid rgba(255,255,255,.035); cursor:pointer; font-size:13px; }
-.lyr-folder:hover { background:var(--panel-2); }
-.lyr-fico { flex:none; display:grid; place-items:center; color:var(--text-faint); }
-.lyr-fico .sc-ico { width:12px; height:12px; }
-.lyr-fname { flex:1; min-width:0; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.lyr-fcount { flex:none; padding-left:8px; color:var(--text-faint); font:12px var(--mono); }
 /* The loaded song: a fixed heading above the verse list, so the operator always knows what is loaded. */
 .lyr-head { display:flex; align-items:center; gap:1px; flex:none; padding:5px 9px 6px; border-bottom:1px solid var(--border);
   background:var(--panel); font:700 13.5px/1.3 var(--sans); color:var(--text); white-space:nowrap; overflow:hidden; }
@@ -73,7 +40,7 @@ button.lyr-crumb:focus-visible { outline:2px solid var(--accent); outline-offset
 `;
 
 /**
- * Autocomplete options for the lyrics search endpoint, shared by the Lyrics panels and the Rundown Cue
+ * Autocomplete options for the lyrics search endpoint, shared by the Song panel and the Rundown Cue
  * editor (which scopes the translator to this extension's catalog). `request` defaults to the panel's bus.
  */
 export function songSearch(ctx, { request = ctx.bus.request, t = ctx.t, limit = 12 } = {}) {

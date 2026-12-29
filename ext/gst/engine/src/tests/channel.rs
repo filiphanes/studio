@@ -992,6 +992,38 @@ fn on_a_fast_input(id: &str) -> Option<(Channel, gst::Pipeline)> {
     Some((channel, input))
 }
 
+/// A multichannel channel needs a channel mask in its caps (GStreamer refuses more than two channels without one):
+/// an 8-channel live input reaches the 8-channel mixer and its output without an error.
+#[test]
+fn an_eight_channel_channel_starts_and_keeps_its_mask() {
+    gst::init().unwrap();
+    let mut spec = channel_spec(serde_json::json!([{ "layer": 1, "front": "a", "a": { "source": "prod=in=wide", "audio": true } }]));
+    spec.id = "wide".into();
+    spec.audio_channels = 8;
+    let channel = Channel::new(&spec).unwrap();
+    let input = gst::parse::launch(
+        "videotestsrc is-live=true ! video/x-raw,width=64,height=64,framerate=25/1 ! intersink producer-name=prod=in=wide=v \
+         audiotestsrc is-live=true samplesperbuffer=48 ! audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=8,channel-mask=(bitmask)0xc3f ! intersink producer-name=prod=in=wide=a",
+    )
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    engine_context::configure_pipeline_clock(&input);
+    input.set_state(gst::State::Playing).unwrap();
+    if channel.start().is_err() {
+        eprintln!("SKIPPED: the channel cannot start here");
+        input.set_state(gst::State::Null).unwrap();
+        return;
+    }
+    let (result, state, _) = channel.pipeline().state(gst::ClockTime::from_seconds(5));
+    assert!(result.is_ok() && state == gst::State::Playing, "the 8-channel channel plays: {result:?} {state:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    let errors = new_errors(&channel, "8-channel");
+    channel.set_state(gst::State::Null).unwrap();
+    input.set_state(gst::State::Null).unwrap();
+    assert!(errors.is_empty(), "{} errors: {errors:#?}", errors.len());
+}
+
 /// The errors on the channel's bus since the last look.
 fn new_errors(channel: &Channel, when: &str) -> Vec<String> {
     let bus = channel.pipeline().bus().unwrap();

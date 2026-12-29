@@ -11,7 +11,8 @@
  *   linkTargets(kv)                      → those records resolved to concrete keys (the link menu's suggestions)
  *   schemaT(extId)                       → (key, params) => translated label in the owner's catalog
  *   formOf(key)                          → a declared key as a form: { schema, root, t, readOnly } | null
- *   parametersOf(key)                    → the live values declared beside a record, a key each, as one such form | null
+ *   parametersOf(key)                    → the live values declared under an object's key, a key each, as one such form | null
+ *   commandsOf(key)                      → the commands for that object, [{ id, arg, icon, confirm }] (live-controls.js shows both)
  *   valueEdit(key, value, onCommit), fieldEdit(form, record, prop, onCommit) → a table cell's `edit` (@studio/table)
  *   onSchemasChange(fn)                  → fn(extId): that extension's schemas (or catalogs) changed; re-render its open forms
  *
@@ -20,7 +21,7 @@
  */
 import { extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { t } from './i18n.js';
-import { deref, isReadOnly, linkableRecords, matchSchema, parametersBeside, schemaEntries } from './schema-registry.js';
+import { commandsFor, deref, isReadOnly, linkableRecords, matchSchema, parametersBeside, schemaEntries } from './schema-registry.js';
 
 const listeners = new Set();
 let entries = [];
@@ -123,13 +124,16 @@ export function formOf(key) {
 }
 
 /**
- * The parameters declared beside a record (`dmx/group/3` → its `master`) as one form of `formOf`'s shape, or null. The
- * value of a property is the key `<key>/<property>`, which its control writes.
+ * The parameters declared under an object's key (`dmx/group/3` → its `master`) as one form of `formOf`'s shape, or null.
+ * The value of a property is the key `<key>/<property>`, which its control writes.
  */
 export function parametersOf(key) {
   const hit = parametersBeside(entries, key);
   return hit && { schema: hit.schema, root: hit.schema, t: schemaT(hit.extId), readOnly: false };
 }
+
+/** The commands an operator can run on the object at `key`: `{ id, arg, icon, confirm }` each. */
+export const commandsOf = (key) => commandsFor(entries, key);
 
 /** The table `edit` of a whole key; null when it is not declared or read-only. `onCommit(value)` writes it. */
 export function valueEdit(key, value, onCommit) {

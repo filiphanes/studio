@@ -23,7 +23,8 @@
         "running": {
           "on": "bible/live#visible",
           "content": "bible/live#passage",
-          "stop": { "address": "bible/blank", "value": true }
+          "stop": { "address": "bible/blank", "value": true },
+          "next": { "address": "bible/@command/next" }
         }
       }
     }
@@ -68,7 +69,8 @@
     },
     "bible/blank": {
       "type": "boolean",
-      "titleKey": "schemas.blank"
+      "titleKey": "schemas.blank",
+      "hold": true
     },
     "bible/per": {
       "type": "integer",

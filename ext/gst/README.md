@@ -14,7 +14,9 @@ the captures on one shared `SystemClock`, base time and GL display/context:
 Each has its status at `<key>/status`. The fields of the specs are in
 [docs/reference/gst.md](../../docs/reference/gst.md). A Channel without a format is 1920×1080 at 50/1 with 48 kHz stereo on
 black, and its `background` can be `none` (transparent). A Consumer reads its channel's mix, or what `source` and
-`audio_source` name instead (`prod=…` or `ch=…`).
+`audio_source` name instead (`prod=…` or `ch=…`). A Producer's `=a` output is F32LE 48 kHz interleaved in its
+`audio_channels` channels (1–32, default 2); a multichannel input such as AES67 sets its stream's channel count so a
+Channel of that width keeps the channels apart.
 
 ## Install
 

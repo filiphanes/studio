@@ -243,7 +243,7 @@ test('WHEP: a still media input has a picture at input/<i>', { timeout: 180_000,
   await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' });
   await bus.kv.put('config/ext/playout', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: 30_000, what: 'ext/playout running' });
-  // Disable Media so this test writes the live record the media input follows (the same shape the Media panel writes).
+  // Disable Media so this test writes the live record the media input follows (the same shape its backend writes).
   await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: 10_000, what: 'ext/media disabled' });
 

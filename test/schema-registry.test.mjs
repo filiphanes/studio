@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyAtPath,
+  commandsFor,
   defaultsFor,
   deref,
   emptyValue,
@@ -181,7 +182,11 @@ test('the parameters of a record are the writable single values declared beside 
         'demo/list/*/live': { type: 'object', readOnly: true, properties: {} },
         'demo/list/*/clock': { type: 'number', readOnly: true },
         'demo/list/*/part/*': { type: 'number' },
+        'demo/list/*/playhead': { type: 'number', 'x-ui': { live: false } },
         'demo/other/*': { type: 'object' },
+        'demo/*/layer/*/on': { type: 'boolean' },
+        'demo/*/layer/*/name': { type: ['string', 'null'] },
+        'demo/*/layer/*/level': { type: ['number', 'string'] },
       },
       $defs: { mode: { type: 'string', enum: ['a', 'b'] } },
     },
@@ -191,6 +196,33 @@ test('the parameters of a record are the writable single values declared beside 
   assert.deepEqual(Object.entries(schema.properties).map(([k, p]) => [k, p.type]), [['level', 'number'], ['mode', 'string']]);
   assert.equal(parametersBeside(list, 'demo/other/1'), null);
   assert.equal(parametersBeside(list, 'unknown/1'), null);
+  assert.deepEqual(Object.keys(parametersBeside(list, 'demo/main/layer/10').schema.properties), ['name', 'on'], 'the key need not hold a record');
+});
+
+test('the commands of an object are those whose input names its key and needs nothing else', () => {
+  const channel = { type: 'string' };
+  const layerArg = { type: 'object', properties: { channel, layer: { type: 'integer' } }, required: ['layer'] };
+  const layer = 'demo/{channel}/layer/{layer}';
+  const list = schemaEntries([
+    {
+      id: 'demo',
+      commands: {
+        clear: { input: { $ref: '#/$defs/layerArg', 'x-ui': { for: layer, order: 2, confirm: true } } },
+        play: { input: { $ref: '#/$defs/layerArg', 'x-ui': { for: layer, order: 1, icon: 'play' } } },
+        move: { input: { ...layerArg, properties: { ...layerArg.properties, to: { type: 'integer' } }, required: ['layer', 'to'], 'x-ui': { for: layer } } },
+        stopAll: { input: { type: ['object', 'null'], properties: { channel }, 'x-ui': { for: 'channel/demo/{channel}' } } },
+        reset: { input: { $ref: '#/$defs/layerArg' } }, // for no object
+        next: {},
+      },
+      $defs: { layerArg },
+    },
+  ]);
+  assert.deepEqual(commandsFor(list, 'demo/main/layer/10'), [
+    { id: 'demo.play', arg: { channel: 'main', layer: 10 }, icon: 'play', confirm: false },
+    { id: 'demo.clear', arg: { channel: 'main', layer: 10 }, icon: undefined, confirm: true },
+  ]);
+  assert.deepEqual(commandsFor(list, 'channel/demo/main').map((c) => [c.id, c.arg]), [['demo.stopAll', { channel: 'main' }]]);
+  for (const key of ['demo/main/layer', 'demo/main/output/10', 'other/main/layer/10']) assert.deepEqual(commandsFor(list, key), [], key);
 });
 
 test('defaults and empty values follow the schema', () => {

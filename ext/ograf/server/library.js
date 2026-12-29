@@ -2,8 +2,8 @@
  * The graphics library: every *.ograf.json under the graphics roots (files/ograf/graphics and
  * files/ograf/paper-shaders), rescanned when files change, plus the manifest helpers the operations need
  * (defaults, action durations, adopting a returned state). `hidden` is the Server API's DELETE state (the parameter
- * ograf/hidden; the Graphics panel's Delete); `names` the operator's names for graphics (the parameter ograf/names,
- * the panel's Rename). The manifest stays what its file says; `nameOf(g)` is the name to show everywhere.
+ * ograf/hidden; Delete in the Library); `names` the operator's names for graphics (the parameter ograf/names, Rename
+ * there). The manifest stays what its file says; `nameOf(g)` is the name to show everywhere.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -156,7 +156,7 @@ export function createLibrary(ctx, og) {
     version: g.manifest.version ?? null,
     stepCount: g.manifest.stepCount ?? 1,
     file: g.file,
-    // The Browser's type/category filter: the manifest may name one, else the folder under the graphics root
+    // Its folder in the Library: the manifest may name one, else the folder under the graphics root
     // (`graphics/<category>/…`) or the paper-shaders root. Never derived a second time in a panel.
     category: g.manifest.v_category || (g.file.startsWith('paper-shaders/') ? 'paper-shaders' : g.file.split('/')[1] || 'other'),
     baseUrl: g.baseUrl,

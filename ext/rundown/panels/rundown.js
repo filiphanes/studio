@@ -9,8 +9,8 @@
  *  - Rows: numbered; click selects (the Inspector follows the layout's selection), Enter or double-click
  *    fires that cue now (jump), the row's play button fires, and its context menu (right-click, a long press on
  *    touch, or the menu key) offers fire, rename, enable, duplicate, continue automatically and remove; drag or Alt+↑/↓ reorders
- *    (including below the last row), Delete removes. A cue dropped from another panel (the song
- *    library, the media library, the Graphics panel) is inserted where it lands. A cue with no title
+ *    (including below the last row), Delete removes. A cue dropped from another panel (the
+ *    Library, a lighting cue) is inserted where it lands. A cue with no title
  *    is named by its content.
  *    The last row is Add cue: it appends an empty cue — a note until it gets actions — selects it for the
  *    Inspector and opens its name for typing.
@@ -505,8 +505,7 @@ export function mount(el, ctx) {
   const hasFiles = (e) => !!fileItem() && !!e.dataTransfer?.types?.includes('Files');
 
   /**
-   * A cue dropped from another panel (the song library, the media library, the Graphics panel): the payload
-   * names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
+   * A cue dropped from another panel (the Library, a lighting cue): the payload names the cue item it fills (common.js cueFromDrop) and the cue lands where it was dropped (at = -1
    * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
    */
   /** Insert a cue built from a cue payload (a drop, or another panel's "add to rundown") at a place (else the end). */
@@ -525,7 +524,7 @@ export function mount(el, ctx) {
     return { title: cueName(c), rundown: active()?.name ?? active()?.id };
   };
   const dropCue = (e, spot) => (hasCueDrop(e) ? appendCue(cueDrop(e), spot) : addFiles(e.dataTransfer.files, spot));
-  // Other panels offer content with ctx.ui.addCue(payload) (the Songs "+"): this panel appends it to the end.
+  // Other panels offer content with ctx.ui.addCue(payload) (the Library's "+"): this panel appends it to the end.
   ctx.addDisposer(ctx.ui.onCueAdd((payload) => appendCue(payload)));
 
   /** Fire a cue now: a write of the parameter rundown/cue (a write is a take: the engine fires it). */
@@ -627,7 +626,7 @@ export function mount(el, ctx) {
     /** "Playing", or how much of it: "2 of 3 playing" once something else took a place of the cue. */
     const runText = () => {
       const run = runOf(c.id);
-      return !run ? '' : run.of > 1 ? t('cue.playingOf', { n: Object.keys(run.on).length, of: run.of }) : t('cue.playing');
+      return !run ? '' : run.held && !Object.keys(run.on).length ? t('cue.holding') : run.of > 1 ? t('cue.playingOf', { n: Object.keys(run.on).length, of: run.of }) : t('cue.playing');
     };
     const tooltip = () =>
       [cueName(c), runText(), detail === cueName(c) ? '' : detail, tech === detail ? '' : tech, c.plannedTime ? t('cue.plannedAt', { time: formatTimeOfDay(c.plannedTime) }) : '', followTitle(), problem, group ? t(`group.${c.group}.hint`) : !(c.actions ?? []).length ? t('cue.noteHint') : ''].filter(Boolean).join('\n');

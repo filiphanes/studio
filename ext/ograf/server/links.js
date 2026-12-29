@@ -6,7 +6,7 @@
  * at link-write time, `linkChanged`), and one flush per frame applies the latest values once per source. A fader
  * drag at 60/s therefore costs one pass and one update per source per frame instead of one per delivery.
  */
-import { isMediaTransport, mediaItemKind, mediaVisible } from '@studio/media-channel';
+import { isMediaTransport, mediaCarries, mediaItemKind, mediaVisible } from '@studio/media-channel';
 import { parseLink, resolveLink } from '@studio/link';
 import { liveChannelOfLink } from '../state.js';
 import { sameValue } from './library.js';
@@ -106,6 +106,10 @@ export function createLinks(ctx, og) {
       // So is the way into the file: it comes with the file, null for a cut.
       const way = fileLive.transition ?? null;
       if (!sameValue(l.data?.fileTransition ?? null, way)) patch.fileTransition = way;
+      // And what is played of it: the picture, the sound, or both (null).
+      const { video, audio } = mediaCarries(fileLive);
+      const stream = mediaItemKind(fileLive) !== 'video' || (video && audio) ? null : video ? 'video' : 'audio';
+      if (!sameValue(l.data?.fileStream ?? null, stream)) patch.fileStream = stream;
     }
     if (visLink && linkValues.has(visLink.key)) {
       const on = !!resolveLink(linkValues.get(visLink.key), visLink.path);

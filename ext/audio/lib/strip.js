@@ -4,9 +4,10 @@
  * It renders from KV and writes through the panel's writer; `update()` draws what KV holds now, `keys` are the desk's parameters it
  * shows, and the panel calls the first when one of the second changes.
  */
+import { followHeld } from '@studio/held';
 import { paramSlider } from '@studio/schema-form';
 import { FADER_CSS, createFader } from './fader.js';
-import { VCA, has, sendOf, stripLabel } from './model.js';
+import { VCA, deskKey, has, sendOf, stripLabel } from './model.js';
 import { CSS, levelButton, stateButton, stripColor, stripTitle } from './ui.js';
 import { LINKS, vcasOf } from './vca.js';
 
@@ -27,6 +28,7 @@ div.wm-name { cursor:default; text-align:center; }
 .wm-name small { min-height:9.5px; font:9.5px/1 var(--mono); color:var(--text-faint); white-space:nowrap; }
 .wm-name small i { margin-left:4px; font-style:normal; color:var(--text-dim); }
 .wm-name small i.linked { color:var(--text); }
+.wm-name small i.held { color:var(--warn); }
 .wm-name small svg { display:inline-block; margin-right:1px; vertical-align:-1px; }
 .wm-pan { height:22px; }
 .wm-pan .sf-slider { --cell-h:22px; }
@@ -78,6 +80,13 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
   const fader = createFader({ label: send ? t('send.fader', { strip: code }) : t('strip.fader', { strip: code }), meterTitles: [t('meter.in'), t('meter.out')], onInput: (db) => (writer.send(level, db), readout.set(db)), onHeld: () => update() });
   const readout = levelButton(ctx, { title: t('strip.level', { strip: code }), onLevel: (db) => writer.send(level, db) });
   const el = h('div', { class: 'wm-strip', 'data-strip': base }, head, own ? null : solo, button.el, fader.el, readout.el);
+  // A level or a mute that goes back when what holds it is over: a mark, and what to do about it. The musician's own page has none.
+  const held = own ? null : followHeld(ctx);
+  const heldKeys = [level, mute].map((param) => deskKey(desk.id, param));
+  if (held) {
+    held.on(() => update(), el);
+    ctx.ui.contextMenu(el, () => heldKeys.map((key) => held.menu(key)).find((items) => items.length) ?? []);
+  }
   const pan = has(desk.about, kind, 'pan') && !send && !own ? panBar({ ctx, desk, writer }, base, code) : null;
   if (pan) solo.after(pan.el);
   if (!has(desk.about, kind, 'solo')) solo.style.visibility = 'hidden';
@@ -87,9 +96,10 @@ export function createStrip({ ctx, desk, writer, onVca = () => {} }, kind, n, se
     const usable = desk.usable && reachable;
     const title = isVca && !get(`${base}/strips`)?.length ? t('vca.choose') : stripTitle(desk, kind, n);
     const groups = vcasOf(get, count).filter((v) => v.strips.includes(base) && (!send || v.linkSends)).map((v) => ({ n: v.n, linked: send ? v.linkSends : v.link }));
-    if (JSON.stringify(groups) !== marked) {
-      marked = JSON.stringify(groups);
-      marks.replaceChildren(...groups.map((v) => h('i', { class: v.linked ? 'linked' : '', title: t(v.linked ? 'vca.linkedIn' : 'vca.in', { vca: stripTitle(desk, VCA, v.n) }) }, v.linked ? iconEl('link', { size: 9 }) : null, `V${v.n}`)));
+    const holds = held ? heldKeys.map((key) => held.title(key)).find(Boolean) : '';
+    if (JSON.stringify([groups, holds]) !== marked) {
+      marked = JSON.stringify([groups, holds]);
+      marks.replaceChildren(...(holds ? [h('i', { class: 'held', title: holds }, iconEl('undo', { size: 9 }))] : []), ...groups.map((v) => h('i', { class: v.linked ? 'linked' : '', title: t(v.linked ? 'vca.linkedIn' : 'vca.in', { vca: stripTitle(desk, VCA, v.n) }) }, v.linked ? iconEl('link', { size: 9 }) : null, `V${v.n}`)));
     }
     if (name.textContent !== title) {
       name.textContent = title;

@@ -9,8 +9,9 @@
  *   <key with an @ chunk> a bus key (a stream: a plain put, dropped when congested), as is a key under one of the
  *                         bus's own roots (event/, …; keyexpr.js keyKind)
  *
- * An action is the operation it performs: `{ op: 'set' | 'put' | 'delete' | 'get', key, value }`: `set` for a
- * parameter, `get` for a command, `put` for a bus key (a missing op follows from the key, opOf). Files written
+ * An action is the operation it performs: `{ op: 'set' | 'hold' | 'put' | 'delete' | 'get', key, value }`: `set` for a
+ * parameter, `hold` for one that has the value while the cue runs and then goes back (docs/MESH.md "Held values"; `formula`
+ * in place of `value` works it out, "under - 12"), `get` for a command, `put` for a bus key (a missing op follows from the key, opOf). Files written
  * before one writer per key (docs/MESH.md "Rule 1") say `put` for a parameter: normalizeAction reads it as `set`.
  * Files written before Rule 2 (docs/MESH.md) name state `kv/<key>` and commands `command/<ext>/<id>`: read as
  * `<key>` and `<ext>/@command/<id>`.

@@ -22,7 +22,11 @@
         "tabs": [
           {
             "id": "t13gb3h",
-            "panel": "ograf/graphics"
+            "panel": "shell/library",
+            "state": {
+              "source": "ograf/ograf",
+              "path": ""
+            }
           }
         ],
         "activePanel": "t13gb3h"

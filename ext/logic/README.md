@@ -1,7 +1,8 @@
 # Logic
 
-Logic connects the studio's values: a target follows its sources, converted on the way, or something is done once when
-conditions become true. Rules are built in a panel, not written: a rule is plain data, and no JavaScript runs.
+Logic connects the studio's values: a target follows its sources, converted on the way, or is held while conditions are
+true and then goes back, or something is done once when they become true. Rules are built in a panel, not written: a rule
+is plain data, and no JavaScript runs.
 
 ## A rule is one KV record
 
@@ -29,9 +30,9 @@ conditions become true. Rules are built in a panel, not written: a rule is plain
 }
 ```
 
-(The keys are examples.) The record is `logic/rule/<id>`. `common.js` is the format, its checks (`ruleProblems`) and
-its one evaluation (`compileRule`), used by the backend and by the panel's live preview alike; `formula.js` is the
-formula language.
+(The keys are examples.) The record is `logic/rule/<id>`. [public/rule.js](../../public/rule.js) is the format, its checks
+(`ruleProblems`) and its one evaluation (`compileRule`), used by the backend and by the panel's live preview alike;
+[public/formula.js](../../public/formula.js) is the formula language.
 
 - **`in`: the sources.** `name: "<address>"`, or `name: ["<address>", value]` with the value to use while there is none.
   An address is a key, or `<key>#<field path>` for a field inside its record: stored state or, with an `@` chunk, a
@@ -55,10 +56,18 @@ formula language.
   `and or not`, parentheses, and `if(test, then, else)`, `abs ceil clamp contains db floor gain length lower max min
   round scale upper` (`db(x)`: a linear gain in dB, `gain(x)`: back). `+` joins when either side is a text.
 
-## Follow, or act once
+## Follow, hold, or act once
 
 - **Follow** (the default): the targets are written when the conditions start to hold, and then whenever a result
-  changes, until they no longer hold; the targets then keep their last value.
+  changes, until they no longer hold; the targets then keep their last value. It is for a knob on a fader: whoever moved it last wins.
+- **Hold** (`hold: true`): while the conditions are met, the targets have these values, and then what they had comes back
+  ([docs/MESH.md](../../docs/MESH.md#held-values)). It is for ducking, and for what should be so only during something.
+  - `fadeIn` and `fadeOut` (ms) are the way there and back; without `fadeOut` it goes back as it came.
+  - A formula also has `under`, the value beneath, and `t`, the seconds since the rule began to hold: `under - 12`, or
+    `under * (0.8 + 0.2 * abs(5 - t % 10) / 5)`. No source of a rule that holds can have one of these names, and the conditions cannot use them.
+  - A cue lies over a rule, and a hand over both. Who moves the fader has it until the rule lets go.
+  - Each target is a whole key that can be held; it is nothing to run by hand. The rule writes `playback/logic/<id>`, and the owners of the
+    targets work out the values, also while Logic is down.
 - **Act once** (`once: true`): everything in `then` is written each time the conditions *become* true; without
   conditions, each time a stored source changes (`<key>#<field>` only when that field does) and at every message of a
   stream, also when it says the same again (a button pressed twice). With conditions the same message again changes nothing: `cue = 3` was true already, so a

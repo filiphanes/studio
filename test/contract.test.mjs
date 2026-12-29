@@ -3,9 +3,11 @@
  * (sdk/node), gst-host (Rust) and dmx-host (C), with the agent's own services beside them. Each answers a set request
  * with `{ ok, value, revision }` (a string revision, a new one on every accepted set, the same value again too), takes
  * `delete`, `merge`, `create`, `check`, `lead` and `startAt` and refuses any other parameter (`unsupported`), and refuses with the codes
- * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`.
+ * of public/codes.js as strings. Each holds its leadership token `lead/<address>/<rank>/<zid>`. An owner with keys that can be held
+ * holds them for a playback and lets them go back ("Held values" there).
  *
  *   cargo dist && make -C ext/gst/engine && make -C ext/dmx/engine && node test/run.mjs test/contract.test.mjs
+ *   (HUB_BIN and DMX_HOST_BIN override the installed programs)
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -21,6 +23,7 @@ import { BIN, ROOT, exited, freePort, until, wait } from './helpers/browser-harn
 const NAMESPACE = 'show-contract';
 
 function engineBinary(id) {
+  if (id === 'dmx' && process.env.DMX_HOST_BIN) return path.resolve(process.env.DMX_HOST_BIN);
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'ext', id, 'manifest.json'), 'utf8'));
   const goos = { win32: 'windows' }[process.platform] ?? process.platform;
   const goarch = { x64: 'amd64' }[process.arch] ?? process.arch;
@@ -41,7 +44,7 @@ async function writeProbe(dir) {
     backend: 'backend.js',
     properties: {
       'probe/rec/*': { type: 'object', properties: { name: { type: 'string' }, size: { type: 'object' } } },
-      'probe/level': { type: 'number', minimum: 0, maximum: 1 },
+      'probe/level': { type: 'number', minimum: 0, maximum: 1, hold: { mix: 'fader' } },
       'probe/status': { type: 'object', readOnly: true },
     },
     commands: { go: { input: { type: 'object' } } },
@@ -187,6 +190,65 @@ async function conforms(bus, o) {
   }
 }
 
+/**
+ * The checks of every owner whose keys can be held: `key` is a number from 0 to 1 that starts at 0.8. The playbacks are written
+ * here, as the Rundown writes them.
+ */
+async function holds(bus, key) {
+  const id = (name) => `contract/${name}`;
+  const playback = (name, record) => bus.kv.store(`playback/${id(name)}`, record);
+  const start = (value, more) => ({ band: 'cue', startedAt: Math.round(bus.now()), then: [{ to: key, value }], ...more });
+  const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005;
+  const get = (k) => bus.kv.fetch(k).catch(() => undefined);
+  const reads = (value, what) => until(async () => near(await get(key), value), { timeout: 5000, what: `${key} = ${value}, ${what}` });
+  const record = (test, what) => until(async () => test(await get(`held/${key}`)), { timeout: 5000, what: `held/${key}: ${what}` });
+  await bus.kv.put(key, 0.8);
+  await reads(0.8, 'to begin with');
+
+  // Two playbacks: the one that started last is on top, and each uncovers what is beneath it.
+  const one = start(0.4);
+  await playback('one', one);
+  await reads(0.4, 'held');
+  await record((h) => near(h?.under, 0.8) && JSON.stringify(h.by) === JSON.stringify([id('one')]), 'what is beneath, and who holds it');
+  await wait(20);
+  const two = start(0.2);
+  await playback('two', two);
+  await reads(0.2, 'held by the second');
+  await record((h) => JSON.stringify(h?.by) === JSON.stringify([id('one'), id('two')]), 'the topmost last');
+  await playback('two', { ...two, releasedAt: Math.round(bus.now()) });
+  await reads(0.4, 'back at the first');
+
+  // A set request is a hand: it counts at once and goes with what it stands in for.
+  await bus.kv.put(key, 0.6);
+  await reads(0.6, 'by hand');
+  await record((h) => near(h?.under, 0.8) && near(h.hand?.[id('one')]?.value, 0.6), 'the hand');
+  await playback('one', { ...one, releasedAt: Math.round(bus.now()) });
+  await reads(0.8, 'back at what was beneath');
+  await record((h) => h == null, 'gone with what held it');
+
+  // One key is let go while its playback lasts.
+  const three = start(0.1);
+  await playback('three', three);
+  await reads(0.1, 'held again');
+  await refused(bus.kv.put(`held/${key}`, { by: ['x/y'] }), 'unsupported', `held/${key} written as a whole`);
+  await bus.kv.delete(`held/${key}`);
+  await reads(0.8, 'let go');
+  await refused(bus.kv.delete(`held/${key}`), 'not-found', `held/${key}, which nothing holds`);
+  await playback('three', undefined);
+
+  // A formula: over the value beneath, from a value that anybody writes. The result is kept in the range of the key.
+  const source = 'config/contract/share';
+  await bus.kv.store(source, { of: 0.5 });
+  const four = start(0, { in: { share: `${source}#of` }, then: [{ to: key, formula: 'under * share' }] });
+  await playback('four', four);
+  await reads(0.4, 'half of what is beneath');
+  await bus.kv.store(source, { of: 2 });
+  await reads(1, 'as much as it takes');
+  await playback('four', { ...four, releasedAt: Math.round(bus.now()) });
+  await reads(0.8, 'back again');
+  for (const name of ['one', 'two', 'four']) await playback(name, undefined);
+}
+
 test('every owner keeps the node contract: Node, gst-host, dmx-host and the agent', { timeout: 150_000, skip: SKIP }, async (t) => {
   const agent = await startAgent(t);
   const { bus } = agent;
@@ -229,6 +291,9 @@ test('every owner keeps the node contract: Node, gst-host, dmx-host and the agen
       bad: ['dmx/gm', 'full'],
       command: 'dmx/@command/release',
     }));
+
+  await t.test('a Node owner holds a value and lets it go back', () => holds(bus, 'probe/level'));
+  await t.test('dmx-host holds a value and lets it go back', () => holds(bus, 'dmx/gm'));
 
   await t.test('the agent refuses with the same codes', async () => {
     await refused(bus.request('hub/ext/forget', {}), 'invalid', 'hub/ext/forget without an id');

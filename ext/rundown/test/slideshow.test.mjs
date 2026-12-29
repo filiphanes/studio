@@ -17,7 +17,7 @@ const MEDIA = '/files/ograf/media/';
 const svg = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="${fill}"/></svg>`;
 
 test('a slideshow fades on the output page; its pictures and clips have thumbnails', { timeout: 60_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
-  const pane = (id, panel) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel }], activePanel: `${id}t` });
+  const pane = (id, panel, state = {}) => ({ type: 'pane', id, tabs: [{ id: `${id}t`, panel, state }], activePanel: `${id}t` });
   const file = (id, name, more = {}) => ({ id, actions: [{ op: 'set', key: 'media/program/file', value: `${MEDIA}${name}` }], ...more });
   let hasClip = false;
   const { page, bus } = await startStation(t, {
@@ -35,7 +35,7 @@ test('a slideshow fades on the output page; its pictures and clips have thumbnai
       for (const ext of ['rundown', 'media', 'ograf']) await until(async () => (await b.kv.fetch(`ext/${ext}/${b.server.name}`).catch(() => null))?.status === 'running', { timeout: 30_000, what: ext });
     },
     seed: {
-      'layout/slides': { id: 'slides', name: 'Slides', order: 9, tree: { type: 'split', id: 's', direction: 'horizontal', ratio: 0.5, a: pane('a', 'rundown/rundown'), b: pane('b', 'media/media') } },
+      'layout/slides': { id: 'slides', name: 'Slides', order: 9, tree: { type: 'split', id: 's', direction: 'horizontal', ratio: 0.5, a: pane('a', 'rundown/rundown'), b: pane('b', 'shell/library', { source: 'media/media', path: '' }) } },
       'channel/media/program': { name: 'Main screen', order: 1 },
       ...Object.fromEntries(
         split({
@@ -96,7 +96,7 @@ test('a slideshow fades on the output page; its pictures and clips have thumbnai
   const inList = [['Slides', false], ['a.svg', true], ['b.svg', true], ...clips, ['a.svg', true], ...clips];
   if (hasClip) await until(async () => JSON.stringify(await thumbs('.rd-rows .rd-cue', '.rd-t')) === JSON.stringify(inList), { what: 'the thumbnails of the list' }).catch(async () => assert.deepEqual(await thumbs('.rd-rows .rd-cue', '.rd-t'), inList));
   const library = [['a.svg', true], ['b.svg', true], ...clips];
-  await until(async () => JSON.stringify(await thumbs('.md-card:not(.md-folder, .md-playlist)', '.sc-card-title')) === JSON.stringify(library), { what: 'the library' }).catch(async () => assert.deepEqual(await thumbs('.md-card:not(.md-folder, .md-playlist)', '.sc-card-title'), library));
+  await until(async () => JSON.stringify(await thumbs('.lib-item:not(.is-folder, [data-id^="playlist:"])', '.lib-name')) === JSON.stringify(library), { what: 'the library' }).catch(async () => assert.deepEqual(await thumbs('.lib-item:not(.is-folder, [data-id^="playlist:"])', '.lib-name'), library));
   if (hasClip) assert.equal(await page.eval(`[...document.querySelectorAll('.md-badge')].find((x) => !x.hidden)?.textContent`), '3s');
   await page.eval(`document.querySelector('#output').remove()`);
   await page.shot('slideshow-2-thumbnails');

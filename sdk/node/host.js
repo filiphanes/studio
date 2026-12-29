@@ -4,7 +4,8 @@
  * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
  * The backend owns the keys under its id and its channel records (docs/MESH.md "Rule 1"): ctx.params serves
- * `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and is how it writes them; ctx.kv writes are requests to
+ * `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and is how it writes them; ctx.playbacks holds values of any
+ * extension's keys (docs/MESH.md "Held values"); ctx.kv writes are requests to
  * other owners (a write of its own key there is refused).
  * The backend outlives its agent (docs/MESH.md "Local launch"): it holds run/<agent>/<id>/<pid> from the start, so the
  * agent's next run finds and adopts it instead of starting another; the bus reconnects on its own, and once a new
@@ -28,6 +29,7 @@ import { createSchedule } from './schedule.js';
 import { createParams } from './params.js';
 import { createPresenter } from './presenter.js';
 import { fail } from '../../public/codes.js';
+import { isStateKey } from '../../public/keyexpr.js';
 import './names.js';
 
 // The hub logs stderr as errors (✖) and a stderr line starting with "⚠ " as a warning: console.warn tags each of its lines.
@@ -80,7 +82,7 @@ const instance = perAgent ? process.env.STUDIO_NAME || 'local' : null;
 // The backend's own keys: its parameters and its channel records, written through ctx.params. An instance per agent
 // owns `<id>/<agent>/…` and no channel records: several of them would all own the same ones.
 const ownPrefix = perAgent ? `${info.id}/${instance}/` : `${info.id}/`;
-const ownKey = (key) => key.startsWith(ownPrefix) || (!perAgent && key.startsWith(`channel/${info.id}/`));
+const ownKey = (key) => key.startsWith(ownPrefix) || key.startsWith(`held/${ownPrefix}`) || (!perAgent && (key.startsWith(`channel/${info.id}/`) || key.startsWith(`playback/${info.id}/`)));
 /**
  * ctx.kv writes are requests to the key's owner (docs/MESH.md "Rule 1"). This backend owns its own keys and writes
  * them itself, with ctx.params: through ctx.kv they are refused.
@@ -131,7 +133,9 @@ const warn = (...a) => console.warn(...a);
 const serve = (key, fn) => bus.serve(key, fn);
 const now = () => bus.now();
 const schedule = createSchedule(now); // the requests held for their startAt: one order for sets and commands
-const params = createParams({ id: info.id, kv: ownerKv, events, properties, $defs: declared.$defs, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule });
+/** A key that a held formula reads: state, or a stream. */
+const follow = (key, fn) => (isStateKey(key) ? bus.kv.watch(key, (_key, value) => fn(value)) : bus.subscribe(key, (value) => fn(value)));
+const params = createParams({ id: info.id, kv: ownerKv, events, properties, $defs: declared.$defs, warn, serve, now, prefix: ownPrefix, channels: !perAgent, schedule, follow });
 let lookAgain = null;
 let looking = Promise.resolve();
 const look = (all) => {
@@ -189,7 +193,9 @@ const ctx = Object.freeze({
   onSession,
   kv,
   // The owner's view of its keys (the host keeps start/stop, the request pipeline and the rewrites).
-  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, lanes: params.lanes, seedChannels: params.seedChannels, start: params.start }),
+  params: Object.freeze({ on: params.on, get: params.get, entries: params.entries, set: params.set, delete: params.delete, lanes: params.lanes, heard: params.heard, seedChannels: params.seedChannels, start: params.start }),
+  /** Values this extension holds on keys of any extension (docs/MESH.md "Held values"). */
+  playbacks: Object.freeze(params.playbacks),
   /** The agent this instance runs for (manifest "instances": "agent"), else null. */
   instance,
   events,

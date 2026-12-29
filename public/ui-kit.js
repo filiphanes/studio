@@ -851,7 +851,7 @@ export function inlineEdit(host, { value = '', onCommit, onEnd, label = '', plac
 
 /**
  * One drag payload for "this content is a cue item": a panel that offers content for the Rundown (the
- * song library, the media library, the Graphics panel) drags the contributed cue item it fills
+ * Library, the lighting cues) drags the contributed cue item it fills
  * (`"<ext>.<id>"` of a manifest `"contributes": { "rundown.cue": … }` entry) plus its values:
  *   { item, channel?, value?, title?, actions? }
  * `value` fills the item's first action; `actions` replaces them verbatim (`{channel}` filled with

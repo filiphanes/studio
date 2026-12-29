@@ -294,7 +294,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   };
 
   await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
-  // The clip and the still in the scratch hub's files (a `/files/` URL is what the Media panel writes).
+  // The clip and the still in the scratch hub's files (a `/files/` URL is what the Library writes).
   await fsp.mkdir(path.join(hub.home, 'files', 'ograf', 'media'), { recursive: true });
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', 'color-waves.mp4'), path.join(hub.home, 'files', 'ograf', 'media', 'color-waves.mp4'));
   await fsp.copyFile(path.join(ROOT, 'files', 'ograf', 'media', '000deeaa6099742cd134893b187b031e.jpg'), path.join(hub.home, 'files', 'ograf', 'media', 'still.jpg'));
@@ -306,7 +306,7 @@ test('playout: a media input follows its channel, holds the last frame at EOS an
   await bus.kv.put('config/ext/playout', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   // The Media extension owns `media/*/live`; disable it so this test can write the live record the playout input
-  // follows (the shape is the Media presenter's, the same one the Media panel produces).
+  // follows (the shape is the Media presenter's, the same one its backend writes).
   await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 
@@ -522,6 +522,75 @@ test('playout: a clip that loops, and a media input held at its end, keep their 
   t.diagnostic(`loop ${JSON.stringify(loop)}, ended ${JSON.stringify(ended)}, again ${JSON.stringify(again)}, input held ${JSON.stringify(held)}, looping ${JSON.stringify(looping)}`);
 });
 
+test('playout: a media input plays only the picture or only the sound of a movie', { timeout: 120_000, skip: SKIP ?? (spawnSync('ffmpeg', ['-version']).status !== 0 && 'no ffmpeg') }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-media-stream-test' }).connect();
+  t.after(async () => {
+    try {
+      if (bus.status === 'online') {
+        for (const id of ['playout', 'gst']) {
+          await bus.kv.put(`config/ext/${id}`, { enabled: false }).catch(() => {});
+          await until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: `ext/${id} disabled` }).catch((err) => t.diagnostic(err.message));
+        }
+      }
+    } finally {
+      bus.close();
+      await hub.stop();
+    }
+  });
+  const fail = (err) => {
+    err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-6000)}`;
+    throw err;
+  };
+
+  await until(() => bus.status === 'online', { timeout: LIMIT.online, what: 'bus online' });
+  await fsp.mkdir(path.join(hub.home, 'files', 'media'), { recursive: true });
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '60', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', path.join(hub.home, 'files', 'media', 'movie.mp4')]);
+  assert.equal(made.status, 0, String(made.stderr));
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await until(async () => (await bus.kv.fetch(CHANNEL_STATUS))?.state === 'playing', { timeout: LIMIT.engine, what: 'the channel playing' }).catch(fail);
+
+  // Every picture of the programme as a few pixels in a file.
+  const [WIDTH, HEIGHT] = [16, 8];
+  const SIZE = WIDTH * HEIGHT * 3;
+  const file = path.join(hub.home, 'programme.rgb');
+  const raw = { pipeline: `queue name=in_v ! videoconvert ! videoscale ! video/x-raw,format=RGB,width=${WIDTH},height=${HEIGHT} ! filesink sync=false buffer-mode=unbuffered location="${file.replaceAll('\\', '/')}"`, type: 'pipeline' };
+  await bus.kv.put('gst/main/consumer/pictures', { id: 'pictures', owner: 'test', channel: 'main', stream: 'video', kind: raw });
+  await until(() => fs.existsSync(file) && fs.statSync(file).size > 0, { timeout: LIMIT.playing, what: 'pictures of the programme' }).catch(fail);
+  let loudest = 0; // of the layer since it was last asked
+  const off = bus.subscribe(METER, (bytes) => bytes instanceof Uint8Array && bytes.length === 8 && (loudest = Math.max(loudest, ...bytes.subarray(0, 4))));
+  t.after(() => off());
+  /** What the programme has in the next second: a moving picture, a sound. */
+  const watch = async () => {
+    const from = Math.ceil(fs.statSync(file).size / SIZE) * SIZE;
+    loudest = 0;
+    await wait(1000);
+    const bytes = (await fsp.readFile(file)).subarray(from);
+    const pictures = Array.from({ length: Math.floor(bytes.length / SIZE) }, (_, i) => bytes.subarray(i * SIZE, (i + 1) * SIZE));
+    return { picture: pictures.some((p) => p.some((v) => v > 60)), moves: pictures.filter((p, i) => i > 0 && !p.equals(pictures[i - 1])).length > 10, sound: loudest > 0 };
+  };
+
+  await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/media running' }).catch(fail);
+  await bus.kv.put('media/program/file', '/files/media/movie.mp4');
+  await bus.kv.put('playout/input/movie', { name: 'Movie', order: 0, kind: 'media', channel: 'program', always: true, audio: { gain: 0, delay: 0 } });
+  await bus.kv.put('playout/main/layer/10/producer', { type: 'input', input: 'movie' });
+  const wanted = { audio_video: { picture: true, moves: true, sound: true }, video: { picture: true, moves: true, sound: false }, audio: { picture: false, moves: false, sound: true } };
+  for (const stream of ['audio_video', 'audio', 'video', 'audio_video']) {
+    await bus.kv.put('media/program/stream', stream);
+    let got;
+    await until(async () => JSON.stringify((got = await watch())) === JSON.stringify(wanted[stream]), { timeout: LIMIT.playing, what: `${stream} in the programme` }).catch((err) => {
+      err.message += ` (${JSON.stringify(got)})`;
+      fail(err);
+    });
+    assert.deepEqual(await watch(), wanted[stream], `${stream} stays`);
+    const live = await bus.kv.fetch('media/program/live');
+    const { position, state } = await bus.kv.fetch('gst/main/producer/in=movie/status');
+    assert.equal(state, 'playing');
+    assert.ok(Math.abs(position - (bus.now() - live.startedAt) / 1000) < 1.5, `${stream}: the playhead goes on with the channel (${position})`);
+  }
+});
+
 test('playout: a color input is a live 16:9 source with silence and a layer can take it', { timeout: 120_000, skip: SKIP }, async (t) => {
   const hub = await startHub();
   const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'playout-color-input-test' }).connect();
@@ -697,7 +766,7 @@ test('playout: an MP3 media input plays audio with a black picture and advances 
   await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: LIMIT.engine, what: 'gst/main/status' }).catch(fail);
   await bus.kv.put('config/ext/playout', { enabled: true });
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
-  // Disable Media so this test writes the live record the media input follows (the same shape the Media panel writes).
+  // Disable Media so this test writes the live record the media input follows (the same shape its backend writes).
   await bus.kv.put('config/ext/media', { enabled: false });
   await until(async () => (await bus.kv.fetch(`ext/media/${bus.server.name}`))?.status === 'disabled', { timeout: LIMIT.disable, what: 'ext/media disabled' }).catch(fail);
 

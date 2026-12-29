@@ -86,6 +86,13 @@ function createSelection(scope) {
       current = next;
       emit(extOfKind(next.kind));
     },
+    /** Remember an item of its kind without selecting it: what a panel shows, for the panels beside it (the channel of a player). */
+    note(item) {
+      const next = freeze(item);
+      if (next === EMPTY) return;
+      last.set(next.kind, next);
+      emit(extOfKind(next.kind));
+    },
     /**
      * Clear. With an extension or a kind only what was selected of it goes (and the current item, if it is one of them);
      * without, the current item goes and its extension's memory with it.
@@ -130,6 +137,7 @@ export function scopedSelection(store, addDisposer) {
   return {
     get: (of) => store.get(of),
     set: (item, beside) => store.set(item, beside),
+    note: (item) => store.note(item),
     clear: (of) => store.clear(of),
     is: (item, kind, channel, id) => store.is(item, kind, channel, id),
     on(fn) {

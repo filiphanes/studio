@@ -46,7 +46,12 @@ export const srtQueueTime = (latency = SRT_DEFAULT_LATENCY) =>
  * playout drives cannot run. The server adds the audio factories a record's stream needs on top of these.
  */
 export const RUNTIME_FACTORIES = Object.freeze({
-  input: Object.freeze({ ndi: ['ndisrc', 'ndisrcdemux'], decklink: ['decklinkvideosrc'], text: ['textrender'] }),
+  input: Object.freeze({
+    ndi: ['ndisrc', 'ndisrcdemux'],
+    decklink: ['decklinkvideosrc'],
+    text: ['textrender'],
+    aes67: ['udpsrc', 'rtpjitterbuffer', 'rtpL16depay', 'rtpL24depay'],
+  }),
   output: Object.freeze({ ndi: ['ndisink'], decklink: ['decklinkvideosink'], screen: ['glimagesink'] }),
 });
 

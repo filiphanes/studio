@@ -23,6 +23,7 @@ In the order a show would feel them:
 | **Node** | A participant that owns part of the key space and announces itself: a Node controller (lyrics, playout), a Rust engine (gst), a C engine (dmx, possibly on an ESP32). |
 | **Address** | Where a node's keys live: `<kind>` for a single-instance node (`lyrics`), `<kind>/<name>` for one of several (`gst/video-a`). |
 | **Owner** | The one node that writes a key. |
+| **Playback** | Values held over what was there, from a start until a release ("Held values"). |
 | **Document** | A shared record with no owner (layouts, keymaps, config). Written directly; the last writer wins. |
 | **Domain** | A key expression replicated as a unit: one per core root, one per extension. |
 | **Site** | The agents on one LAN. The **venue site** holds everything the show depends on; a remote site holds operators only. |
@@ -56,7 +57,7 @@ get  set/<key>   payload: the value (JSON; none is null)   queryable declared by
 
 The owner validates, applies, writes and replies, so no invalid value is ever visible, and `readOnly` needs no enforcement. A write while the owner is offline fails at once (`offline`).
 
-- **Every accepted set is a write.** The same value again gets a new revision and runs its handlers again: a set is a *take* (a cue fired twice fires twice).
+- **Every accepted set is a write.** The same value again gets a new revision and runs its handlers again: a set is a *take* (a cue fired twice fires twice). On a key that something holds it is a hand on that ("Held values").
 - **There is no compare-and-set.** A key has one writer, so an edit of part of a record is a `merge` that the owner applies to the value it holds: objects merge, a null field removes, and anything else replaces, an array too. `create` is for a new record whose name two stations might claim at once. Two operators who edit the same field: the last one wins.
 - **Parameters.** An owner refuses any parameter it does not take (`unsupported`), and `delete` with `merge` or `create` (`invalid`). Every owner takes `delete`, `merge`, `create`, `check`, `lead` and `startAt`; only gst takes `settle`.
 - **A check.** `check` asks whether a request would be accepted now, and goes with any other parameter. The owner answers as for the request itself, with the value as it would be applied and a null `revision`, or with the refusal; nothing changes, and no other request waits for it. What it finds is what the owner can tell without applying: the schema, and a value that names something missing (a song's file, a media channel, a cue). The Rundown checks a whole show this way (`rundown/@check`).
@@ -88,7 +89,7 @@ The wire key is the KV key. A put outside every domain is not stored. [public/ke
 
 ### Rule 3: replicate by domain
 
-Each core root (`layout`, `keymap`, `config`, `channel`, `timer`, `catalog`, …) and each extension id is its own storage. Replication is on by default (`--no-replicate` turns it off). Domains never overlap.
+Each core root (`layout`, `keymap`, `config`, `channel`, `playback`, `held`, `timer`, `catalog`, …) and each extension id is its own storage. Replication is on by default (`--no-replicate` turns it off). Domains never overlap.
 
 Zenoh pairs replicas only when their storages have the same fingerprint: the key expression plus every replication setting. So:
 
@@ -206,10 +207,11 @@ Everything a node does on the bus. The Node SDK ([sdk/node/](../sdk/node/)), gst
 run         liveliness  run/<agent>/<id>/<pid>             when launched by an agent: "this process runs"
 leadership  liveliness  lead/<address>/<rank>/<zid>        the active instance of a controller or an engine
 ui          queryable   <id>/@ui/<path>                    every agent: the UI files of its extensions
-set         queryable   set/<address>/**                   Rule 1
+set         queryable   set/<address>/**                   Rule 1; also set/held/<address>/** and set/playback/<address>/** ("Held values")
 commands    queryable   <address>/@command/<id>
 services    queryable   <address>/@<op>
 state       put         <address>/<path>                   written only by this node
+held        put         held/<address>/<path>              what holds that key, written only by this node
 streams     put         <address>/<path>/@<stream>         never stored
 events      put         event/<origin>/<name>
 config      document    config/<address>
@@ -247,6 +249,7 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 
 - **Parameters** are keys under the owner's address that only the owner writes (Rule 1): `<ext>/<param>`, `<ext>/<channel>/<param>`. Fast parameters (faders) use `kv.put(key, value, { latest: true })`: latest wins, one request per key in flight.
 - **Read-only properties** are keys the owner derives and clients only read (`readOnly` in the schema; a set request is `read-only`): `lyrics/live`, `media/<channel>/live`.
+- **Playbacks** hold values over others until they are released: `playback/<ext>/<id>`, owned by `<ext>`, and `held/<key>`, owned by the owner of the key ("Held values").
 - **Channels** are the units operators create (media channels, OGraf renderers, playout channels), as records `channel/<ext>/<id>` owned by `<ext>`.
 - **Documents** have no owner: `layout/<id>`, `keymap/<command id>`, `config/…`, `timer/…`, `palette/…`. Clients put them directly, the latest write wins, and their consumer validates on read.
 - **Events** are what happened: `event/<origin>/<name>` with `{ level: info|warn|error, message?, code?, address?, data?, time }`, where `address` names the key or instance it concerns and `time` is show time in ms, whoever writes it (the agent, the Node SDK, the engines). Stations toast warn and error events.
@@ -257,11 +260,42 @@ A handler that throws an `Error` whose `code` is one of these answers with it; a
 - **The key is the unit of atomic change.** Values that must change together are one record; everything else is its own key, so writes stay small and two operators who edit different things never collide.
 - **Lists.** Zenoh has no list type. A list operators edit is a collection, one key per member under a prefix, ordered by a field: channels (`channel/<ext>/<id>`, `order`), dmx cues (`dmx/cue/<list>/<cue>`, a decimal id), rundown cues (`rundown/list/<list>/cues/<cue>`, a fractional `order`, so a move writes one key; [ext/rundown/store.js](../ext/rundown/store.js)). An array inside one record is for a short list that changes as a whole (a launch list, a cue's actions): a merge replaces it.
 - **Order.** Bus messages and KV changes are separate samples and are not ordered with each other: an owner that replies after changing KV, and wants the requester to see the change, awaits its write first.
-- **Persistence.** The core documents (`layout/*`, `config/*`, `channel/*`, `timer/*`, `keymap/*`, `palette/*`), the catalog and every extension's own keys are saved in `data/state/` and restored before its backend starts (`"persist": false` in a property schema opts a key out; [docs/extensions.md](extensions.md) "The bus").
+- **Persistence.** The core documents (`layout/*`, `config/*`, `channel/*`, `playback/*`, `held/*`, `timer/*`, `keymap/*`, `palette/*`), the catalog and every extension's own keys are saved in `data/state/` and restored before its backend starts (`"persist": false` in a property schema opts a key out; [docs/extensions.md](extensions.md) "The bus").
 
 **Revisions** are the writes' Zenoh timestamps (NTP64) as decimal strings. A writer stamps its writes with an id of its own, from its own hybrid logical clock on the show clock (`bus.now()`), so a write made after seeing a value is newer than it; an owner stamps a request's write at the time the request arrived, so `updated` is the origin of what it started (a tween). Revisions order changes. They are strings: compare them with `newerRevision` ([public/revision.js](../public/revision.js)), never with `<` or arithmetic.
 
 **Wire and payloads.** The wire is the Zenoh protocol everywhere: browsers over the router's WebSocket listener, Node backends over TCP, both through the same native client ([public/zenoh-native](../public/zenoh-native/)). QoS classes ([public/qos.js](../public/qos.js)) map what a key carries to Zenoh's priority and congestion control: `control` (requests an operator waits for), `state` (KV writes, never dropped), `event`, and `stream` (high rate, the newest wins). A publish a congested link cannot take is dropped; a KV put waits until it is sent, and so do the replies to a read (a reply travels with its query's congestion control). Payloads are JSON (`z_get -s set/lyrics/index -p 3`, or `curl -d 3 http://studio.local:8000/set/lyrics/index`); `application/octet-stream` marks raw bytes and `text/*` a string, and a payload without an encoding is read leniently (JSON, else text, else bytes). No value is an empty payload.
+
+### Held values
+
+A parameter keeps what it was set to. A **playback** holds values instead, from a moment of show time until it is released: it covers what is there, and what was there comes back. A Rundown cue holds the music down while a video plays; a Logic rule holds it down while somebody speaks. Both can do it at once, and each ends by itself.
+
+```
+playback/<ext>/<id>          { name, band, startedAt, fadeIn?, fadeOut?, releasedAt?, in?, then: [{ to: "<key>", value | formula … }] }
+playback/<ext>/<id>/level    0…1, how strongly it holds: 1 without the key
+held/<key>                   { under?, by?: [id], hand?: { <id>: { of, value } }, released?: { <id>: { of, at } } }
+```
+
+**Who writes what** is Rule 1. A playback belongs to the extension that starts it, and `<id>` is one chunk (the Rundown's is `<list>.<cue>`, Logic's the id of the rule). It never writes the keys it holds: the owner of a key follows all playbacks of the show, works out what its key should be and gives it that value, as if it had been asked to. The owner also writes `held/<key>`: what is beneath, and what holds the key now, the topmost last. So a panel, a device and an output need to know nothing of all this: **the key has the value that counts now**, also in the middle of a fade.
+
+**What the value is.** Each key has its own stack. It begins with the value beneath, and every playback on the key is mixed over that in its order: `v + (its value − v) × amount`.
+
+- **The order** is `band` first (`auto`, a rule, lies under `cue`), then `startedAt`, then the id. What came last covers the rest, and when it goes, the one beneath it shows again, not the value from before both.
+- **The amount** follows the fades (`fadeIn` from `startedAt`, `fadeOut` from `releasedAt`, both in ms) and the level. A level in dB goes along the travel of a fader. What is no number has the playback's value from the start until the release.
+- **A formula** (`"under - 12"`) reads the sources in `in`, as in a Logic rule ([ext/logic/README.md](../ext/logic/README.md)), and also `under`, the value beneath, and `t`, the seconds since the start. A held value can therefore depend on anything in the show, and it is worked out by the owner of the key, not by who started it. Until its sources are read, as after a start of the owner, the key stays as it is.
+- **Started again** while it still holds, a playback goes on from the value the key has then.
+
+**A hand always wins.** A `set` request on a held key counts at once and in full, also during a fade. It stands in for the value of the topmost playback and goes with it, so the operator corrects this moment of the show and not the setting beneath. A set that is meant for good (a `set` action of a cue) writes what is beneath as well.
+
+- `set/held/<key>?delete` lets go of one key, `?merge` with `{ under }` changes what comes back.
+- A change that nobody asked the owner for, a fader moved on the desk itself, ends the hold on that key: the hand has it now, and nothing is sent back to the desk.
+- A device that was away is not caught up. When it is back with the value it should have, its hold goes on; else it is let go.
+
+**What can be held** is in the manifest: `"hold": true` on a property, or `{ "mix": "fader" | "switch" }` ([extensions.md](extensions.md) "Values that can be held"). Content is not: a clip or a graphic that is replaced does not come back when the next one stops, as on any playout. Its stop is the `running.stop` of its cue item.
+
+**It outlives a crash,** since nothing is only in memory. `held/<key>` is written before the key, both records are saved and replicated, and the times are show time: an owner that starts again, or another machine that takes over, finds what is beneath and is at the same point of a fade. An extension that starts again releases those of its playbacks whose cue or rule is no more. A show file is exported with the values beneath, not with those a playback held at that moment.
+
+The arithmetic is [public/playback.js](../public/playback.js). The Node SDK applies it for every extension ([sdk/node/holds.js](../sdk/node/holds.js)), dmx-host in C ([holds.c](../ext/dmx/engine/host/holds.c), a step every DMX frame). [public/held.js](../public/held.js) says in a panel what holds a value, and ends it.
 
 ### Several instances
 

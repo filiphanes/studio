@@ -9,7 +9,9 @@ The song library is part of the show. It is not in git or in a release: copy `fi
 
 A change on disk is picked up by itself, also by the loaded song and the verse on air. With more than one machine, each keeps a copy of both folders (docs/MESH.md "Files").
 
-**Files dropped on the Songs panel** go into the open folder: .txt, .md, .xml or .json, where a file of the same name is replaced, a file that reads as no verses or is larger than 512 KB is refused, and text that is not UTF-8 is read as Windows-1250. A rename keeps the file's format and folder, and a name is never reused. Cues that load a renamed song, or a song in a renamed folder, follow it, and so does the loaded song.
+The Library shows the songs under **Songs** ([library-songs.js](library-songs.js)).
+
+**Files dropped there** go into the open folder: .txt, .md, .xml or .json, where a file of the same name is replaced, a file that reads as no verses or is larger than 512 KB is refused, and text that is not UTF-8 is read as Windows-1250. A rename keeps the file's format and folder, and a name is never reused. Cues that load a renamed song, or a song in a renamed folder, follow it, and so does the loaded song.
 
 **Undo** (Ctrl/Cmd+Z) takes back a save, an upload, a new song, a rename and a deletion made in this browser tab, unless the file was changed since. A song that is loaded or on air is not taken away.
 
@@ -17,7 +19,7 @@ A change on disk is picked up by itself, also by the loaded song and the verse o
 
 - **Loading another song selects its empty slide** before the first verse: the previous song leaves the screen, and NEXT takes the first verse.
 - **`H` hides and shows the lyrics from anywhere,** except while typing in a field. Search ignores diacritics.
-- **The order of songs lives in the Rundown.** The Songs panel is for ad-hoc songs: a click loads one, a double-click also takes it live, and dragging it (or its +) into the Rundown makes a cue.
+- **The order of songs lives in the Rundown.** The Library is for ad-hoc songs: a click shows the words in the Inspector, a double-click loads the song (its menu also takes it live at once), and dragging it (or its +) into the Rundown makes a cue.
 - **The stage screen** (`/n/lyrics/stage-screen.html`) is for the musicians: the whole song from the verse on air (white), the verses after it in grey under their names, □ at the end, and the show clock. A song shows as soon as it is loaded. BLANK hides only the audience's screen: here the words stay, with a crossed-out eye. `?size=4` sets the text size (% of the width, 5 by default), `?font=…` the font, and `?until=17:45` adds the time left to that time.
 - **Output pages** are full screen, lower third and transparent lower third (`/n/lyrics/output.html?mode=lower&bg=transparent`), for OBS, vMix or a browser window.
 - **Another program can read the live verse:** `config.mirrorFile` names a file that always holds it as HTML (relative to the hub's folder; empty: off). For LenVerse: `../lenverse/var/song/verse.txt`.

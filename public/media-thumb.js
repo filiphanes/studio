@@ -1,5 +1,5 @@
 /**
- * The small picture of a media file, wherever a panel shows one: the Media library's cards, the Rundown's cues.
+ * The small picture of a media file, wherever a panel shows one: the Library's items, the Rundown's cues.
  * An image is itself, a video a frame of it (media-play.js probePoster), a sound the icon of its kind. Import-mapped as
  * `@studio/media-thumb`; its look is `.sc-thumb` in styles.css, its size and shape the panel's.
  */

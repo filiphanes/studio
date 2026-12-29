@@ -18,8 +18,9 @@ import { recordForm, schemaEditor, segmented, suggestFrom } from '@studio/schema
 import { applyAtPath, deref, emptyValue, isReadOnly } from '@studio/schema-registry';
 import { busSchemaFor, commandSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete, rafThrottle } from '@studio/ui-kit';
-import { compileRule, conditionsOf, conversionOf, CONVERSIONS, isSourceName, isUnary, nameFor, OPERATORS, preview, renameSource, ruleProblems, sourceOf } from './common.js';
-import { FUNCTION_NAMES } from './formula.js';
+import { compileRule, conditionsOf, conversionOf, CONVERSIONS, isSourceName, isUnary, nameFor, OPERATORS, preview, renameSource, ruleProblems as problemsOf, sourceOf } from '@studio/rule';
+import { heldKey, holdOf } from '@studio/playback';
+import { FUNCTION_NAMES } from '@studio/formula';
 import { learn } from './learn.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -57,6 +58,14 @@ const titleOf = (info) => {
   const title = info.p.titleKey ? info.t(info.p.titleKey) : null;
   return title && title !== info.p.titleKey ? title : (info.p.title ?? '');
 };
+/** What keeps a rule from running, as far as the running extensions say which of their values can be held. */
+export const ruleProblems = (rule) =>
+  problemsOf(rule, {
+    canHold(key) {
+      const hit = schemaFor(key);
+      return !hit || !!holdOf(deref(hit.schema, hit.root));
+    },
+  });
 const isCommand = (address) => !!parseLink(address) && isCommandKey(parseLink(address).key);
 /** What a fixed value starts as: the empty form of what the address declares, else nothing. */
 const firstArgument = (address) => {
@@ -81,6 +90,8 @@ export function ruleBuilder(ctx, { get, edit }) {
         .map((spec) => parseLink(sourceOf(spec).address)?.key)
         .filter((key) => key && keyKind(key) !== 'command'),
     );
+    // What a target has without the rule (`under`): its value, or what is beneath the one it is held at.
+    if (get()?.hold) for (const { to } of get().then) if (parseLink(to) && keyKind(parseLink(to).key) === 'kv') for (const key of [parseLink(to).key, heldKey(parseLink(to).key)]) keys.add(key);
     for (const [key, off] of watched) {
       if (keys.has(key)) continue;
       off();
@@ -134,7 +145,7 @@ export function ruleBuilder(ctx, { get, edit }) {
     const { plan, conditions, lines } = compiled;
     const values = plan.read((key) => live.get(key));
     const checks = plan.checks(values);
-    const results = plan.results(values);
+    const results = plan.results(values, (to) => [live.get(heldKey(to))?.under ?? live.get(to), 0]);
     const seen = {
       source: (name) => values[plan.sources.findIndex((s) => s.name === name)],
       met: plan.met(values),
@@ -567,7 +578,8 @@ export function ruleBuilder(ctx, { get, edit }) {
             const commanded = isCommand(to);
             const fixed = kind === 'value' || (commanded && !to.includes('#') && !line.to);
             const next = fixed ? { to, value: firstArgument(to) } : { ...current(), to };
-            put({ ...get(), ...(commanded ? { once: true } : {}), then: get().then.map((x, j) => (j === i ? next : x)) }, { rebuild: true });
+            const { hold, ...rest } = get();
+            put({ ...(commanded ? { ...rest, once: true } : get()), then: get().then.map((x, j) => (j === i ? next : x)) }, { rebuild: true });
           },
         }),
         result,
@@ -607,18 +619,24 @@ export function ruleBuilder(ctx, { get, edit }) {
     const mode = segmented({
       options: [
         { value: 'follow', label: t('mode.follow') },
+        { value: 'hold', label: t('mode.hold') },
         { value: 'once', label: t('mode.once') },
       ],
-      value: rule.once ? 'once' : 'follow',
+      value: rule.hold ? 'hold' : rule.once ? 'once' : 'follow',
       label: t('mode'),
       onChange: (v) => {
-        const { once, ...rest } = get();
-        put(v === 'once' ? { ...rest, once: true } : rest, { rebuild: true });
+        const { once, hold, ...rest } = get();
+        put(v === 'follow' ? rest : { ...rest, [v]: true }, { rebuild: true });
       },
     });
+    const fade = (name) => ({ type: 'integer', minimum: 0, title: t(`schemas.rule.${name}`), description: t(`schemas.rule.${name}.description`), 'x-ui': { widget: 'duration' } });
+    const fades = rule.hold
+      ? recordForm({ type: 'object', properties: { fadeIn: fade('fadeIn'), fadeOut: fade('fadeOut') } }, { fadeIn: rule.fadeIn, fadeOut: rule.fadeOut }, { t, idPrefix: `${uid}-fades`, onChange: (segments, value) => put(applyAtPath(get(), segments, value)) }).el
+      : null;
     const addCondition = (c) => putConditions([...list, c], any, { rebuild: true, focus: '.lg-when .lg-line:last-of-type [data-role]' });
     el.replaceChildren(
-      div({ class: 'lg-mode' }, mode.el, span({ class: 'lg-hint' }, t(rule.once ? (list.length ? 'mode.onceIfHint' : 'mode.onceHint') : 'mode.followHint'))),
+      div({ class: 'lg-mode' }, mode.el, span({ class: 'lg-hint' }, t(rule.once ? (list.length ? 'mode.onceIfHint' : 'mode.onceHint') : rule.hold ? 'mode.holdHint' : 'mode.followHint'))),
+      ...(fades ? [div({ class: 'lg-fades' }, fades)] : []),
       section(
         'lg-in',
         t('sources'),

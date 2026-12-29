@@ -261,11 +261,12 @@ export function withTransition(action, way, items) {
 }
 
 /**
- * What a cue puts on air, as its items declare it (`running: { on, content, clock?, stop, pause? }`): `[{ address, on,
- * content, clock, stop, pause }]` for each of them whose first action the cue has (a song, a graphic, a file; a volume alone puts nothing on
+ * What a cue puts on air, as its items declare it (`running: { on, content, clock?, stop, pause?, next? }`): `[{ address, on,
+ * content, clock, stop, pause, next, more }]` for each of them whose first action the cue has (a song, a graphic, a file; a volume alone puts nothing on
  * air). `on` and `content` are links (`<key>#<path>`): whether it is on, and what is there, which changes when something
  * else takes its place. `clock` is the record a clip's position is computed from and `stop` the action that takes it off
- * air. `pause` is the address that pauses the clip while it is true. The addresses are filled with the targets of the cue's own action.
+ * air. `next` is the action that takes it one step on (a verse, a bullet point), and its `more` the link that says whether
+ * there is one (always, without it). `pause` is the address that pauses the clip while it is true. The addresses are filled with the targets of the cue's own action.
  */
 export function onAirOf(cue, items) {
   const out = new Map(); // two actions on one place are one
@@ -276,8 +277,8 @@ export function onAirOf(cue, items) {
     const targets = targetsOfAction(action, items)?.targets ?? [];
     if (targets.some(({ value }) => value == null)) continue; // nothing chosen: nothing is fired either
     const chosen = new Map(targets.map(({ name, value }) => [name, value]));
-    const { on, content, clock, stop, pause } = item.running;
-    const air = { address, on: filled(on, chosen), content: filled(content, chosen), clock: clock ? filled(clock, chosen) : null, stop: stop ? actionOf(filled(stop, chosen)) : null, pause: pause ? filled(pause, chosen) : null };
+    const { on, content, clock, stop, pause, next } = item.running;
+    const air = { address, on: filled(on, chosen), content: filled(content, chosen), clock: clock ? filled(clock, chosen) : null, stop: stop ? actionOf(filled(stop, chosen)) : null, pause: pause ? filled(pause, chosen) : null, next: next ? actionOf(filled({ value: null, ...next }, chosen)) : null, more: next?.more ? filled(next.more, chosen) : null };
     out.set(air.on, air);
   }
   return [...out.values()];
@@ -304,7 +305,7 @@ export function isActionIncomplete(action, items = []) {
 }
 
 /** Whether an action its contributor marks `required` has no value yet. */
-export const isValueMissing = (action, items = []) => hintFor(addressOfAction(action), items)?.required === true && !String(action?.value ?? '').trim();
+export const isValueMissing = (action, items = []) => action?.formula == null && hintFor(addressOfAction(action), items)?.required === true && !String(action?.value ?? '').trim();
 
 /** The value of a cue's first action a contributor marks `duration: "media"` (the file the cue plays), or null. */
 export const mediaOfCue = (cue, items) => {

@@ -18,6 +18,13 @@ fn the_mixer_is_listed() {
     assert!(ELEMENTS.contains(&"glvideomixer"));
 }
 
+#[test]
+fn the_aes67_elements_are_listed() {
+    for name in ["udpsrc", "rtpjitterbuffer", "rtpL16depay", "rtpL24depay"] {
+        assert!(ELEMENTS.contains(&name), "{name} is not probed");
+    }
+}
+
 /// The twelve `stromdsp-*` factories are in the probe list, so `gst/status#elements`
 /// reports them.
 #[test]

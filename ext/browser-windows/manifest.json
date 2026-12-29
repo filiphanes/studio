@@ -389,6 +389,7 @@
     },
     "open": {
       "input": {
+        "x-ui": { "for": "config/browser-windows/{id}", "icon": "play", "order": 1 },
         "type": [
           "object",
           "string",
@@ -407,6 +408,7 @@
     },
     "close": {
       "input": {
+        "x-ui": { "for": "config/browser-windows/{id}", "icon": "stop", "order": 2 },
         "type": [
           "object",
           "string",

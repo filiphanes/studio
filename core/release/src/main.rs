@@ -637,7 +637,7 @@ Folders created next to where you start it
 
 Ready-made graphics
   Titles, lower thirds, media players, scripture and backgrounds are a download of their own: graphics-{version}.zip of
-  the same release. Unpack it into files/ (it adds to files/ograf); they appear in the Graphics panel by themselves.
+  the same release. Unpack it into files/ (it adds to files/ograf); they appear in the Library by themselves.
 
 {notes}
 

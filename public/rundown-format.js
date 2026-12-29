@@ -1,11 +1,11 @@
 /**
  * The rundown file format (`<id>.rundown.json`, files/rundown): one rundown as one document with a header, the list
- * KV holds as a key per cue (`rundown/list/<id>`, `rundown/list/<id>/cues/<cue>`: ext/rundown/store.js), its cues in order. The Rundown writes these files; other programs (the Media panel's
+ * KV holds as a key per cue (`rundown/list/<id>`, `rundown/list/<id>/cues/<cue>`: ext/rundown/store.js), its cues in order. The Rundown writes these files; other programs (the Library's
  * playlist lengths) only read them. Import-mapped as `@studio/rundown-format`.
  *
  *   { format: "studio.rundown", version: 1, id, name, loop?, transition?, transitionDuration?,
- *     items: [{ id, title?, enabled?, actions: [{ op: "set"|"put"|"delete"|"get", key, value }], continue?: "manual"|"follow"|"end",
- *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), notes?, media?,
+ *     items: [{ id, title?, enabled?, actions: [{ op: "set"|"hold"|"put"|"delete"|"get", key, value }], continue?: "manual"|"follow"|"end",
+ *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), fadeIn? (ms), fadeOut? (ms), notes?, media?,
  *               group?: "step"|"playlist"|"together", loop?, hold? (s), parent? }] }
  *
  * A cue with `group` is followed by its subcues, those whose `parent` is its id (ext/rundown/groups.js).

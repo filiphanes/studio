@@ -342,4 +342,88 @@ export const CSS = String.raw`
   width: 11px;
   height: 11px;
 }
+/* ── Library ── */
+.lib-panel { position: relative; }
+.lib-list { outline: none; }
+/* The open folder's path; every step leads back to it. */
+.lib-crumbs { flex: none; padding: 2px 4px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.lib-crumbs[hidden] { display: none; }
+.lib-crumbs > ol { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
+.lib-crumbs li { display: flex; align-items: center; min-width: 0; }
+.lib-crumbs li + li::before { content: '›'; content: '›' / ''; color: var(--text-faint); }
+.lib-crumb { display: grid; place-items: center; min-width: 24px; min-height: max(22px, var(--target)); max-width: 100%; padding: 0 5px; border: 0; background: transparent; color: var(--text-dim); font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.lib-crumb:hover { color: var(--text); background: var(--panel-2); }
+.lib-crumb:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lib-crumb[aria-current] { color: var(--text); font-weight: 600; }
+/* One library's part of the results. */
+.lib-title { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 4px 7px; background: var(--header); color: var(--text-dim); font: 700 11px/1.3 var(--sans); }
+.lib-title[hidden], .lib-group[hidden] { display: none; }
+.lib-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-btn.lib-offer { width: 100%; min-height: max(28px, var(--target)); justify-content: flex-start; padding: 0 7px; background: transparent; }
+.sc-btn.lib-offer:hover { background: var(--panel-2); }
+/* An item: a row, and a card where the library has pictures. */
+.lib-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-width: 0; min-height: max(28px, var(--target)); border-bottom: 1px solid rgba(255, 255, 255, .035); outline: none; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.lib-item:hover { background: var(--panel-2); }
+.lib-item.is-sel { background: var(--select); }
+.lib-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lib-item.is-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* A long list draws only what is in view; the first screenful always draws. */
+.lib-item:nth-child(n + 60) { content-visibility: auto; contain-intrinsic-size: auto none auto 40px; }
+.lib-thumb { position: relative; flex: none; width: 64px; aspect-ratio: 16 / 9; overflow: hidden; background: var(--bg-deep); }
+.lib-thumb.is-icon { display: grid; place-items: center; color: var(--text-faint); }
+.is-folder > .lib-thumb.is-icon { width: 26px; aspect-ratio: auto; align-self: stretch; background: none; }
+.lib-thumb[hidden], .lib-badge[hidden], .lib-acts[hidden], .lib-under[hidden] { display: none; }
+.lib-body { flex: 1; display: flex; align-items: center; min-width: 0; align-self: stretch; }
+.lib-text { flex: 1; min-width: 0; padding: 3px 7px; }
+.is-folder .lib-text { padding-left: 2px; }
+.lib-head { display: flex; align-items: center; gap: 5px; }
+.lib-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.lib-name:has(input) { flex: 1; }
+.is-folder .lib-name { font-weight: 400; }
+.lib-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--text-faint); font: 11px/1 var(--mono); }
+.lib-sub, .lib-snip, .lib-fault { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-faint); }
+.lib-snip { color: var(--accent); font-style: italic; }
+.lib-fault { color: var(--err-text); }
+.lib-acts { flex: none; display: flex; align-self: stretch; gap: 1px; }
+.sc-btn.lib-act { position: relative; height: auto; min-width: max(28px, var(--target)); justify-content: center; overflow: hidden; color: var(--text-dim); background: transparent; }
+.lib-item:is(:hover, .is-sel, :focus-within) .lib-act { color: var(--text); }
+.sc-btn.lib-act:hover:enabled { background: var(--header-2); }
+.sc-btn.lib-act:has(.lib-act-sign) { gap: 1px; padding: 0 4px; }
+.lib-act-sign { display: grid; opacity: .75; }
+.sc-btn.lib-act:has(.lib-act-bar) { opacity: .8; }
+.lib-act-bar, .lib-bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); }
+.lib-under { flex: 1 0 100%; }
+/* On air: red. Taken off, but still on its channel: amber. */
+.lib-item.is-live { background: color-mix(in srgb, var(--tally) 16%, transparent); }
+.lib-item:is(.is-live, .is-loaded)::before { content: ''; position: absolute; z-index: 2; inset: 0 auto 0 0; width: 3px; background: var(--tally); pointer-events: none; }
+.lib-item.is-loaded::before { background: var(--warn); }
+.lib-item.is-live.is-sel { background: color-mix(in srgb, var(--tally) 22%, var(--select)); }
+/* Cards. */
+.cards > :is(.lib-folders, .lib-items) { display: grid; }
+.cards > .lib-folders { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.cards > .lib-items { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.cards .lib-item { border: 1px solid var(--border); background: var(--panel-2); }
+.cards .lib-item:hover { border-color: var(--border-strong); }
+.cards .lib-item.is-sel { border-color: var(--accent); background: var(--select); }
+.cards > .lib-items > .lib-item { flex-flow: column; align-items: stretch; }
+.cards > .lib-items > .lib-item > .lib-thumb { width: auto; }
+.cards > .lib-items > .lib-item > .lib-body { flex: none; min-height: max(28px, var(--target)); }
+.cards > .lib-items > .lib-item:nth-child(n + 60) { contain-intrinsic-size: auto none auto 116px; }
+/* Several buttons stand in a line of their own under the text. */
+.cards > .lib-items > .lib-item:has(.lib-act + .lib-act) > .lib-body { flex: 1 0 auto; flex-wrap: wrap; align-content: space-between; }
+.cards > .lib-items > .lib-item:has(.lib-act + .lib-act) :is(.lib-text, .lib-acts) { flex: 1 0 100%; box-sizing: border-box; }
+.cards > .lib-items > .lib-item:has(.lib-act + .lib-act) .lib-act { flex: 1; min-height: max(24px, var(--target)); }
+/* A player needs more than a card: its item takes the whole row, and looks like one. */
+.cards > .lib-items > .lib-item:has(> .lib-under:not([hidden])) { grid-column: 1 / -1; flex-flow: row wrap; }
+.cards > .lib-items > .lib-item:has(> .lib-under:not([hidden])) > .lib-thumb { width: 64px; }
+.cards > .lib-items > .lib-item:has(> .lib-under:not([hidden])) > .lib-body { flex: 1; flex-wrap: nowrap; }
+.cards > .lib-items > .lib-item:has(> .lib-under:not([hidden])) .lib-text { flex: 1; }
+.cards > .lib-items > .lib-item:has(> .lib-under:not([hidden])) :is(.lib-acts, .lib-act) { flex: none; }
+.cards .lib-name { font-size: 12px; }
+.cards .lib-text { padding: 3px 5px; }
+/* The frame of a card on air stands above its picture. */
+.cards .lib-item:is(.is-live, .is-loaded)::before { inset: -1px; width: auto; background: none; border: 2px solid var(--tally); }
+.cards .lib-item.is-loaded::before { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+/* Files from the computer over the panel: the open folder takes them. */
+.lib-panel.is-dropping::after { content: attr(data-hint); position: absolute; inset: 4px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--text); font: 600 13px var(--sans); text-align: center; pointer-events: none; }
 `;

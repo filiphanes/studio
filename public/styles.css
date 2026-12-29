@@ -900,6 +900,21 @@ textarea.sc-input {
 /* Linked fields (fieldRow's `link`): the control dims and locks while a KV key or a function feeds it; the
    row's ⌁ button (⇠ / ƒ) marks it and the cell's tooltip names the source. */
 .sf-control.sf-linked > * { opacity: .55; }
+/* What holds a control's value for now (held.js badge): in its corner, so that nothing moves when it comes and goes. */
+.sc-held { position: absolute; z-index: 1; top: 0; right: 0; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--warn); cursor: pointer; }
+.sc-held[hidden] { display: none; }
+.sc-cell:has(.sc-held:not([hidden]))::after { display: none; } /* the pencil of a cell that is edited stands there too */
+.tb-btn.is-held { position: relative; } /* a header's button is one itself, so it only shows the mark (held.js mark) */
+.tb-btn.is-held::after { content: '↶'; position: absolute; top: 1px; right: 2px; font: 700 10px/1 var(--sans); color: var(--warn); }
+/* What an operator does with an object, above its form (live-controls.js): its commands, its switches, its single values. */
+.live-controls { margin-bottom: 8px; }
+.live-buttons { display: flex; flex-wrap: wrap; gap: 1px; margin-bottom: 1px; }
+.live-switch { position: relative; display: flex; flex: 1 1 auto; }
+.live-led { order: -1; width: 5px; height: 5px; background: var(--text-faint); } /* what is lit is a switch; a command has none */
+[aria-pressed='true'] > .live-led { background: currentColor; }
+.live-buttons .sc-btn { flex: 1 1 auto; height: auto; min-height: var(--cell-h, 24px); }
+.live-buttons > [hidden] { display: none; }
+.live-switch > .sc-btn:disabled { pointer-events: none; } /* its menu still opens: that is where a link ends */
 .sf-check { align-self: center; }
 .sf-control > .sf-check { align-self: flex-start; }
 .sf-group { display: flex; flex-direction: column; gap: 0; padding-left: 7px; border-left: 1px solid var(--border); min-width: 0; }

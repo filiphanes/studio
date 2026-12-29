@@ -1,7 +1,7 @@
 /**
  * The Inspector's song editor (`"contributes": { "shell.inspector": … }`, kind `lyrics.song`): the whole song as one text,
- * picked with "Edit lyrics…" in the Songs and Song panels (common.js `edit`; `verse` in the selection is where the
- * caret goes, `create` a song that has no file yet).
+ * of the song that is selected in the Library, or of "Edit lyrics…" there and in the Song panel (common.js `edit`; `verse` in
+ * the selection is where the caret goes, `create` a song that has no file yet).
  *
  *  - The text is the song's file, or its verses as plain text when the file is in another format; the backend puts those
  *    back into the file, which keeps its format (backend.js `open`, `save`; write.js). What is typed is read with the

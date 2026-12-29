@@ -19,7 +19,7 @@ import { CHROME, cdp, freePort, killBrowser, startHub, until } from './browser-h
  *
  * Returns `{ hub, bus, page, chrome }`.
  */
-export async function startStation(t, { seed, setup, prefix, layout, width = 1720, height = 980, ready, args = ['--disable-gpu'] } = {}) {
+export async function startStation(t, { seed, setup, env, prefix, layout, width = 1720, height = 980, ready, args = ['--disable-gpu'] } = {}) {
   let hub = null;
   let bus = null;
   let chrome = null;
@@ -43,7 +43,7 @@ export async function startStation(t, { seed, setup, prefix, layout, width = 172
     const debugPort = await freePort();
     chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + debugPort, '--no-first-run', '--no-default-browser-check', ...args, '--user-data-dir=' + profile, 'about:blank']);
     chrome.stderr.on('data', () => {});
-    hub = await startHub({ seed, setup, prefix });
+    hub = await startHub({ seed, setup, env, prefix });
     const base = `http://127.0.0.1:${hub.port}`;
     bus = new BusClient(null, { hub: base }).connect();
     await until(() => bus.status === 'online', { what: 'bus' });

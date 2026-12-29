@@ -7,7 +7,7 @@
  * Space and ← are for it. So they are for the cuelist that was used last. Its context menu deletes it (a second click confirms).
  * Both looks show a cue by its own image, else the colors the cue makes, or a picture of the stage in it
  * (lib/stage-pictures.js).
- * Tiles: a tile takes its cue; its name and number stand on the picture. The live tile has a red frame and the next one a green frame.
+ * Tiles: a tile takes its cue, dragged to the Rundown it is a cue there; its name and number stand on the picture. The live tile has a red frame and the next one a green frame.
  * Table: one row per cue (`dmx/cue/<cuelist>/<cue>`), the live cue with the red bar and the next one with the green bar;
  * name and times edit in place. A row's GO takes that cue, Update merges the programmer into it, delete holds. The
  * tables have their columns in common.
@@ -132,8 +132,16 @@ export function mount(el, ctx) {
   }
 
   // ── the grid ──
+  const nameOfCue = (c) => c.name || `${kindTitle(t, 'cue')} ${fmtCue(c.id)}`;
+  async function addToRundown(cue) {
+    const res = await ctx.ui.addCue(cue);
+    if (res) ctx.toast(t('common.addedToRundown', { title: cue.title, rundown: res.rundown ?? '' }), 'info');
+    else if (!ctx.ui.canAddCue()) ctx.toast(t('common.noRundown'), 'warn');
+  }
   function cueGrid(cl) {
     const cueOf = (id) => cuesOf(model, cl).find((c) => c.id === id);
+    /** The cue of a rundown that takes this one. */
+    const inRundown = ({ id }) => ({ item: 'dmx.cue', title: nameOfCue(cueOf(id)), actions: [{ address: `dmx/cuelist/${cl}/current`, value: id }] });
     const tiles = createTiles(ctx, {
       className: 'dmx-cue-grid',
       size: { w: 240, h: 240 },
@@ -141,7 +149,9 @@ export function mount(el, ctx) {
         choose(cl);
         if (id !== currentOf(model, cl)) pb.take(cl, id);
       },
+      cue: inRundown,
       menu: ({ id }) => [
+        { icon: 'plus', label: t('common.addToRundown'), onClick: () => addToRundown(inRundown({ id })) },
         { icon: 'edit', label: t('objects.edit'), onClick: () => sel.pick('cue', id, { cuelist: cl }) },
         { icon: 'image', label: t('image.pick'), onClick: () => openPictures(ctx, tiles.el.querySelector(`[data-id="${id}"]`), { value: cueOf(id)?.image ?? '', set: 'preset', onPick: (image) => patchRecord(ctx, cueKey(cl, id), { image }) }) },
       ],
@@ -155,7 +165,7 @@ export function mount(el, ctx) {
         tiles.set(
           cues.map((c) => {
             const state = [c.id === live ? 'is-live' : c.id === next ? 'is-next' : '', sel.isPicked('cue', c.id, cl) ? 'is-sel' : ''].filter(Boolean).join(' ');
-            const name = c.name || `${kindTitle(t, 'cue')} ${fmtCue(c.id)}`;
+            const name = nameOfCue(c);
             return { id: c.id, num: fmtCue(c.id), label: name, title: name, state, current: c.id === live, ...pictureOf(cl, c) };
           }),
         );

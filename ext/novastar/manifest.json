@@ -276,7 +276,8 @@
         "remote": true,
         "unit": "%"
       },
-      "persist": false
+      "persist": false,
+      "hold": true
     },
     "novastar/*/display": {
       "type": "string",
@@ -422,6 +423,7 @@
   "commands": {
     "read": {
       "input": {
+        "x-ui": { "for": "channel/novastar/{channel}", "icon": "refresh", "order": 1 },
         "type": [
           "object",
           "null"
@@ -439,6 +441,7 @@
     },
     "save": {
       "input": {
+        "x-ui": { "for": "channel/novastar/{channel}", "icon": "download", "confirm": true, "order": 3 },
         "type": [
           "object",
           "null"
@@ -467,6 +470,7 @@
     },
     "send": {
       "input": {
+        "x-ui": { "for": "channel/novastar/{channel}", "icon": "send", "confirm": true, "order": 2 },
         "type": [
           "object",
           "null"

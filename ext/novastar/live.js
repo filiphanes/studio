@@ -7,7 +7,7 @@ import { CARD_TESTS, PRESETS, PROCESSOR_TESTS } from './models.js';
 const CSS = `
 /* As wide at 5% as at 100%: what stands after it stays where it is. */
 .nv-live-dimmer .tb-label { min-width:5ch; text-align:center; font-variant-numeric:tabular-nums; }
-/* Under its button (its implicit anchor), as the volume of the Media panel. */
+/* Under its button (its implicit anchor), as the volume of the Player. */
 .nv-live-level { position:fixed; inset:auto; position-area:bottom; margin:2px 4px; padding:8px 5px; border:1px solid var(--border-strong); border-radius:0; background:var(--panel); box-shadow:0 6px 18px rgba(0,0,0,.45); }
 .nv-live-level input { display:block; width:max(18px, var(--target)); height:140px; margin:0; writing-mode:vertical-lr; direction:rtl; accent-color:var(--accent); }
 .picker.nv-live-tests { min-width:0; padding:4px; }

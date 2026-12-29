@@ -5,8 +5,9 @@
  * owns the show and does everything else in order: set requests (validate,
  * apply, write, reply), commands and queries, the engine tick and the
  * Art-Net/sACN output. Every dmx/ key is written by this process alone
- * (docs/MESH.md "Rule 1"): the stored keys are read once at startup, and
- * every other client changes one with a request on set/dmx/<key>.
+ * (docs/MESH.md "Rule 1"), and held/dmx/ beside them: the stored keys are read
+ * once at startup, and every other client changes one with a request on
+ * set/dmx/<key>.
  *
  * It is the engine only: it touches no file. Show files and GDTF import are
  * the dmx-files extension's (a Node backend on the agents), which reads and
@@ -20,7 +21,9 @@
  *   lead.c      which of the show's engines runs: the liveliness tokens and the election
  *   schema.c    the manifest's property schemas: matching, validation
  *   records.c   KV keys ↔ the show model: records, live keys, cascades, live/status outputs
- *   commands.c  set/dmx/<key>, dmx/@program and dmx/@command/<id>
+ *   holds.c     held values: the show's playbacks, and what they make of the levels and the cues
+ *   formula.c   the formula language of a held value (formula.h)
+ *   commands.c  set/dmx/<key>, set/held/dmx/<key>, dmx/@program and dmx/@command/<id>
  */
 #ifndef DMX_HOST_H
 #define DMX_HOST_H
@@ -141,6 +144,9 @@ const char *rec_set(const char *key, const char *json, int merge, int create, in
 /* Apply an own write (a command's parameter write) locally, then put it. */
 int  rec_write(const char *key, const char *json, char *err, size_t errcap);
 uint64_t rec_remove(const char *key);   /* the removal's revision, 0 when absent */
+/* A valid value from what holds the key (holds.c): applied now, and written if `put`. `moving`: a step of a fade, which waits for
+   no compile. Returns 0, or -1 with the reason. */
+int  rec_hold(const char *key, const char *json, int moving, int put, char *err, size_t errcap);
 /* Many programmer values in one step, { "<fixture>/<sub>/<channelType>": 0..1,
    or null to release }: all of them or none. Returns NULL with how many
    (*count), or the refusal's code with the message. */
@@ -157,6 +163,22 @@ void rec_on_compiled(void *opaque, int fresh);
 int  rec_cue_ids(dmx_id_t cl, float *out);
 float rec_current(dmx_id_t cl);
 void rec_publish_live(dmx_id_t cl, int force);
+
+/* ── holds.c ────────────────────────────────────────────────────────── */
+void holds_restore(void);               /* once the show is read (held/dmx/... in the cache), before the playbacks */
+/* A sample of playback/<ext>/<name>[/level] (json NULL: deleted), and all that the storage holds (main.c stored_plays). */
+void holds_playback(const char *key, const char *json, uint64_t rev);
+void holds_playbacks(const char *list, size_t len, int only, int64_t at);
+void holds_source(const char *key, const char *json, uint64_t rev);  /* a sample of a key that source_follow follows */
+void holds_sourced(const char *key);                                 /* source_ask is done */
+void holds_frame(void);                 /* before the engine's frame: what is held moves on */
+void holds_hand(const char *key);       /* the key was changed, but not by what holds it */
+const char *holds_set(const char *key, const char *json, int merge, int check, char **out, uint64_t *rev, char *err, size_t errcap);
+void holds_stop(void);
+/* Follow any key of the show (main.c): its samples go to holds_source, and so does what is stored of it after source_ask, which
+   returns 1 when holds_sourced is to come. */
+int  source_follow(const char *key, z_owned_subscriber_t *sub);
+int  source_ask(const char *key);
 
 /* ── commands.c ─────────────────────────────────────────────────────── */
 /* One query: `params` is its selector parameters (a set request's delete, expect). */

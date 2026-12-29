@@ -28,19 +28,40 @@
         "activePanel": "dr-rundown-t0"
       },
       "b": {
-        "type": "pane",
-        "id": "dr-media",
-        "tabs": [
-          {
-            "id": "dr-media-t0",
-            "panel": "media/media"
-          },
-          {
-            "id": "dr-media-t1",
-            "panel": "ograf/sources"
-          }
-        ],
-        "activePanel": "dr-media-t0"
+        "type": "split",
+        "id": "dr-content",
+        "direction": "vertical",
+        "ratio": 0.76,
+        "a": {
+          "type": "pane",
+          "id": "dr-media",
+          "tabs": [
+            {
+              "id": "dr-media-t0",
+              "panel": "shell/library",
+              "state": {
+                "source": "media/media",
+                "path": ""
+              }
+            },
+            {
+              "id": "dr-media-t1",
+              "panel": "ograf/sources"
+            }
+          ],
+          "activePanel": "dr-media-t0"
+        },
+        "b": {
+          "type": "pane",
+          "id": "dr-player",
+          "tabs": [
+            {
+              "id": "dr-player-t0",
+              "panel": "media/player"
+            }
+          ],
+          "activePanel": "dr-player-t0"
+        }
       }
     },
     "b": {

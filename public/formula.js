@@ -1,10 +1,11 @@
 /**
- * The formula language of a Logic rule: one expression over the rule's sources, `if(live, volume * 0.2, volume)`.
- * No JavaScript runs: a formula is parsed here into closures, by the backend and by the panel's live preview.
+ * The formula language of a Logic rule and of a held value (rule.js, playback.js): one expression over named values,
+ * `if(live, volume * 0.2, volume)`. No JavaScript runs: a formula is parsed here into closures, by the backends and by
+ * the panel's live preview.
  *
  *   compileFormula(text, names)  → (values) => result, `values` in the order of `names`; throws a FormulaError
  *                                ({ key, params } for a translated text)
- *   renameIn(text, from, to)     the text with one source renamed
+ *   renameIn(text, from, to)     the text with one source renamed; mentions(text, name): whether it reads one
  *   compileText(text, names)     a template, "Verse {index + 1}": every {…} is a formula
  *   renameInText(text, from, to)
  *
@@ -208,6 +209,16 @@ export function renameIn(source, from, to) {
     if (token.type === 'name' && token.value === from && list[i + 1]?.value !== '(') out = out.slice(0, token.at) + to + out.slice(token.end);
   }
   return out;
+}
+
+/** Whether a formula reads the value `name`. */
+export function mentions(source, name) {
+  try {
+    const list = tokens(String(source ?? ''));
+    return list.some((token, i) => token.type === 'name' && token.value === name && list[i + 1]?.value !== '(');
+  } catch {
+    return false; // half-typed
+  }
 }
 
 const HOLE = /\{([^{}]*)\}/g;

@@ -24,7 +24,7 @@ import { codeOf, fail, isCode } from '@studio/codes';
 import { isReadOnly } from '@studio/schema-registry';
 import { handle } from '@studio/node/ext-http';
 import { filesUrlPath, resolveWithin } from '@studio/node/files';
-import { mediaElapsed, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
+import { mediaCarries, mediaElapsed, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { clone, hubNow, isId } from '@studio/util';
 import { liveAgents, liveRecords } from '@studio/agent-records';
 import { ease } from './easing.js';
@@ -402,7 +402,7 @@ export async function activate(ctx) {
       if (!isObj(live) || typeof live.file !== 'string' || !live.file) continue;
       if (live.loop === true || live.paused === true || live.blank === true) continue;
       if (live.itemKind === 'image' || mediaKindOfFile(live.file) === 'image') continue;
-      if (live.itemKind === 'audio' || mediaKindOfFile(live.file) === 'audio') continue;
+      if (!mediaCarries(live).video) continue;
       if (inputHold(record, live, now())) continue; // already at the end; the derive writes the hold now
       const limit = mediaLimit(live);
       if (!(limit > 0)) continue;

@@ -75,7 +75,7 @@ test('pane header: the transport stays in view, and a used dropdown gives the ke
   for (const [panel, titles] of [
     ['playout/switcher', ['CUT', 'AUTO']],
     ['bible/operator', ['Previous', 'Next', 'Blank', 'Clear output']],
-    ['media/media', ['Play', 'Stop']],
+    ['media/player', ['Play', 'Stop']],
     ['rundown/rundown', ['GO']],
   ]) {
     await open(panel, titles[0]);

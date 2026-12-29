@@ -83,6 +83,64 @@ fn an_audio_only_custom_string_publishes_black_on_its_video_output() {
 }
 
 #[test]
+fn a_producer_can_publish_more_than_stereo_audio() {
+    gst::init().unwrap();
+    let id = format!("in=test-8ch-{}", std::process::id());
+    let producer = Producer::spawn(&spec(serde_json::json!({
+        "id": id,
+        "pipeline": "audiotestsrc is-live=true wave=sine ! capsfilter caps=\"audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=8\"",
+        "has_video": false,
+        "has_audio": true,
+        "audio_channels": 8
+    })))
+    .unwrap();
+    start(&producer);
+    wait_for(producer.pipeline().upcast_ref(), gst::State::Playing);
+    let fader = producer.elements()["fader"].clone();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut channels = 0;
+    while Instant::now() < deadline {
+        if let Some(caps) = fader.static_pad("sink").and_then(|pad| pad.current_caps()) {
+            channels = caps.structure(0).and_then(|s| s.get::<i32>("channels").ok()).unwrap_or(0);
+            if channels == 8 {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(channels, 8, "the tail negotiates the spec's audio_channels");
+    producer.set_state(gst::State::Null).unwrap();
+    for bad in [0u32, 33] {
+        let err = Producer::spawn(&spec(serde_json::json!({
+            "id": "in=bad-channels",
+            "pipeline": "audiotestsrc is-live=true",
+            "audio_channels": bad
+        })))
+        .err()
+        .expect("audio_channels outside 1..=32 is refused");
+        assert!(format!("{err:#}").contains("audio_channels"), "{err:#}");
+    }
+}
+
+#[test]
+fn an_aes67_udpsrc_pipeline_links_its_audio_and_starts() {
+    gst::init().unwrap();
+    let id = format!("in=test-aes67-{}", std::process::id());
+    let producer = Producer::spawn(&spec(serde_json::json!({
+        "id": id,
+        "pipeline": "udpsrc address=\"0.0.0.0\" port=0 caps=\"application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,encoding-params=(string)8,channels=8,payload=96\" ! rtpjitterbuffer latency=10 mode=\"slave\" drop-on-latency=true ! rtpL24depay",
+        "has_video": false,
+        "has_audio": true,
+        "audio_channels": 8
+    })))
+    .unwrap();
+    assert!(producer.linked().contains_key("audio"));
+    assert!(has_factory(producer.pipeline(), "rtpL24depay"));
+    start(&producer);
+    producer.set_state(gst::State::Null).unwrap();
+}
+
+#[test]
 fn an_invalid_pipeline_returns_gstreamers_message_and_leaks_nothing() {
     gst::init().unwrap();
     let err = Producer::spawn(&spec(serde_json::json!({

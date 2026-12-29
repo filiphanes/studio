@@ -64,7 +64,7 @@ jobs:
       - name: Test (core and release tool)
         run: cargo test --release --manifest-path core/Cargo.toml --workspace --locked
 
-      # The DMX engine core and its sACN sender under AddressSanitizer (ext/dmx/engine/src/test_core.c).
+      # The DMX engine core, its sACN sender and its formulas under AddressSanitizer (ext/dmx/engine/src/test_core.c, test_formula.c).
       - name: Test (DMX engine)
         run: make -C ext/dmx/engine test
 

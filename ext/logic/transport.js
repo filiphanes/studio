@@ -31,7 +31,7 @@ import { decode, encodePayload, JSON_ENCODING } from '@studio/payload';
 import { isCommandKey, isFollowKey, isStateKey, ownerOf, setKey } from '@studio/keyexpr';
 import { createPacer } from '@studio/node/pace';
 import { mergePatch } from '@studio/node/values';
-import { atPath } from './common.js';
+import { atPath } from '@studio/rule';
 
 const GET_TIMEOUT_MS = 2000;
 const COMMAND_TIMEOUT_MS = 10_000;

@@ -1,10 +1,12 @@
 # Rundown
 
 The `rundown` extension is the show's spine: a cue list in the way of QLab and CasparCG, where **each cue is a flat list of
-actions**. An action is one operation on one key, `{ op: "set"|"put"|"delete"|"get", key, value }`:
+actions**. An action is one operation on one key, `{ op: "set"|"hold"|"put"|"delete"|"get", key, value }`:
 
 - a state key **sets that parameter**: a request its owner applies and answers (`lyrics/song`, `media/program/file`,
   `ograf/main/lower/playing`); a document such as `layout/…` is written directly;
+- with `hold` (**Goes back** in the Inspector) the value is there only while the cue runs, and then what was there comes back
+  ([Values that go back](#values-that-go-back));
 - `<ext>/@command/<id>` **runs a command**, with the value as its argument (`lyrics/@command/next`);
 - a key with an `@` chunk **publishes** a message (`playout/main/@meter`).
 
@@ -64,18 +66,38 @@ level) is fired as it is.
 ## What is running
 
 **Any number of cues run at once**, like in QLab. A cue runs (red) from GO until what it put on air is stopped, hidden or replaced,
-whoever did it: a clip stopped in the Media panel ends its cue too.
+whoever did it: a clip stopped in the Player ends its cue too.
 
 - A clip that has ended on its last frame still runs, since it is still on the screen; a sound is over at its end. A looping clip runs
-  until it is stopped. A cue that only moves a fader or sends a command is over at once.
-- A pause, here or in the Media panel, also holds what waits for the end of the cue. The command `playPause` with a cue's id holds
+  until it is stopped. A cue that only sets a fader or sends a command is over at once.
+- A pause, here or in the Player, also holds what waits for the end of the cue. The command `playPause` with a cue's id holds
   its clip or lets it go on, and **fires a cue that has nothing to hold**. `{ cue, paused }` says which of the two is meant: a pause
   that comes too late then puts nothing back on air.
 - `rundown/running` ([running.js](running.js)) has the cues in the order they were fired: `since` is when each began (show ms), `of` how
   many things it puts on air, `on` those that still are (`{ "<address>": <content> }`), `clock` the transport of its clip, `pausedAt`
   since when that is paused. `rundown/live` is only the playhead: the last cue fired, which says what GO fires next.
+- **NEXT** (the command `next`) takes what came on last one step on: the next verse, the next point of a graphic. A graphic on its last step is
+  passed over, so NEXT never takes anything off air. When nothing has another step, or a group that plays by itself came on later, it goes to
+  that group's next cue. A graphic that does not say how many steps it has (`stepCount: -1`) is known to be on its last one only after
+  NEXT was pressed there once.
 - The command `stop` takes a running cue (its id) off air, or every one without an id, also those of another rundown, and cancels an
   automatic continue that waits.
+
+## Values that go back
+
+An action with `op: "hold"` covers a value for as long as the cue runs: the music is down while the video plays, and then up again. It
+works for whatever an extension lets be held ([docs/MESH.md](../../docs/MESH.md#held-values)): faders and mutes of a desk, the volume and layers of
+Playout, blackouts, light levels, the current light cue.
+
+- **`fadeIn` and `fadeOut`** of the cue (ms) are for all its held values; without `fadeOut` they go back as they came.
+- **How long:** a cue that holds runs until it is stopped, or until everything it put on air has ended, was stopped or was replaced. A
+  cue that only holds runs until STOP. GO on the next cue does not end it, and BLANK does not either: what is hidden may be shown again.
+- **Several at once** lie over each other, the later one on top. When the upper one is over, the value of the lower one is back.
+- **A formula** in place of `value` (`{ "op": "hold", "key": "audio/foh/main/1/fader", "formula": "under - 12" }`) counts from the value beneath, so
+  the cue takes the sound down by 12 dB, wherever it was.
+- **By hand:** whoever moves a held fader has it at once, and it still goes back with the cue. A `set` in another cue stays for good.
+- **Strength** (`playback/rundown/<list>.<cue>/level`, 0…1) is how strongly the cue holds. While it does, the Inspector has a fader for it above
+  the cue's fields, which can be linked to another value like any other.
 
 ## Groups
 
@@ -141,6 +163,7 @@ also during a show.
 - **Every parameter is edited with the form its extension declares**, and an item that goes to a channel (media, graphics, playout) has a
   **Channel** choice that moves all its actions at once. A search for a song or a file changes nothing until a result is picked or a full
   path entered.
+- **Goes back** on a value that can be held turns `set` into `hold` and back; the cue then has its two fades.
 - **An item shows only what the cue sets;** what a cue does not set stays as it is on air. **+ Field** lists what else its extension lets
   a cue set there: a graphic's data fields (starting from their defaults), its layer, its position and size (starting from where the
   source is now, so set it up in the Compositor first), a clip's loop and volume, a song's blanking. Another graphic keeps the fields both
@@ -159,7 +182,7 @@ start at their first verse (`lyrics/song`, `lyrics/index` = 1).
 | Request | Does |
 | --- | --- |
 | `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` in `list`, into the group `parent`. Replies `{ id, key, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
-| `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Media panel makes its playlists this way |
+| `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Library makes its media playlists this way |
 | `rundown/@delete { id }` | removes a list, its cues and its file; the active rundown is refused (`busy`) |
 | `rundown/@lists { media? }` | `{ items: [{ id, name, url, cues, loop }] }`, the rundowns with their files; `media: true`: only playlists, whose every enabled cue shows an image or video. `event/rundown/lists` says they changed |
 | `rundown/@check { list? }` | the show check, above |

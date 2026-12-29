@@ -39,6 +39,7 @@ export const CSS = String.raw`
 .lg-acts { display:flex; align-items:stretch; gap:1px; }
 .lg-act { width:24px; height:100%; color:var(--text-dim); background:transparent; }
 .lg-act .sc-ico { width:12px; height:12px; }
+.lg-run[hidden] { display:none; } /* a rule that holds is not run by hand */
 .lg-run:hover, .lg-run:focus-visible, .lg-act:hover, .lg-act:focus-visible { background:var(--header-2); color:var(--text); }
 .lg-act.del:hover { background:color-mix(in srgb, var(--err) 30%, transparent); color:#fff; }
 

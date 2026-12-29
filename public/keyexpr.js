@@ -130,16 +130,18 @@ const DOCUMENT_ROOTS = new Set(['layout', 'keymap', 'config', 'timer', 'palette'
  * The core's state domains, each held by its own storage (core/src/router.rs CORE_DOMAINS); every extension's
  * id is a domain too. A reader of all state watches each domain (`<domain>/**`), never `**`.
  */
-export const CORE_DOMAINS = ['layout', 'keymap', 'config', 'channel', 'timer', 'palette', 'ext', 'catalog'];
+export const CORE_DOMAINS = ['layout', 'keymap', 'config', 'channel', 'playback', 'held', 'timer', 'palette', 'ext', 'catalog'];
+/** The core domains whose keys an extension owns, the one of the second chunk (docs/MESH.md "Rule 1", "Held values"). */
+const OWNED_ROOTS = new Set(['channel', 'playback', 'held']);
 
 /**
- * The extension that owns a KV key, or null for a document: `<ext>` for `<ext>/…` and for its channels
- * `channel/<ext>/…`. Only the owner writes the key; every other client changes it with a request on
+ * The extension that owns a KV key, or null for a document: `<ext>` for `<ext>/…`, for its channels
+ * `channel/<ext>/…`, the playbacks it started `playback/<ext>/…` and what is held of its keys `held/<ext>/…`. Only the owner writes the key; every other client changes it with a request on
  * `set/<key>` (setKey), which the owner validates, applies, writes and answers.
  */
 export function ownerOf(key) {
   const c = chunks(key);
-  if (c[0] === 'channel') return c.length > 2 ? c[1] : null;
+  if (OWNED_ROOTS.has(c[0])) return c.length > 2 ? c[1] : null;
   return DOCUMENT_ROOTS.has(c[0]) ? null : c[0];
 }
 

@@ -1373,6 +1373,7 @@ export function describeLink(link, targets = [], { visibility = false } = {}) {
  *                       validate/onError check what it returns
  *   drivers()           optional: the functions that write the field ([{ id, name, enabled }], public/param-links.js)
  *   openFunction(d), createFunction()   optional: open one of them / start a new one (the Logic panel)
+ *   held(), heldMenu()  optional: what holds the value for now, '' when nothing, and the menu items for that (held.js)
  */
 export function linkMenuItems(link, { visibility = false, anchor = null } = {}) {
   const { get, set, targets = () => [], t = (k) => k, prompt, validate = () => true, onError = null } = link;
@@ -1448,17 +1449,19 @@ export function linkSummary(link) {
  */
 export function linkActionButton(link, { address = link.address, copy = null, t = (k) => k } = {}) {
   const btn = el('button', { type: 'button', class: 'sf-mini sf-addr sc-btn sc-btn-xs', title: t('link.menuTitle') });
-  // The button is the field's only link marker: ⌁ idle, ⇠ linked, ƒ driven by a function (the tooltip names it).
+  // The button is the field's only marker: ⌁ idle, ⇠ linked, ƒ driven by a function, ↶ held for now (the tooltip names it).
   const sync = () => {
-    const summary = linkSummary(link);
+    const held = link.held?.() ?? '';
+    const summary = linkSummary(link) || held;
     btn.classList.toggle('linked', !!summary);
     btn.title = summary ? `${summary}\n${t('link.menuTitle')}` : t('link.menuTitle');
-    btn.replaceChildren(link.get() ? iconEl('link', { size: 11 }) : summary ? el('span', { class: 'sf-addr-fn' }, 'ƒ') : iconEl('actions', { size: 11 }));
+    btn.replaceChildren(link.get() ? iconEl('link', { size: 11 }) : held && summary === held ? iconEl('undo', { size: 11 }) : summary ? el('span', { class: 'sf-addr-fn' }, 'ƒ') : iconEl('actions', { size: 11 }));
   };
   btn.onclick = async (e) => {
     const { openMenu } = await import('./ui-kit.js');
     const head = address && copy ? [{ icon: 'copy', label: t('link.copyAddress'), title: address, onClick: () => copy(address) }, '-'] : [];
-    openMenu(btn, [...head, ...linkMenuItems(link, { anchor: btn })], { fromKeyboard: e.detail === 0 });
+    const held = link.heldMenu?.() ?? [];
+    openMenu(btn, [...head, ...(held.length ? [...held, '-'] : []), ...linkMenuItems(link, { anchor: btn })], { fromKeyboard: e.detail === 0 });
   };
   sync();
   link.subscribe?.(sync, btn);

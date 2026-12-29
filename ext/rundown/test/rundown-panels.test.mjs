@@ -880,8 +880,10 @@ test(
     if (SHOTS) {
       try {
         await page1.navigate(`http://127.0.0.1:${hub.port}/graphics`);
-        await until(() => page1.eval(`document.querySelectorAll('.og-card').length >= 1`), { timeout: 20_000, what: 'the graphics browser cards' });
-        await page1.eval(`document.querySelector('.og-card').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        await until(() => page1.eval(`document.querySelectorAll('.lib-item.is-folder').length >= 1`), { timeout: 20_000, what: 'the categories of the graphics' });
+        await page1.eval(`document.querySelector('.lib-item.is-folder').click()`);
+        await until(() => page1.eval(`document.querySelectorAll('.lib-item:not(.is-folder)').length >= 1`), { timeout: 20_000, what: 'the graphics' });
+        await page1.eval(`(() => { const e = document.querySelector('.lib-item:not(.is-folder)'); e.click(); e.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()`);
         await until(() => page1.eval(`document.querySelectorAll('.og-row').length >= 1`), { timeout: 20_000, what: 'the loaded layer row' });
         await page1.eval(`document.querySelector('.og-row').click()`);
         await until(() => page1.eval(`document.querySelectorAll('.og-sec .sc-input').length >= 4`), { timeout: 20_000, what: 'the inspector form' });

@@ -150,6 +150,14 @@ export default class MediaGraphic extends BaseGraphic {
     });
   }
 
+  /**
+   * Whether the renderer starts this element, in step with its media channel's clock (it sets this when it loads the
+   * graphic). Without a renderer that does, the graphic starts its clips itself.
+   */
+  follows(_el) { return false; }
+
+  __start(el) { return this.follows(el) ? undefined : playMedia(el); }
+
   // The current media element, a <video> for audio too (null before the first source).
   mediaEl() { return this.__mediaEl || null; }
 
@@ -170,6 +178,7 @@ export default class MediaGraphic extends BaseGraphic {
       const pending = el.__ografPendingSeek;
       if (pending == null) return;
       el.__ografPendingSeek = null;
+      if (Math.abs(el.currentTime - pending) < 0.001) return; // a seek to where it is costs time as well
       try { el.currentTime = pending; } catch (e) { /* ignore */ }
     });
   }
@@ -213,13 +222,18 @@ export default class MediaGraphic extends BaseGraphic {
     const from = this.__shown();
     const way = this.get('fileTransition');
     const changes = this.__loaded && !!src && src !== (from?.getAttribute('src') ?? '');
-    const goes = changes && isTransition(way);
+    // A clip that its channel's clock starts in a moment: what is on screen stays until it runs.
+    const waits = this.__playing && !!from && this.kindOf(d) !== 'image' && this.follows(null);
+    const goes = changes && (isTransition(way) || waits);
     if (goes) this.__leave(from);
     else if (changes || !src) this.__endChange();
     if (this.__auto) this.__setKind(this.kindOf(d));
     if (this.__box === 'lower') this.__applyBand(d);
     if (this.__kind === 'image') this.__paintImage(d);
     else this.__syncMedia(d);
+    // Only the sound of a video: it plays on unseen.
+    const root = this.q(this.__rootSel);
+    if (root) root.style.visibility = src && this.__plays('audio') ? 'hidden' : '';
     if (goes) this.__enter(way);
   }
 
@@ -267,17 +281,19 @@ export default class MediaGraphic extends BaseGraphic {
     if (!next) return this.__endChange();
     next.style.visibility = 'hidden';
     const image = next.tagName === 'IMG';
+    const cut = !isTransition(way);
     const drawn = image
       ? next.decode().catch(() => {})
       : new Promise((resolve) => {
-          if (next.readyState >= 2) return resolve();
-          for (const type of ['loadeddata', 'error']) next.addEventListener(type, resolve, { once: true });
+          if (!cut && next.readyState >= 2) return resolve();
+          for (const type of [cut && !truthy(this.get('paused')) ? 'playing' : 'loadeddata', 'error']) next.addEventListener(type, resolve, { once: true });
         });
-    if (!image) next.volume = 0;
+    if (!image && !cut) next.volume = 0;
     const late = new Promise((resolve) => (change.timer = setTimeout(resolve, LOAD_MS)));
     Promise.race([drawn, late]).then(() => {
       clearTimeout(change.timer);
       if (this.__change !== change) return; // another file, or off air, meanwhile
+      if (cut) return this.__endChange();
       change.begun = true;
       next.style.visibility = '';
       const { old } = change;
@@ -300,14 +316,19 @@ export default class MediaGraphic extends BaseGraphic {
     });
   }
 
+  /** Whether only the picture ('video') or only the sound ('audio') of a video is wanted: `fileStream`, which a media channel's link sets. */
+  __plays(stream) {
+    return this.__kind === 'video' && this.get('fileStream') === stream;
+  }
+
   /** The volume field as an element takes it (0…1). */
   __level() {
-    return clamp(Number(this.get('volume', 100)) / 100 || 0, 0, 1);
+    return this.__plays('video') ? 0 : clamp(Number(this.get('volume', 100)) / 100 || 0, 0, 1);
   }
 
   // While a file comes in, its volume is the transition's.
   setMediaVolume(v) {
-    if (!this.__change?.next || this.__change.next !== this.mediaEl()) super.setMediaVolume(v);
+    if (!this.__change?.next || this.__change.next !== this.mediaEl()) super.setMediaVolume(this.__plays('video') ? 0 : v);
   }
 
   /** A transition is over now: the new file stands alone. */
@@ -417,7 +438,7 @@ export default class MediaGraphic extends BaseGraphic {
       const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
       const atEnd = (end > 0 && el.currentTime >= end - 0.02) || (duration && el.currentTime >= duration - 0.02);
       if (atEnd || el.ended) { try { el.currentTime = start; } catch (e) { /* not seekable yet */ } }
-      playMedia(el);
+      this.__start(el);
     }
     this.__paused = paused;
 
@@ -472,7 +493,7 @@ export default class MediaGraphic extends BaseGraphic {
         try { el.currentTime = start; } catch (e) { /* not seekable yet */ }
       }
       this.applyVolumeLoop(this.__data);
-      await playMedia(el);
+      await this.__start(el);
     }
     return r;
   }

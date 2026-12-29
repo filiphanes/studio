@@ -38,6 +38,7 @@ test('two patterns meet exactly when some key matches both', () => {
 test('what a key names, and who may write it', () => {
   for (const [key, kind, owner] of [
     ['lyrics/index', 'kv', 'lyrics'], ['layout/worship', 'kv', null], ['config/ext/dmx', 'kv', null], ['channel/media/main', 'kv', 'media'], ['channel/media', 'kv', null],
+    ['playback/rundown/sunday.c1', 'kv', 'rundown'], ['held/media/main/volume', 'kv', 'media'],
     ['lyrics/@command/next', 'command', 'lyrics'], ['lyrics/@command/a/b', 'bus', 'lyrics'], ['lyrics/@search', 'bus', 'lyrics'], ['event/lyrics/changed', 'bus', 'event'], ['set/lyrics/index', 'bus', 'set'],
   ]) {
     assert.equal(keyKind(key), kind, key);

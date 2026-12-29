@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { followMap } from '../public/kv.js';
 import { createParamLinks, parseParamLink } from '../public/param-links.js';
-import { compileRule, ruleProblems } from '../ext/logic/common.js';
+import { compileRule, ruleProblems } from '../public/rule.js';
 import { drives, linkRule, linkRuleId } from '../public/link-rule.js';
 
 test('addresses: a KV key, optionally with a dotted field path', () => {
@@ -68,7 +68,7 @@ test('the bag writes and reads the generated rule and lists other rules as drive
     entries: () => [],
     map: (pattern, fn) => followMap(kv.watch, pattern, fn),
   };
-  const links = createParamLinks({ kv }, { targets: () => [] });
+  const links = createParamLinks({ kv, t: (key, v = {}) => [key, ...Object.values(v)].join(' ') }, { targets: () => [] });
   const target = 'probe/rec#gate.open'; // the state key of the record and the field's path in it
   const bag = links.bag(target);
   assert.equal(bag.get(), null);
@@ -82,6 +82,15 @@ test('the bag writes and reads the generated rule and lists other rules as drive
 
   await kv.put('logic/rule/mine', { name: 'Mine', enabled: true, in: {}, then: [{ to: 'probe/rec', value: {} }] });
   assert.deepEqual(bag.drivers(), [{ id: 'mine', name: 'Mine', enabled: true }]);
+
+  // What holds a whole key for now is said beside them; a field of a record cannot be held.
+  const fader = links.bag('probe/fader');
+  assert.deepEqual([fader.held(), fader.heldMenu()], ['', []]);
+  await kv.put('playback/rundown/show.duck', { name: 'Speech' });
+  await kv.put('held/probe/fader', { under: 0, by: ['logic/a', 'rundown/show.duck'] });
+  assert.equal(fader.held(), 'held.by Speech, logic/a', 'the one that covers the others first');
+  assert.equal(fader.heldMenu().length, 4);
+  assert.equal(bag.held(), '');
 
   await bag.set(null);
   assert.equal(store.has(`logic/rule/${linkRuleId(target)}`), false);

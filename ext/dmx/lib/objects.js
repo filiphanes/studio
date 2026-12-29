@@ -100,9 +100,10 @@ export function showTable(ctx, model, { kind, keyOf = (r) => recordKey(kind, r.i
 /**
  * A grid of `.sc-tile` buttons, updated in place by id: `set(items)` with items
  * `{ id, label, sub?, image?, thumb?, state?, title?, num? }` (`image`: an image field's value, shown instead of the thumbnail; `current`: the one that is on). `size`: the pixels a thumbnail is painted with. `onClick(item, e)`, `menu(item)` → context menu items,
- * `swipe(ids, { add })` (optional) selects the range a press-and-swipe covers.
+ * `swipe(ids, { add })` (optional) selects the range a press-and-swipe covers, `cue(item)` (optional) is the cue a tile
+ * dragged to the Rundown makes.
  */
-export function createTiles(ctx, { onClick, menu = null, swipe = null, className = '', size = {} } = {}) {
+export function createTiles(ctx, { onClick, menu = null, swipe = null, cue = null, className = '', size = {} } = {}) {
   const { h } = ctx.ui;
   const el = h('div', { class: `sc-tiles${swipe ? ' swipe' : ''}${className ? ` ${className}` : ''}`, role: 'group' });
   const tiles = new Map(); // id → { el, key }
@@ -112,6 +113,10 @@ export function createTiles(ctx, { onClick, menu = null, swipe = null, className
   const build = (it) => {
     const b = h('button', { type: 'button', class: 'sc-tile', 'data-id': String(it.id) });
     if (menu) ctx.ui.contextMenu(b, () => (items.has(it.id) ? menu(items.get(it.id)) : []));
+    if (cue) {
+      b.draggable = true;
+      b.addEventListener('dragstart', (e) => ctx.ui.cueDrag(e, cue(items.get(it.id))));
+    }
     return b;
   };
   const fill = (b, it) => {

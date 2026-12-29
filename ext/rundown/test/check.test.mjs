@@ -7,14 +7,14 @@ import { checkCues } from '../check.js';
 const set = (key, value, op = 'set') => ({ op, key, value });
 const items = [{ id: 'media', hints: [{ pattern: 'media/*/file', required: true }] }];
 
-async function check(cues, { answers = {}, declared = [], hub = 'http://127.0.0.1:1' } = {}) {
+async function check(cues, { answers = {}, declared = [], hub = 'http://127.0.0.1:1', canHold } = {}) {
   const asked = [];
   const request = async (key, value, opts) => {
     asked.push([key, value, opts.parameters]);
     const code = answers[key];
     if (code) throw Object.assign(new Error(`${key} said ${code}`), { code: code === 'none' ? undefined : code });
   };
-  const found = await checkCues(cues, { items, request, hub, declares: (id) => declared.includes(id) });
+  const found = await checkCues(cues, { items, request, hub, declares: (id) => declared.includes(id), canHold });
   return { asked, found };
 }
 
@@ -44,6 +44,14 @@ test('nothing chosen, an address that is none, a command nobody has', async () =
   const { asked, found } = await check([{ id: 'a', actions: [set('media/main/file', ''), set('a//b', 1), set('', 1), set('lyrics/@command/next', null, 'get'), set('lyrics/@command/gone', null, 'get')] }], { declared: ['lyrics.next'] });
   assert.deepEqual(found.map((p) => [p.address, p.code]), [['media/main/file', 'empty'], ['a//b', 'invalid'], ['', 'empty'], ['lyrics/@command/gone', 'not-found']]);
   assert.deepEqual(asked, [['lyrics/@command/next', null, 'check']]);
+});
+
+test('a held value is checked like a set, where the key can be held at all; a formula by its text', async () => {
+  const hold = (key, more) => ({ op: 'hold', key, ...more });
+  const cues = [{ id: 'a', actions: [hold('audio/foh/ch/1/fader', { value: -30 }), hold('audio/foh/ch/1/name', { value: 'x' }), hold('audio/foh/ch/2/fader', { formula: 'under - 12' }), hold('audio/foh/ch/3/fader', { formula: 'under -' })] }];
+  const { asked, found } = await check(cues, { canHold: (key) => key.endsWith('/fader') });
+  assert.deepEqual(asked, [['set/audio/foh/ch/1/fader', -30, 'check']]);
+  assert.deepEqual(found.map((p) => [p.address, p.code]), [['audio/foh/ch/1/name', 'no-hold'], ['audio/foh/ch/3/fader', 'invalid']]);
 });
 
 test('a file a value names, at any depth, must be on the hub', async (t) => {

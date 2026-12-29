@@ -11,10 +11,11 @@
  *
  * `createParamLinks(ctx)` watches the rules once per panel; `bag(target)` is the option bag the schema-form
  * field rows take (`fieldRow`'s and `recordForm`'s `link`): get/set/targets/validate plus drivers,
- * createFunction, openFunction and subscribe.
+ * createFunction, openFunction, held and heldMenu (what holds the value, held.js) and subscribe.
  */
 import { drives, linkRule, linkRuleId, REVEAL_CHANNEL, RULE_PREFIX } from './link-rule.js';
 import { parseLink } from './link.js';
+import { followHeld } from './held.js';
 
 /** "<key>" or "<key>#<path>" → { key, path }, or null when it is not an address Logic accepts. */
 export const parseParamLink = parseLink;
@@ -68,6 +69,8 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
   const declared = targets ? null : declaredTargets(ctx);
   if (!targets) targets = declared.targets;
   const rules = ctx.kv.map(`${RULE_PREFIX}**`, () => notify()); // id → rule record
+  const held = followHeld(ctx);
+  const offHeld = held.on(() => notify());
   const listeners = new Set(); // { fn, el, seen }
   let queued = false;
   const notify = () => {
@@ -144,6 +147,8 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
         }
       },
       openFunction: (d) => revealFunction(d.id),
+      held: () => held.title(target),
+      heldMenu: () => held.menu(target),
       /** fn() after any rule changes; `el` ends the subscription once it has left the page. */
       subscribe: (fn, el = null) => {
         const l = { fn, el, seen: false };
@@ -153,5 +158,5 @@ export function createParamLinks(ctx, { targets = null, t = (k) => k, onError = 
     };
   }
 
-  return { bag, dispose: () => (rules.stop(), declared?.dispose(), listeners.clear()) };
+  return { bag, dispose: () => (offHeld(), rules.stop(), declared?.dispose(), listeners.clear()) };
 }

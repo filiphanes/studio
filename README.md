@@ -31,7 +31,7 @@ Lighting and live video run on native engines, which only the macOS releases car
 
 **More extensions** go into the folder `ext/` beside `data/` and `files/`, each in a folder of its own; then press **Rescan** in the Extensions panel, which restarts every backend, or restart the hub. Updates leave them alone. An extension runs programs with your rights, so add only those you trust. The first one is **`gst-page`**, Chromium for web pages in live video: about 110 MB to download, so it is not in the main one ([how to install it](ext/gst/README.md#web-pages)).
 
-**Ready-made graphics** (titles, lower thirds, media players, scripture; 20 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Graphics panel. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
+**Ready-made graphics** (titles, lower thirds, media players, scripture; 20 of them) are a download of their own, `graphics-<version>.zip` of the same release: unpack it into the folder `files/`, and they appear in the Library. Without it Studio has only the graphics you add yourself ([ext/ograf](ext/ograf/README.md#graphics)).
 
 **From a checkout** (Rust 1.92+, Node.js 22.15+):
 
@@ -61,7 +61,7 @@ Turn them on and off in the **Extensions** panel. Those marked "off" stay off un
 | [lyrics](ext/lyrics/README.md) | Songs from the show's library, output pages, a stage screen for the musicians, setlist import | on |
 | [bible](ext/bible/README.md) | Verses from the show's translations, with full-text search and paging | on |
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server: layered renderer pages, the OGraf Server API | on |
-| [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library and playlists | on |
+| [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library, playlists, and YouTube downloads for offline playout | on |
 | [rundown](ext/rundown/README.md) | The show's cue list: a cue sets values and runs commands of any extension, by GO, by itself or at a planned time | on |
 | [recorder](ext/recorder/README.md) | A journal of every song, verse and scripture shown | on |
 | [logic](ext/logic/README.md) | Rules without code: values that follow others, and commands when conditions become true | on |

@@ -154,7 +154,7 @@ export function createComposition(ctx, og) {
   const publish = (r) => {
     const prefix = `ograf/${r.id}/`;
     const want = new Map();
-    for (const l of [...r.layers].sort((x, y) => x.layer - y.layer)) for (const [k, v] of sourceEntries(r.id, l, r.links?.[l.key])) want.set(k, v);
+    for (const l of [...r.layers].sort((x, y) => x.layer - y.layer)) for (const [k, v] of sourceEntries(r.id, l, r.links?.[l.key], graphics.get(l.graphicId)?.manifest?.stepCount)) want.set(k, v);
     for (const [k, v] of linkEntries(r.id, r.links)) if (!want.has(k)) want.set(k, v); // links of a cleared key stay
     for (const k of [...written.keys()]) if (k.startsWith(prefix) && !want.has(k)) writeKey(k, undefined);
     for (const [k, v] of want) writeKey(k, v);
@@ -392,6 +392,7 @@ export function createComposition(ctx, og) {
     const l = findSource(r, sel);
     if (params.data == null || typeof params.data !== 'object') throw badRequest('params.data must be an object');
     l.data = { ...l.data, ...params.data };
+    l.atLast = false; // it may have another number of steps now
     const duration = params.skipAnimation ? 0 : actionDuration(graphics.get(l.graphicId)?.manifest, 'updateAction');
     l.action = duration > 0 ? { type: 'updateAction', at: Date.now(), duration } : null;
     publish(r);
@@ -431,6 +432,12 @@ export function createComposition(ctx, og) {
     // A stop (or another take) may have run while the renderer answered: only a still-playing source adopts it.
     if (!toEnd && !zeroStep && l.playing && r.layers.includes(l) && Number.isInteger(res?.currentStep) && res.currentStep !== l.step) {
       l.step = res.currentStep;
+      stepChanged = true;
+    }
+    // One that stays below the step it was sent to is on its last: only that tells how many there are.
+    const atLast = stepCount < 0 && Number.isInteger(res?.currentStep) && res.currentStep < target;
+    if (atLast !== !!l.atLast) {
+      l.atLast = atLast;
       stepChanged = true;
     }
     if (dataChanged || stepChanged) publish(r);

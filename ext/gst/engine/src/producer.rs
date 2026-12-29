@@ -6,9 +6,10 @@
 //!
 //! ```text
 //! queue ! videoconvert ! video/x-raw,format={RGBA,BGRA,NV12,I420},pixel-aspect-ratio=1/1 ! intersink prod=<id>=v
-//! queue ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2
+//! queue ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=<audio_channels>
 //!       ! volume name=fader ! intersink prod=<id>=a
 //! ```
+//! `audio_channels` is 2 unless the spec says otherwise (a multichannel input such as AES67).
 //!
 //! A source that has no video (a still an encoder reports as video-only, an audio file) gets a live black
 //! filler when the spec says `has_video: false`; one with no audio (a webcam, an HTML page, a color) gets
@@ -52,8 +53,17 @@ use crate::engine_context;
 pub const VIDEO_CAPS: &str =
     "video/x-raw,format=(string){RGBA,BGRA,NV12,I420},pixel-aspect-ratio=1/1";
 
-/// The audio format of every producer's `=a` output: the DSP boundary, consumed by Channels.
-pub const AUDIO_CAPS: &str = "audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2";
+/// The audio format of a producer's `=a` output: the DSP boundary, consumed by Channels.
+fn audio_caps(channels: u32) -> String {
+    format!(
+        "audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels={channels},channel-mask=(bitmask){:#x}",
+        crate::audio::channel_mask(channels)
+    )
+}
+
+fn default_audio_channels() -> u32 {
+    2
+}
 
 /// The silence blocks per second. A live source is one block late by nature, and every branch of its pipeline waits
 /// for the latest one, so a long block would hold back the picture beside it: 5 ms.
@@ -81,6 +91,10 @@ pub struct ProducerSpec {
     /// Whether the source carries audio. `false` attaches live silence; `null` waits for a real pad.
     #[serde(default)]
     pub has_audio: Option<bool>,
+    /// How many channels the producer's `=a` output carries (1..=32; default 2). A multichannel input such as
+    /// AES67 sets it to its stream's channel count, so a Channel of that width keeps the channels apart.
+    #[serde(default = "default_audio_channels")]
+    pub audio_channels: u32,
 }
 
 impl ProducerSpec {
@@ -98,6 +112,12 @@ impl ProducerSpec {
             !self.pipeline.trim().is_empty(),
             "producer {:?} has an empty pipeline",
             self.id
+        );
+        ensure!(
+            (1..=32).contains(&self.audio_channels),
+            "producer {:?} audio_channels {} is not 1..32",
+            self.id,
+            self.audio_channels
         );
         Ok(())
     }
@@ -151,11 +171,12 @@ impl Producer {
             // `sync` is read when the pipeline starts, so it is decided here and not when a pad links.
             video.sink.set_property("sync", false);
         }
+        let audio_caps = audio_caps(spec.audio_channels);
         let audio = tail(
             &pipeline,
             &format!(
                 "queue name=aq max-size-buffers=4 max-size-bytes=0 max-size-time=0 \
-                 ! audioconvert ! audioresample ! {AUDIO_CAPS} ! volume name=fader \
+                 ! audioconvert ! audioresample ! {audio_caps} ! volume name=fader \
                  ! intersink name=aout"
             ),
             "aq",

@@ -2,11 +2,11 @@
   "id": "logic",
   "name": "Logic",
   "version": "2.0.0",
-  "description": "Rules between the studio's values, built without code: a target follows its sources, or acts once when conditions become true. Values are converted on the way (a range onto another, a table, a formula, a text), and targets are any state, a field of it, a stream or a command.",
+  "description": "Rules between the studio's values, built without code: a target follows its sources, is held while conditions are true and then goes back, or a rule acts once when they become true. Values are converted on the way (a range onto another, a table, a formula, a text), and targets are any state, a field of it, a stream or a command.",
   "i18n": {
     "sk": {
       "name": "Logika",
-      "description": "Pravidlá, ktoré prepájajú hodnoty štúdia bez programovania: výstup sa priebežne riadi vstupmi alebo sa pravidlo vykoná jednorazovo, keď sa splnia podmienky. Hodnoty možno prepočítať (rozsah, prevodná tabuľka, vzorec, text) a výstupom môže byť stav, jeho pole, prúd alebo príkaz."
+      "description": "Pravidlá, ktoré prepájajú hodnoty štúdia bez programovania: výstup sa priebežne riadi vstupmi, podrží sa, kým sú splnené podmienky, a potom sa vráti, alebo sa pravidlo vykoná jednorazovo, keď sa splnia. Hodnoty možno prepočítať (rozsah, prevodná tabuľka, vzorec, text) a výstupom môže byť stav, jeho pole, prúd alebo príkaz."
     }
   },
   "author": "Studio",
@@ -84,6 +84,17 @@
         "once": {
           "type": "boolean"
         },
+        "hold": {
+          "type": "boolean"
+        },
+        "fadeIn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fadeOut": {
+          "type": "integer",
+          "minimum": 0
+        },
         "then": {
           "type": "array",
           "items": {
@@ -148,6 +159,7 @@
       "descriptionKey": "commands.run.description",
       "titleKey": "commands.run",
       "input": {
+        "x-ui": { "for": "logic/rule/{id}", "icon": "play" },
         "$ref": "#/$defs/ruleArg"
       },
       "output": {

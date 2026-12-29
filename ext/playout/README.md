@@ -35,8 +35,9 @@ the panels. Several nodes for one channel (1+1) are [not built](../../docs/MESH.
   | `route` | `channel`, and optionally `layer` or `background`: another part of playout, see [Routing](#routing) |
 
 - **Input** `playout/input/<i>`: a live source opened once and shared by every channel. Its `kind` is a network
-  `stream` ([Streams](#streams)), `decklink` ([DeckLink](#decklink)), a capture `device`, or a `page`, `media`, `color`,
-  `text` or `custom` one ([Other inputs](#other-inputs)). `audio` is its gain (dB, at most +24) and its delay (ms).
+  `stream` ([Streams](#streams)), `aes67` ([AES67](#aes67)), `decklink` ([DeckLink](#decklink)), a capture `device`,
+  or a `page`, `media`, `color`, `text` or `custom` one ([Other inputs](#other-inputs)). `audio` is its gain (dB, at
+  most +24) and its delay (ms).
   - It runs while a layer references it, while a WHEP viewer watches `input/<i>`, while lights take their colors from it
     ([Colors for lights](#colors-for-lights)), while its record says `always`, and all the time when it waits for a
     sender (an SRT listener).
@@ -137,7 +138,9 @@ would never preroll.
 **Selection.** The panels operate, and the Inspector edits what is selected in them (`selection.js`). The selection
 carries its channel, so the Inspector keeps editing a layer after the panel that picked it switches channels. A layer
 picked in Layers and its strip in Audio are the same item: from Audio it opens on its sound sections, from Layers on its
-picture sections.
+picture sections. Above the settings stand the buttons, switches and levels that the manifest declares for the item
+([Live controls](../../docs/extensions.md#live-controls)): an output's On, a layer's AUTO, CUT, Stop and Clear with its volume,
+mute and blend, and for a clip its loop, speed and trim. They act on the item in the Inspector, whatever the Switcher is on.
 
 **Previews.** The `switcher` shows two WHEP previews: the channel's mix (`<c>`) and the back side of the bus layer
 (`<c>/<n>/next`). A preview releases its session when the tab is hidden, the backend is offline, the pane is too small or
@@ -392,7 +395,7 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
   so the engine's machine renders it, else from playout's agent. The Add menu lists the other extensions' output pages
   under **From output page**; an OGraf renderer picked there comes with its channel's format.
 - **Media** (`kind: "media"`, `channel`) follows a channel of the Media extension: it reads `media/<channel>/live` for the
-  file, the playhead, pause and loop, so the multiview and the switcher show the same playhead as the Media panel. The
+  file, the playhead, pause and loop, so the multiview and the switcher show the same playhead as the Player. The
   graph is `uridecodebin3` → `in=<i>=v|a`, and the live record also becomes the input producer's transport
   (`gst/producer/in=<i>/transport`), so the engine seeks with the channel, holds the last frame at the end, or loops while
   the channel's `loop` is on.
@@ -401,6 +404,8 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
   - An **audio file** (MP3) decodes its sound into `in=<i>=a` and publishes a black picture on `in=<i>=v`, so a layer and
     the multiview still connect while the transport drives the playhead. A silent clip or still publishes silence, because a
     layer always looks for its audio branch.
+  - The channel's `stream` applies: **Video only** publishes silence, **Audio only** a black picture like an audio file. A change starts the
+    producer anew at the playhead. (A layer that plays a file of its own has Mute, and opacity 0, for the same.)
   - The sound reaches the channel through the layer's strip and volume; the media channel's own `volume` is not applied.
 - **Color** (`kind: "color"`, `color` `#RRGGBB[AA]`): a named solid color for slates and backgrounds, and a cheap way to
   fill a cell or a layer without a capture. The graph is a live `videotestsrc pattern=solid-color` in a 16:9 frame at the
@@ -418,6 +423,40 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
 **Invalid options** are refused at the write (`invalid`, with the problem named; `writeProblem` in `server/interface.js`)
 and nothing is written. A record that is already stored (from an older build, or written by a foreign client) fails only
 its own graph: its status carries the message and state `error`.
+
+## AES67
+
+AES67 is linear PCM audio over RTP: L16 or L24, 44.1/48/96 kHz, one to 32 channels and typically 1 ms packets
+over multicast UDP. It has its own input kind `aes67`, because a `stream` of kind `udp://` is MPEG-TS and expects a
+picture as well as sound. The record's fields are those of the sender's SDP:
+
+| Field | From the SDP | Meaning |
+| --- | --- | --- |
+| `address` | `c=` | destination IPv4 address: the multicast group (e.g. `239.69.1.1`), or `0.0.0.0` to receive unicast on the port; default `239.69.1.1` |
+| `port` | `m=audio <port>` | UDP port; default 5004 |
+| `encoding` | `a=rtpmap:<pt> L16/L24` | `L16` or `L24` (24-bit by default) |
+| `channels` | `a=rtpmap:<pt> L24/48000/<ch>` | 1 to 32; default 2 |
+| `sampleRate` | `a=rtpmap:<pt> L24/<rate>/<ch>` | `44100`, `48000` or `96000`; default 48000 |
+| `payload` | `a=rtpmap:<pt>` | RTP payload type 96 to 127; default 96 |
+| `latency` | | RTP jitter buffer in ms; default 10 |
+| `multicastIface` | | network interface(s) to join the multicast group on (`en0`, `eth0`, comma-separated); empty lets the OS choose |
+
+The graph is one audio-only Producer: `udpsrc` (address, port, interface and the RTP caps from the fields) →
+`rtpjitterbuffer latency=<latency> mode=slave drop-on-latency=true` → `rtpL16depay` or `rtpL24depay`. The producer
+publishes black video to `in=<i>=v` and the audio to `in=<i>=a`; its `audio_channels` is the stream's `channels`, so
+a Channel with the same `audioChannels` keeps the channels apart, while a stereo channel mixes them down. The audio
+tail resamples 44.1/96 kHz to the engine's 48 kHz. `latency` should cover the network's jitter: 5–20 ms is a live
+starting point; the default 200 ms of a raw RTP jitter buffer would delay the room too much. `drop-on-latency=true`
+keeps a late packet from letting latency grow.
+
+- **Discovery is manual.** GStreamer has no SAP listener; read the stream's SDP from the sender's management tool
+  (Dante Controller, RAVENNA, Q-SYS…) and enter its fields once. The `aes67` input kind does not parse SDP or join
+  SAP announcements.
+- **Clocking.** `mode=slave` follows the sender's timing by packet arrival; GStreamer does not run PTP. A machine
+  that shares a PTP grandmaster with cameras and other audio devices can be locked at the OS level; otherwise the
+  jitter buffer absorbs drift.
+- **Runtime.** The elements are GStreamer's `rtp` plugin (`gst-plugins-good`), reported in `gst/status#elements`.
+  Without them the record is `unavailable` with `code: "aes67-runtime"`, and the add menu marks AES67 *Not on <node>*.
 
 ## NDI
 
@@ -523,7 +562,7 @@ it comes in. A mixing desk connected by USB is such a device. No playout channel
 
   A desk sends 24 bits, so 24 bit keeps everything. A WAV longer than 4 GB (a stereo pair after four hours) is an RF64,
   which not every program opens.
-- **The files** are in the Media panel, in `recordings`, a folder for each recording named by date and time
+- **The files** are in the Library, in **Media** › `recordings`, a folder for each recording named by date and time
   (`files/ograf/media/recordings/…`), with names such as `01 Kick.flac` and `05-06 Keys.flac`. `recording.json` beside
   them holds the rate, the tracks, the start and end in show time (`startedAt`, `endedAt`), the frames and how many were
   lost.
@@ -591,7 +630,7 @@ No browser and no encoder are involved. The record is
   sound the picture is shown as the channel mixes it (the sink is not clock-synced, the lowest latency); with
   sound both sinks are synced for lip-sync, about 200 ms later.
 
-Turning the output on opens the window and turning it off closes it; a changed record replaces the window.
+Turning the output on (in the Outputs panel or the Inspector) opens the window and turning it off closes it; a changed record replaces the window.
 Closing a titled window by hand only hides it, and the output stays `live`. Without a window server (the
 engine is not in a desktop session) the output is `unavailable` with `code: "window-server"`, and without
 `glimagesink` (with sound also `autoaudiosink`) with `code: "screen-runtime"`.
@@ -604,7 +643,8 @@ In `test/`, each named `playout-<name>.test.mjs`:
   `master-fx`, `multiview`, `stinger`, `screens`, `whep`, `audio`, `canon`, `source-aspect`, `tracks-lib`, `manifest`; and
   `easing.test.mjs`. `backend` runs the backend on a fake KV.
 - **With a scratch hub and the engine:** `workflow` (color, groups, loudness, meters, a media input following a clip, a
-  PNG still, an MP3), `stinger-workflow` (the cut on the clip's clock, a cancellation), `srt-workflow` (a caller survives a
+  PNG still, an MP3), `aes67-workflow` (an 8-channel AES67 input through a channel into a WAV),
+  `stinger-workflow` (the cut on the clip's clock, a cancellation), `srt-workflow` (a caller survives a
   listener's restart, bad URIs, passphrases, the RTMP retry), `survive` (a take 200 ms before a hub crash stays on air),
   `tracks` (a recording with the panel, on a device made of tones). Build the engine first; they are skipped without it.
 - **With a browser:** `whep-browser`, which needs the engine too (`view.html` plays, a still has a picture at `input/<i>`,

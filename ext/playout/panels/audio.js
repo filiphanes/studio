@@ -17,6 +17,7 @@ export const icon = 'volume'; // the panel menu reads this literal (core/src/man
 export const role = 'operate';
 import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, meteredLayers, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
 import { playoutSelection } from '../selection.js';
+import { followHeld } from '@studio/held';
 import { isObj, clamp } from '@studio/util';
 
 const LAYER_KEY = /^playout\/([^\/]+)\/layer\/([1-9][0-9]{0,8})\/(.+)$/;
@@ -28,7 +29,7 @@ const CSS = `
 .ap-master { flex:none; display:grid; grid-template-columns:minmax(82px, 1fr) 62px minmax(250px, 1.6fr); gap:1px;
   padding:4px; background:var(--panel-2); border-bottom:1px solid var(--border); min-height:0; cursor:pointer; }
 .ap-master.is-sel { background:var(--select); }
-.ap-master-id { display:flex; flex-direction:column; justify-content:center; gap:3px; padding:0 6px; min-width:0; }
+.ap-master-id { position:relative; display:flex; flex-direction:column; justify-content:center; gap:3px; padding:0 6px; min-width:0; }
 .ap-master-name { font:800 11px/1 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--text); }
 .ap-master-db { font:600 12px/1 var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ap-master-faders { display:flex; align-items:stretch; justify-content:center; gap:4px; height:94px; min-height:0; }
@@ -150,6 +151,8 @@ export function mount(container, ctx) {
   const masterMeter = h('sc-meter', { 'data-master-meter': '', title: t('audio.meter'), 'aria-label': t('audio.meter') });
   const masterDb = h('span', { class: 'ap-master-db' });
   const masterMute = muteButton(masterMuteKey, () => t('audio.master'));
+  const held = followHeld(ctx);
+  const masterHeld = held.badge(() => [masterKey(), masterMuteKey()]);
   const loud = {};
   const loudCell = (kind, short, titleKey) => {
     const value = h('b', { class: 'ap-loud-v', 'data-loud': kind });
@@ -160,7 +163,7 @@ export function mount(container, ctx) {
   const masterStrip = h(
     'section',
     { class: 'ap-master', 'data-audio-master': '', tabindex: '0', 'aria-label': t('audio.master') },
-    h('div', { class: 'ap-master-id' }, h('span', { class: 'ap-master-name' }, t('audio.master')), masterDb, masterMute.el),
+    h('div', { class: 'ap-master-id' }, h('span', { class: 'ap-master-name' }, t('audio.master')), masterDb, masterMute.el, masterHeld.el),
     h('div', { class: 'ap-master-faders' }, masterFader, masterMeter),
     h(
       'div',
@@ -227,6 +230,7 @@ export function mount(container, ctx) {
     masterFader.setAttribute('aria-valuetext', formatDb(value));
     masterDb.textContent = formatDb(value);
     masterMute.update();
+    masterHeld.update();
   }
 
   /** The processor toggle follows `playout/<c>/masterProcessor`; its form is the Inspector's master item. */
@@ -331,6 +335,7 @@ export function mount(container, ctx) {
       refs.mute.el,
       h('div', { class: 'ap-fader' }, fader, meterEl),
       db,
+      held.badge(() => [keyOf(n, 'volume'), keyOf(n, 'mute')]).el,
     );
     refs.row = row;
     if (liveLayers.has(n)) row.classList.add('is-live');

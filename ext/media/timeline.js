@@ -1,5 +1,5 @@
 /**
- * The Media panel's transport timeline: one rail with the trim band, in/out markers and the playhead.
+ * The Player's transport timeline: one rail with the trim band, in/out markers and the playhead.
  *
  * `createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate })` returns
  * `{ el, update({ span, start, end, shown }), seekValue, trimDrag }`. The panel owns the channel's

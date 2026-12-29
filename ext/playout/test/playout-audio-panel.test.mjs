@@ -118,6 +118,13 @@ test(
     }, { what: 'the preset write, merged into the record' });
     await page.eval(`(() => { const i = document.querySelector('.px [data-inspector-record="playout/main/masterProcessor"] input[id$="-masterProcessor-root-inputGain"]'); i.value = '3'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('playout/main/masterProcessor'))?.inputGain === 3, { what: 'the input gain write' });
+    // Its mute and its level stand above that, from the manifest.
+    const master = `document.querySelector('.px [data-inspector-live="playout/main"]')`;
+    await until(() => page.eval(`${master}.querySelector('input[id$="-master"]')?.closest('.sf-slider').textContent.includes('12')`), { what: 'the master level' });
+    await page.eval(`${master}.querySelector('[data-live="masterMute"] .sc-btn').click()`);
+    await until(async () => (await bus.kv.fetch('playout/main/masterMute')) === true, { what: 'the master mute write' });
+    await page.eval(`${master}.querySelector('[data-live="masterMute"] .sc-btn').click()`);
+    await until(async () => (await bus.kv.fetch('playout/main/masterMute')) === false, { what: 'the master heard again' });
 
     // ── layer fader and the three strip forms in the Inspector ──
     await page.eval(`document.querySelector('.ap-row[data-layer="20"] [data-audio-volume]').dispatchEvent(new CustomEvent('input', { detail: { value: 1 }, bubbles: true, composed: true }))`);

@@ -1,6 +1,6 @@
 /**
  * A playlist file as a list of images and videos: a rundown file (@studio/rundown-format) or an M3U playlist
- * (@studio/m3u), and how long it lasts. Import-mapped as `@studio/sequence`; the Media panel reads playlists with it.
+ * (@studio/m3u), and how long it lasts. Import-mapped as `@studio/sequence`; the Library reads playlists with it.
  */
 import { mediaKindOfFile } from './media-channel.js';
 import { parseM3u, resolveUrl } from './m3u.js';

@@ -105,8 +105,11 @@ test('a grid of cues: their colors, a click takes one, images and pictures of th
   // Editing is one right click away: the Inspector, and an image of the cue's own.
   await click(tile(1), 'right');
   await sees(`document.querySelectorAll('.picker-item').length > 0`, 'the menu');
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.picker-item')].map((b) => b.textContent.trim())`), ['Edit in the Inspector', 'Choose an image']);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.picker-item')].map((b) => b.textContent.trim())`), ['Add to the Rundown', 'Edit in the Inspector', 'Choose an image']);
   assert.equal(await current(), 3, 'a right click takes nothing');
+  // Dragged, a tile is a cue of the Rundown that takes it.
+  const dragged = await page.eval(`(() => { const data = new DataTransfer(); ${tile(2)}.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data })); return [${tile(2)}.draggable, data.getData('application/x-studio-cue')]; })()`);
+  assert.deepEqual([dragged[0], JSON.parse(dragged[1])], [true, { item: 'dmx.cue', title: 'Pink', actions: [{ address: 'dmx/cuelist/1/current', value: 2 }] }]);
   await click(`[...document.querySelectorAll('.picker-item')].at(-1)`);
   await sees(`!!document.querySelector('.dmx-pic[data-value="icon:sunrise"]')`, 'the images');
   await click(`document.querySelector('.dmx-pic[data-value="icon:sunrise"]')`);

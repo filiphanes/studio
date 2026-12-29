@@ -24,6 +24,9 @@
  * graphic's data fields, its layer and place; a clip's loop and volume), and the rest stays as it is. The
  * Address editor covers everything else and autocompletes the registered items, the declared parameters, the
  * commands and the keys this rundown already writes.
+ * A value that can be held (docs/MESH.md "Held values": a fader, a switch) has a switch of its own for what happens when the cue
+ * is over: it stays, or it goes back. The cue's two fades show with the first one that goes back. While the cue holds them, a
+ * fader above the form says how strongly (`playback/rundown/<list>.<cue>/level`).
  * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
  * its contributor marks `duration: "media"`), which the field shows as its placeholder.
  * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views: here on
@@ -38,6 +41,7 @@
  * merged by one debounced queue. Label + control rows keep the setup dense; narrow panes stack them.
  */
 import { commandIdOf, commandKey, matchKey } from '@studio/keyexpr';
+import { liveControls } from '@studio/live-controls';
 import { openMenu } from '@studio/ui-kit';
 import { createFilePicker, fieldKind, formatDuration, formatLength, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
@@ -46,6 +50,7 @@ import { autocomplete } from '@studio/ui-kit';
 import { extensionCommands } from '@studio/extensions';
 import { mediaKindOfFile } from '@studio/media-channel';
 import { knownDuration, probeDuration } from '@studio/media-play';
+import { holdOf as howHeld, playbackKey } from '@studio/playback';
 import { isUnchosen, normalizeAction } from './address.js';
 import { groupOf, holdOf, isGroup, subcuesOf } from './groups.js';
 import { addressOfAction, cueItemFor, cueSelection, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress } from './common.js';
@@ -149,6 +154,8 @@ export function mount(el, ctx) {
   const NOT_OF_GROUP = new Set(['duration', 'actions']); // what its subcues do is theirs
   const GOES_ON = new Set(['continue', 'postWait']);
   const WAY_IN = new Set(['transition', 'transitionDuration']);
+  const FADES = new Set(['fadeIn', 'fadeOut']); // of the values that go back when the cue is over
+  const isHeld = (action) => action?.op === 'hold';
   /** Whether what a cue shows (a group: one of its cues, or none yet) can come in with a transition. */
   const comesIn = (c) => {
     const cues = isGroup(c) ? subcuesOf(record.val?.items ?? [], c) : [c];
@@ -156,7 +163,7 @@ export function mount(el, ctx) {
   };
   const inPlaylist = (c) => groupOf(record.val?.items ?? [], c)?.group === 'playlist';
   /** The fields that say nothing about this cue: a group's own on another cue, how it goes on where its group decides. */
-  const isIdle = (c, key) => (isGroup(c) ? NOT_OF_GROUP : OF_GROUP).has(key) || (GOES_ON.has(key) && (c.group === 'step' || inPlaylist(c))) || (WAY_IN.has(key) && !comesIn(c));
+  const isIdle = (c, key) => (isGroup(c) ? NOT_OF_GROUP : OF_GROUP).has(key) || (GOES_ON.has(key) && (c.group === 'step' || inPlaylist(c))) || (WAY_IN.has(key) && !comesIn(c)) || (FADES.has(key) && !(c.actions ?? []).some(isHeld));
 
   // ── action types: every extension registers its cue items in KV; Address is always last ──
   const actionKinds = () => [
@@ -446,6 +453,40 @@ export function mount(el, ctx) {
     if (!more) return [];
     return [button({ type: 'button', class: 'rd-field-add sc-btn sc-btn-xs', title: t('cue.addFieldTitle'), onclick: (e) => fieldMenu(e.currentTarget, place, e.detail === 0) }, ctx.ui.iconEl('plus', { size: 10 }), ` ${t('cue.addField')}`)];
   };
+  /** Whether the value stays when the cue is over, for one that can go back; and how it is worked out, where it is not a fixed one. */
+  const holdRows = (action, i) => {
+    const hit = kindOfAction(action) === 'param' ? schemaOfAction(action) : null;
+    const schema = hit && deref(hit.schema, hit.root);
+    const how = howHeld(schema);
+    if (!isHeld(action) && !how) return [];
+    const form = recordForm({ type: 'boolean', title: t('cue.held'), description: t('cue.held.description') }, isHeld(action), {
+      t,
+      idPrefix: `rd-${ctx.instanceId}-${i}-held`,
+      onChange: (_segments, on) => editAction(i, ({ formula, ...rest }) => ({ ...rest, op: on ? 'hold' : 'set', ...(on && formula != null && { formula }) })),
+    });
+    syncFns.push(() => form.set(isHeld(now()?.actions?.[i])));
+    const counts = isHeld(action) && (action.formula != null || (how && ['number', 'integer'].includes(schema.type)));
+    return [div({ class: 'rd-hold' }, form.el, counts ? formulaRow(action, i, how?.mix) : null)];
+  };
+  /** What a held number is worked out from, in place of the value above; emptied, the value counts again. */
+  const EXAMPLE = { fader: 'under - 12', switch: 'under + 1' };
+  const formulaRow = (action, i, mix) => {
+    const id = `rd-${ctx.instanceId}-${i}-formula`;
+    const text = input({
+      id,
+      class: 'sc-input rd-formula',
+      spellcheck: false,
+      autocomplete: 'off',
+      placeholder: EXAMPLE[mix] ?? 'under * 0.5',
+      maxlength: 2000,
+      value: action.formula ?? '',
+      onchange: (e) => editAction(i, ({ formula, ...rest }) => ({ ...rest, ...(e.target.value.trim() && { formula: e.target.value.trim() }) })),
+    });
+    syncFns.push(() => {
+      if (document.activeElement !== text) text.value = now()?.actions?.[i]?.formula ?? '';
+    });
+    return div({ class: 'sc-field' }, label({ class: 'sc-field-label', for: id, title: t('cue.formula.description') }, b(t('cue.formula'))), text);
+  };
   /** Content (a graphic, a file) comes before where it goes, which has a default; a level or a switch after its strip or layer. */
   const CONTENT = new Set(['value', 'file', 'leaf']);
   /** An action's row: its value and where it goes, then Add field at the end of its item. */
@@ -454,7 +495,8 @@ export function mount(el, ctx) {
     const items = R.cues.list();
     const targets = Object.values(cueItemFor(addressOfAction(action), items)?.targets ?? {});
     const first = targets.length > 0 && !(targets.every((x) => x?.default != null) && CONTENT.has(hintFor(addressOfAction(action), items)?.show));
-    return [...(first ? [...rows, actionBody(action, i)] : [actionBody(action, i), ...rows]), ...fieldAdder(action, i)];
+    const value = isHeld(action) && action.formula != null ? [] : [actionBody(action, i)];
+    return [...(first ? [...rows, ...value] : [...value, ...rows]), ...holdRows(action, i), ...fieldAdder(action, i)];
   };
 
   /** The Address editor: one Address field, then the value (the parameter's form when it declares a schema). */
@@ -527,7 +569,7 @@ export function mount(el, ctx) {
   const structural = (c) =>
     !c
       ? 'empty'
-      : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => addressOfAction(action)).join('|'), remoteContext(c)].join(':');
+      : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => `${addressOfAction(action)}${isHeld(action) ? (action.formula != null ? ' formula' : ' held') : ''}`).join('|'), remoteContext(c)].join(':');
 
   function renderBody() {
     syncFns = [];
@@ -655,7 +697,23 @@ export function mount(el, ctx) {
     fireBtn.setTitle(down ? t('common.backendDown') : t('cue.fireTitle'));
   }
 
+  // How strongly the cue holds its values, while it does.
+  const strength = div({ class: 'sc-sec', hidden: true });
+  let held = new Set(); // the playbacks of the cues that hold values: "<list>.<cue>"
+  let live = null; // { of, dispose }
+  function syncStrength() {
+    const id = `${activeId.val}.${selId.val}`;
+    const of = now() && held.has(id) ? id : null;
+    if ((live?.of ?? null) === of) return;
+    live?.dispose();
+    const made = of && liveControls(ctx, playbackKey('rundown', of));
+    live = made ? { of, dispose: made.dispose } : null;
+    strength.replaceChildren(...(made ? [made.el] : []));
+    strength.hidden = !made;
+  }
+
   function onRecord() {
+    syncStrength();
     collectKeys(record.val);
     const c = now();
     const key = structural(c);
@@ -668,7 +726,7 @@ export function mount(el, ctx) {
 
   // ── wiring ──
   const banner = ctx.ui.Banner({ hidden: !engineDown.val }, t('common.backendDown'));
-  van.add(el, div({ class: 'sc-view rd-panel' }, status, banner, body));
+  van.add(el, div({ class: 'sc-view rd-panel' }, status, banner, strength, body));
   // Header (AGENTS.md order): spacer, then fire this cue (transport). The cue's fields, enabled included, are the
   // form; adding an action is the actions list's own Add, like any list in a form.
   ctx.header.addSpacer();
@@ -693,6 +751,10 @@ export function mount(el, ctx) {
     formKey = '';
     showList();
   });
+  ctx.kv.watch('rundown/running', (_k, v) => {
+    held = new Set((Array.isArray(v) ? v : []).filter((run) => run.held != null).map((run) => `${run.list}.${run.cue}`));
+    syncStrength();
+  });
   const offSel = selection.on((s) => {
     selId.val = s.cueId ?? null;
     pendingFocus = -1;
@@ -714,6 +776,7 @@ export function mount(el, ctx) {
   return () => {
     disposed = true;
     offEngine();
+    live?.dispose();
     flushNow();
     flush.cancel();
     offCues();

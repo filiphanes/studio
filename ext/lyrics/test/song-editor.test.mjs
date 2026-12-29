@@ -55,7 +55,7 @@ test('songs are edited in the Inspector', { timeout: 90_000, skip: !CHROME && 'n
     const p = await at(item);
     await page.click(p.x, p.y);
   };
-  const row = (title) => `[...document.querySelectorAll('.lyr-song')].find((r) => r.querySelector('.lyr-t').textContent === ${js(title)})`;
+  const row = (title) => `[...document.querySelectorAll('.lib-item')].find((r) => r.querySelector('.lib-name').textContent === ${js(title)})`;
   const type = (value) => page.send('Input.insertText', { text: value });
   const saveKey = async () => {
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });

@@ -6,8 +6,10 @@
 //!
 //! keymap/<command id> is the operator's key override for one command ([combo], [] unbinds it).
 //! channel/<ext>/<id> are the channels operators create: user configuration, so they persist like config.
+//! playback/<ext>/<id> and held/<key> are what is held now (docs/MESH.md "Held values"): saved, since the value beneath
+//! must come back after a restart too.
 //!
-//! Files: `<ext>.cbor` holds `<ext>/…`, `config/<ext>/…` and `channel/<ext>/…`; `core.cbor` holds every other key
+//! Files: `<ext>.cbor` holds `<ext>/…`, and `config/`, `channel/`, `playback/` and `held/<ext>/…`; `core.cbor` holds every other key
 //! of a core domain: `layout/…`, `keymap/…`, `timer/…`, `palette/…`, `catalog/…` and the core's `config/…`
 //! (`config/ext/…`, `config/agent/…`, `config/hub/…`, `config/files`; see `owner`). Each is a CBOR sequence (see cbor.rs): a snapshot of
 //! the owner's entries, then a log of changes appended at most once per `save_every` (the latest value of each
@@ -52,7 +54,7 @@ use zenoh::sample::SampleKind;
 use zenoh::time::{NTP64, Timestamp, TimestampId};
 
 /// The core domains that are saved: every one but `ext/` (each agent's live status records, written again at start).
-pub const CORE_PERSIST: [&str; 7] = ["layout/", "config/", "channel/", "timer/", "keymap/", "palette/", "catalog/"];
+pub const CORE_PERSIST: [&str; 9] = ["layout/", "config/", "channel/", "playback/", "held/", "timer/", "keymap/", "palette/", "catalog/"];
 pub const FORMAT: u64 = 4;
 const CORE_FILE: &str = "core";
 /// A log may grow to twice the live data plus this before its file is compacted.
@@ -108,14 +110,14 @@ pub fn persisted(key: &str, exts: &HashMap<String, Ephemeral>) -> bool {
     }
 }
 
-/// The file a key is saved in: its extension's (`<ext>/…`, `config/<ext>/…`, `channel/<ext>/…`), else core's. A
+/// The file a key is saved in: its extension's (`<ext>/…`, and `config/`, `channel/`, `playback/` and `held/<ext>/…`), else core's. A
 /// reserved name is never an extension's (manifest.rs `is_reserved`), so `config/agent/…`, `config/ext/…` and every
 /// other core domain stay in core's file.
 pub fn owner(key: &str) -> &str {
     let mut parts = key.split('/');
     let first = parts.next().unwrap_or("");
     let ext = match first {
-        "config" | "channel" => match (parts.next(), parts.next()) {
+        "config" | "channel" | "playback" | "held" => match (parts.next(), parts.next()) {
             (Some(id), Some(_)) => id,
             _ => CORE_FILE,
         },
@@ -869,6 +871,8 @@ mod tests {
         assert_eq!(owner("config/browser-windows/stage"), "browser-windows");
         assert_eq!(owner("config/theme"), "core");
         assert_eq!(owner("channel/playout/channel-1"), "playout");
+        assert_eq!(owner("playback/rundown/sunday.c1"), "rundown");
+        assert_eq!(owner("held/audio/foh/ch/1/fader"), "audio");
         assert_eq!(owner("dmx/cue/1/1.5"), "dmx");
         assert_eq!(owner("config/.x/y"), "core");
         // The core's own names are never an extension's file.

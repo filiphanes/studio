@@ -17,8 +17,8 @@
  *                                       "media/program/volume"); `$visible` shows/hides the source by the value's
  *                                       truthiness ("lyrics/live#visible"). A link survives clearing the source
  *   ograf/<r>/<s>/state                 OUTPUT (read-only): { graphicId, instanceId, name, step, stepAt, action,
- *                                       loadedAt, activeAt } — what is loaded, written by the backend only;
- *                                       stepAt is the hub time (ms) the step began
+ *                                       loadedAt, activeAt, more } — what is loaded, written by the backend only;
+ *                                       stepAt is the hub time (ms) the step began, `more` whether NEXT shows another one
  *
  * <s> is the source key (a slug). Field names that are not key-safe are encoded: every character outside
  * [A-Za-z0-9_-] becomes `=` + its UTF-8 bytes in hex (`$visible` → `=24visible`).
@@ -63,8 +63,9 @@ export function liveChannelOfLink(link) {
  * The KV entries of one source, in write order (the read-only state last, so a reader that sees a new
  * instance id sees its graphic, data and layer with it).
  * @param {string} rid  @param {object} l  backend source record  @param {object} [links] field → link string
+ * @param {number} [steps] the graphic's stepCount: −1 when only the graphic knows, and says so by staying where it is (`l.atLast`)
  */
-export function sourceEntries(rid, l, links = null) {
+export function sourceEntries(rid, l, links = null, steps = 1) {
   const out = [];
   const p = (param, value) => out.push([paramKey(rid, l.key, param), value]);
   p('graphic', l.graphicId);
@@ -87,6 +88,7 @@ export function sourceEntries(rid, l, links = null) {
     action: l.action ?? null,
     loadedAt: l.loadedAt ?? 0,
     activeAt: l.activeAt ?? 0,
+    more: !!l.playing && l.step != null && (steps < 0 ? !l.atLast : l.step + 1 < steps),
   });
   return out;
 }

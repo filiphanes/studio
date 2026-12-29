@@ -19,7 +19,7 @@ const pane = (id, ...panels) => ({ type: 'pane', id, tabs: panels.map((panel, i)
 const tree = {
   type: 'split', id: 's', direction: 'horizontal', ratio: 0.4,
   a: pane('a', 'rundown/rundown'),
-  b: { type: 'split', id: 's2', direction: 'vertical', ratio: 0.5, a: pane('b', 'shell/inspector', 'shell/clock'), b: pane('c', 'media/media') },
+  b: { type: 'split', id: 's2', direction: 'vertical', ratio: 0.5, a: pane('b', 'shell/inspector', 'shell/clock'), b: pane('c', 'media/player') },
 };
 const note = (id, title, more = {}) => ({ id, title, actions: [], ...more });
 
@@ -283,7 +283,7 @@ test('undo and redo on a station', { timeout: 120_000, skip: !CHROME ? 'no Chrom
 
     await paneOf('c');
     await run('shell.closePane');
-    await until(async () => !JSON.stringify(await stored()).includes('media/media'), { what: 'saved' });
+    await until(async () => !JSON.stringify(await stored()).includes('media/player'), { what: 'saved' });
     const [, title] = await button('shell.undo');
     await paneOf('b');
     await run('shell.nextTab'); // how the layout is looked at
@@ -295,7 +295,7 @@ test('undo and redo on a station', { timeout: 120_000, skip: !CHROME ? 'no Chrom
     await undo();
     await until(async () => (await panes()) === 'abc', { what: 'the area back' });
     const back = await stored();
-    assert.deepEqual([back.b.a.activePanel, back.b.b.tabs[0].panel, back.b.ratio], ['b1', 'media/media', 0.5]);
+    assert.deepEqual([back.b.a.activePanel, back.b.b.tabs[0].panel, back.b.ratio], ['b1', 'media/player', 0.5]);
     await redo();
     await until(async () => (await panes()) === 'ab', { what: 'the area gone again' });
 
@@ -308,7 +308,7 @@ test('undo and redo on a station', { timeout: 120_000, skip: !CHROME ? 'no Chrom
     await bus.kv.put('layout/desk', { ...desk, tree: { ...whole, b: whole.b.a }, updated: 1 });
     await until(async () => (await panes()) === 'ab', { what: 'the area closed' });
     await wait(400);
-    assert.deepEqual([await panes(), JSON.stringify(await stored()).includes('media/media')], ['ab', false], 'the late save does not bring it back');
+    assert.deepEqual([await panes(), JSON.stringify(await stored()).includes('media/player')], ['ab', false], 'the late save does not bring it back');
     await bus.kv.put('layout/desk', { ...desk, tree: whole, updated: 2 });
     await until(async () => (await panes()) === 'abc', { what: 'the area back' });
     await wait(400);
@@ -323,7 +323,7 @@ test('undo and redo on a station', { timeout: 120_000, skip: !CHROME ? 'no Chrom
     await run('shell.closePane');
     await until(() => page.eval(`!!document.querySelector('.toast:not(.out) .toast-action')`), { what: 'the toast' });
     await page.eval(`[...document.querySelectorAll('.toast:not(.out) .toast-action')].at(-1).click()`);
-    await until(async () => (await panes()) === 'abc' && JSON.stringify(await stored()).includes('media/media'), { what: 'the area back' });
+    await until(async () => (await panes()) === 'abc' && JSON.stringify(await stored()).includes('media/player'), { what: 'the area back' });
     await wait(400);
     await undo();
     await until(async () => (await read('rundown/list/show/cues/end')).title === 'End', { what: 'the edit before it' });

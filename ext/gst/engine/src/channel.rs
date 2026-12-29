@@ -1329,6 +1329,7 @@ fn audio_caps(spec: &ChannelSpec) -> anyhow::Result<gst::Caps> {
         .field("layout", "interleaved")
         .field("rate", spec.sample_rate as i32)
         .field("channels", spec.audio_channels as i32)
+        .field("channel-mask", crate::audio::channel_mask_field(spec.audio_channels))
         .build())
 }
 

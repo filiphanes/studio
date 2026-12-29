@@ -295,19 +295,24 @@ async fn stored_keys(bus: &Bus) -> Vec<String> {
     keys
 }
 
-/// Follows the hub's service token (svc/studio-agent/<zid>; a new zid is a new hub process, declared once its
-/// storage is up) and writes the engine's keys again when another hub appears. Polled: a client sees the token
-/// of the router it reconnected to only by asking.
-pub async fn follow_hub(bus: Bus) {
-    let mut hub: Option<String> = None;
+/// The hub's service token (svc/studio-agent/<zid>), which it declares once its storages are up; None when no hub
+/// has one yet or none answers.
+pub async fn hub_token(bus: &Bus) -> Option<String> {
+    let replies = bus.session.liveliness().get("svc/studio-agent/*").timeout(Duration::from_millis(900)).await.ok()?;
+    let reply = replies.recv_async().await.ok()?;
+    Some(reply.result().ok()?.key_expr().as_str().to_owned())
+}
+
+/// Follows the hub's service token (a new zid is a new hub process) and writes the engine's keys again when another
+/// hub appears. `hub` is the token seen before the engine's first write: a hub takes clients before its storages are
+/// up, so what was written with no token yet may be stored nowhere, and the first token counts as a new hub.
+/// Polled: a client sees the token of the router it reconnected to only by asking.
+pub async fn follow_hub(bus: Bus, mut hub: Option<String>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tick.tick().await;
-        let Ok(replies) = bus.session.liveliness().get("svc/studio-agent/*").timeout(Duration::from_millis(900)).await else { continue };
-        let Ok(reply) = replies.recv_async().await else { continue };
-        let Ok(token) = reply.result() else { continue };
-        let key = token.key_expr().as_str().to_owned();
-        if hub.as_ref().is_some_and(|seen| *seen != key) {
+        let Some(key) = hub_token(&bus).await else { continue };
+        if hub.as_ref() != Some(&key) {
             let (n, gone) = rewrite_all(&bus).await;
             tracing::info!(hub = %key, keys = n, removed = gone, "a new hub is up: wrote the engine's keys again and removed those it no longer holds");
         }

@@ -101,6 +101,7 @@ export function createDesk(id, { bus, kv, params, log, warn }) {
 
   function onReport(param, value) {
     if (!mirrored(param)) return;
+    params.heard(key(param), value);
     dirty.set(param, value);
     flushSoon();
   }

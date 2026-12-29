@@ -1,0 +1,125 @@
+/**
+ * YouTube in the Library's search (`"contributes": { "shell.library": … }`, `onEnter`): Enter searches it, or opens a
+ * link that was pasted. What it finds is this panel's own; nobody else sees it.
+ *
+ * A result can be listened to here in the browser, and downloaded as audio or video into the media library, where it is a file
+ * like any other (library-media.js) and plays without the internet. Once it is there, its button takes it on a media channel,
+ * and it can be added to the Rundown.
+ */
+import { JOB_PREFIX, VIDEO_HEIGHTS, formatDuration, formatsForItem, isUrlLike } from './online.js';
+import { mediaChannels, urlName } from './library-media.js';
+import { mediaKindOfFile, mediaTitle } from '@studio/media-channel';
+
+const TIMEOUT = 60_000; // a long playlist takes its time
+const FORMAT_ICONS = { audio: 'music', video: 'camera' };
+const CSS = `
+.on-thumb { position:relative; display:grid; place-items:center; width:100%; height:100%; color:var(--text-faint); }
+.on-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
+.on-player { display:block; box-sizing:border-box; width:100%; border:0; }
+iframe.on-player { max-width:480px; aspect-ratio:16/9; }
+`;
+
+export function mount(_el, ctx, library) {
+  const { t } = ctx;
+  const { h, iconEl } = ctx.ui;
+  ctx.ui.injectCss('media-online', CSS);
+  const channels = mediaChannels(ctx, () => library.redraw());
+  const jobs = ctx.kv.map(`${JOB_PREFIX}*`, () => library.redraw());
+  let playing = null; // { key, el }: the item that is listened to, and its player
+
+  const isActive = (job) => job?.status === 'queued' || job?.status === 'running';
+  /** The last download of an item in a format. */
+  const jobOf = (item, format) => [...jobs.values()].filter((job) => job.itemId === item.key && job.format === format).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const fileOf = (item, format) => {
+    const job = jobOf(item, format);
+    return job?.status === 'done' && job.file ? job.file : (item.formats[format]?.file ?? null);
+  };
+
+  function picture(item) {
+    const box = h('div', { class: 'on-thumb' }, iconEl('play', { size: 16 }));
+    if (item.thumbnail) {
+      const img = h('img', { src: item.thumbnail, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
+      img.addEventListener('error', () => img.remove());
+      box.append(img);
+    }
+    return box;
+  }
+  function player(item) {
+    return h('iframe', {
+      class: 'on-player',
+      title: item.title,
+      allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+      allowfullscreen: true,
+      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.id)}?autoplay=1&rel=0`,
+    });
+  }
+  function listen(item) {
+    playing = playing?.key === item.key ? null : { key: item.key, el: player(item) };
+    library.redraw();
+  }
+
+  const download = (item, format, more) => ctx.commands.request('media.download', { url: item.pageUrl, format, ...more });
+  /** A video is asked for in a quality first; sound has only one, the best there is. */
+  function pickQuality(anchor, item) {
+    const items = VIDEO_HEIGHTS.map((height) => ({
+      icon: 'camera',
+      label: height === 2160 ? '2160p (4K)' : `${height}p`,
+      onClick: () => download(item, 'video', { height }).catch((err) => ctx.toast(err.message, 'error')),
+    }));
+    ctx.ui.openMenu(anchor, [{ group: t('online.quality') }, ...items], { fromKeyboard: anchor.matches(':focus-visible'), detached: true });
+  }
+
+  /** One button for each format: the download, then how far it is, then (with a sign) the way to a channel. */
+  function formatButton(item, format) {
+    const label = t(`online.format.${format}`);
+    const button = { id: format, icon: FORMAT_ICONS[format] };
+    const job = jobOf(item, format);
+    if (isActive(job)) return { ...button, title: `${label}: ${job.status === 'queued' ? t('online.stage.queued') : `${t(`online.stage.${job.stage}`)} ${job.progress}%`}`, disabled: true, progress: job.progress };
+    const file = fileOf(item, format);
+    if (file) {
+      const [channel] = channels.list(mediaKindOfFile(file));
+      return { ...button, sign: 'play', title: `${label}: ${channel ? t('playOn', { channel: channel.name }) : t('noChannel')}`, disabled: !channel, run: () => channels.take(file, channel.id) };
+    }
+    const again = job?.status === 'error';
+    return { ...button, sign: again && 'refresh', title: t(again ? 'online.retryTitle' : 'online.downloadTitle', { format: label }), menu: format === 'video', run: (anchor) => (format === 'video' ? pickQuality(anchor, item) : download(item, format)) };
+  }
+
+  const Result = (item) => {
+    const formats = formatsForItem(item);
+    const file = [...formats].reverse().map((format) => fileOf(item, format)).find(Boolean); // the video before the sound
+    const on = playing?.key === item.key;
+    return {
+      id: item.key,
+      title: item.title,
+      sub: [item.artist, item.live ? t('online.live') : formatDuration(item.durationMs)].filter(Boolean).join(' · '),
+      thumb: () => picture(item),
+      thumbKey: item.thumbnail,
+      fault: [...new Set(formats.map((format) => jobOf(item, format)).filter((job) => job?.status === 'error').map((job) => job.error))].join(' · '),
+      actions: [
+        { id: 'listen', icon: on ? 'stop' : 'headphones', title: t(on ? 'online.stop' : 'online.listen'), active: on, run: () => listen(item) },
+        ...formats.map((format) => formatButton(item, format)),
+      ],
+      below: on ? playing.el : null,
+      cue: file ? () => channels.cue(file, mediaTitle(urlName(file))) : null,
+      menu: () => [
+        // The button plays a video that is here already: another quality of it is asked for in the menu.
+        ...(formats.includes('video') && fileOf(item, 'video') && !isActive(jobOf(item, 'video')) ? [{ icon: 'download', label: t('online.otherQuality'), run: (anchor) => pickQuality(anchor, item) }] : []),
+        { icon: 'external', label: t('online.page'), run: () => void window.open(item.pageUrl, '_blank', 'noopener,noreferrer') },
+      ],
+    };
+  };
+
+  library.provide({
+    offer: (query) => (isUrlLike(query) ? t('online.open') : t('online.search', { query })),
+    async search(query) {
+      playing = null; // its row is gone
+      const link = isUrlLike(query);
+      const source = await ctx.commands.request(link ? 'media.resolve' : 'media.search', link ? { input: query } : { query }, { timeout: TIMEOUT });
+      return {
+        title: source.kind === 'playlist' ? [source.title, source.subtitle].filter(Boolean).join(' · ') : null,
+        note: source.items.length ? '' : t('online.noItems'),
+        entries: () => source.items.map(Result),
+      };
+    },
+  });
+}

@@ -1,4 +1,4 @@
-// The Media panel makes playlists — rundowns of images and videos (files/rundown/<id>.rundown.json): a folder becomes
+// The media files in the Library. It makes playlists — rundowns of images and videos (files/rundown/<id>.rundown.json): a folder becomes
 // one, and a file's menu adds to it; their cues are edited in the Rundown. Every change is checked in the rundown
 // file on disk; the show's active rundown never changes.
 import assert from 'node:assert/strict';
@@ -27,12 +27,12 @@ const CHROME =
 
 const svg = (fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="${fill}"/></svg>`;
 
-test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu adds to it, renames and deletes it', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
+test('library: a media folder becomes a playlist (a rundown file), a file\'s menu adds to it, renames and deletes it', { timeout: 90_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined }, async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mdpl-'));
   const media = path.join(home, 'files', 'ograf', 'media');
   await fsp.mkdir(path.join(media, 'show'), { recursive: true });
   for (const [name, fill] of [['a', '#d00'], ['b', '#0a0'], ['c', '#00d'], ['d', '#888']]) await fsp.writeFile(path.join(media, 'show', `${name}.svg`), svg(fill));
-  const tree = { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'media/media' }], activePanel: 't1' };
+  const tree = { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'shell/library', state: { source: 'media/media', path: '' } }], activePanel: 't1' };
   await writeState(home, { 'layout/media-test': { id: 'media-test', name: 'Media test', order: 9, tree } });
 
   const PORT = await freePort();
@@ -98,50 +98,47 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
         })()`),
       { what: `the menu item "${label}"` },
     );
-  const cardNamed = (name, cls = 'md-card') => `[...document.querySelectorAll('.md-grid .${cls}')].find((c) => c.querySelector('.sc-card-title')?.textContent === ${JSON.stringify(name)})`;
+  const cardNamed = (name, what = 'file') => `[...document.querySelectorAll('.lib-item')].find((c) => c.querySelector('.lib-name').textContent === ${JSON.stringify(name)} && /^folder:/.test(c.dataset.id) === ${what === 'folder'} && /^playlist:/.test(c.dataset.id) === ${what === 'playlist'})`;
 
   // The folder's menu makes a playlist of its files in name order — a rundown that loops, each cue going on at its
   // end (an image for 5 s). It heads the library's top level; there is no editor here (the Rundown edits cues).
-  await until(() => page.eval(`!!${cardNamed('show', 'md-folder')}`), { what: 'the show folder' });
-  await menu(cardNamed('show', 'md-folder'), 'Make a playlist');
+  await until(() => page.eval(`!!${cardNamed('show', 'folder')}`), { what: 'the show folder' });
+  await menu(cardNamed('show', 'folder'), 'Make a playlist');
   await until(async () => (await onDisk()).join() === 'a.svg:5:end,b.svg:5:end,c.svg:5:end,d.svg:5:end', { what: 'the rundown file' });
   const rec = await readRundown(bus.kv, 'show');
   assert.equal(rec.name, 'show');
   assert.equal(rec.loop, true, 'a playlist loops');
   assert.match(rec.items[0].actions[0].key, /^media\/\w+\/file$/, 'a Media cue: GO plays it on the channel too');
   assert.equal(await bus.kv.fetch('rundown/active'), 'service', 'making a playlist does not change the show');
-  await until(() => page.eval(`${cardNamed('show', 'md-playlist')}?.querySelector('.sc-card-sub').textContent === '4 items · loops'`), { what: 'the playlist card at the top level' });
-  await page.eval(`${cardNamed('show', 'md-playlist')}.click()`);
-  await wait(300);
-  assert.equal(await page.eval(`!!document.querySelector('.md-pl-item, .md-pl-bar')`), false, 'no playlist editor in the Media panel');
+  await until(() => page.eval(`${cardNamed('show', 'playlist')}?.querySelector('.lib-sub').textContent === '4 items · loops'`), { what: 'the playlist card at the top level' });
   assert.deepEqual(
-    await page.eval(`(() => { const c = ${cardNamed('show', 'md-playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); return [...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim()); })()`),
+    await page.eval(`(() => { const c = ${cardNamed('show', 'playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); return [...document.querySelectorAll('.picker:popover-open .picker-item')].map((b) => b.textContent.trim()); })()`),
     ['Delete the playlist'],
-    'its menu: into the Rundown, or delete',
+    'its menu',
   );
   await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   // A file's menu adds to a playlist.
-  await page.eval(`${cardNamed('show', 'md-folder')}.click()`);
+  await page.eval(`${cardNamed('show', 'folder')}.click()`);
   await until(() => page.eval(`!!${cardNamed('d.svg')}`), { what: 'the folder' });
   await menu(cardNamed('d.svg'), 'show');
   await until(async () => (await onDisk()).join() === 'a.svg:5:end,b.svg:5:end,c.svg:5:end,d.svg:5:end,d.svg:5:end', { what: 'Add to playlist' });
   assert.equal(await bus.kv.fetch('rundown/active'), 'service', 'adding to a playlist does not change the show');
   assert.equal(parseRundown(await fsp.readFile(listFile, 'utf8')).items[0].media.endsWith('/show/a.svg'), true, 'the file names each cue\'s media');
 
-  // Rename edits the name, never the extension or the folder; Delete holds. Both stay inside the media folder.
+  // Rename edits the name in its place, never the extension or the folder; Delete asks for a second click. Both stay inside the media folder.
   const exists = (rel) => fsp.access(path.join(media, rel)).then(() => true, () => false);
-  await menu(cardNamed('d.svg'), 'Rename…');
-  await until(() => page.eval(`document.querySelector('.sc-prompt:popover-open input')?.value === 'd'`), { what: 'the rename prompt with the name, no extension' });
-  await page.eval(`(() => { const i = document.querySelector('.sc-prompt:popover-open input'); i.value = 'Dusk 2'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  await menu(cardNamed('d.svg'), 'Rename');
+  await until(() => page.eval(`document.querySelector('.lib-list .inline-edit')?.value === 'd'`), { what: 'the field in the item with the name, no extension' });
+  await page.eval(`(() => { const i = document.querySelector('.lib-list .inline-edit'); i.value = 'Dusk 2'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await until(async () => (await exists('show/Dusk 2.svg')) && !(await exists('show/d.svg')), { what: 'the file renamed on disk' });
   await until(() => page.eval(`!!${cardNamed('Dusk 2.svg')} && !${cardNamed('d.svg')}`), { what: 'the card follows the rename' });
   // The playlist's cues name the new file (the rundown backend follows every rename).
   await until(async () => (await onDisk()).join() === 'a.svg:5:end,b.svg:5:end,c.svg:5:end,Dusk%202.svg:5:end,Dusk%202.svg:5:end', { what: 'the playlist follows the rename' });
   assert.match((await readRundown(bus.kv, 'show')).items[3].actions[0].value, /\/files\/ograf\/media\/show\/Dusk%202\.svg$/);
-  await menu(cardNamed('c.svg'), 'Rename…');
-  await until(() => page.eval(`!!document.querySelector('.sc-prompt:popover-open input')`), { what: 'the rename prompt' });
-  await page.eval(`(() => { const i = document.querySelector('.sc-prompt:popover-open input'); i.value = '../../graphics/x'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  await menu(cardNamed('c.svg'), 'Rename');
+  await until(() => page.eval(`!!document.querySelector('.lib-list .inline-edit')`), { what: 'the field' });
+  await page.eval(`(() => { const i = document.querySelector('.lib-list .inline-edit'); i.value = '../../graphics/x'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await wait(300);
   assert.equal(await exists('show/c.svg'), true, 'a name with a separator renames nothing');
   assert.equal(await exists('../graphics/x.svg'), false, 'and writes nothing outside the folder');
@@ -153,14 +150,14 @@ test('Media panel: a folder becomes a playlist (a rundown file), a file\'s menu 
   assert.equal(await exists('show/a.svg'), true, 'only that file is deleted');
 
   // Deleting a playlist asks the Rundown (rundown.delete): the list and its file go, the card too.
-  // (playlists head the top level: back out of the folder with the header's back button)
-  await page.eval(`[...document.querySelectorAll('button')].find((b) => b.title === 'Back' && !b.hidden && b.offsetParent)?.click()`);
-  await until(() => page.eval(`!!${cardNamed('show', 'md-playlist')}`), { what: 'the playlist card' });
-  await page.eval(`(() => { const c = ${cardNamed('show', 'md-playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
+  // (playlists head the top level: back out of the folder by the path)
+  await page.eval(`document.querySelectorAll('.lib-crumb')[1].click()`);
+  await until(() => page.eval(`!!${cardNamed('show', 'playlist')}`), { what: 'the playlist card' });
+  await page.eval(`(() => { const c = ${cardNamed('show', 'playlist')}; const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 20 })); })()`);
   await until(() => page.eval(`[...document.querySelectorAll('.picker:popover-open .picker-item')].some((b) => b.textContent.trim() === 'Delete the playlist')`), { what: 'the playlist menu' });
   await page.confirm(`[...document.querySelectorAll('.picker:popover-open .picker-item')].find((b) => b.textContent.trim() === 'Delete the playlist')`);
   await until(async () => !fs.existsSync(listFile) && (await readRundown(bus.kv, 'show')) === undefined, { what: 'the playlist deleted' });
-  await until(() => page.eval(`!${cardNamed('show', 'md-playlist')}`), { what: 'its card gone' });
+  await until(() => page.eval(`!${cardNamed('show', 'playlist')}`), { what: 'its card gone' });
   assert.deepEqual(page.errors(), [], 'no page errors');
   page.close();
 });

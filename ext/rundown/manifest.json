@@ -89,6 +89,9 @@
           "on": {
             "type": "object"
           },
+          "held": {
+            "type": "number"
+          },
           "clock": {
             "type": "object"
           },
@@ -162,6 +165,18 @@
       "readOnly": true,
       "titleKey": "schemas.deleted",
       "descriptionKey": "schemas.deleted.description"
+    },
+    "playback/rundown/*/level": {
+      "type": "number",
+      "titleKey": "schemas.strength",
+      "descriptionKey": "schemas.strength.description",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1,
+      "x-ui": {
+        "unit": "%",
+        "factor": 100
+      }
     },
     "rundown/list/*": {
       "type": "object",
@@ -372,6 +387,22 @@
               ]
             }
           }
+        },
+        "fadeIn": {
+          "type": "integer",
+          "minimum": 0,
+          "x-ui": {
+            "widget": "duration",
+            "order": 8.1
+          }
+        },
+        "fadeOut": {
+          "type": "integer",
+          "minimum": 0,
+          "x-ui": {
+            "widget": "duration",
+            "order": 8.2
+          }
         }
       },
       "titleKey": "schemas.list.cues",
@@ -383,6 +414,7 @@
               "type": "string",
               "enum": [
                 "set",
+                "hold",
                 "put",
                 "delete",
                 "get"
@@ -391,7 +423,11 @@
             "key": {
               "type": "string"
             },
-            "value": {}
+            "value": {},
+            "formula": {
+              "type": "string",
+              "maxLength": 1000
+            }
           },
           "required": [
             "key"

@@ -33,7 +33,15 @@
  * turn with `own: true` (a handler may await params.set without waiting for itself). A throwing handler of an
  * own write is reported (`event/<id>/error`) and the previous value written back.
  * start() replays the stored keys (`initial: true`), the channels before everything else, and then serves the requests.
- * Keys without a handler are held for `get` and written like any other. The contract: docs/MESH.md "Rule 1".
+ * Keys without a handler are kept for `get` and written like any other. The contract: docs/MESH.md "Rule 1".
+ *
+ * A property with `"hold"` can be held (docs/MESH.md "Held values"): while a playback has it, its value comes from there (holds.js),
+ * through the handlers as a set request's does, and a set request is a hand on it. The playbacks this extension starts are its
+ * own records too, `playback/<id>/<playback>`, which any client may release:
+ *
+ *   ctx.playbacks.start(id, { name?, band?, fadeIn?, fadeOut?, in?, then, startedAt? }) → revision   again: it starts anew
+ *   ctx.playbacks.release(id, { at?, fadeOut? })      it fades out, and its record goes when it is over
+ *   ctx.playbacks.get(id) · entries() → [[id, record]] · on(fn(id, record | undefined)) → off
  *
  * Channels are the named, operator-created units of an extension: media channels, OGraf renderers, playout programs. Each
  * is one record `channel/<id>/<channel>` ({ name?, order?, …its config }), a parameter like the others
@@ -47,7 +55,9 @@
  */
 import { fail } from '../../public/codes.js';
 import { isValidKey, keyOfSet, matchKey } from '../../public/keyexpr.js';
+import { endOf, HELD_PREFIX, holdOf, isPlayback, levelKey, playbackKey, playbackOf, playbackProperties } from '../../public/playback.js';
 import { isId } from '../../public/util.js';
+import { createHolds } from './holds.js';
 import { createSchedule, parseStartAt } from './schedule.js';
 import { createValues, mergePatch, refusal } from './values.js';
 
@@ -153,24 +163,31 @@ export function createQueue() {
  * `channels`: whether its channel records (`channel/<id>/*`) are its own too (not for an instance per agent).
  */
 const CHANNELS = Symbol('channels'); // the lane of the channel records
+const PLAYBACKS = Symbol('playbacks'); // and of the playbacks started here
+/** How long the record of a playback stays after it is over: the owners of its keys have looked at it by then. */
+const LINGER_MS = 1000;
 
-export function createParams({ id, kv, events, properties = {}, $defs, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now) }) {
-  const state = createValues({ id, kv, events, properties, $defs, warn });
+export function createParams({ id, kv, events, properties = {}, $defs, warn = console.warn, serve = null, now = () => Date.now(), prefix = `${id}/`, channels = true, schedule = createSchedule(now), follow = () => () => {} }) {
+  const playbackPrefix = channels ? playbackKey(id, '') : null;
+  const heldPrefix = Object.values(properties).some(holdOf) ? `${HELD_PREFIX}${prefix}` : null;
+  const state = createValues({ id, kv, events, properties: channels ? { ...properties, ...playbackProperties(id) } : properties, $defs, warn });
   const handlers = new Set(); // { pattern, fn, check }
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
   const queues = new Map(); // lane → its queue; one for all unless the backend says otherwise
   let laneOf = () => '';
   const queueOf = (key) => {
-    const lane = channelOf(key) == null ? laneOf(key) : CHANNELS;
+    const lane = channelOf(key) != null ? CHANNELS : isOwnPlayback(key) ? PLAYBACKS : laneOf(key);
     if (!queues.has(lane)) queues.set(lane, createQueue());
     return queues.get(lane);
   };
   const idle = () => Promise.all([...queues.values()].map((queue) => queue.idle())).then(() => {});
   let started = null;
-  let serving = [];
+  const serving = new Map(); // pattern → off
   let seeds = {};
 
   const channelPrefix = channels ? `channel/${id}/` : null;
+  const isOwnPlayback = (key) => !!playbackPrefix && key.startsWith(playbackPrefix);
+  const isOwnHeld = (key) => !!heldPrefix && key.startsWith(heldPrefix);
   const reserved = reservedChannelIds({ id, properties });
   /** The channel whose record a key is, or null for any other key. */
   const channelOf = (key) => (channelPrefix && key.startsWith(channelPrefix) ? key.slice(channelPrefix.length) : null);
@@ -178,7 +195,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
   const owned = (key) => {
     const channel = channelOf(key);
     if (channel == null) {
-      if (isValidKey(key) && key.startsWith(prefix)) return;
+      if (isValidKey(key) && (key.startsWith(prefix) || isOwnHeld(key) || (isOwnPlayback(key) && playbackOf(key)))) return;
       throw fail('invalid', `${key} is not a key of ${prefix.slice(0, -1)}`);
     }
     if (!isId(channel)) throw fail('invalid', `${key}: a channel id must be 1-64 letters, digits, "-" or "_", starting with a letter or digit`);
@@ -219,16 +236,24 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     if (it.readOnly) throw fail('read-only', `${key} is read-only`);
     if (opts.create && state.has(key)) throw fail('exists', `${key} exists`);
     value = state.check(key, requested(key, value, state.get(key), opts), it);
-    const previous = state.get(key);
-    const before = state.revision(key);
-    const updated = opts.at ?? now();
-    const meta = { key, revision: null, updated, initial: false, own: false, deleted: value === undefined, previous };
     if (opts.check) {
-      await runChecks(handlersFor(key), value, meta).catch((err) => {
+      await runChecks(handlersFor(key), value, metaOf(key, value, opts.at ?? now())).catch((err) => {
         throw refusal(err);
       });
       return { ok: true, value: value ?? null, revision: null };
     }
+    if (value === undefined) holds?.wrote(key, value);
+    else if (holds?.isHeld(key)) return holds.hand(key, value, () => give(key, value, opts.at));
+    return give(key, value, opts.at);
+  }
+
+  const metaOf = (key, value, updated) => ({ key, revision: null, updated, initial: false, own: false, deleted: value === undefined, previous: state.get(key) });
+
+  /** A checked value, for a set request or from what holds the key: applied, then written. */
+  async function give(key, value, updated = now()) {
+    const previous = state.get(key);
+    const before = state.revision(key);
+    const meta = metaOf(key, value, updated);
     // Held before the handlers run, so they read the value they apply (params.get); a refusal puts the last back.
     state.commit(key, value);
     try {
@@ -242,6 +267,23 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     const revision = await state.write(key, value, updated); // stamped at its arrival: `updated` is a tween's origin
     if (value === undefined && channelOf(key) != null) await purge(key);
     return { ok: true, value: value ?? null, revision };
+  }
+
+  /** Every key of this owner. */
+  const patterns = [`${prefix}**`, ...(channelPrefix ? [`${channelPrefix}*`, `${playbackPrefix}**`] : []), ...(heldPrefix ? [`${heldPrefix}**`] : [])];
+
+  /** Answer the set requests for the keys of a pattern. */
+  function serveSets(pattern) {
+    if (!serve || serving.has(pattern)) return;
+    serving.set(pattern, serve(`set/${pattern}`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts))));
+  }
+
+  /** A set request on `held/<key>`, in the turn of the key itself. */
+  async function changeHeld(key, value, opts) {
+    const of = key.slice(HELD_PREFIX.length);
+    if (opts?.check || opts?.create) throw fail('unsupported', `${key} takes neither check nor create`);
+    const record = await queueOf(of).run(() => holds.change(of, value, opts));
+    return { ok: true, value: record ?? null, revision: state.revision(key) };
   }
 
   /** The handlers of an own write, in turn. Skipped when a newer write of the key landed before its turn. */
@@ -267,6 +309,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     value = state.check(key, value);
     const previous = state.get(key);
     const updated = now();
+    holds?.wrote(key, value);
     const revision = await state.write(key, value, updated);
     // Before start() the replay delivers it (initial), as it does every stored key.
     const closes = value === undefined && channelOf(key) != null;
@@ -333,6 +376,57 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     }
   }
 
+  const holds = heldPrefix
+    ? createHolds({
+        mine: (key) => typeof key === 'string' && key.startsWith(prefix),
+        holdOf: (key) => holdOf(state.schema(key)),
+        state,
+        apply: async (key, value) => give(key, state.check(key, value)),
+        run: (key, fn) => queueOf(key).run(fn),
+        watch: (pattern, fn) => kv.watch(pattern, fn),
+        follow,
+        now,
+        report(key, err) {
+          warn(`${key}: ${err.message}`);
+          events?.error('error', err, { address: key });
+        },
+      })
+    : null;
+
+  // ── the playbacks started here ──
+  const ending = new Map(); // id → the timer that removes its record
+  const onPlayback = new Set();
+  const playbacks = {
+    start(name, record) {
+      if (started) serveSets(`${playbackPrefix}**`); // only an extension that starts some answers for them
+      return own(playbackKey(id, name), { startedAt: Math.round(now()), ...record });
+    },
+    async release(name, { at = Math.round(now()), fadeOut } = {}) {
+      const record = playbacks.get(name);
+      if (!record || record.releasedAt != null) return;
+      await own(playbackKey(id, name), { ...record, ...(fadeOut != null && { fadeOut }), releasedAt: at });
+    },
+    get: (name) => state.get(playbackKey(id, name)),
+    entries: () => state.entries(playbackPrefix ?? '\0').filter(([, record]) => isPlayback(record)).map(([key, record]) => [key.slice(playbackPrefix.length), record]),
+    on(fn) {
+      onPlayback.add(fn);
+      return () => onPlayback.delete(fn);
+    },
+  };
+  /** The record of a playback that is over goes, and its level with it. */
+  async function keepPlayback(key, record) {
+    const name = key.slice(playbackPrefix.length);
+    clearTimeout(ending.get(name));
+    ending.delete(name);
+    if (record === undefined) {
+      if (state.has(levelKey(id, name))) await own(levelKey(id, name), undefined);
+    } else if (record.releasedAt != null) {
+      const wait = Math.min(2 ** 31 - 1, Math.max(0, endOf(record) + LINGER_MS - now()));
+      ending.set(name, setTimeout(() => own(key, undefined).catch((err) => warn(`${key}: ${err.message}`)), wait));
+    }
+    for (const fn of onPlayback) fn(name, record);
+  }
+
   const api = {
     on(pattern, fn, { check } = {}) {
       const h = { pattern, fn, check };
@@ -348,7 +442,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     set: (key, value, opts) => own(key, value, opts),
     delete: (key, opts) => own(key, undefined, opts),
     /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
-    request: (key, value, opts) => (opts?.check ? applySet(key, value, opts) : queueOf(key).run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
+    request: (key, value, opts) => (isOwnHeld(key) ? changeHeld(key, value, opts) : opts?.check ? applySet(key, value, opts) : queueOf(key).run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
     /** `fn(key)` names the lane of a key: requests of different lanes do not wait for each other. Before start(). */
     lanes(fn) {
       laneOf = fn;
@@ -357,28 +451,36 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     seedChannels(records) {
       seeds = records ?? {};
     },
+    playbacks,
     /** Resolves once every queued request and own write's handlers have run. */
     idle,
+    /** A device reports this value; for an owner that writes its reports later than they come (holds.js). */
+    heard: (key, value) => holds?.heard(key, value),
     /** The host's: what this process holds against what the storage holds (values.js, sdk/node/host.js). */
-    reconcile: (opts) => state.reconcile([`${prefix}**`, ...(channelPrefix ? [`${channelPrefix}*`] : [])], opts),
+    reconcile: (opts) => state.reconcile(patterns, opts),
     start() {
       return (started ??= (async () => {
+        if (heldPrefix) await replay(heldPrefix, '**');
+        if (playbackPrefix) {
+          api.on(`${playbackPrefix}*`, (record, { key }) => keepPlayback(key, record));
+          await replay(playbackPrefix, '**');
+        }
         if (channelPrefix) {
           await replay(channelPrefix, '*');
           await seed();
         }
         await replay(prefix, '**');
         await idle();
-        const patterns = [`${prefix}**`, ...(channelPrefix ? [`${channelPrefix}*`] : [])];
-        if (serve)
-          serving = patterns.map((pattern) =>
-            serve(`set/${pattern}`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts))),
-          );
-        await Promise.all(serving.map((off) => off?.ready));
+        await holds?.start();
+        for (const pattern of patterns) if (!isOwnPlayback(pattern) || playbacks.entries().length) serveSets(pattern);
+        await Promise.all([...serving.values()].map((off) => off?.ready));
       })());
     },
     stop() {
-      for (const off of serving.splice(0)) off?.();
+      for (const off of serving.values()) off?.();
+      serving.clear();
+      holds?.stop();
+      for (const timer of ending.values()) clearTimeout(timer);
     },
   };
   return api;

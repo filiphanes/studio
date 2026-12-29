@@ -14,6 +14,7 @@
  */
 export const icon = 'play'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
+import { followHeld } from '@studio/held';
 import { useShow } from '../lib/store.js';
 import { KINDS, cuesOf, fmtCue, list, recordKey } from '../lib/model.js';
 import { currentOf, nextCueId, prevCueId } from '../lib/sequencer.js';
@@ -25,8 +26,9 @@ const CSS = `
 .dmx-pb { display:flex; min-height:0; flex:1; }
 .dmx-pb-main { flex:1; min-width:0; display:flex; flex-direction:column; }
 .dmx-pb-faders { display:flex; gap:1px; border-left:1px solid var(--border); padding:4px 2px; }
-.dmx-pb-fader { display:flex; flex-direction:column; align-items:center; width:56px; }
+.dmx-pb-fader { position:relative; display:flex; flex-direction:column; align-items:center; width:56px; }
 .dmx-pb-fader sc-fader { flex:1; min-height:90px; }
+.dmx-pb-fader .sc-held { top:auto; bottom:14px; } /* beside the foot of the fader: its value is at the top */
 .dmx-pb-fader.bo sc-fader { --fader-color:var(--err); }
 .dmx-pb-row .sc-row-t { font-size:15px; }
 .dmx-pb-num { flex:none; width:4.5ch; font:700 13px var(--mono); color:var(--text-dim); text-align:right; }
@@ -76,8 +78,10 @@ export function mount(el, ctx) {
   const rows = h('div', { class: 'sc-list' }, liveRow, h('div', { class: 'dmx-pb-fade' }, fadeBar), nextRow);
   const levelFader = h('sc-fader', { format: 'pct', label: t('playback.level'), default: '1' });
   const gmFader = h('sc-fader', { format: 'pct', label: t('playback.gm'), default: '1' });
-  const levelBox = h('div', { class: 'dmx-pb-fader' }, levelFader);
-  const gmBox = h('div', { class: 'dmx-pb-fader' }, gmFader);
+  const held = followHeld(ctx);
+  const levelHeld = held.badge(() => (target() != null ? [`dmx/cuelist/${target()}/level`] : []));
+  const levelBox = h('div', { class: 'dmx-pb-fader' }, levelFader, levelHeld.el);
+  const gmBox = h('div', { class: 'dmx-pb-fader' }, gmFader, held.badge(() => ['dmx/gm', 'dmx/blackout']).el);
   levelFader.addEventListener('input', (e) => target() != null && ctx.kv.write(`dmx/cuelist/${target()}/level`, e.detail.value, { latest: true }));
   gmFader.addEventListener('input', (e) => ctx.kv.write('dmx/gm', e.detail.value, { latest: true }));
   const takeRow = (row) => row.addEventListener('click', () => row.dataset.cue && target() != null && pb.take(target(), Number(row.dataset.cue)));
@@ -173,6 +177,7 @@ export function mount(el, ctx) {
     empty.replaceChildren();
     levelBox.hidden = false;
     levelFader.value = model.live.level.get(cl) ?? 1;
+    levelHeld.update();
     const cues = cuesOf(model, cl);
     const cur = currentOf(model, cl);
     const next = nextCueId(model, cl);

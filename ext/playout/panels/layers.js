@@ -19,6 +19,7 @@ import { mediaElapsed, mediaKindOfFile, mediaLimit, mediaTitle } from '@studio/m
 import { formatLength, formatRunningTime } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
+import { followHeld } from '@studio/held';
 import { dbToFader, faderToDb, formatDb } from '../audio.js';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
@@ -108,6 +109,7 @@ export function mount(container, ctx) {
   const { clearSelection, selectLayer: selectShared, selection } = playoutSelection(ctx); // the layout's selection
   const { h, iconEl, rafThrottle } = ctx.ui;
   const { t } = ctx;
+  const held = followHeld(ctx);
   const cx = ctx.ui.cx;
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
@@ -190,7 +192,7 @@ export function mount(container, ctx) {
       {
         id: 'on',
         title: t('schemas.layer.on'),
-        width: '76px',
+        width: '88px',
         value: (r) => r.on,
         cell: (r) => onCell(r),
         version: (r) => String(r.on),
@@ -213,7 +215,7 @@ export function mount(container, ctx) {
       {
         id: 'volume',
         title: t('schemas.layer.volume'),
-        width: 'calc(68px + max(20px, var(--target)))',
+        width: 'calc(82px + max(20px, var(--target)))',
         value: (r) => r.volume,
         cell: (r) => volumeCell(r),
         version: () => 'volume',
@@ -359,7 +361,7 @@ export function mount(container, ctx) {
     const toggle = h('sc-toggle', { 'data-layer-on': '', title: t('schemas.layer.on.description') }, t('layers.on'));
     toggle.checked = r.on;
     toggle.addEventListener('change', (e) => write(layerKey(r.n, 'on'), !!e.detail.checked));
-    return toggle;
+    return h('span', { class: 'pl-on' }, toggle, held.badge(() => [layerKey(r.n, 'on')]).el);
   }
 
   function blendCell(r) {
@@ -434,7 +436,7 @@ export function mount(container, ctx) {
     });
     knob.addEventListener('change', () => setTimeout(syncVolumes, 350)); // what others wrote meanwhile
     volumeRefs.set(n, { knob, db });
-    return h('div', { class: 'pl-vol' }, knob, db);
+    return h('div', { class: 'pl-vol' }, knob, db, held.badge(() => [layerKey(n, 'volume'), layerKey(n, 'mute')]).el);
   }
 
   /** Update only the live transport internals, so a seek drag survives the KV echoes. */

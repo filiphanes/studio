@@ -837,6 +837,7 @@ static void remove_key_cascade(const char *key)
     if (!e) return;
     kv_delete_own(key);
     kv_forget(key);
+    holds_hand(key);
 }
 
 static void unapply(const rkey_t *k, const char *key)
@@ -932,6 +933,10 @@ int rec_put(const char *key, const char *raw, uint64_t rev)
     kv_note_rev(rev);
     entry_t *e = kv_find(key);
     if (e && rev && rev <= e->rev) return 0;                 /* stale or repeated */
+    if (!strncmp(key, "held/", 5)) {                         /* holds_restore reads it */
+        kv_set(key, yyjson_read(raw, strlen(raw), 0), rev);
+        return 0;
+    }
     prop_t p = schema_prop(key);
     if (!p.schema) return 0;                                 /* not ours to apply */
     rkey_t k = parse_key(key);
@@ -1014,6 +1019,25 @@ static int write_impl(const char *key, const char *json, int check, char **writt
     if (written) *written = text;
     else free(text);
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
+    holds_hand(key);
+    return 0;
+}
+
+int rec_hold(const char *key, const char *json, int moving, int put, char *err, size_t errcap)
+{
+    rkey_t k = parse_key(key);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    if (!doc) { snprintf(err, errcap, "%s: not JSON", key); return -1; }
+    begin();
+    apply_live(&k, yyjson_doc_get_root(doc), moving && k.k != K_CL_CURRENT);
+    if (g_failed) {
+        snprintf(err, errcap, "%s: %s", key, g_err);
+        yyjson_doc_free(doc);
+        return -1;
+    }
+    if (!put) { yyjson_doc_free(doc); return 0; }
+    kv_set(key, doc, kv_put_own(key, json));
+    if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
     return 0;
 }
 
@@ -1032,6 +1056,7 @@ uint64_t rec_remove(const char *key)
     begin();
     unapply(&k, key);
     if (k.k == K_CL_CURRENT) rec_publish_live(k.id, 0);
+    holds_hand(key);
     return rev;
 }
 
@@ -1156,6 +1181,7 @@ void rec_on_current(void *opaque, dmx_id_t cl, float cue)
     kv_set(k2, yyjson_read(json, strlen(json), 0), rev);
     note_take(cl, cue);
     rec_publish_live(cl, 0);
+    holds_hand(k2);
 }
 
 static void reapply_live(entry_t *e, void *arg)
@@ -1214,6 +1240,7 @@ static void effects_frame(double now)
         snprintf(json, sizeof json, "%.6g", (double)level);
         uint64_t rev = kv_put_own(key, json);
         kv_set(key, yyjson_read(json, strlen(json), 0), rev);
+        holds_hand(key);
     }
 
     static struct { dmx_effect_run_t run; double at; } last[CAP_EFFECTS];

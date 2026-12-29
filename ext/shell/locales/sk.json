@@ -71,5 +71,21 @@
   "channels.none": "Žiadne kanály",
   "channels.noneHint": "Kanály pridávajú rozšírenia: programy playoutu, prehrávače médií, renderery grafiky, okná displejov.",
   "channels.noMatch": "Filtru nezodpovedá žiadny kanál",
-  "channels.openOutput": "Otvoriť {page} na novej karte"
+  "channels.openOutput": "Otvoriť {page} na novej karte",
+  "panels.library": "Knižnica",
+  "panels.library.description": "Všetko, čo sa dá zobraziť alebo prehrať: grafika OGraf, médiá a piesne, v priečinkoch a s jedným hľadaním vo všetkom",
+  "library.search": "Hľadať v knižnici…",
+  "library.path": "Cesta k priečinku",
+  "library.empty": "Zatiaľ tu nič nie je.",
+  "library.noMatches": "Nič sa nenašlo.",
+  "library.searching": "Hľadám…",
+  "library.retry": "Skúsiť znova",
+  "library.failed": "{library}: {error}",
+  "library.useTip": "Dvojklik: {what}",
+  "library.rename": "Premenovať",
+  "library.refresh": "Vyhľadať nové súbory",
+  "library.rows": "Zobraziť ako riadky",
+  "library.cards": "Zobraziť ako karty",
+  "commands.searchLibrary": "Hľadať v knižnici",
+  "commands.searchLibrary.description": "Presunie kurzor do hľadania v paneli Knižnica"
 }

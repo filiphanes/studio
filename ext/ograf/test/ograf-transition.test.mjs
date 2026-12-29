@@ -157,6 +157,17 @@ test('a media graphic crossfades from one file to the next', { skip: !CHROME && 
     await take('/clip.webm', { style: 'fade', duration: 200 });
     await settled();
     await until(() => page.eval(`Math.abs(graphic.mediaEl().volume - 0.4) < 0.01`), { what: 'the volume that was set' });
+    // Only one of its tracks, while it plays on.
+    const stream = (value) => page.eval(`window.clip = graphic.mediaEl(); graphic.updateAction({ data: { fileStream: ${JSON.stringify(value)} } }).then(() => {})`);
+    const now = () => page.eval(`({ same: clip === graphic.mediaEl() && !clip.paused, volume: clip.volume, seen: getComputedStyle(clip).visibility === 'visible' })`);
+    await stream('audio');
+    assert.deepEqual(await now(), { same: true, volume: 0.4, seen: false }, 'the sound alone');
+    await stream('video');
+    assert.deepEqual(await now(), { same: true, volume: 0, seen: true }, 'the picture alone');
+    await take('/ff0000-800x400.svg');
+    await stream('audio');
+    await until(async () => (await colors())[0][0] > 200, { what: 'an image, which has no sound to play alone' });
+    await stream(null);
   });
   assert.deepEqual(page.errors(), []);
 });

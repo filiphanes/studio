@@ -270,7 +270,7 @@ test('panels: the Bible verses write parameters', { timeout: 90_000, skip: (!CHR
   await running(bus, 'media');
   await bus.kv.put('media/program/file', '/files/ograf/media/clip.webm');
   await until(async () => (await bus.kv.fetch('media/program/live'))?.file === '/files/ograf/media/clip.webm', { what: 'the media clip on air' });
-  await page.navigate(`${base}/panel.html?panel=media/media`);
+  await page.navigate(`${base}/panel.html?panel=media/player`);
   await until(() => page.eval(`!!document.querySelector('.md-play')`), { what: 'the media transport' });
   await page.eval(`document.querySelector('.md-play').focus()`);
   await page.key('k', 'KeyK', 75);

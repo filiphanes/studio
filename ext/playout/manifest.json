@@ -301,7 +301,7 @@
     "playout/*/layer/*/mix": {
       "type": "number",
       "titleKey": "schemas.layer.mix",
-      "x-ui": { "unit": "%", "factor": 100 },
+      "x-ui": { "unit": "%", "factor": 100, "live": false },
       "descriptionKey": "schemas.layer.mix.description",
       "minimum": 0,
       "maximum": 1,
@@ -313,6 +313,7 @@
     },
     "playout/*/layer/*/position": {
       "type": "number",
+      "x-ui": { "live": false },
       "titleKey": "schemas.layer.position",
       "descriptionKey": "schemas.layer.position.description",
       "minimum": 0
@@ -343,8 +344,11 @@
     },
     "playout/*/layer/*/on": {
       "type": "boolean",
+      "default": true,
+      "x-ui": { "order": -1 },
       "titleKey": "schemas.layer.on",
-      "descriptionKey": "schemas.layer.on.description"
+      "descriptionKey": "schemas.layer.on.description",
+      "hold": true
     },
     "playout/*/layer/*/fade": {
       "$ref": "#/$defs/timing",
@@ -726,16 +730,19 @@
       "titleKey": "schemas.layer.volume",
       "descriptionKey": "schemas.volume.description",
       "maximum": 12,
-      "default": 0
+      "default": 0,
+      "hold": { "mix": "fader" }
     },
     "playout/*/layer/*/mute": {
       "type": "boolean",
       "titleKey": "schemas.layer.mute",
       "descriptionKey": "schemas.layer.mute.description",
-      "default": false
+      "default": false,
+      "hold": true
     },
     "playout/*/layer/*/label": {
       "type": "string",
+      "x-ui": { "order": -1 },
       "undo": true,
       "titleKey": "schemas.layer.label",
       "maxLength": 80
@@ -934,13 +941,15 @@
       "titleKey": "schemas.master",
       "descriptionKey": "schemas.volume.description",
       "maximum": 12,
-      "default": 0
+      "default": 0,
+      "hold": { "mix": "fader" }
     },
     "playout/*/masterMute": {
       "type": "boolean",
       "titleKey": "schemas.masterMute",
       "descriptionKey": "schemas.masterMute.description",
-      "default": false
+      "default": false,
+      "hold": true
     },
     "playout/*/masterProcessor": {
       "type": "object",
@@ -1386,6 +1395,7 @@
     },
     "playout/*/output/*/on": {
       "type": "boolean",
+      "x-ui": { "confirm": false },
       "titleKey": "schemas.output.on",
       "descriptionKey": "schemas.output.on.description"
     },
@@ -1479,6 +1489,7 @@
             "color",
             "text",
             "stream",
+            "aes67",
             "device",
             "decklink",
             "page",
@@ -1490,6 +1501,7 @@
               "color": "kind.color",
               "text": "kind.text",
               "stream": "kind.stream",
+              "aes67": "kind.aes67",
               "device": "kind.device",
               "decklink": "kind.decklink",
               "page": "kind.page",
@@ -1538,12 +1550,17 @@
           "titleKey": "schemas.latency",
           "minimum": 0,
           "x-ui": {
-            "visibleWhen": {
-              "kind": "stream",
-              "uri": {
-                "pattern": "^(?!ndi:)"
+            "visibleWhen": [
+              {
+                "kind": "aes67"
+              },
+              {
+                "kind": "stream",
+                "uri": {
+                  "pattern": "^(?!ndi:)"
+                }
               }
-            }
+            ]
           }
         },
         "passphrase": {
@@ -1617,6 +1634,91 @@
               "uri": {
                 "pattern": "^ndi:"
               }
+            }
+          }
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 15,
+          "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$",
+          "default": "239.69.1.1",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 5004,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "L16",
+            "L24"
+          ],
+          "default": "L24",
+          "x-ui": {
+            "labels": {
+              "L16": "aes67.encoding.l16",
+              "L24": "aes67.encoding.l24"
+            },
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "default": 2,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "sampleRate": {
+          "type": "integer",
+          "enum": [
+            44100,
+            48000,
+            96000
+          ],
+          "default": 48000,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "payload": {
+          "type": "integer",
+          "minimum": 96,
+          "maximum": 127,
+          "default": 96,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
+            }
+          }
+        },
+        "multicastIface": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_.:,-]*$",
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "aes67"
             }
           }
         },
@@ -2552,6 +2654,7 @@
       ],
       "scope": "panel",
       "input": {
+        "x-ui": { "for": "playout/{channel}/layer/{layer}", "icon": "play", "order": 1 },
         "type": "object",
         "titleKey": "schemas.layerArg",
         "properties": {
@@ -2583,12 +2686,14 @@
       ],
       "scope": "panel",
       "input": {
+        "x-ui": { "for": "playout/{channel}/layer/{layer}", "order": 2 },
         "$ref": "#/$defs/layerArg"
       }
     },
     "stop": {
       "idempotent": true,
       "input": {
+        "x-ui": { "for": "playout/{channel}/layer/{layer}", "icon": "stop", "order": 3 },
         "$ref": "#/$defs/layerArg"
       }
     },
@@ -2600,6 +2705,7 @@
     "clear": {
       "idempotent": true,
       "input": {
+        "x-ui": { "for": "playout/{channel}/layer/{layer}", "icon": "trash", "confirm": true, "order": 4 },
         "$ref": "#/$defs/layerArg",
         "type": [
           "object",
@@ -2666,6 +2772,7 @@
     "stopOutputs": {
       "idempotent": true,
       "input": {
+        "x-ui": { "for": "channel/playout/{channel}", "icon": "stop", "confirm": true, "order": 2 },
         "type": [
           "object",
           "null"
@@ -2689,6 +2796,7 @@
     },
     "stinger": {
       "input": {
+        "x-ui": { "for": "channel/playout/{channel}", "icon": "play", "order": 1 },
         "type": [
           "object",
           "null"

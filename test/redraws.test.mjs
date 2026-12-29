@@ -57,21 +57,21 @@ test('rundown: GO restyles the rows, it does not draw them again', { timeout: 60
   assert.deepEqual(page.errors(), []);
 });
 
-test('songs: typing a search draws the results once at most', { timeout: 60_000, skip }, async (t) => {
+test('library: typing a search draws the results once at most', { timeout: 60_000, skip }, async (t) => {
   const { page } = await startStation(t, {
     prefix: 'studio-redraw-songs-',
-    layout: 'panel.html?panel=lyrics/songs',
+    layout: 'panel.html?panel=shell/library&source=lyrics/songs',
     ready: async (b) => {
       await running('lyrics')(b);
       for (let i = 0; i < 10; i++) await b.request('lyrics/@upload', { folder: '', name: `song ${i}.txt`, text: 'Amazing grace' });
     },
   });
-  const rows = `document.querySelectorAll('.lyr-song').length`;
+  const rows = `document.querySelectorAll('.lib-item').length`;
   await until(async () => (await page.eval(rows)) === 10, { what: 'the songs' });
   await wait(500);
   const type = (text) => page.eval(`(() => { const i = document.querySelector('input[type=search]'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await type('a');
-  await until(() => page.eval(`document.querySelectorAll('.lyr-snip').length === 10`), { what: 'the results' });
+  await until(() => page.eval(`[...document.querySelectorAll('.lib-snip')].filter((x) => !x.hidden).length === 10`), { what: 'the results' });
   await wait(300);
   // In the page, so that the letters come faster than the search waits.
   const letters = `(async () => {
@@ -82,12 +82,12 @@ test('songs: typing a search draws the results once at most', { timeout: 60_000,
       await new Promise((r) => setTimeout(r, 10));
     }
   })()`;
-  const typed = await drawn(page, '.lyr-song', () => page.eval(letters));
+  const typed = await drawn(page, '.lib-item', () => page.eval(letters));
   assert.ok(typed <= 10, `five letters, at most one answer drawn (${typed} rows)`);
   await type('');
-  await until(() => page.eval(`!document.querySelector('.lyr-snip')`), { what: 'the folder again' });
+  await until(() => page.eval(`![...document.querySelectorAll('.lib-snip')].some((x) => !x.hidden)`), { what: 'the folder again' });
   await wait(300);
-  assert.equal(await drawn(page, '.lyr-song', () => otherTexts(page)), 0, "another extension's texts");
+  assert.equal(await drawn(page, '.lib-item', () => otherTexts(page)), 0, "another extension's texts");
   assert.deepEqual(page.errors(), []);
 });
 

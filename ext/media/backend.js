@@ -5,11 +5,12 @@
  * Keys and playback semantics: ext/media/README.md.
  */
 import { fail } from '@studio/codes';
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
+import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, MEDIA_STREAMS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
 import { idFrom } from '@studio/keyexpr';
 import { clamp, fold, hubNow } from '@studio/util';
+import { attachOnline } from './online-backend.js';
 
-const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'volume', 'speed', 'in', 'out', 'duration'];
+const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'stream', 'volume', 'speed', 'in', 'out', 'duration'];
 
 /** How long a listing of the media store answers searches (a change of the store drops it sooner). */
 const LIBRARY_MS = 10_000;
@@ -68,6 +69,10 @@ export async function activate(ctx) {
   // current position and re-anchor startedAt; a speed change only shifts the origin. Players and the
   // progress bar compute the same value, with no feedback reports and no echo.
   const begin = (patch = {}) => ({ ...patch, startedAt: now() });
+  // What starts to play does so a moment from now, the same one for every page: each has the clip ready on its frame by
+  // then (public/media-follower.js). Until then the playhead stands at `position`.
+  const START_DELAY = clamp(num(config.startDelayMs, 150), 0, 2000);
+  const start = (patch = {}) => ({ ...patch, startedAt: now() + START_DELAY });
   const hold = (p, patch = {}) => begin({ position: mediaElapsed(p.live, now()), ...patch });
   const needFile = (p) => {
     if (!p.live?.file) throw fail('invalid', 'choose a media file');
@@ -76,9 +81,9 @@ export async function activate(ctx) {
     needFile(p);
     // A finished item rests at its out point: Play starts it again from the trim-in, as the media
     // graphics do at the end of a video.
-    if (mediaEnded(p.live, now())) return p.update(begin({ position: Math.max(0, num(p.live.start)), blank: false, paused: false }));
+    if (mediaEnded(p.live, now())) return p.update(start({ position: Math.max(0, num(p.live.start)), blank: false, paused: false }));
     if (!p.live.blank && !p.live.paused) return; // already running on the same origin
-    p.update(hold(p, { blank: false, paused: false }));
+    p.update(start({ position: mediaElapsed(p.live, now()), blank: false, paused: false }));
   };
 
   // The file a `take` is putting on a channel and the way into it: the write of the file itself carries only the address.
@@ -94,7 +99,7 @@ export async function activate(ctx) {
       if (!itemKind) throw fail('invalid', `unknown media type: ${file}`);
       const way = ways.get(id);
       ways.delete(id);
-      p.update(begin({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, transition: way?.file === file ? way.transition : null }));
+      p.update((itemKind === 'image' ? begin : start)({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, transition: way?.file === file ? way.transition : null }));
     },
     paused(p, value) {
       if (!value) return play(p);
@@ -108,10 +113,15 @@ export async function activate(ctx) {
       p.update(hold(p, { blank: true, paused: false }));
     },
     position(p, value) {
-      p.update(begin({ position: Math.max(0, num(value)) }));
+      p.update((p.live?.blank || p.live?.paused ? begin : start)({ position: Math.max(0, num(value)) }));
     },
     loop(p, value) {
       p.update({ loop: !!value });
+    },
+    stream(p, value) {
+      const stream = value ?? MEDIA_DEFAULTS.stream;
+      if (!MEDIA_STREAMS.includes(stream)) throw fail('invalid', `stream is one of ${MEDIA_STREAMS.join(', ')}`);
+      p.update({ stream });
     },
     volume(p, value) {
       p.update({ volume: clamp(num(value, 100), 0, 100) });
@@ -126,7 +136,7 @@ export async function activate(ctx) {
       const origin = Number(l.startedAt);
       const base = Math.max(0, num(l.position));
       const advanced = l.blank || l.paused || !Number.isFinite(origin) || origin <= 0 ? 0 : Math.max(0, mediaElapsed(l, t) - base);
-      p.update({ speed: next, startedAt: t - (advanced * 1000) / next });
+      p.update({ speed: next, startedAt: origin > t ? origin : t - (advanced * 1000) / next });
     },
     // Trim points do not move the origin. In and out are separate parameters (a panel writes both when a
     // marker moves); an out point at or before the in point simply means "no out point" (mediaLimit).
@@ -257,6 +267,11 @@ export async function activate(ctx) {
     };
   });
 
+  const online = await attachOnline(ctx);
   await params.start(); // brings up the channels
+  await online.afterStart();
   log(`media channels: ${[...channels.values()].map((c) => c.name).join(', ') || 'none'}`);
+  return async () => {
+    await online.cleanup();
+  };
 }

@@ -28,6 +28,7 @@
 //! there `main` runs the NSApplication event loop and the engine runs on a thread of its own, which ends the
 //! process when the engine is done. Elsewhere the engine runs on the main thread.
 
+mod audio;
 mod capture;
 mod channel;
 mod clock;
@@ -479,6 +480,8 @@ async fn engine_main() -> anyhow::Result<()> {
             .await
             .context("a spec watch ended before its replay")?;
     }
+    // Before the engine's first write: a hub without its token yet may not store it (kv::follow_hub).
+    let hub = kv::hub_token(&bus).await;
     // The desired state is the engine's to write: other clients ask on set/gst/** (kv::serve_set), and the
     // spec watches above apply what it writes. A controller's request counts only from its leader (fence.rs).
     tokio::spawn({
@@ -541,7 +544,7 @@ async fn engine_main() -> anyhow::Result<()> {
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
-    tokio::spawn(kv::follow_hub(bus.clone()));
+    tokio::spawn(kv::follow_hub(bus.clone(), hub));
 
     let (devices_tx, devices_rx) = mpsc::unbounded_channel();
     devices::spawn(devices_tx);

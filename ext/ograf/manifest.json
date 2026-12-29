@@ -2,16 +2,19 @@
   "id": "ograf",
   "name": "OGraf Graphics",
   "version": "1.0.0",
-  "description": "EBU OGraf graphics server: layered renderers, the standard OGraf Server API at /ograf/v1, a graphics browser with thumbnails, sources with exclusive layer numbers, an inspector whose fields take values from lyrics, the Bible and media channels, and a compositor.",
+  "description": "EBU OGraf graphics server: layered renderers, the standard OGraf Server API at /ograf/v1, the graphics and presets of the Library with thumbnails, sources with exclusive layer numbers, an inspector whose fields take values from lyrics, the Bible and media channels, and a compositor.",
   "files": { "managed": ["media"], "library": ["graphics", "paper-shaders", "media", "presets", "!media/recordings"] },
   "i18n": {
     "sk": {
       "name": "OGraf grafika",
-      "description": "Server grafiky podľa štandardu EBU OGraf: vrstvené renderery, štandardné OGraf Server API na /ograf/v1, prehliadač grafík s náhľadmi, zdroje s exkluzívnymi číslami vrstiev, inšpektor, ktorého polia prijímajú hodnoty z textov piesní, Biblie a mediálnych kanálov a kompozítor."
+      "description": "Server grafiky podľa štandardu EBU OGraf: vrstvené renderery, štandardné OGraf Server API na /ograf/v1, grafiky a predvoľby v Knižnici s náhľadmi, zdroje s exkluzívnymi číslami vrstiev, inšpektor, ktorého polia prijímajú hodnoty z textov piesní, Biblie a mediálnych kanálov a kompozítor."
     }
   },
   "author": "Studio",
   "contributes": {
+    "shell.library": {
+      "ograf": { "icon": "grid", "module": "library-ograf.js", "order": 10 }
+    },
     "rundown.cue": {
       "graphic": {
         "icon": "grid",
@@ -31,7 +34,8 @@
         "running": {
           "on": "ograf/{channel}/{source}/playing",
           "content": "ograf/{channel}/{source}/state#instanceId",
-          "stop": { "address": "ograf/{channel}/{source}/playing", "value": false }
+          "stop": { "address": "ograf/{channel}/{source}/playing", "value": false },
+          "next": { "address": "ograf/@command/nextStep", "value": { "channel": "{channel}", "key": "{source}" }, "more": "ograf/{channel}/{source}/state#more" }
         },
         "targets": {
           "source": {
@@ -156,6 +160,7 @@
     },
     "ograf/*/*/visible": {
       "type": "boolean",
+      "default": true,
       "titleKey": "schemas.source.visible"
     },
     "ograf/*/*/label": {
@@ -227,6 +232,19 @@
         }
       }
     },
+    "ograf/*/*/data/fileStream": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "video",
+        "audio",
+        null
+      ],
+      "titleKey": "schemas.source.fileStream",
+      "descriptionKey": "schemas.source.fileStream.description"
+    },
     "ograf/*/*/link/*": {
       "type": "string",
       "minLength": 1,
@@ -263,6 +281,9 @@
             "number",
             "null"
           ]
+        },
+        "more": {
+          "type": "boolean"
         },
         "stepAt": {
           "type": [
@@ -366,6 +387,7 @@
     "stopAll": {
       "idempotent": true,
       "input": {
+        "x-ui": { "for": "channel/ograf/{channel}", "icon": "stop", "confirm": true, "order": 1 },
         "type": [
           "object",
           "string",
@@ -393,6 +415,7 @@
     "clearAll": {
       "idempotent": true,
       "input": {
+        "x-ui": { "for": "channel/ograf/{channel}", "icon": "trash", "confirm": true, "order": 2 },
         "type": [
           "object",
           "string",
@@ -453,6 +476,7 @@
     },
     "nextStep": {
       "input": {
+        "x-ui": { "for": "ograf/{channel}/{key}", "icon": "chevronRight", "order": 2 },
         "type": "object",
         "properties": {
           "channel": {
@@ -484,6 +508,7 @@
     },
     "prevStep": {
       "input": {
+        "x-ui": { "for": "ograf/{channel}/{key}", "icon": "chevronLeft", "order": 1 },
         "type": "object",
         "properties": {
           "channel": {

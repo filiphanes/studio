@@ -165,6 +165,8 @@ export async function activate({ params, commands, createPresenter }) {
   - `get(key)` is the last value of any key under the extension's id, and `entries(prefix)` the keys under a prefix as
     `[[key, value]]`. They hold the stored values once `start()` has replayed them, which the host does after `activate()`
     returns: inside `activate`, read a stored value with `kv.fetch`, or call `params.start()` first.
+  - `heard(key, value)` is for an owner that queues what its device reports: called when the report arrives, it lets a hand on the device
+    win at once over what holds the key ([Values that can be held](#values-that-can-be-held)).
   - `lanes((key) => <device>)`, before `start()`: requests then wait only for others of their lane, so a device that does not
     answer holds up no other (audio's desks).
 - **What the host does with a request** on `set/<id>/**`, once `activate()` is done ([MESH.md](MESH.md) "Rule 1"): it holds one
@@ -177,6 +179,10 @@ export async function activate({ params, commands, createPresenter }) {
   brings one up or down (`undefined`: it is removed), one change at a time and the stored ones first; it refuses a change by throwing (OGraf
   refuses to remove a renderer that still has sources). `params.seedChannels({ <name>: record })`, before `start()`, is what to begin
   with when there is none. Removing a channel also deletes its parameters `<id>/<name>/…`; a refused removal keeps them.
+- **`playbacks`** holds values of any extension for as long as something lasts ([MESH.md](MESH.md) "Held values"):
+  `start(id, { name, band, fadeIn?, fadeOut?, in?, then: [{ to, value }] })` writes `playback/<ext>/<id>` (`startedAt` is now unless given),
+  `release(id, { fadeOut? })` lets go, and the record is gone when the fade is over. `get(id)`, `entries()` and `on((id, record) => …)`
+  read them. They are kept over a restart: release then what no longer has a reason.
 - **`commands.registerAll({ <id>: run })`** serves the commands the manifest declares until the backend stops. `run(arg)` changes
   parameters; its result is the reply when the manifest declares an `output` for the command, otherwise the reply is `null`.
 - **`events.emit(name, fields)`**, `events.warn(name, message | Error, fields)` and `events.error(…)`.
@@ -210,8 +216,8 @@ keys, and an extension can override one by defining the same key.
 An extension imports what it shares with the hub by name, never by the path of a file in the hub:
 
 - **`@studio/<name>`**, in panels and in Node.js backends alike: the modules in [importmap.json](../public/importmap.json). Those
-  without a browser in them work in a backend: `agent-records`, `codes`, `files`, `keyexpr`, `link`, `link-rule`, `m3u`,
-  `media-channel`, `payload`, `revision`, `rundown-format`, `schema-registry`, `sequence`, `util`, `zenoh`.
+  without a browser in them work in a backend: `agent-records`, `codes`, `files`, `formula`, `keyexpr`, `levels`, `link`, `link-rule`, `m3u`,
+  `media-channel`, `payload`, `playback`, `revision`, `rule`, `rundown-format`, `schema-registry`, `sequence`, `util`, `zenoh`.
 - **`@studio/node/<name>`**, in backends only: `ext-http` (HTTP endpoints), `files` (paths inside a folder), `osc` (OSC packets),
   `pace` (rate limits), `values` (patches); and for the tests of a backend `params`, `commands` and `zenoh`, which its `ctx` gives
   it when it runs.
@@ -249,7 +255,7 @@ renders forms from it instead of raw JSON:
 
 - **Properties** are KV keys by key expression (`*`, `**`): a parameter clients change (with a request the backend answers), or
   with `readOnly: true` a read-only property the backend derives. An extension describes only its own keys: under `<id>/`,
-  `config/<id>/` and `channel/<id>/`. The hub ignores others, with a warning.
+  `config/<id>/`, `channel/<id>/` and `playback/<id>/`. The hub ignores others, with a warning.
 - **Commands** are what the backend serves on `<ext>/@command/<id>`. `input` is the argument's schema: it is coerced, and an
   invalid argument fails with `invalid` before the handler runs. `output` is the reply's schema, `keys`/`scope` the default
   shortcut, `safe`/`idempotent` say what running it twice does. Any command can be scheduled with `startAt=<show ms>` or only
@@ -259,8 +265,8 @@ renders forms from it instead of raw JSON:
 
 **The supported schema subset** is `type`, `enum`, `const`, `default`, `minimum`/`maximum`, `minLength`/`maxLength`, `pattern`,
 `items`, `minItems`/`maxItems`, `properties`, `required`, `additionalProperties`, `$defs`/`$ref` (at the manifest's top level or
-inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state/`) and `undo`
-(`true`: see [Undo](#undo)).
+inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the extension's own keys out of `data/state/`), `undo`
+(`true`: see [Undo](#undo)) and `hold` ([Values that can be held](#values-that-can-be-held)).
 
 - **Titles:** `titleKey`/`descriptionKey` resolve in the extension's catalog (literal `title`/`description` stay for third-party
   GDD graphics). A property that leaves them out gets `schemas.<base>.<property>` (the base is the address without the extension
@@ -291,13 +297,50 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 | `suggest` | `"<ext>/@<op>"`: the field autocompletes from the value's owner, `{ q, limit, address? }` → `{ items: [{ value, label?, hint?, title?, icon? }] }`. `q` is empty for an empty field, which may offer what there is; `address` is the key the value is for, when the form knows it. A key pattern instead (`"channel/media/*"`) offers the records that exist, by their `name` |
 | `pick` | what `suggest` takes, where only a result will do: typing is only a search. The value changes when a result is picked or a full path (with a `pattern`: a text it accepts) is entered, and leaving the field brings the old one back. Use `suggest` where any typed name is a value, such as an audio scene. A DMX record names another by its number the same way (`"dmx/fixture/*"`), and its forms offer those |
 | `remote` | the owner answers `<ext>/@schema { address, actions }` for this dynamic address: `{ schema, root?, dependsOn? }`, and for a value that brings its own fields, such as a graphic, `fields: [{ address, value?, schema? }]` that a cue may set beside it, with `actionsPrefix`, the addresses that belong to the value and go with it |
+| `live`, `confirm` | on a [live parameter](#live-controls): `false` keeps it out of the live controls (a playhead, a measured length); the value of a switch that takes a second click (`false` on what puts an output off) |
+| `for`, `icon`, `confirm`, `order` | on the `input` of a command: the object it is a button of ([Live controls](#live-controls)) |
 | `link` | on a read-only record: `true` for a field another extension may follow, `"visible"` for the value a `$visible` link reads ([Source links](#source-links)) |
 
 **Live parameters** are single values with keys of their own beside a record, for what changes at fader speed:
 `dmx/group/*/master` beside `dmx/group/*`. `parametersOf(key)` in `@studio/schemas` gives those of a record as one form schema,
-so an Inspector shows them with `recordForm` and a table with `schemaEditor(…, { knob: true })`, a knob for a number of a
-declared range, and neither names them. Every control may be told the live value as often as it changes: it waits while it is held or
+so an Inspector shows them with its [live controls](#live-controls) and a table with `schemaEditor(…, { knob: true })`, a knob for a
+number of a declared range, and neither names them. Every control may be told the live value as often as it changes: it waits while it is held or
 typed into.
+
+#### Live controls
+
+What operates an object stands above its settings in the Inspector, and comes from the manifest: a button for every command that is
+for the object, a switch for every live parameter that is a boolean, and a form of its other live parameters. The live parameters of
+a channel record `channel/<ext>/<id>` are those under `<ext>/<id>/`.
+
+A command says what it is for on its `input`, with its arguments in the place of the key's parts:
+
+```jsonc
+"commands": {
+  "clear": { "input": { "$ref": "#/$defs/layerArg", "x-ui": { "for": "playout/{channel}/layer/{layer}", "icon": "trash", "confirm": true, "order": 4 } } }
+}
+```
+
+- The button sends the request to the backend with those arguments, so it acts on the object in the Inspector and not on what a panel has
+  selected. A command that requires any other argument gets no button.
+- `confirm: true` asks for a second click. `commands.<id>.short` in the catalog is a shorter text for the button; the title is then its tooltip.
+- An object that the generic Inspector edits needs nothing more. An editor of the extension's own puts
+  `liveControls(ctx, key, { shows })` of `@studio/live-controls` where it wants them: `{ el, update, dispose }`, or `null` when the manifest
+  declares nothing for the key. `shows(name)` leaves out a value (`loop`) or a command (`playout.stinger`) that has no use now, and
+  `update()` asks it again.
+
+#### Values that can be held
+
+`"hold": true` on a property lets a cue or a rule hold it: the value goes there with a fade, and what was there comes back
+([MESH.md](MESH.md) "Held values"). It is for what an operator would otherwise put back by hand (a level, a mute, a blackout), not for
+content (a file, a song), which is replaced. The SDK does all of it. Every step of a fade comes to the handlers of `ctx.params.on` like
+a set request, up to 25 times a second.
+
+- `{ "mix": "fader" }` is for a level in dB, which then fades along a fader's travel; `{ "mix": "switch" }` for a number with nothing in
+  between, such as that of a cue. Any other number fades in a straight line, and what is no number switches.
+- **In a panel**, `followHeld(ctx)` of `@studio/held` says what holds a key: `badge(() => [key])` is a mark for the corner of a control, there
+  while something does, with a menu to give the value back, keep it, or end what holds it. `mark(el, key)` does it for a button of a header. The field menu of an
+  Inspector has the same, and the live parameters of a table of records and of the live controls have the mark by themselves.
 
 The same schemas serve the Inspector, the Rundown's cue editor and the tables. The Tree panel copies the key of any value, or
 the `"<key>#<path>"` link of a field, from its context menu. The form itself is described at the top of
@@ -537,7 +580,9 @@ files?, match?, order? }`:
   (`<key>#<path>`) to whether it is on and what is there; `stop` is the action that ends it; `clock` the live record of a clip
   (`file`, `position`, `startedAt`, `duration`, `paused`…, as `public/media-channel.js` reads it) and `pause` the address that pauses
   it while it is `true`. A cue with such an item runs, red in the list, until its content is off, hidden or replaced. An item without
-  `running` is over at once.
+  `running` is over at once, unless the cue holds its value ([Values that can be held](#values-that-can-be-held)).
+  - `next` is for content with steps: `{ address, value?, more? }`, what takes it one step on, and a link to whether there is another step.
+    The Rundown's NEXT sends it to what came on last. Content whose `more` is `false` is passed over; without `more` it always has one.
 - **`transition`** (`{ address?, value?, styles? }`) says that the item's content can come in by the cue's transition: the action's
   value gets `transition: { style, duration }` (ms); where the value cannot hold it, `address` and `value` are sent instead, with
   `{value}` standing for the value (a media channel's file: `media/@command/take`). `styles` maps fade, dip, slide and zoom to the
@@ -558,7 +603,7 @@ files?, match?, order? }`:
 - **`logic.learn`**: `{ key, except? }`. Messages of devices that an operator can point at by pressing or moving something: **Learn**
   in a Logic rule listens to the stream `key` (a key expression) and makes the address of what was played the rule's source. `except`
   lists key expressions inside it that are nobody's gesture or already act by themselves. OSC and MIDI offer what they receive.
-- **`media.playlists`**: `{ list, create, append, remove, event, ready }`. The playlist service the Media panel uses: the request
+- **`media.playlists`**: `{ list, create, append, remove, event, ready }`. The playlist service the Library's Media folder uses: the request
   keys that list playlist rundowns, make one, append a cue and remove one, the `event` bus key saying they changed, and the `ready`
   liveliness pattern of the provider. The Rundown offers it.
 - **`playout.sampler`**: `{ address, field?, on?, frames }`. The colors of parts of a channel's or an input's picture, or their
@@ -567,11 +612,14 @@ files?, match?, order? }`:
   Playout contributes its preview.
 - **`shell.inspector`**: `{ kinds: ["<ext>.<kind>", …], module }`. The Inspector mounts `module` (`ext/<id>/inspect-<what>.js`,
   `export function mount(el, ctx)`) while the layout's selection is one of those kinds. Without an editor, an item with an `address`
-  (and a `path`, for a field inside the value) gets the form of its schema, or its raw JSON or bytes: that is how the Tree panel edits any value.
+  (and a `path`, for a field inside the value) gets its [live controls](#live-controls) and the form of its schema, or its raw JSON or bytes: that is how the Tree panel edits any value.
 - **`shell.cueTarget`**: `{ request }`. A panel's "add to the rundown" (`ctx.ui.addCue(payload)`, the payload it drags) goes to a
   mounted Rundown panel when the page has one, else the shell requests `<request>` with the payload; the `key` of the new cue in the
   reply lets the page undo it. The Rundown declares
   `rundown/@add`, so songs, verses, graphics and media are added with no Rundown panel open.
+- **`shell.library`**: `{ icon, module, order?, onEnter? }`. A folder of the Library panel: what an operator can show or play from this
+  extension, and what a search finds of it. `module` is `ext/<id>/library-<what>.js`, see [The Library](#the-library). OGraf, Media
+  and Songs are folders; the online search of Media is one with `onEnter: true`: no folder, asked only when Enter is pressed.
 - **`shell.inUse`**: `{ module }`. Who uses a record that an undo is about to delete: `export async function usedBy(key, kv)` in `module`
   returns `[{ key, revision }]`, the records of this extension that name it (`kv.fetchEntries(pattern)` has both). One written after the record was
   made keeps it. Playout tells the layers that play an input, DMX what names a fixture or a group, the Rundown the cues that use anything.
@@ -609,10 +657,11 @@ Panels keep no module-level state: two instances of the same panel can be mounte
   this station's agent's, else the most alive one, with every live agent's in `agents`), with `onChange(fn)`. The shared offline
   message is `common.backendDown`.
 - `ui` (the shared kit), `van` (the shared VanJS instance), `presenter` (above), `toast`, `header` (see [Header API](#header-api)).
-- `selection`: the layout's selection (`get(of?)`, `set(item, beside?)`, `clear(of?)`, `on(fn)`); items are
+- `selection`: the layout's selection (`get(of?)`, `set(item, beside?)`, `note(item)`, `clear(of?)`, `on(fn)`); items are
   `{ kind: '<ext>.<kind>', channel?, id?, ids?, address?, path? }`. Shared by every panel of the layout and edited by the Inspector. `of` is an
   extension or a kind, each with its last item: `get('dmx.fixture')` while a cue is current. The browser tab keeps it over a reload, so a
-  panel starts with an item whose record may not have arrived yet: do not clear it for that.
+  panel starts with an item whose record may not have arrived yet: do not clear it for that. `note` remembers an item as the last of its kind
+  without selecting it: what a panel shows, for the panels beside it (the Player notes its channel, so the Library plays a file there).
 - `mountView(el, { extension, module }, arg)`: mount another extension's contributed module as a nested view (how the Inspector hosts
   editors); returns `{ ready, dispose() }`.
 - `openView(el, (el, ctx) => …)`: a part of your own panel that comes and goes as a whole, such as everything shown of one channel.
@@ -635,6 +684,51 @@ backend on air; turning it on picks up files saved from then on, and it stays on
 **Panels from elsewhere.** An extension that only offers a remote UI is a folder with a `manifest.json` whose panel `module` is an
 absolute URL (`"panels": [{ "id": "console", "module": "http://device.local/ui.js", "icon": "panel" }]`) and its catalogs; the shell
 imports the module from there like any other panel.
+
+### The Library
+
+The Library panel draws every item, handles every gesture (click, double-click, drag, keys, menu, rename in place) and searches all
+folders at once. The module of a [`shell.library`](#contributions) contribution only says what there is:
+
+```js
+export function mount(_el, ctx, library) {
+  library.provide({
+    list: async (path) => ({ entries: () => [...] }),     // a folder: '' or 'a/b'
+    search: async (query) => ({ entries: () => [...], note: '' }),
+    upload: { label: ctx.t('upload'), run: (files, path) => … },
+  });
+  ctx.addDisposer(ctx.files.onChange(library.changed));
+}
+```
+
+- **`library.provide(source)`** names what the folder can do. `list(path)` and `search(query)` return entries, or `{ entries, note?, title? }`,
+  or a promise of them; an error shows with a Retry (one with the code `offline` or `timeout` as "The backend is not responding").
+  Optional: `view: 'rows'` (it has no pictures, so never cards), `empty` (the text of an empty folder), `tools`
+  (`[{ icon, label, make?, run(anchor, path) }]`, header buttons; `make` ones stand in an empty folder too), `upload`
+  (`{ label, hint?, accept?, run(files, path) }`: a button, and files dropped on the panel), `refresh(path)` (before the ⟳ button asks again) and, with
+  `onEnter`, `offer(query)` (the text of the button that does what Enter does).
+- **`library.changed()`** asks again. **`library.redraw()`** draws the last answer once more: give `entries` as a function where a mark or a
+  label can change without the list. Items keep their element by `id`, so do not worry about the focus, a menu that is open or a player.
+
+An entry:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | unique in the folder. A folder has **`folder`** instead: the path a click opens |
+| `title`, `sub`, `snippet`, `tip`, `badge` (`{ icon?, text?, title? }`), `fault` | its texts; `fault` is red |
+| `thumb()`, `thumbKey`, or `icon` | its picture as an element, made again when `thumbKey` is another |
+| `mark` | `live` (on air, red) or `loaded` (taken off, still there; amber) |
+| `use` (`{ icon, label, disabled?, run }`) | the double-click, Enter and the first menu item |
+| `cue()` | its cue payload (`ctx.ui.cueDrag`): makes it draggable and gives it the + |
+| `drag(dataTransfer)` | more to put on a drag, for targets of the extension's own |
+| `select()` | it was selected: usually `ctx.selection.set(…)`, so the Inspector shows it |
+| `menu()` | more menu items: `{ icon, label, run(anchor) }`, `{ group }` or `'-'` |
+| `rename` (`{ value?, label?, save(name) }`), `remove` (`{ label, run }`) | rename in place (`save` may return the new id), and delete, which asks for a second click |
+| `actions` | buttons on the item: `{ id, icon?, sign?, label?, title, active?, disabled?, progress?, confirm?, menu?, run(anchor) }`; `sign` is a small second icon, `menu: true` says that it opens one |
+| `progress`, `below` | percent of a job as a bar, and an element under the item (a player) |
+| `drop(payload)` | it takes a cue payload that is dropped on it |
+
+What a `run` or `save` throws is shown in a toast, once.
 
 ### The catalog
 

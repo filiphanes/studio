@@ -56,6 +56,11 @@ const ELEMENTS: &[&str] = &[
     // A screen output (screen.rs): the picture through glimagesink, the sound to the default audio device.
     "glimagesink",
     "autoaudiosink",
+    // An AES67 input: RTP PCM audio over UDP, buffered by the RTP jitter buffer.
+    "udpsrc",
+    "rtpjitterbuffer",
+    "rtpL16depay",
+    "rtpL24depay",
     // Facility and LAN I/O: optional runtimes, never a hard dependency.
     "ndisrc",
     "ndisrcdemux",

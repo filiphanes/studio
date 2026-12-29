@@ -204,7 +204,7 @@ export function summaryOf(item) {
     .map((action) => {
       const a = addressOfAction(action);
       if (!a) return '';
-      return addressKind(a) === 'param' ? `${a} = ${brief(action.value ?? null)}` : `${a}${action.value != null ? ` ${brief(action.value)}` : ''}`;
+      return addressKind(a) === 'param' ? `${a} = ${action.formula ?? brief(action.value ?? null)}` : `${a}${action.value != null ? ` ${brief(action.value)}` : ''}`;
     })
     .filter(Boolean)
     .join('\n');
@@ -516,7 +516,7 @@ export const CSS = `
 .rd-cue-form { --field-label: clamp(58px, 30%, 130px); }
 /* an action's label column ends where the cue's own does: its row starts after the list's step and the grip */
 .rd-action-b { --field-label: max(50px, calc(clamp(58px, 30%, 130px) - 23px)); }
-.rd-action-b.no-value > :not(.rd-target) .sc-field:not(.sc-field ~ .sc-field) > .sc-field-label b::before,
+.rd-action-b.no-value > :not(.rd-target, .rd-hold) .sc-field:not(.sc-field ~ .sc-field) > .sc-field-label b::before,
 .rd-target.missing .sc-field-label b::before { content:'⚠ '; color:var(--warn); }
 .rd-field-add { margin-top:2px; font:11.5px var(--sans); color:var(--text-dim); }
 .rd-field-add:hover, .rd-field-add:focus-visible { color:var(--text); background:var(--border); }

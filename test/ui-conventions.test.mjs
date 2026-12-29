@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { withManifestKeys } from '../public/schema-registry.js';
+import { deref, schemaEntries, withManifestKeys } from '../public/schema-registry.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = path.join(ROOT, 'ext');
@@ -26,7 +26,7 @@ const extensions = fs
 /** The browser modules of an extension that render UI: panels, contributed views and their shared module. */
 function uiFiles(id) {
   const dir = path.join(EXT, id);
-  return [...jsIn(path.join(dir, 'panels')), ...jsIn(dir).filter((f) => path.basename(f).startsWith('inspect-')), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
+  return [...jsIn(path.join(dir, 'panels')), ...jsIn(dir).filter((f) => /^(inspect|library)-/.test(path.basename(f))), ...['common.js'].map((f) => path.join(dir, f)).filter(exists)];
 }
 
 const ICONS = new Set([...fs.readFileSync(path.join(ROOT, 'public', 'icons.js'), 'utf8').matchAll(/^ {2}([a-zA-Z][a-zA-Z0-9]*):/gm)].map((m) => m[1]));
@@ -218,6 +218,24 @@ test('a field that searches its owner (x-ui.suggest, x-ui.pick) names a request 
     });
   }
   assert.ok(checked >= 4, 'the known search fields were found');
+  assert.deepEqual(wrong, []);
+});
+
+test('a command for an object (x-ui.for) names its own keys and arguments, and a known icon', () => {
+  const wrong = [];
+  let checked = 0;
+  for (const id of extensions) {
+    for (const { kind, pattern, schema, root } of schemaEntries([{ id, ...readJson(path.join(EXT, id, 'manifest.json')) }])) {
+      const input = kind === 'command' ? deref(schema, root) : {};
+      const { for: address, icon } = input['x-ui'] ?? {};
+      if (address === undefined) continue;
+      checked++;
+      if (![`${id}/`, `config/${id}/`, `channel/${id}/`].some((own) => address.startsWith(own))) wrong.push(`${pattern}: ${address}`);
+      for (const [, name] of address.matchAll(/\{([\w-]+)\}/g)) if (!input.properties?.[name]) wrong.push(`${pattern}: no argument ${name}`);
+      if (icon !== undefined && !ICONS.has(icon)) wrong.push(`${pattern}: icon "${icon}"`);
+    }
+  }
+  assert.ok(checked >= 4, 'the known commands were found');
   assert.deepEqual(wrong, []);
 });
 

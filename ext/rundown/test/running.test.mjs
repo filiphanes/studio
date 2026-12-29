@@ -23,7 +23,9 @@ function station({ kv = new Map(), at = 1000 } = {}) {
   const watchers = new Map();
   const clock = { now: at };
   let record = null;
+  const released = [];
   const running = createRunning({
+    release: (name) => released.push(name),
     now: () => clock.now,
     publish: (next) => (record = next),
     watch: (key, fn) => {
@@ -37,11 +39,13 @@ function station({ kv = new Map(), at = 1000 } = {}) {
     kv.set(key, value);
     watchers.get(key)?.(key, value);
   };
-  const fire = (c, { failed = [], effect } = {}) => {
-    running.fired('show', c, items, clock.now, Promise.resolve().then(effect).then(() => new Set(failed)));
+  const fire = (c, { failed = [], effect, holds = false } = {}) => {
+    const playback = holds ? { name: `show.${c.id}`, key: `playback/rundown/show.${c.id}`, startedAt: clock.now } : null;
+    if (playback) put(playback.key, { startedAt: playback.startedAt, then: [] });
+    running.fired('show', c, items, clock.now, Promise.resolve().then(effect).then(() => new Set(failed)), playback);
     return wait(420); // the settling time and one report
   };
-  return { running, clock, kv, put, fire, watchers, last: () => record, ids: () => (record ?? []).map((r) => r.cue) };
+  return { running, released, clock, kv, put, fire, watchers, last: () => record, ids: () => (record ?? []).map((r) => r.cue) };
 }
 const plays = (s, source, instance) => () => {
   s.put(`ograf/main/${source}/state`, { instanceId: instance });
@@ -58,6 +62,8 @@ test('what a cue puts on air comes from the items it uses; a fader, a volume and
     clock: 'media/main/live',
     stop: { op: 'get', key: 'media/@command/stop', value: { channel: 'main' } },
     pause: 'media/main/paused',
+    next: null,
+    more: null,
   });
   assert.deepEqual(onAirOf(cue('l', ['playout/main/layer/10/producer', {}]), items)[0].stop, { op: 'get', key: 'playout/@command/stop', value: { channel: 'main', layer: 10 } });
   for (const [key, value] of [['audio/foh/ch/1/fader', 0], ['media/main/volume', 50], ['playout/{channel}/layer/10/producer', {}], ['ograf/main/cue/data/name', 'Ada'], ['lyrics/@command/next', null]]) assert.deepEqual(onAirOf(cue('x', [key, value]), items), [], key);
@@ -86,7 +92,7 @@ test('any number of cues run at once; each until its own content goes', async ()
   assert.equal(s.last()[1].clock.duration, 90);
   assert.equal(s.last()[0].clock, undefined, 'a graphic has no transport');
 
-  s.put('media/main/live', { ...s.kv.get('media/main/live'), visible: false }); // stopped in the Media panel
+  s.put('media/main/live', { ...s.kv.get('media/main/live'), visible: false }); // stopped in the Player
   await wait(60);
   assert.deepEqual(s.ids(), ['a']);
   s.clock.now = 5000;
@@ -133,6 +139,11 @@ test('a sound is over at its end; a picture stays until something replaces it', 
   setTimeout(() => (s.clock.now += 2000), 300);
   await wait(1100);
   assert.deepEqual(s.ids(), []);
+  await s.fire(clip('b', '/files/b.mp4'), { effect: shows(s, '/files/b.mp4', { stream: 'audio', duration: 1 }) });
+  assert.deepEqual(s.ids(), ['b']);
+  s.clock.now += 2000;
+  await wait(1100);
+  assert.deepEqual(s.ids(), [], 'only the sound of a video is a sound too');
   await s.fire(clip('c', '/files/a.mp4'), { effect: shows(s, '/files/a.mp4', { duration: 1 }) });
   s.clock.now += 5000;
   await wait(100);
@@ -196,4 +207,73 @@ test('the way into a cue: its own, its group\'s, its rundown\'s; each owner is t
   const own = set('playout/main/layer/10/producer', { type: 'color', transition: { style: 'wipe', duration: 1 } });
   assert.equal(withTransition(set('media/screen/file', 'a.png'), null, items).key, 'media/screen/file');
   for (const action of [own, set('media/screen/volume', 40), set('media/screen/file', ''), set('playout/main/layer/10/on', true), set('lyrics/song', 'a')]) assert.equal(withTransition(action, way, items), action);
+});
+
+const lets = (s, id) => s.put(`playback/rundown/show.${id}`, { ...s.kv.get(`playback/rundown/show.${id}`), releasedAt: s.clock.now });
+
+test('NEXT is for what came on last and has another step', async () => {
+  const s = station();
+  const song = cue('song', ['lyrics/song', 'a.txt'], ['lyrics/index', 1]);
+  await s.fire(song, { effect: () => s.put('lyrics/live', { path: 'a.txt', visible: true }) });
+  await s.fire(graphic('points', 'lower'), { effect: () => (plays(s, 'lower', 'one')(), s.put('ograf/main/lower/state', { instanceId: 'one', more: true })) });
+  await s.fire(clip('film', '/files/a.mp4'), { effect: shows(s, '/files/a.mp4') });
+  const step = (id) => s.running.steps(id) && [s.running.steps(id).cue, s.running.steps(id).action];
+  const points = ['points', { op: 'get', key: 'ograf/@command/nextStep', value: { channel: 'main', key: 'lower' } }];
+  assert.deepEqual([step(), step('points'), step('film')], [points, points, null], 'a clip has none');
+  s.put('ograf/main/lower/state', { instanceId: 'one', more: false });
+  assert.deepEqual([step(), step('points')], [['song', { op: 'get', key: 'lyrics/@command/next', value: null }], null], 'a graphic on its last step is passed over');
+  s.put('lyrics/live', { path: 'a.txt', visible: false });
+  assert.equal(step(), null);
+});
+
+test('a cue that only holds values runs until they are released, whoever does that', async () => {
+  const s = station();
+  await s.fire(cue('duck'), { holds: true });
+  assert.deepEqual(s.last(), [{ list: 'show', cue: 'duck', since: 1000, of: 0, on: {}, held: 1000 }]);
+  assert.deepEqual(s.running.stops(['duck']), [{ list: 'show', cue: 'duck', actions: [], playback: 'show.duck' }]);
+  assert.equal(s.running.holds('show', 'duck'), true);
+  lets(s, 'duck');
+  await wait(60);
+  assert.deepEqual([s.ids(), s.running.stops(), s.running.holds('show', 'duck'), s.released], [[], [], false, []]);
+});
+
+test('what a cue holds goes with what it put on air: stopped, replaced or over, but not hidden', async () => {
+  const s = station();
+  await s.fire(clip('a', '/files/a.mp4'), { holds: true, effect: shows(s, '/files/a.mp4') });
+  assert.deepEqual([s.last()[0].of, s.last()[0].held], [1, 1000]);
+  s.put('media/main/live', { ...s.kv.get('media/main/live'), visible: false });
+  await wait(60);
+  assert.deepEqual([s.ids(), s.released], [['a'], []], 'BLANK: it still holds');
+  await s.fire(clip('b', '/files/b.mp4'), { effect: shows(s, '/files/b.mp4') });
+  assert.deepEqual(s.released, ['show.a']);
+
+  const g = station();
+  await g.fire(graphic('t', 'lower'), { holds: true, effect: plays(g, 'lower', 'one') });
+  assert.deepEqual(g.released, []);
+  g.put('ograf/main/lower/playing', false);
+  await wait(60);
+  assert.deepEqual(g.released, ['show.t'], 'a graphic that does not play is stopped');
+
+  const two = station();
+  await two.fire(cue('x', ['ograf/main/lower/graphic', 'title'], ['media/main/file', '/files/a.mp4']), { holds: true, effect: () => (plays(two, 'lower', 'one')(), shows(two, '/files/a.mp4')()) });
+  two.put('ograf/main/lower/playing', false);
+  await wait(60);
+  assert.deepEqual(two.released, [], 'the clip is still there');
+  two.put('media/main/live', { file: '', visible: false });
+  await wait(60);
+  assert.deepEqual(two.released, ['show.x']);
+});
+
+test('after a restart a cue goes on holding, and lets go when its content went meanwhile', async () => {
+  const c = clip('a', '/files/a.mp4');
+  const record = [{ list: 'show', cue: 'a', since: 500, of: 1, on: { 'media/main/live#visible': '/files/a.mp4' }, held: 500 }];
+  const holding = [{ list: 'show', cue: 'a', name: 'show.a', key: 'playback/rundown/show.a', startedAt: 500 }, { list: 'show', cue: 'gone', name: 'show.gone', key: 'playback/rundown/show.gone', startedAt: 600 }];
+  for (const file of ['/files/a.mp4', '/files/other.mp4']) {
+    const s = station();
+    for (const { key, startedAt } of holding) s.kv.set(key, { startedAt, then: [] });
+    shows(s, file)();
+    s.running.restore(record, (_list, id) => (id === 'a' ? c : null), items, holding);
+    await wait(120);
+    assert.deepEqual([s.ids(), s.released], [['a', 'gone'], file === '/files/a.mp4' ? [] : ['show.a']], file);
+  }
 });

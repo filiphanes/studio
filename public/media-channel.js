@@ -2,7 +2,7 @@
  * Media channel transport contract, shared by the media extension, OGraf and any other renderer.
  *
  * A media channel is an instance (`channel/media/<channel>`) whose transport is state: clients write
- * its parameters (`media.<channel>.file|paused|blank|position|loop|volume|speed|in|out|duration`) and
+ * its parameters (`media.<channel>.file|paused|blank|position|loop|stream|volume|speed|in|out|duration`) and
  * the media backend derives the read-only live record `media.<channel>.live` (MEDIA_DEFAULTS is its
  * shape, plus the derived `visible`); OGraf source links decide which fields take those values. Nothing
  * here touches the bus, the DOM or the filesystem, so both browser panels and Node backends import the
@@ -12,12 +12,15 @@
  * the channel's live record and applies the values; a `#file` link also follows the channel's visibility
  * and pause.
  * `mediaElapsed`/`mediaEnded` derive the playhead from the shared clock and `mediaSync` is the
- * per-animation-frame rule every renderer page uses to stay inside one frame of the others.
+ * per-animation-frame rule every renderer page follows them by.
  */
 
 import { clamp, pathOf } from './util.js';
 
 export const MEDIA_CHANNEL_KINDS = ['any', 'image', 'video', 'audio'];
+
+/** What a channel plays of a file with a picture and a sound. A file with only one of them plays as it is. */
+export const MEDIA_STREAMS = ['audio_video', 'video', 'audio'];
 
 export const MEDIA_DEFAULTS = Object.freeze({
   file: null,
@@ -30,6 +33,7 @@ export const MEDIA_DEFAULTS = Object.freeze({
   start: 0,
   end: 0,
   loop: false,
+  stream: 'audio_video', // MEDIA_STREAMS
   volume: 100,
   speed: 1,
   duration: 0,
@@ -76,6 +80,14 @@ export const isMediaTransport = (live) =>
 
 /** The item kind of a live record, falling back to the file extension. */
 export const mediaItemKind = (live) => live?.itemKind ?? mediaKindOfFile(live?.file);
+
+/** Whether what a live record plays has a picture and whether it may have a sound: `{ video, audio }`. */
+export function mediaCarries(live) {
+  const kind = mediaItemKind(live);
+  if (kind === 'image') return { video: true, audio: false };
+  if (kind === 'audio') return { video: false, audio: true };
+  return { video: live?.stream !== 'audio', audio: live?.stream !== 'video' };
+}
 
 /**
  * The file's playable window: trim in, and the out point (the trim end when set, else the file
@@ -131,17 +143,15 @@ export function mediaEnded(live, now = Date.now(), fallbackDuration = 0) {
   return at >= limit - 1e-3;
 }
 
-/** Drift beyond this (seconds) is a last-resort seek. Smaller drift — including the residue after
- *  a slow seek — is smoothed with playbackRate so the decoder is never restarted every frame. The
- *  renderer also seeks once when the target itself jumps (a command), which is the common case. */
-const MEDIA_SEEK_DRIFT = 5;
+/** Drift beyond this (seconds) while a clip plays is a last-resort seek: the player stalled for that long. */
+export const MEDIA_SEEK_DRIFT = 5;
 
 /**
- * One frame-sync decision for a media element following a channel. Renderer pages run this every
- * animation frame, so every window derives the same target from the shared clock. Large drift asks
- * for a one-shot seek; smaller drift is corrected with a small playbackRate nudge; a held item
- * (paused/blank) is paused and aligned to its frozen frame. The renderer additionally seeks when
- * the target itself jumps (a command), which is the common case.
+ * Where a media element should be, once per animation frame: the target every window derives from the shared clock,
+ * and how far the element is from it. A clip that plays is left alone: it runs at an even speed by itself, late only by
+ * the moment it took to start, and closing that gap with playbackRate costs more than it gives (in Safari each change
+ * of the rate can throw the clip back by a second, and the sound drops out). A held item (paused/blank) is aligned to
+ * its frozen frame. The renderer also seeks when the target itself jumps, a command (media-follower.js).
  *
  * `frameRate` is the renderer's declared frame rate (60 by default), `duration` the loaded
  * element's duration when known.
@@ -167,16 +177,14 @@ export function mediaSync(live, now, currentTime, frameRate = 60, duration = 0) 
   const ended = mediaEnded(l, now, duration);
   const playing = !!l.file && !held && !ended;
   let seek = false;
-  let nudge = 0;
   if (held) {
     // A pause or stop command arrives a few milliseconds after the committed instant; move the
     // frozen picture back to that exact frame so every window holds the same one.
     seek = Math.abs(drift) > frame / 2;
   } else if (playing) {
-    if (Math.abs(drift) > MEDIA_SEEK_DRIFT) seek = true;
-    if (Math.abs(drift) > frame / 2) nudge = clamp(drift, -0.08, 0.08);
+    seek = Math.abs(drift) > MEDIA_SEEK_DRIFT;
   }
-  return { target, drift, held, ended, playing, seek, rate: rate * (1 + nudge) };
+  return { target, drift, held, ended, playing, seek, rate };
 }
 
 /** The file name a media item is shown by: extension included, the way the library lists its files. */
