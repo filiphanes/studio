@@ -129,7 +129,11 @@ test(
     // The schema's labels and the record's values are rendered.
     const labels = await page.eval(`[...document.querySelectorAll('.sc-inspector .sc-field-label')].map((e) => e.textContent.trim())`);
     assert.ok(labels.includes('Name') && labels.includes('Kind'), JSON.stringify(labels));
-    assert.equal(await page.eval(`[...document.querySelectorAll('.sc-inspector select')].map((s) => s.value).join(',')`), 'any');
+    assert.deepEqual(
+      await page.eval(`[...document.querySelectorAll('.sc-inspector select')].map((s) => s.value).sort()`),
+      ['any', 'audio_video'],
+      'the record kind and the default stream of its live controls',
+    );
     await page.shot('tree-01-form');
 
     // A form edit writes the merged record; the media backend keeps it.

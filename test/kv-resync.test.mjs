@@ -153,6 +153,7 @@ test('a watch that is inactive from the start is ready once it has been given it
   await until(() => bus.status === 'online', { what: 'bus' });
   await bus.kv.store('resync/a', 1);
   await bus.kv.store('resync/b', 2);
+  await until(async () => (await bus.kv.keys('resync/**')).length === 2, { what: 'both stored' });
 
   /** The first watch of the pattern reads the storage; one that joins it is given what the cache holds. */
   const paused = () => {

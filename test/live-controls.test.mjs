@@ -31,7 +31,7 @@ test('a media channel is operated from its declaration', { timeout: 60_000, skip
   await until(() => page.eval(`!!${row}`), { timeout: 20_000, what: 'the channel' });
   await page.eval(`${row}.click()`);
   await until(() => page.eval(`!!${live}`), { what: 'the live controls' });
-  assert.deepEqual((await offered(page)).sort(), ['File', 'In point', 'Out point', 'Speed', 'Volume', 'blank', 'loop', 'media.restart', 'paused'].sort());
+  assert.deepEqual((await offered(page)).sort(), ['Content', 'File', 'In point', 'Out point', 'Speed', 'Volume', 'blank', 'loop', 'media.restart', 'paused'].sort());
   assert.ok(await page.eval(`!!document.querySelector('.sc-inspector .sf-form input[id$="-name"]')`), 'the record has its form below');
   await until(() => page.eval(`${live}.querySelector('input[id$="-volume"]').closest('.sf-slider').textContent.includes('80')`), { what: 'the volume as it is' });
 
