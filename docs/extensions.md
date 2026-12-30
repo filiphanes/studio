@@ -281,7 +281,7 @@ inside one schema) and `readOnly`, plus `persist` (`false` keeps one of the exte
 
 | `x-ui` | Meaning |
 | --- | --- |
-| `widget` | `duration`: a number of ms or s as its non-zero units (`1h2m3s`, `500ms`, nothing for zero). `segmented`: a toggle, which an enum of 2–4 short options gets anyway. `search`: a long enum as a field to type in (a click lists all of it, only a picked option is written). `textarea`, `color`, `file`. Any other name is a control the panel supplies (with a `column`, a grid track, it also fits the rows of a list); an unknown one falls back to the JSON type |
+| `widget` | `duration`: a number of ms or s as its non-zero units (`1h2m3`, `0.5`: seconds have no unit; nothing for zero). `segmented`: a toggle, which an enum of 2–4 short options gets anyway. `search`: a long enum as a field to type in (a click lists all of it, only a picked option is written). `textarea`, `color`, `file`. Any other name is a control the panel supplies (with a `column`, a grid track, it also fits the rows of a list); an unknown one falls back to the JSON type |
 | `order`, `labels` | the field's place; locale keys for enum values (a field that is shown and not edited has the schema's own `readOnly`) |
 | `section` | a locale key: neighbouring fields that name the same one stand under it as their heading |
 | `block`, `expanded`, `table` | the label above a full-width control; every item of a list with its form open; a list item of more than 6 plain fields as a table row all the same |
@@ -364,7 +364,7 @@ Each page keeps a history of what was edited on it, for Ctrl/Cmd+Z and the butto
 - **Deleting takes more along.** The keys below a deleted one, and `<ext>/<id>/…` of a deleted `channel/<ext>/<id>`, come back
   with it, in the order in which they were written before. Where the owner deletes others too, the panel names them in `along`, both
   when it creates the record and when it deletes it: `['my-ext/cue/3/*']`, or `[{ keys: 'my-ext/cue/*', where: { parent: '3' } }]` for
-  those with these fields.
+  those with these fields (`where` may also be a function of the value).
 - **What is in use is not deleted.** Undoing the creation of a record leaves it when any of those keys was written since: a channel
   that plays, a list with somebody else's cues. Nor does it go when another record names it since, which only the extensions that hold
   such records know: `shell.inUse` ([Contributions](#contributions)).
@@ -373,7 +373,8 @@ Each page keeps a history of what was edited on it, for Ctrl/Cmd+Z and the butto
 - **What a backend does** is not seen (a request that changes ten records, an import), unless its reply says how to take it back:
   `undo: { request, data, title }`, a request key, its payload and what to call it. A panel's `ctx.bus.request` puts that into the history. The
   reply to that request has the `undo` that does it again. It refuses with `exists`, `not-found` or `busy` when things are no longer as they were
-  left, so `data` says how that was (the song library sends a hash of the file). The cue that a `shell.cueTarget` request adds is seen by the
+  left, so `data` says how that was (the song library sends a hash of the file), and a deletion brings back all that went with the record.
+  `unused: "<key>"` beside them names a record that was made: it stays when `shell.inUse` finds another one that names it. The cue that a `shell.cueTarget` request adds is seen by the
   `key` in the reply.
 - **Files:** `ctx.files.remove` and `rename` are steps too; `put` and `upload` are not.
 - **A record is named** in the tooltip and the message by the title of its schema, its id when that is a number, and its `name` or `title`.
@@ -390,6 +391,7 @@ in [Control and HTTP](#control-and-http).
   ```js
   const { url } = await ctx.files.upload(fileInput.files[0], 'backgrounds');   // → /files/my-ext/backgrounds/sunset.jpg
   await ctx.files.put('settings.json', { theme: 'dark' });                      // string, Blob/File, ArrayBuffer or JSON-able object
+  await ctx.files.read('settings.json');                                       // Uint8Array of the file's bytes
   const items = await ctx.files.list('backgrounds');                            // [{ name, path, type, size, mtime, url }]
   const { trash } = await ctx.files.remove('backgrounds/old.jpg');              // files or whole folders
   await ctx.files.restore('backgrounds/old.jpg', trash);                        // back in its place, within a day
@@ -397,8 +399,8 @@ in [Control and HTTP](#control-and-http).
   ctx.files.onChange(({ op, path }) => refresh());                              // any client or backend; released on unmount
   ctx.files.in('shared').url('logo.png');                                       // another namespace
   ```
-- **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `put(p, body)`,
-  `remove(p)`, `restore(p, trash)`, `rename(p, name)`, `list(dir)`, `onChange(fn)`, and `in(ns)` for another namespace. Reads are local disk I/O; writes and deletions go through the hub's `/files` API,
+- **Backend** (`ctx.files`, the same folder): `path(p)` (on disk, for reading with `node:fs`), `url(p)`, `read(p)`, `put(p, body)`,
+  `remove(p)`, `restore(p, trash)`, `rename(p, name)`, `list(dir)`, `onChange(fn)`, and `in(ns)` for another namespace. Reads are local disk I/O or `read` through the hub; writes and deletions go through the hub's `/files` API,
   so its rules hold for them too.
 - **Managed folders.** With `"files": { "managed": ["media"] }` in the manifest, clients may rename and delete only inside those
   folders of the namespace (403 elsewhere; nowhere with `[]`, as for the song library and the Bibles), while the backend may change
@@ -587,6 +589,9 @@ files?, match?, order? }`:
   value gets `transition: { style, duration }` (ms); where the value cannot hold it, `address` and `value` are sent instead, with
   `{value}` standing for the value (a media channel's file: `media/@command/take`). `styles` maps fade, dip, slide and zoom to the
   owner's names for them (Playout: `mix`, `dip`, `push`, `mix`).
+- **`clip`** (`{ start, end, speed, position? }`, addresses) makes the item's file a clip with a trim and a speed of its own in each cue: the
+  Inspector shows them on a timeline, and the cue sets them right after the file (a value that is the default, 0, 0 or 1, is not set, so
+  the owner starts a new file with those). `position` is where the timeline seeks while the cue is on air.
 - **`files`** (`{ in, folder }`: a file namespace and a folder in it) makes the item the one for files dropped on the Rundown, which
   are stored there.
 - **`match`** (default: the first address) is the address pattern the item represents in existing cues, for their icon and title;
@@ -603,6 +608,12 @@ files?, match?, order? }`:
 - **`logic.learn`**: `{ key, except? }`. Messages of devices that an operator can point at by pressing or moving something: **Learn**
   in a Logic rule listens to the stream `key` (a key expression) and makes the address of what was played the rule's source. `except`
   lists key expressions inside it that are nobody's gesture or already act by themselves. OSC and MIDI offer what they receive.
+- **`logic.cleanup`**: `{ object, target }`. Records whose deletion makes generated parameter links stale: `object` is a key template
+  (`dmx/effect/{id}`), `target` the key expression of its links (`dmx/effect/{id}/@follow/**`). Logic watches the object keys and
+  prunes a generated link rule (`link: { target, source }`) when the record it targets is deleted or absent; hand-written rules remain.
+- **`dmx.showFiles`**: `{ list, save, load, import }`. The DMX show-files service, offered by DMX show files: request keys that list
+  the saved shows (`dmx-files/@shows`), run save and load commands and import one GDTF file. DMX's Playback menu and Types import
+  use it; without an enabled provider those controls are disabled and no fallback writes records directly.
 - **`media.playlists`**: `{ list, create, append, remove, event, ready }`. The playlist service the Library's Media folder uses: the request
   keys that list playlist rundowns, make one, append a cue and remove one, the `event` bus key saying they changed, and the `ready`
   liveliness pattern of the provider. The Rundown offers it.
@@ -661,7 +672,7 @@ Panels keep no module-level state: two instances of the same panel can be mounte
   `{ kind: '<ext>.<kind>', channel?, id?, ids?, address?, path? }`. Shared by every panel of the layout and edited by the Inspector. `of` is an
   extension or a kind, each with its last item: `get('dmx.fixture')` while a cue is current. The browser tab keeps it over a reload, so a
   panel starts with an item whose record may not have arrived yet: do not clear it for that. `note` remembers an item as the last of its kind
-  without selecting it: what a panel shows, for the panels beside it (the Player notes its channel, so the Library plays a file there).
+  without selecting it: what a panel shows, for the panels beside it (the Player notes the channel selected in it, so the Library plays a file there).
 - `mountView(el, { extension, module }, arg)`: mount another extension's contributed module as a nested view (how the Inspector hosts
   editors); returns `{ ready, dispose() }`.
 - `openView(el, (el, ctx) => …)`: a part of your own panel that comes and goes as a whole, such as everything shown of one channel.

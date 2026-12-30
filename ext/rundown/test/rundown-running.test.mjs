@@ -91,11 +91,11 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
     assert.deepEqual(all.map((r) => r.on), [true, true, true, false, false]);
     assert.deepEqual(all.map((r) => r.next), [false, false, false, false, true], 'one next');
     assert.deepEqual(all.map((r) => r.stop), [true, true, true, false, false]);
-    assert.match(all[0].time, /^\ds$/, 'a graphic: how long it is on');
+    assert.match(all[0].time, /^\d$/, 'a graphic: how long it is on');
     assert.equal(all[0].fill, null);
-    assert.match(all[1].time, /^\ds \/ −1m2\ds$/, 'a clip: gone and left');
+    assert.match(all[1].time, /^\d \/ −1m2\d$/, 'a clip: gone and left');
     assert.ok(all[1].fill > 0.005 && all[1].fill < 0.12, `the row is filled as far as the clip is (${all[1].fill})`);
-    assert.match(all[2].time, /^\ds \/ −3\ds$/, 'its own duration');
+    assert.match(all[2].time, /^\d \/ −3\d$/, 'its own duration');
     assert.ok(all[2].fill > all[1].fill, 'the shorter one is further');
     assert.match(all[0].title, /Playing/);
     assert.equal(all[3].time, '');

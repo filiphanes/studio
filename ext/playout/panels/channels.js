@@ -11,7 +11,7 @@ export const icon = 'frame'; // the panel menu reads this literal (core/src/mani
 export const role = 'configure';
 import { recordTable } from '@studio/record-table';
 import { playoutSelection } from '../selection.js';
-import { byOrder, freeId, nextOrder, numberedName, recordDefaults, removeAction } from '../common.js';
+import { byOrder, numberedName, removeAction, requestRecord } from '../common.js';
 import { isObj } from '@studio/util';
 
 const CHANNEL_KEY = /^channel\/playout\/([^\/]+)$/;
@@ -30,7 +30,6 @@ export function mount(container, ctx) {
   const { t } = ctx;
   const records = new Map(); // channel id → record
   const onAir = new Set(); // the channels with a layer on air
-  const write = (key, value) => ctx.kv.write(key, value, { message: t('channel.writeError') });
 
   // ── table ──
   const table = recordTable(ctx, {
@@ -78,18 +77,17 @@ export function mount(container, ctx) {
     schedule();
   }
 
-  /** A channel at one of the common formats; the rest of the record is the manifest's defaults. */
+  /** A channel at one of the common formats; the backend adds the id, order and manifest defaults. */
   function addChannel(preset) {
     const name = numberedName(records.values(), (n) => t('channel.defaultName', { n }));
-    const id = freeId(name, records.keys(), 'channel');
-    if (!id) return void ctx.toast(t('channel.writeError'), 'warn');
-    const key = `channel/playout/${id}`;
-    const base = recordDefaults(key, { order: 0, width: 1920, height: 1080, frameRate: 60, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: false });
-    write(key, { ...base, name, order: nextOrder(records.values()), ...preset }).then((ok) => ok && selectChannel(id));
+    requestRecord(ctx, 'playout/@create', { type: 'channel', name, preset, undoTitle: `${t('schemas.channel')} ${name}` }, t('channel.writeError')).then((res) => {
+      if (res?.id) selectChannel(res.id);
+    });
   }
 
   function removeChannel(id) {
-    ctx.kv.write(`channel/playout/${id}`, undefined, { message: t('channel.deleteError') });
+    const name = records.get(id)?.name ?? id;
+    requestRecord(ctx, 'playout/@remove', { type: 'channel', id, undoTitle: `${t('schemas.channel')} ${name}` }, t('channel.deleteError'));
   }
 
   // ── header: utilities last (a channel list is global, so there is no channel picker) ──

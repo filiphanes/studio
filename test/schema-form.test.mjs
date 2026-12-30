@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLink, fieldKind, fitsSegmented, formatDuration, formatLength, formatLink, formatRunningTime, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, several, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
+import { fieldInfo, describeLink, fieldKind, fitsSegmented, formatDuration, formatLength, formatLink, formatRunningTime, formatTimeOfDay, isFullPath, linkMenuItems, matchLink, parseDuration, parseTimeOfDay, recordChoices, several, suggestFrom, typedValue, unitOf } from '../public/schema-form.js';
 
 test('multiline declarations resolve to a textarea', () => {
   // The bundled OGraf/GDD graphics declare ProCue's `ftype: "textarea"`.
@@ -104,20 +104,28 @@ test('the "other key" item checks what the prompt returned', async () => {
 
 test('durations show only their non-zero units, unpadded', () => {
   assert.equal(formatDuration(0), '', 'zero shows nothing');
-  assert.equal(formatDuration(0.5), '500ms');
-  assert.equal(formatDuration(90), '1m30s');
+  assert.equal(formatDuration(0.5), '0.5');
+  assert.equal(formatDuration(90), '1m30');
+  assert.equal(formatDuration(20), '20', 'seconds have no unit');
   assert.equal(formatDuration(3600), '1h', 'no zero units');
+  assert.equal(formatDuration(3605), '1h0m5', 'seconds after hours cannot be taken for minutes');
   assert.equal(formatDuration(7500), '2h5m');
-  assert.equal(formatDuration(93784.25), '1d2h3m4.25s');
-  assert.equal(formatDuration(-61), '-1m1s');
+  assert.equal(formatDuration(93784.25), '1d2h3m4.25');
+  assert.equal(formatDuration(-61), '-1m1');
   assert.equal(formatDuration(null), '—');
-  assert.deepEqual([63.487, 89.96, 0.04, 0, undefined].map(formatLength), ['1m3s', '1m30s', '1s', '', ''], 'a measured length, in whole seconds');
+  assert.deepEqual([63.487, 89.96, 0.04, 0, undefined].map(formatLength), ['1m3', '1m30', '1', '', ''], 'a measured length, in whole seconds');
 });
 
 test('a running time is in whole seconds that always show', () => {
-  const shown = { 0: '0s', 3.24: '3s', 59.99: '59s', 60: '1m0s', 3600: '1h0m0s', 3723.2: '1h2m3s', 31621: '8h47m1s' };
+  const shown = { 0: '0', 3.24: '3', 59.99: '59', 60: '1m0', 3600: '1h0m0', 3723.2: '1h2m3', 31621: '8h47m1' };
   for (const [sec, text] of Object.entries(shown)) assert.equal(formatRunningTime(Number(sec)), text);
-  assert.equal(formatRunningTime(-1), '0s');
+  assert.equal(formatRunningTime(-1), '0');
+});
+
+test('the help of a duration does not say the unit it is stored in', () => {
+  const wait = { title: 'Wait (ms)', description: 'Before the next cue' };
+  assert.equal(fieldInfo({ ...wait, 'x-ui': { widget: 'duration' } }, 'postWait'), 'Before the next cue');
+  assert.equal(fieldInfo(wait, 'postWait'), 'Wait (ms) — Before the next cue', 'a plain number does');
 });
 
 test('typed durations accept unit groups, clock notation and plain seconds', () => {
@@ -129,20 +137,20 @@ test('typed durations accept unit groups, clock notation and plain seconds', () 
   assert.equal(parseDuration('1:30'), 90);
   assert.equal(parseDuration('1:02:03'), 3723);
   assert.equal(parseDuration('12,5'), 12.5);
-  assert.equal(parseDuration(formatDuration(93784.25)), 93784.25); // what is shown types back
+  for (const sec of [0.25, 5, 20.5, 60, 90, 60.25, 3600, 3605, 3600.5, 7500, 86405, 93784.25, -61]) assert.equal(parseDuration(formatDuration(sec)), sec, `${formatDuration(sec)} types back`);
   assert.equal(parseDuration('soon'), null);
   assert.equal(parseDuration('1::2'), null);
   assert.equal(parseDuration(''), null);
 });
 
 test('a time of day is stored as a clock and shown like a duration', () => {
-  const shown = { '09:55': '9h55m', '18:30:15': '18h30m15s', '10:00': '10h', '00:00': '0h', '00:30': '0h30m', '00:00:05': '0h5s' };
+  const shown = { '09:55': '9h55m', '18:30:15': '18h30m15', '10:00': '10h', '00:00': '0h', '00:30': '0h30m', '00:00:05': '0h0m5' };
   for (const [time, text] of Object.entries(shown)) {
     assert.equal(formatTimeOfDay(time), text);
     assert.equal(parseTimeOfDay(text), time, `${text} types back`);
   }
   assert.equal(formatTimeOfDay(undefined), '');
-  for (const text of ['9:55', '9.55', '955', '9h55', '9h 55m', '09H55M']) assert.equal(parseTimeOfDay(text), '09:55', text);
+  for (const text of ['9:55', '9.55', '955', '9h55', '9h 55m', '09H55M', '9h55m0s']) assert.equal(parseTimeOfDay(text), '09:55', text);
   assert.equal(parseTimeOfDay('18'), '18:00');
   assert.equal(parseTimeOfDay(''), '');
   for (const text of ['24h', '9h60m', 'soon', '1d', '9m55h']) assert.equal(parseTimeOfDay(text), null, text);

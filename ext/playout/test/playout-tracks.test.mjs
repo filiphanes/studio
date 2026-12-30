@@ -69,12 +69,12 @@ test('a recording: a file per track, going on after the hub was gone, and a refu
   await bus.kv.put('playout/recording/track/3', { on: false }, { merge: true });
   await bus.kv.put('playout/recording/track/5', { name: 'Keys', stereo: true }, { merge: true });
   const told = [];
-  bus.subscribe('event/ograf/file', (e) => told.push(e.data.path));
+  bus.subscribe('event/ograf/file', (e) => told.push(e.data));
   await run('record');
   const { recording } = await state((s) => s.recording?.state === 'recording', 'recording');
   assert.deepEqual(recording.tracks, [1, 2, 4, 5]);
   assert.match(recording.folder, /^ograf\/media\/recordings\//);
-  await until(() => told.includes(recording.folder.slice('ograf/'.length)), { ...WAIT, what: 'the new folder told of' });
+  assert.equal(told.some((e) => e.path === recording.folder.slice('ograf/'.length)), false, 'no folder-level event is forged; the files themselves are uploaded when closed');
   await run('record'); // a second press is no second recording
   await wait(1500);
 
@@ -84,6 +84,8 @@ test('a recording: a file per track, going on after the hub was gone, and a refu
   await hub.start();
   bus = await hub.connect();
   ({ get, state, run } = reader(bus, log));
+  const uploaded = [];
+  bus.subscribe('event/ograf/file', (e) => uploaded.push(e.data));
   await plug(bus, device(SOUNDS));
   const again = await state((s) => s.recording?.state === 'recording', 'going on');
   assert.equal(again.recording.folder, `${recording.folder} (2)`);
@@ -92,6 +94,13 @@ test('a recording: a file per track, going on after the hub was gone, and a refu
   assert.equal(await get('playout/recording/wanted'), undefined);
   await state((s) => s.state === 'idle' && s.recording.state === 'done', 'closed again: nobody looks');
   assert.equal(await get('gst/main/capture/tracks'), undefined);
+  // The hub's files API announced every uploaded file: the tracks, then recording.json last.
+  const prefix = `${again.recording.folder.slice('ograf/'.length)}/`;
+  await until(() => uploaded.some((e) => e.path === `${prefix}recording.json`), { ...WAIT, what: 'the uploaded files announced' });
+  const put = uploaded.filter((e) => e.path.startsWith(prefix));
+  assert.ok(put.every((e) => e.op === 'put'), JSON.stringify(put));
+  assert.equal(put.at(-1).path, `${prefix}recording.json`, 'recording.json is uploaded last');
+  assert.deepEqual(put.slice(0, -1).map((e) => e.path.slice(prefix.length)).sort(), ['01 Kick.flac', '02.flac', '04.flac', '05-06 Keys.flac'].sort());
 
   for (const [folder, least] of [[recording.folder, 1.4], [again.recording.folder, 0.9]]) {
     const at = path.join(hub.home, 'files', folder);
@@ -191,7 +200,7 @@ test('the panel: the waveforms before and while recording, and the recordings', 
   await shows(`${has(1, red)} && ${has(1, grey)}`, 'what is recorded is red, what was before is not');
   assert.equal(await page.eval(has(9, red)), false, 'a channel that is left out');
   assert.deepEqual(await page.eval(`[...document.querySelectorAll('.tb-select')].map((s) => s.disabled)`), [true, true], 'chosen before it begins');
-  await shows(`${button('Record')} === undefined && /^[1-9]s$/.test(document.querySelector('.wt-time').textContent)`, 'the time');
+  await shows(`${button('Record')} === undefined && /^[1-9]$/.test(document.querySelector('.wt-time').textContent)`, 'the time');
   await wait(1200);
   await page.shot('tracks-recording');
 
@@ -207,7 +216,7 @@ test('the panel: the waveforms before and while recording, and the recordings', 
   await page.shot('tracks-all');
   const pinch = (deltaY) => page.eval(`document.querySelector('.wt').dispatchEvent(new WheelEvent('wheel', { deltaY: ${deltaY}, ctrlKey: true, bubbles: true, cancelable: true }))`);
   for (let i = 0; i < 40; i++) await pinch(-15);
-  assert.equal(await page.eval(time), '10s');
+  assert.equal(await page.eval(time), '10');
   await shows(`${width} === 100 && ${has(1, red)}`, 'ten seconds, a bar for each tenth');
   await page.shot('tracks-10s');
   for (let i = 0; i < 3; i++) await press('Show a longer time');

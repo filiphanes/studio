@@ -5,8 +5,9 @@
  *   recorder/journal       false turns the journal off (on by default)
  *   recorder/journalState  read-only { recording, file, count, lastAt, error }
  *
- * The journal (journal.js) writes each change of the keys in `config.journal` to files/recorder/journal/<day>.jsonl,
- * from the start, with nobody pressing anything.
+ * The journal (journal.js) writes each change of the keys in `config.journal` to the show's file storage,
+ * `journal/<day>.jsonl` in this extension's folder, through `ctx.files` (so the hub announces and copies it; the
+ * folder is in `files.library`), from the start, with nobody pressing anything.
  */
 import { createJournal } from './journal.js';
 
@@ -15,7 +16,18 @@ export async function activate({ bus, kv, params, events, config, files, log, wa
   const publish = () =>
     params.set('recorder/journalState', { recording: offs !== null, ...journal.status }).catch((err) => warn(`recorder/journalState: ${err.message}`));
   const journal = createJournal({
-    dir: files.path('journal'),
+    // The journal lives in the show's file storage, so it is written through the hub and copied to every agent.
+    store: {
+      read: async (name) => {
+        try {
+          return new TextDecoder().decode(await files.read(`journal/${name}`));
+        } catch (err) {
+          if (err?.status === 404 || err?.code === 'not-found') return null;
+          throw err;
+        }
+      },
+      write: (name, text) => files.put(`journal/${name}`, text, { type: 'application/x-ndjson' }).then(() => {}),
+    },
     now: () => bus.now(),
     onStatus: () => void publish(),
     onError: (err) => events.error('error', `the journal cannot be written: ${err.message}`, { code: 'journal', address: 'recorder/journal' }),

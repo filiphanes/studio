@@ -1,14 +1,14 @@
 # Media
 
 The `media` extension is a switcher for OGraf's media graphics. It owns **media channels**, not sources: you connect a channel to a
-graphics source once, and the Library (or a cue, or any client) switches what it plays. The **Player** panel has the channel's
-transport, timeline and settings. Every parameter, command and event:
+graphics source once, and the Library (or a cue, or any client) switches what it plays. The **Player** panel shows every channel, each with its
+transport, timeline and settings. A click on a channel's name selects it: the Library plays files there, and the keys act on it. Every parameter, command and event:
 [docs/reference/media.md](../../docs/reference/media.md) (generated from the manifest).
 
 ## Setting it up
 
 1. **Channels** are players with a name and a kind (**Image**, **Video**, **Audio** or **Mixed**), e.g. **Program** and **Background**, or one
-   per screen: `channel/media/<channel>` = `{ name, kind, order? }`, managed in the Player's header. The first start makes `program`.
+   per screen: `channel/media/<channel>` = `{ name, kind, order? }`, added with the Player's ＋ and managed in the ⋯ of its row. The first start makes `program`.
 2. **In OGraf,** add a source with a media graphic (Media, Lower clip…) and link its media field to
    **Media · <channel> · File**. Link **Loop**, **Volume**, **Speed**, **Start**, **End** and **Position** too if those controls are wanted.
 
@@ -23,7 +23,7 @@ transport, timeline and settings. Every parameter, command and event:
 Images, videos and audio in the media store `files/ograf/media/`, the folder the Inspector's media picker also uses. Recordings by
 track are in its folder `recordings`. The Library shows them under **Media** ([library-media.js](library-media.js)).
 
-- **A file goes on the channel the Player of the layout shows**, when that one plays its kind, else on the first channel that does; its
+- **A file goes on the channel selected in the Player of the layout**, when that one plays its kind, else on the first channel that does; its
   menu names the others.
 - **The listing holds every agent's files:** one only another agent has plays from there and says so in its tooltip. A rename or delete
   reaches every agent with that version of the file. Cues and playlists that name a renamed file follow it.
@@ -72,12 +72,13 @@ the state. Out-of-range numbers are clamped (the reply carries the value written
   every source linked to the channel's file freezes and resumes with it.
 - **`blank`**: `true` stops (off air, position kept), `false` plays.
 - **`in`**, **`out`**, **`duration`**, **`loop`**, **`volume`** and **`speed`**: `speed` takes 0.25 to 4 (the Player offers up to 2×), and a change
-  keeps the visible playhead.
+  keeps the visible playhead. An in point past the playhead moves it there. A new file starts untrimmed and at speed 1; a cue sets its own
+  after it (the timeline of a Media cue in the Inspector).
 - **`stream`** is what is played of a video: `audio_video`, `video` (its picture, silent) or `audio` (its sound; the screen stays free for what
-  is below). It changes a running video without a restart, and it stays for the next files, as loop and speed do. An image or a sound file
+  is below). It changes a running video without a restart, and it stays for the next files, as loop does. An image or a sound file
   plays as it is. Every source and Playout input that follows the channel's file follows it, without a link of its own.
 - **Commands** take `{ channel }` or the channel id: `media.playPause` (`K`), `media.stop` (`Shift+K`) and `media.restart` (seek to the in point
-  and play). From the keyboard they act on the channel the Player shows.
+  and play). From the keyboard they act on the channel whose controls have the focus, else on the one selected in the Player.
 - **`media/@suggest { q, limit?, address? }`** searches the media store of every agent by file and folder name; a channel that plays one kind is
   offered only that kind. Without a text it lists the newest files, without the recordings, which would fill the list.
 

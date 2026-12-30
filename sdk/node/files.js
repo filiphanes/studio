@@ -3,6 +3,7 @@
  *
  *   path(p)             where the file is on disk (read it directly, e.g. to scan a folder)
  *   url(p)              /files/<id>/<p>, for browsers and output pages
+ *   read(p)             the file's bytes, through the hub's /files API
  *   put(p, body, opts)  write through the hub's /files API (string, ArrayBuffer or JSON-able object)
  *   remove(p)           to the trash; the reply's `trash` is the id for
  *   restore(p, trash)   putting it back, for a day
@@ -31,6 +32,7 @@ export function backendFiles(namespace, { root, hub, bus, token = process.env.ST
   return Object.freeze({
     path: (rel) => path.join(dir, ...segments(rel)),
     url: (rel = '') => `/files/${namespace}/${segments(rel).map(encodeURIComponent).join('/')}`,
+    read: (rel) => http.read(rel),
     put: (rel, body, opts) => http.put(rel, body, opts),
     remove: (rel) => http.remove(rel),
     restore: (rel, trash) => http.restore(rel, trash),

@@ -5,6 +5,13 @@ backend of its own, so the C engine (dmx-host) reads no show files and stays sma
 
 - **No keys of its own.** It writes the show through the engine's `set/dmx/<key>` requests (`ctx.kv`), like any
   client, so the engine checks every record. It needs DMX Lighting enabled and running.
+- **One way in for DMX panels:** the manifest contributes `dmx.showFiles` (`{ list, save, load, import }`, the request and
+  command keys below); the Playback menu and GDTF import use that contribution and disable their controls when this
+  extension is off or not running, with no local fallback.
+- **The links go with the show.** What drives a field of an effect (the ⇠ menu) is a rule of Logic, which deletes it with the effect. A
+  save writes those links into the file (`links`), and a load puts them back in place of the ones that are there. Rules that
+  somebody wrote are no part of a show. A file from before it had `links`, and the demo, leave the links as they are: save such a
+  show once more to keep its links.
 - **Files stay DMX Lighting's:** `files/dmx/shows/`, `files/dmx/gdtf/` and `files/dmx/media/`, the folders its
   manifest manages. Files are read through the agent's gateway, which answers from any agent that has them, and
   written to this agent.

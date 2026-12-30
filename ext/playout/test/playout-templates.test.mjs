@@ -363,14 +363,16 @@ test('the panels pre-fill their custom drafts from the shared module', () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
   const shared = read('../pipelines.js');
   assert.doesNotMatch(shared, /^import /m, 'the shared module is dependency-free so the browser can load it');
-  const inputs = read('../panels/inputs.js');
-  const outputs = read('../panels/outputs.js');
-  assert.match(inputs, /from '\.\.\/pipelines\.js'/, 'the Inputs panel imports the shared templates');
-  assert.match(inputs, /PRODUCER_TEMPLATES\.custom\(PRODUCER_DRAFT\)/);
-  assert.doesNotMatch(inputs, /videotestsrc is-live=true pattern=smpte/, 'the custom input draft is not duplicated');
-  assert.match(outputs, /from '\.\.\/pipelines\.js'/, 'the Outputs panel imports the shared templates');
-  assert.match(outputs, /CONSUMER_TEMPLATES\.custom\(\{ pipeline: CONSUMER_DRAFT \}\)/);
-  assert.doesNotMatch(outputs, /fakesink sync=false/, 'the custom output draft is not duplicated');
+  const records = read('../server/records.js');
+  assert.match(records, /from '\.\.\/pipelines\.js'/, 'the record builder imports the shared templates');
+  assert.match(records, /PRODUCER_TEMPLATES\.custom\(PRODUCER_DRAFT\)/);
+  assert.doesNotMatch(records, /videotestsrc is-live=true pattern=smpte/, 'the custom input draft is not duplicated');
+  assert.match(records, /CONSUMER_TEMPLATES\.custom\(\{ pipeline: CONSUMER_DRAFT \}\)/);
+  assert.doesNotMatch(records, /fakesink sync=false/, 'the custom output draft is not duplicated');
+  for (const panel of ['../panels/inputs.js', '../panels/outputs.js']) {
+    const src = read(panel);
+    assert.doesNotMatch(src, /from '\.\.\/pipelines\.js'|PRODUCER_TEMPLATES|CONSUMER_TEMPLATES|videotestsrc is-live=true pattern=smpte|fakesink sync=false/, `${panel} leaves the drafts to the backend`);
+  }
 });
 
 test('a missing encoder is a no-encoder error before any pipeline is written', () => {

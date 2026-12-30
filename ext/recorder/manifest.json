@@ -10,6 +10,12 @@
     }
   },
   "author": "Studio",
+  "files": {
+    "managed": [],
+    "library": [
+      "journal"
+    ]
+  },
   "backend": "backend.js",
   "config": {
     "journal": [

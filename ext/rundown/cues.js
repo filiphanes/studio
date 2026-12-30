@@ -113,6 +113,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       targets,
       running: e.running && typeof e.running === 'object' ? e.running : null,
       transition: e.transition && typeof e.transition === 'object' ? e.transition : null, // how it takes a cue's way in (withTransition)
+      clip: e.clip && typeof e.clip === 'object' ? e.clip : null, // { start, end, speed, position? }: the addresses of a clip's trim (clipOf)
       files: e.files && typeof e.files === 'object' ? e.files : null, // { in, folder }: where a file dropped to make this cue is stored
       hints,
       match,
@@ -306,6 +307,47 @@ export function isActionIncomplete(action, items = []) {
 
 /** Whether an action its contributor marks `required` has no value yet. */
 export const isValueMissing = (action, items = []) => action?.formula == null && hintFor(addressOfAction(action), items)?.required === true && !String(action?.value ?? '').trim();
+
+const CLIP = { start: 0, end: 0, speed: 1 }; // what a clip has that sets nothing
+
+/**
+ * The clip that an action puts on, as its item declares it (`clip: { start, end, speed, position? }`, addresses): `{ keys, start, end,
+ * speed, of }`: what the cue's own actions set (seconds; `end` 0 is the end of the file), and `of` their indexes, or null. A value
+ * that is held or worked out is not the clip's own.
+ */
+export function clipOf(action, actions, items) {
+  const address = addressOfAction(action);
+  const item = cueItemFor(address, items);
+  if (!item?.clip || !isTake(item, address)) return null;
+  const targets = targetsOfAction(action, items)?.targets ?? [];
+  if (targets.some(({ value }) => value == null)) return null;
+  const keys = filled(item.clip, new Map(targets.map(({ name, value }) => [name, value])));
+  const out = { keys, ...CLIP, of: [] };
+  (actions ?? []).forEach((x, i) => {
+    const name = Object.keys(CLIP).find((n) => keys[n] === addressOfAction(x));
+    if (!name || x.op === 'hold' || x.formula != null || !Number.isFinite(x.value)) return;
+    out[name] = x.value;
+    out.of.push(i);
+  });
+  return out;
+}
+
+/** `actions` with `patch` ({ start?, end?, speed? }) set for the clip of the action at `i`: right after it, and gone where it is the default. */
+export function withClip(actions, i, patch, items) {
+  const clip = clipOf(actions[i], actions, items);
+  if (!clip) return actions;
+  const next = { ...clip, ...patch };
+  const own = Object.keys(CLIP).filter((n) => next[n] !== CLIP[n]).map((n) => ({ op: 'set', key: clip.keys[n], value: next[n] }));
+  return actions.flatMap((x, j) => (j === i ? [x, ...own] : clip.of.includes(j) ? [] : [x]));
+}
+
+/** How long the clip of a cue plays (seconds) when its file is `length` long: trimmed, at its speed. */
+export function clipLength(cue, length, items) {
+  const clip = (cue?.actions ?? []).map((action) => clipOf(action, cue.actions, items)).find(Boolean);
+  if (!clip || !(length > 0)) return length || 0;
+  const end = clip.end > clip.start ? Math.min(clip.end, length) : length;
+  return Math.max(0, end - clip.start) / Math.min(4, Math.max(0.25, clip.speed));
+}
 
 /** The value of a cue's first action a contributor marks `duration: "media"` (the file the cue plays), or null. */
 export const mediaOfCue = (cue, items) => {

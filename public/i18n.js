@@ -138,11 +138,11 @@ export function t(key, params, ns = 'shell') {
  * A string of one extension's own catalog, or null: no shell fallback. Titles of declarations use it — their locale
  * key is the declaration's path in the manifest (`panels.<id>`, `commands.<id>`, `outputs.<id>`,
  * `contributes.<point>.<id>`, plus `.description`) — so a missing title falls back to the caller's default (the id),
- * never to an unrelated shell string with the same key.
+ * never to an unrelated shell string with the same key. `lang`: another language than the station's.
  */
-export function ownText(key, ns) {
+export function ownText(key, ns, lang = locale.val) {
   if (ns) follow(ns); // reactive to late catalog loads, like t()
-  return ns ? (get(ns, locale.val, key) ?? get(ns, FALLBACK, key) ?? null) : null;
+  return ns ? (get(ns, lang, key) ?? get(ns, FALLBACK, key) ?? null) : null;
 }
 
 /** Translated field of a record carrying `i18n: { sk: { title } }`, else the record's own field. */

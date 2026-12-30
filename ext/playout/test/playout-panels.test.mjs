@@ -227,7 +227,7 @@ test(
       const t = await bus.kv.fetch('playout/main/layer/10/transition');
       return t?.style === 'dip' && t.swap === true;
     }, { what: 'the transition style write' });
-    await page.eval(`(() => { const i = document.querySelector('.pane-toolbar input[title="Duration (ms)"]'); i.value = '900'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.eval(`(() => { const i = document.querySelector('.pane-toolbar input[title="Duration (s)"]'); i.value = '0.9'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(async () => (await bus.kv.fetch('playout/main/layer/10/transition'))?.duration === 900, { timeout: 5000, what: 'the transition duration write' });
 
     // The T-bar writes mix latest-wins; dragged to 1 it completes a manual take.

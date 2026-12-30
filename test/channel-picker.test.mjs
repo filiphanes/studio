@@ -1,6 +1,5 @@
 /**
- * The shared channel picker on all four panels that use one: OGraf Sources, Preview, Compositor
- * and Media. A scratch hub, headless Chromium over CDP, zero console errors.
+ * The shared channel picker on the panels that use one (OGraf Sources, Preview, Compositor), and the Player, which shows all channels. A scratch hub, headless Chromium over CDP, zero console errors.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -175,17 +174,21 @@ test('one channel picker: every channel panel selects, adds and follows a channe
   await until(async () => (await evaluate(`document.querySelector('.og-comp iframe')?.src ?? ''`)).includes(`renderer=${ografChannel}`), { what: 'Compositor follows the channel' });
   await staysAfterReload('ograf/compositor', ografChannel);
 
-  // Media: the menu adds a channel by kind and the select follows it.
+  // Media shows every channel and has no picker: its ＋ adds one by kind, which is selected then and after a reload.
+  const media = () => evaluate(`[...document.querySelectorAll('.md-ch')].map((r) => [r.dataset.channel, r.classList.contains('sel')])`);
   await open('media/player');
-  await until(async () => (await selectInfo())?.options?.includes('program'), { what: 'Media channels' });
-  await clickChannelMenu();
-  assert.ok((await menuTexts()).some((text) => /Video|video/.test(text)), 'the Media menu adds a video channel');
-  await evaluate(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => /Video|video/.test(e.textContent))?.click()`);
-  await until(async () => (await bus.kv.keys('channel/media/*')).length >= 2, { what: 'a new media channel' });
-  await until(async () => (await selectInfo())?.options?.length >= 2, { what: 'the Media select options' });
-  const mediaChannel = (await selectInfo()).value;
+  await until(async () => (await media()).some(([id]) => id === 'program'), { what: 'Media channels' });
+  await evaluate(`document.querySelector('.pane-toolbar .tb-btn[title="Add channel"], .pane-toolbar .tb-btn[title="New channel"]').click()`);
+  await until(async () => (await menuTexts()).some((text) => /video/i.test(text)), { what: 'the kinds' });
+  await evaluate(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => /video/i.test(e.textContent)).click()`);
+  await until(async () => (await media()).length === 2, { what: 'a new media channel' });
+  const chosen = async () => (await media()).filter(([, sel]) => sel).map(([id]) => id).join();
+  const mediaChannel = await chosen();
   assert.notEqual(mediaChannel, 'program', 'the new media channel is selected');
-  await staysAfterReload('media/player', mediaChannel);
+  await until(async () => (await evaluate('location.search')).includes(`=${mediaChannel}`), { what: 'the Player saves its channel' });
+  await send('Page.reload');
+  await wait(500);
+  await until(async () => (await chosen()) === mediaChannel, { what: 'the same channel after a reload' });
 
   // Browser windows: the panel reads its own catalog (no raw keys such as "windows.add").
   await open('browser-windows/windows');

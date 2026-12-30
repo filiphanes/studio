@@ -27,7 +27,7 @@
  * A value that can be held (docs/MESH.md "Held values": a fader, a switch) has a switch of its own for what happens when the cue
  * is over: it stays, or it goes back. The cue's two fades show with the first one that goes back. While the cue holds them, a
  * fader above the form says how strongly (`playback/rundown/<list>.<cue>/level`).
- * Duration is typed as 10h11m12s, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
+ * Duration is typed as 10h11m12, 1:30 or seconds; left empty, the cue lasts as long as its media file (an action
  * its contributor marks `duration: "media"`), which the field shows as its placeholder.
  * Incomplete actions (an action its contributor marks `required` with no value yet) carry a ⚠ in both views: here on
  * the field's label.
@@ -43,22 +43,24 @@
 import { commandIdOf, commandKey, matchKey } from '@studio/keyexpr';
 import { liveControls } from '@studio/live-controls';
 import { openMenu } from '@studio/ui-kit';
-import { createFilePicker, fieldKind, formatDuration, formatLength, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
+import { createFilePicker, fieldKind, formatDuration, formatLength, formatRunningTime, recordChoices, recordForm, shortFieldLabel, suggestFrom } from '@studio/schema-form';
 import { applyAtPath, deref, emptyValue, isReadOnly, pathKey, pathStarts } from '@studio/schema-registry';
 import { commandSchemaFor, busSchemaFor, onSchemasChange, schemaFor, schemaList, schemaT } from '@studio/schemas';
 import { autocomplete } from '@studio/ui-kit';
 import { extensionCommands } from '@studio/extensions';
-import { mediaKindOfFile } from '@studio/media-channel';
+import { mediaElapsed, mediaEnded, mediaKindOfFile } from '@studio/media-channel';
 import { knownDuration, probeDuration } from '@studio/media-play';
+import { MIN_TRIM, TIMELINE_CSS, createTimeline, round1 } from '@studio/media-timeline';
 import { holdOf as howHeld, playbackKey } from '@studio/playback';
 import { isUnchosen, normalizeAction } from './address.js';
 import { groupOf, holdOf, isGroup, subcuesOf } from './groups.js';
-import { addressOfAction, cueItemFor, cueSelection, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress } from './common.js';
+import { addressOfAction, clipLength, clipOf, cueItemFor, cueSelection, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, KIND_ICON, kindOfAction, mediaOfCue, moveTarget, newActions, opOf, ownDuration, parseDuration, rundown, takesTransition, targetsOfAction, titleOfAddress, withClip } from './common.js';
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
   const { div, input, label, b, button } = van.tags;
   const R = rundown(ctx);
+  ctx.ui.injectCss('media-timeline', TIMELINE_CSS);
   const selection = cueSelection(ctx);
 
   const activeId = van.state(null);
@@ -328,6 +330,140 @@ export function mount(el, ctx) {
     return ed.el;
   };
 
+  // ── a clip's own trim and speed (`clip` of its cue item): a timeline and its fields in the row of the file ──
+  /** The clip an action puts on; none for a picture. */
+  const clipAt = (i, actions = now()?.actions) => {
+    const file = actions?.[i]?.value;
+    return ['video', 'audio'].includes(typeof file === 'string' ? mediaKindOfFile(file) : null) ? clipOf(actions[i], actions, R.cues.list()) : null;
+  };
+  /** Whether an action is part of a clip, so the file's row shows it. */
+  const inClip = (i, actions = now()?.actions) => (actions ?? []).some((_, j) => clipAt(j, actions)?.of.includes(i));
+  let runs = []; // rundown/running
+  let clipFlushes = []; // writes what is typed in a clip's fields, before the cue is another one
+  let clocks = []; // draws the playheads
+  let frame = 0;
+  const tick = () => {
+    frame = 0;
+    if (!disposed && el.getClientRects().length && clocks.map((draw) => draw()).some(Boolean)) frame = requestAnimationFrame(tick);
+  };
+  const runClocks = () => void (frame ||= requestAnimationFrame(tick));
+  const clipRows = (i) => {
+    const first = clipAt(i);
+    if (!first) return [];
+    const id = `rd-${ctx.instanceId}-${i}-clip`;
+    let clip = first; // with what was just set, before its echo
+    let seeked = null; // { value, at }
+    const url = () => String(now()?.actions?.[i]?.value ?? '');
+    const span = () => knownDuration(url()) || 0;
+    /** The clip's clock while this cue has it on air. */
+    const clock = () => {
+      const run = runs.find((x) => x.list === activeId.val && x.cue === selId.val)?.clock;
+      return run?.file === url() ? run : null;
+    };
+    const trim = () => {
+      const length = span();
+      const end = clip.end > clip.start && clip.end < length ? clip.end : length;
+      return { start: Math.min(clip.start, Math.max(0, end - MIN_TRIM)), end };
+    };
+    const set = (patch) => {
+      clip = { ...clip, ...patch };
+      flushNow(); // pending fields still carry the old indexes
+      flush.cancel();
+      const length = span();
+      mutateCue((x) => {
+        const items = R.cues.list();
+        // A cue of a playlist keeps the length of its clip as its duration, which follows as long as it is that.
+        const follows = ownDuration(x) && Math.abs(ownDuration(x) - clipLength(x, length, items)) < 0.01;
+        x.actions = withClip(x.actions, i, patch, items);
+        if (follows) x.duration = Math.round(clipLength(x, length, items) * 1000) / 1000;
+      });
+      update();
+    };
+    const elapsed = (at) => {
+      if (seeked && performance.now() - seeked.at > 2000) seeked = null;
+      return seeked?.value ?? mediaElapsed(at, ctx.bus.now(), span());
+    };
+    const time = div({ class: 'rd-clip-time' });
+    const play = ctx.ui.IconBtn({ size: 'xs', icon: 'pause', title: t('cue.pause'), onclick: () => ctx.commands.run('rundown.playPause', { cue: selId.val, paused: !clock()?.paused }) });
+    const rail = createTimeline({
+      t: (word) => t(`clip.${word}`),
+      id,
+      getSpan: span,
+      getTrim: () => rail.trimDrag ?? trim(),
+      getPlayhead: () => (clock() ? elapsed(clock()) : trim().start),
+      onSeek: (seconds) => {
+        if (!clock() || !clip.keys.position) return draw();
+        const { start, end } = trim();
+        const value = round1(Math.min(end, Math.max(start, seconds)));
+        seeked = { value, at: performance.now() };
+        ctx.kv.write(clip.keys.position, value, { latest: true, message: (err) => t('error', { error: err.message }) });
+        draw();
+      },
+      onTrim: (start, end, length) => set({ start: start < 0.05 ? 0 : round1(start), end: length - end < 0.05 ? 0 : round1(end) }),
+      onUpdate: () => draw(),
+    });
+    let glyph = '';
+    /** → whether it goes on moving. */
+    function draw() {
+      const at = clock();
+      const { start, end } = rail.trimDrag ?? trim();
+      const shown = at ? (rail.seekValue ?? elapsed(at)) : start;
+      rail.update({ span: span(), start, end, shown });
+      const length = formatLength((end - start) / clip.speed) || '—';
+      time.textContent = at ? `${formatRunningTime(shown)} / ${formatLength(span())}` : length;
+      play.hidden = !at || mediaEnded(at, ctx.bus.now(), span());
+      const next = at?.paused ? 'play' : 'pause';
+      if (next !== glyph) {
+        glyph = next;
+        play.querySelector('.sc-btn-ico').replaceChildren(ctx.ui.iconEl(next, { size: 10 }));
+        play.title = t(at?.paused ? 'cue.resume' : 'cue.pause');
+        play.setAttribute('aria-label', play.title);
+      }
+      return !!at && !at.paused && !mediaEnded(at, ctx.bus.now(), span());
+    }
+    const fields = ['start', 'end', 'speed'].flatMap((name) => {
+      const hit = schemaFor(clip.keys[name]);
+      if (!hit) return [];
+      const form = recordForm(hit.schema, clip[name], {
+        root: hit.root,
+        name: clip.keys[name].split('/').pop(),
+        idPrefix: `${id}-${name}-field`,
+        t: schemaT(hit.extId),
+        onChange: (_segments, value) => {
+          typed.set(name, Number.isFinite(value) ? value : name === 'speed' ? 1 : 0);
+          clip = { ...clip, ...Object.fromEntries(typed) };
+          draw();
+          commit();
+        },
+      });
+      return [{ name, form }];
+    });
+    const typed = new Map(); // what is being typed or dragged in the fields
+    const flushTyped = () => {
+      if (!typed.size) return;
+      const patch = Object.fromEntries(typed);
+      typed.clear();
+      set(patch);
+    };
+    const commit = ctx.ui.debounce(flushTyped, 250);
+    clipFlushes.push(flushTyped);
+    function update() {
+      for (const { name, form } of fields) form.set(clip[name]);
+      draw();
+      runClocks();
+    }
+    syncFns.push(() => {
+      if (!typed.size) clip = clipAt(i) ?? clip;
+      if (span() === 0) probeDuration(url()).then(() => time.isConnected && draw());
+      update();
+    });
+    clocks.push(draw);
+    if (!span()) probeDuration(url()).then(() => time.isConnected && draw());
+    draw();
+    runClocks();
+    return [div({ class: 'rd-clip' }, div({ class: 'rd-clip-h' }, play, time), rail.el), ...fields.map(({ form }) => form.el)];
+  };
+
   /** Send the item's actions to another target: their addresses change together. */
   const chooseTarget = (found, target, value) => {
     flushNow(); // pending fields still carry the old addresses
@@ -368,7 +504,7 @@ export function mount(el, ctx) {
     const items = R.cues.list();
     const found = targetsOfAction(action, items);
     const same = (x) => x?.base === found?.base && x?.item.id === found?.item.id;
-    if (!found || (now()?.actions ?? []).findIndex((x) => same(targetsOfAction(x, items))) !== i) return [];
+    if (!found || (now()?.actions ?? []).findIndex((x, j) => same(targetsOfAction(x, items)) && !inClip(j)) !== i) return [];
     return found.targets.map((target) => {
       const field = (target.name === 'channel' ? channelField : targetField)(found, target, `rd-${ctx.instanceId}-${i}-${target.name}`).el;
       return div({ class: `rd-target${target.value == null ? ' missing' : ''}` }, field);
@@ -388,13 +524,14 @@ export function mount(el, ctx) {
   const samePlace = (a, b) => !!a && !!b && a.base === b.base && a.item.id === b.item.id;
   /** The parameters its extension declares for this place, less what the cue sets already and what other items are for. */
   const declaredFields = ({ item, base }) => {
+    const clips = (now()?.actions ?? []).flatMap((_, i) => Object.values(clipAt(i)?.keys ?? {})); // the timeline has these
     const depth = base.split('/').length;
     const out = [];
     for (const e of schemaList()) {
       const chunks = e.pattern.split('/');
       if (e.kind !== 'kv' || e.extId !== item.extension || chunks.length !== depth + 1 || chunks.at(-1).includes('*') || isReadOnly(e.schema)) continue;
       const address = `${base}/${chunks.at(-1)}`;
-      if (matchKey(e.pattern, address) && cueItemFor(address, R.cues.list())?.id === item.id) out.push({ address });
+      if (!clips.includes(address) && matchKey(e.pattern, address) && cueItemFor(address, R.cues.list())?.id === item.id) out.push({ address });
     }
     return out;
   };
@@ -448,7 +585,7 @@ export function mount(el, ctx) {
   const fieldAdder = (action, i) => {
     const place = placeOf(action);
     const actions = now()?.actions ?? [];
-    if (!place || actions.findLastIndex((x) => samePlace(placeOf(x), place)) !== i) return [];
+    if (!place || actions.findLastIndex((x, j) => samePlace(placeOf(x), place) && !inClip(j)) !== i) return [];
     const more = declaredFields(place).some(({ address }) => !actions.some((x) => addressOfAction(x) === address));
     if (!more) return [];
     return [button({ type: 'button', class: 'rd-field-add sc-btn sc-btn-xs', title: t('cue.addFieldTitle'), onclick: (e) => fieldMenu(e.currentTarget, place, e.detail === 0) }, ctx.ui.iconEl('plus', { size: 10 }), ` ${t('cue.addField')}`)];
@@ -496,7 +633,7 @@ export function mount(el, ctx) {
     const targets = Object.values(cueItemFor(addressOfAction(action), items)?.targets ?? {});
     const first = targets.length > 0 && !(targets.every((x) => x?.default != null) && CONTENT.has(hintFor(addressOfAction(action), items)?.show));
     const value = isHeld(action) && action.formula != null ? [] : [actionBody(action, i)];
-    return [...(first ? [...rows, ...value] : [...value, ...rows]), ...holdRows(action, i), ...fieldAdder(action, i)];
+    return [...(first ? [...rows, ...value] : [...value, ...rows]), ...clipRows(i), ...holdRows(action, i), ...fieldAdder(action, i)];
   };
 
   /** The Address editor: one Address field, then the value (the parameter's form when it declares a schema). */
@@ -569,10 +706,12 @@ export function mount(el, ctx) {
   const structural = (c) =>
     !c
       ? 'empty'
-      : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => `${addressOfAction(action)}${isHeld(action) ? (action.formula != null ? ' formula' : ' held') : ''}`).join('|'), remoteContext(c)].join(':');
+      : [selId.val, c.group ?? '', groupOf(record.val.items, c)?.group ?? '', comesIn(c), (c.actions ?? []).map((action) => `${addressOfAction(action)}${isHeld(action) ? (action.formula != null ? ' formula' : ' held') : ''}`).join('|'), (c.actions ?? []).map((_, i) => (clipAt(i, c.actions) ? 'clip' : '')).join(), remoteContext(c)].join(':');
 
   function renderBody() {
     syncFns = [];
+    clocks = [];
+    clipFlushes = [];
     actionEditors = new Map();
     const c = now();
     if (!c) return body.replaceChildren();
@@ -581,7 +720,7 @@ export function mount(el, ctx) {
     if (!cs) return body.replaceChildren(); // the manifest's schemas load with it: onSchemasChange renders again
 
     /**
-     * Duration (the cueDuration widget): the cue's own, typed as 10h11m12s, 1:30 or seconds; empty takes its media
+     * Duration (the cueDuration widget): the cue's own, typed as 10h11m12, 1:30 or seconds; empty takes its media
      * file's length, shown as the placeholder. The generic duration bar cannot be emptied, which is the point here.
      */
     const cueDuration = ({ id }) => {
@@ -624,7 +763,7 @@ export function mount(el, ctx) {
         const known = url ? knownDuration(url) : undefined;
         if (url && known === undefined) probeDuration(url).then(() => durIn.isConnected && sync());
         const hold = !url || mediaKindOfFile(url) === 'image' ? inPlaylist(cc) && holdOf(groupOf(record.val.items, cc)) : 0;
-        durIn.placeholder = hold ? t('cue.durationHold', { time: formatLength(hold) }) : known ? t('cue.durationAuto', { time: formatLength(known) }) : t('cue.durationPlaceholder');
+        durIn.placeholder = hold ? t('cue.durationHold', { time: formatLength(hold) }) : known ? t('cue.durationAuto', { time: formatLength(clipLength(cc, known, R.cues.list())) }) : t('cue.durationPlaceholder');
       };
       sync();
       return { el: durIn, set: sync };
@@ -640,7 +779,7 @@ export function mount(el, ctx) {
         mark();
       });
       const address = addressOfAction(value);
-      const row = div({ class: 'rd-action-b', 'data-address': address, title: address }, ...actionRow(value, i));
+      const row = div({ class: `rd-action-b${inClip(i) ? ' rd-in-clip' : ''}`, 'data-address': address, title: address }, ...actionRow(value, i));
       // The labels explain themselves on hover, which would hide the row's own tooltip: the address follows there too.
       for (const el of row.querySelectorAll('.sc-field-label[title], .sf-group-h[title]')) el.title = [el.title, address].filter(Boolean).join('\n');
       const mark = () => {
@@ -752,10 +891,13 @@ export function mount(el, ctx) {
     showList();
   });
   ctx.kv.watch('rundown/running', (_k, v) => {
-    held = new Set((Array.isArray(v) ? v : []).filter((run) => run.held != null).map((run) => `${run.list}.${run.cue}`));
+    runs = Array.isArray(v) ? v : [];
+    runClocks();
+    held = new Set(runs.filter((run) => run.held != null).map((run) => `${run.list}.${run.cue}`));
     syncStrength();
   });
   const offSel = selection.on((s) => {
+    for (const write of clipFlushes) write();
     selId.val = s.cueId ?? null;
     pendingFocus = -1;
     onRecord();
@@ -774,7 +916,9 @@ export function mount(el, ctx) {
   });
 
   return () => {
+    for (const write of clipFlushes) write();
     disposed = true;
+    cancelAnimationFrame(frame);
     offEngine();
     live?.dispose();
     flushNow();

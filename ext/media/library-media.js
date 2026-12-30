@@ -2,7 +2,7 @@
  * The Media folder of the Library (`"contributes": { "shell.library": … }`): the shared media store (`files/ograf/media/`), one
  * folder at a time, and at its top the playlists and the downloads that are running (library-online.js).
  *
- *  - Using a file takes it on a media channel: the one the Player of this layout shows, else the first that plays its kind; the
+ *  - Using a file takes it on a media channel: the one selected in the Player of this layout, else the first that plays its kind; the
  *    menu names the others. What is on air is marked, on whichever channel it is.
  *  - A playlist is a rundown of images and videos, each going on at its end. It is made here from a folder, the files in view or
  *    one file, takes files dropped on it, and is played and edited where every rundown is. Which rundowns are playlists the
@@ -43,7 +43,7 @@ export function urlName(url) {
 
 /**
  * The media channels as a library uses them: `list(kind)` those that play a kind of file, the one it goes to first; `take(url,
- * channel)` puts a file on one; `cue(url, title)` the cue it makes. `onChange` runs when they change, or the Player shows another.
+ * channel)` puts a file on one; `cue(url, title)` the cue it makes. `onChange` runs when they change, or another is selected in the Player.
  */
 export function mediaChannels(ctx, onChange) {
   const records = ctx.kv.map('channel/media/*', onChange);

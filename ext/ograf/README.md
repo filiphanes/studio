@@ -19,7 +19,7 @@ input).
 - **Each panel keeps its own channel,** so two Sources or two Previews can watch Program and Stage at once; only the *selected source*
   is shared across panels.
 - **Realtime or non-realtime** (`⋯ → Rendering`): `renderType` is passed to every graphic's `load()`. A non-realtime channel does not
-  autoplay, and the Inspector's **Time (ms) → Go** sends `goToTime()` to graphics that declare `supportsNonRealTime`.
+  autoplay, and the Inspector's **Time (s) → Go** sends `goToTime()` to graphics that declare `supportsNonRealTime`.
 - **⚠ on a source:** its graphic does not support the channel's mode, or its `renderRequirements` (resolution, frame rate, internet,
   engine) are not met.
 

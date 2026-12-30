@@ -170,7 +170,8 @@ export function shortFieldLabel(p, key, t = null) {
 
 /** The full explanation (a label's title): the schema title plus its description when that adds anything. */
 export function fieldInfo(p, key, t = null) {
-  const fullTitle = String(titleOf(p, t) ?? '').trim();
+  let fullTitle = String(titleOf(p, t) ?? '').trim();
+  if (isDuration(p, t)) fullTitle = fullTitle.replace(/\s*\(m?s\)$/, ''); // it is stored so, and shown as 1m2
   const description = String(descriptionOf(p, t) ?? '').trim();
   const sameAsShort = words(fullTitle).toLowerCase() === words(shortFieldLabel(p, key, t)).toLowerCase();
   if (!fullTitle) return description;
@@ -215,6 +216,9 @@ export function unitOf(p, t = null) {
   const m = /\(([^()]+)\)\s*$/.exec(String(titleOf(p ?? {}, t) ?? ''));
   return m && UNIT_TOKENS.has(m[1].trim()) ? m[1].trim() : null;
 }
+
+/** Whether a number is a duration: x-ui.widget "duration", a GDD duration-ms, or an unbounded number of seconds. */
+const isDuration = (p, t) => p?.['x-ui']?.widget === 'duration' || p?.gddType === 'duration-ms' || (unitOf(p, t) === 's' && p?.maximum == null);
 
 /**
  * Draws a live level (in the control's own units, e.g. dBFS) as a strip along the bottom of a bar, so a threshold
@@ -673,7 +677,7 @@ export function paramKnob({ id = null, value = null, defaultValue = undefined, o
 // ───────────────────────── durations ─────────────────────────
 
 /**
- * A duration as a parameter bar: the value (in `unit`, "ms" or "s") shows and types as 1h2m3s, and drags
+ * A duration as a parameter bar: the value (in `unit`, "ms" or "s") shows and types as 1h2m3, and drags
  * scrub it (10 ms or 0.1 s per pixel, Shift finer). Same options and result as paramSlider.
  */
 export function durationSlider({ unit = 'ms', ...rest } = {}) {
@@ -1149,9 +1153,8 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
     set = c.set;
   } else if (kind === 'number' && slider) {
     const unit = unitOf(p, t);
-    // A duration (x-ui.widget "duration", a GDD duration-ms, or an unbounded number of seconds) types and shows
-    // as 1h2m3s; every other number is a parameter bar.
-    const duration = ui.widget === 'duration' || p.gddType === 'duration-ms' || (unit === 's' && p.maximum == null);
+    // A duration types and shows as 1h2m3; every other number is a parameter bar.
+    const duration = isDuration(p, t);
     const s = (duration ? durationSlider : knob && p.minimum != null && p.maximum != null ? paramKnob : paramSlider)({
       id,
       value,

@@ -345,6 +345,14 @@ test('a record that has been in use since is not deleted: not by undoing its cre
   assert.deepEqual(kv.get('cue/sub'), { parent: 'cue/g' });
   await undo.redo();
   assert.equal(kv.get('cue/g'), undefined, 'what the undo itself wrote is no use of it');
+
+  // Which keys go along may take more than a field to tell.
+  kv.direct('cue/h', { group: true });
+  click();
+  await kv.delete('cue/h', { along: [{ keys: 'cue/*', where: (cue) => cue?.parent?.endsWith('/h') }] });
+  assert.equal(kv.get('cue/other'), undefined);
+  await undo.undo();
+  assert.deepEqual([kv.get('cue/h'), kv.get('cue/other')], [{ group: true }, { parent: 'cue/h' }]);
   await undo.undo();
   kv.direct('cue/sub', { parent: 'cue/g', title: 'theirs' });
   assert.equal((await undo.redo()).clash, true);

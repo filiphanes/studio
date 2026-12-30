@@ -36,6 +36,7 @@ import { fail } from '@studio/codes';
 import { isStateKey } from '@studio/keyexpr';
 import { same as sameRecord } from '@studio/util';
 import { linkRule, ruleKey, RULE_PREFIX } from '@studio/link-rule';
+import { cleanupEntries, cleanupTarget, isGone, matchTemplate, watchPatternOf } from './cleanup.js';
 import { zenohTransport } from './transport.js';
 
 const TEXTS = createRequire(import.meta.url)('./locales/en.json');
@@ -368,6 +369,9 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
 
 // ── Studio backend (sdk/node/host.js) ─────────────────────────────────
 
+/** How long a record that a link needs may take to appear before the link goes (ms). */
+const LATE_MS = 2000;
+
 export async function activate(ctx) {
   const { config = {} } = ctx;
   const errors = new Map(); // id → { message, kind }: records the engine does not hold
@@ -385,9 +389,84 @@ export async function activate(ctx) {
   };
   const engine = createLogicEngine(transport, { debounceMs: config.debounceMs, maxRunsPerSecond: config.maxRunsPerSecond, hold, onError: (id, err) => report(id, err, 'run') });
 
+  // ── logic.cleanup: prune generated parameter links whose record is gone ──
+  const cleanups = new Map(); // `${extension}.${id}` → { spec, off }
+  const knownRules = new Map(); // rule id → record last loaded
+  const deleted = new Set(); // the records whose deletion was seen
+  let pruning = Promise.resolve();
+  let closed = false;
+  /** The generated links whose record is gone: [{ id, rule, key }]. */
+  const orphans = async () => {
+    const out = [];
+    for (const [id, rule] of [...knownRules]) {
+      for (const { spec } of [...cleanups.values()]) {
+        const key = cleanupTarget(spec, rule)?.key;
+        if (!key || !(await isGone(ctx.kv.fetch, key, ruleKey(id)))) continue;
+        out.push({ id, rule, key });
+        break;
+      }
+    }
+    return out;
+  };
+  /**
+   * Deletes the links whose record has gone, as a `logic.cleanup` contribution declares. At once after a deletion: the next record
+   * may get the same number. One that was never seen here may only be late (rules and records reach a new agent one by one): it is
+   * looked for again a moment later.
+   */
+  const pruneOrphans = () => {
+    pruning = pruning
+      .then(async () => {
+        let found = await orphans();
+        if (found.some(({ key }) => !deleted.has(key))) {
+          for (const link of found.filter(({ key }) => deleted.has(key))) await prune(link);
+          await new Promise((resolve) => setTimeout(resolve, LATE_MS));
+          const before = new Map(found.map(({ id, rule }) => [id, rule]));
+          found = (await orphans()).filter(({ id, rule }) => before.get(id) === rule);
+        }
+        for (const link of found) await prune(link);
+      })
+      .catch((err) => ctx.warn?.(`logic.cleanup: ${err.message ?? err}`));
+  };
+  const prune = async ({ id, rule }) => {
+    if (closed || knownRules.get(id) !== rule) return; // changed meanwhile
+    knownRules.delete(id);
+    await ctx.params.delete(ruleKey(id)).catch((err) => report(id, err, 'write'));
+  };
+  const setCleanups = (extension, specs) => {
+    for (const [key, entry] of [...cleanups]) {
+      if (entry.spec.extension !== extension) continue;
+      entry.off?.();
+      cleanups.delete(key);
+    }
+    for (const spec of specs) {
+      let off = null;
+      try {
+        off = ctx.kv.watch(watchPatternOf(spec.object), (key, value, meta) => {
+          if (!matchTemplate(spec.object, key)) return;
+          if (value !== undefined) return void deleted.delete(key);
+          if (meta?.revision) deleted.add(key); // else it is only missing since the storage was read again
+          pruneOrphans();
+        });
+      } catch (err) {
+        ctx.warn?.(`logic.cleanup ${extension}.${spec.id}: ${err.message ?? err}`);
+      }
+      cleanups.set(`${extension}.${spec.id}`, { spec, off });
+    }
+    if (specs.length) pruneOrphans();
+  };
+  const catalogWatch = ctx.kv.watch('catalog/*', (key, rec) => {
+    const extension = key.slice('catalog/'.length);
+    setCleanups(extension, cleanupEntries(rec?.manifest, extension));
+  });
+
   const load = (id, record) => {
     errors.delete(id);
-    if (record === undefined) return engine.deleteRule(id);
+    if (record === undefined) {
+      knownRules.delete(id);
+      return engine.deleteRule(id);
+    }
+    knownRules.set(id, record);
+    if (cleanups.size && record.link) pruneOrphans();
     if (isOldRule(record)) {
       engine.deleteRule(id);
       // A parameter link is generated, so it is generated again; an old function has to be built anew.
@@ -429,8 +508,12 @@ export async function activate(ctx) {
   });
 
   return () => {
+    closed = true;
     engine.close();
     for (const off of offs) off();
+    for (const { off } of cleanups.values()) off?.();
+    cleanups.clear();
+    catalogWatch?.();
     offSession();
     transport.detach();
     transport.close();

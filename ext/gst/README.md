@@ -216,7 +216,7 @@ A Capture opens one audio device and records it by track ([ext/playout](../playo
   "channels": 48,                              // what the device is opened with; absent: what it offers first
   "waveform": "playout/@waveform",             // the bus key the waveform goes out on
   "recording": {                               // null: only listened to
-    "folder": "ograf/media/recordings/2026-12-24 10-00-00",   // under the files folder
+    "folder": "ograf/media/recordings/2026-12-24 10-00-00",   // destination under the files folder (uploaded when closed)
     "tracks": [{ "channels": [1], "file": "01 Kick.flac", "name": "Kick",
                  "encode": "audioconvert dithering=none ! audio/x-raw,format=S24LE ! flacenc" }]
   }
@@ -227,6 +227,11 @@ A Capture opens one audio device and records it by track ([ext/playout](../playo
   repeating them. A Capture runs on the clock of its device, so its files have every sample as it came.
 - **`recording` changes while the device runs on.** The files are a pipeline of their own, with a chain per track. Any
   other change of the spec opens the device again.
+- **Staged, then uploaded.** The files are written to a local staging folder outside the files folder (under `STUDIO_HOME`, else
+  the temporary folder). When the recording ends and its files are closed, each track is uploaded through the hub's files API
+  (`PUT /files/<folder>/<file>`) and `recording.json` last; the hub announces the uploads as `event/<ns>/file`, and the staging
+  folder is removed. A failed upload leaves the staged files there and reports `failed`; the engine never writes into the files
+  folder behind the hub.
 - **Nothing is written over.** When the folder exists the recording goes to `<folder> (2)`: so it does when the device
   failed or the engine was restarted while it recorded. `recording.json` in the folder (`"format": "studio-tracks"`) has the
   rate, the tracks and `startedAt` in show time (ms), and at the end `endedAt`, `frames` and `lost`.

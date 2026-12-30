@@ -127,5 +127,15 @@ test('a field of an effect follows another value from the Inspector', { timeout:
   await sees(`!!${item('Delete')}`, 'the menu of the effect');
   await page.confirm(item('Delete'));
   await until(async () => (await bus.kv.fetch('dmx/effect/1')) === undefined && (await targets()) === '', { timeout: 5000, what: 'the effect and its links gone' }).catch(async (err) => assert.fail(`${err.message}: ${await targets()}`));
+
+  // ── The undo brings both back, the redo takes both away ──
+  const undo = async (modifiers, what, done) => {
+    for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'z', code: 'KeyZ', modifiers, windowsVirtualKeyCode: 90 });
+    await until(done, { timeout: 5000, what }).catch(async (err) => assert.fail(`${err.message}: ${await targets()}`));
+  };
+  await undo(2, 'the effect and its links back', async () => !!(await bus.kv.fetch('dmx/effect/1')) && (await targets()) === 'size,speedHz');
+  await wait(300);
+  assert.equal(await targets(), 'size,speedHz', 'Logic leaves them');
+  await undo(10, 'both gone again', async () => (await bus.kv.fetch('dmx/effect/1')) === undefined && (await targets()) === '');
   assert.deepEqual(await page.eval(`[...document.querySelectorAll('.toast.error, .toast.err')].map((e) => e.textContent)`), []);
 });

@@ -456,7 +456,7 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   await assert.rejects(bus.request('rundown/@delete', { id: pics.id }), /show's rundown/);
   await bus.kv.put('rundown/active', 'loop');
   await assert.rejects(bus.request('rundown/@delete', { id: '../x' }), /not a rundown id/);
-  assert.deepEqual(await bus.request('rundown/@delete', { id: pics.id }), { id: pics.id });
+  assert.equal((await bus.request('rundown/@delete', { id: pics.id })).id, pics.id);
   assert.equal(await bus.kv.fetch(`rundown/list/${pics.id}`), undefined);
   await until(() => !fs.existsSync(path.join(dir, `${pics.id}.rundown.json`)), { what: 'its file removed' });
 
@@ -474,6 +474,106 @@ test('rundown files: lists live in files/rundown, at-end cues keep time, a loopi
   }, { what: 'the cue follows the rename' });
   assert.equal(cue.title, 'zq-renamed.rundown.json', 'a cue named after the file takes the new name');
   assert.equal(cue.actions[0].value, `http://127.0.0.1:${hub.port}/files/rundown/zq-renamed.rundown.json?t=1`, 'origin and query kept');
+});
+
+test('rundown cue requests: the owner adds, moves, duplicates and removes cues', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown backend' });
+  await bus.kv.put('rundown/list/show', { name: 'Req' });
+  await bus.kv.put('rundown/active', 'show');
+  const add = (arg) => bus.request('rundown/@cue-add', { list: 'show', ...arg });
+  const titles = async () => (await readRundown(bus.kv, 'show')).items.map((c) => c.title);
+  const a = await add({ cue: { title: 'A', actions: [] } });
+  const g = await add({ cue: { title: 'G', group: 'step', actions: [] } });
+  const b = await add({ cue: { title: 'B', actions: [] } });
+  const s = await add({ cue: { title: 'S', actions: [] }, parent: g.id });
+  assert.deepEqual(await titles(), ['A', 'G', 'S', 'B']);
+  assert.equal((await readRundown(bus.kv, 'show')).items.find((c) => c.id === s.id).parent, g.id);
+  // A plain cue duplicates its actions, not its fields.
+  const copy = await bus.request('rundown/@cue-duplicate', { list: 'show', cue: a.id, title: 'A copy' });
+  assert.deepEqual(await titles(), ['A', 'A copy', 'G', 'S', 'B']);
+  assert.equal((await readRundown(bus.kv, 'show')).items.find((c) => c.id === copy.id).actions.length, 0);
+  // Moving a subcue past the end of its group leaves the group, before the next top-level cue.
+  await bus.request('rundown/@cue-move', { list: 'show', cue: s.id, delta: 1 });
+  const arranged = (await readRundown(bus.kv, 'show')).items;
+  assert.equal(arranged.find((c) => c.id === s.id).parent, undefined);
+  assert.deepEqual(arranged.map((c) => c.title), ['A', 'A copy', 'G', 'S', 'B']);
+  // Moving a top-level cue down passes the next top-level record as one block.
+  await bus.request('rundown/@cue-move', { list: 'show', cue: a.id, delta: 1 });
+  assert.deepEqual(await titles(), ['A copy', 'A', 'G', 'S', 'B']);
+  await bus.request('rundown/@cue-remove', { list: 'show', cue: g.id });
+  assert.equal((await readRundown(bus.kv, 'show')).items.some((c) => c.id === g.id), false);
+  await assert.rejects(bus.request('rundown/@cue-remove', { list: 'show', cue: 'nope' }), (err) => err.code === 'not-found');
+  // Adding a new cue before another places it there.
+  const front = await add({ cue: { title: 'Front', actions: [] }, before: copy.id });
+  assert.equal((await readRundown(bus.kv, 'show')).items[0].id, front.id);
+});
+
+test('rundown requests are taken back: only what they did, and not over what somebody did since', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch(`ext/rundown/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'rundown backend' });
+  const list = (id = 'show') => readRundown(bus.kv, id);
+  const titles = async () => (await list()).items.map((c) => c.title);
+  const take = (reply) => bus.request(reply.undo.request, reply.undo.data);
+  const refused = (reply, code = 'busy') => assert.rejects(take(reply), (err) => err.code === code);
+  await writeRundown(bus.kv, { id: 'show', name: 'Show', items: ['A', 'B', 'C'].map((title) => ({ id: `c-${title}`, title, actions: [] })).concat({ id: 'g', title: 'G', group: 'step', actions: [] }) });
+  await bus.kv.put('rundown/active', 'show');
+
+  // A move: the place goes back, what another station wrote in the cue meanwhile stays.
+  const moved = await bus.request('rundown/@cue-move', { list: 'show', cue: 'c-C', parent: 'g' });
+  await bus.kv.put('rundown/list/show/cues/c-C', { title: 'C2' }, { merge: true });
+  const back = await take(moved);
+  assert.deepEqual(await titles(), ['A', 'B', 'C2', 'G']);
+  assert.equal((await list()).items[2].parent, undefined);
+  const again = await take(back);
+  assert.deepEqual((await list()).items.map((c) => [c.title, c.parent]), [['A', undefined], ['B', undefined], ['G', undefined], ['C2', 'g']]);
+  await bus.request('rundown/@cue-move', { list: 'show', cue: 'c-C', before: 'c-A' });
+  await refused(again); // somebody has moved it since
+  assert.deepEqual(await titles(), ['C2', 'A', 'B', 'G']);
+  const gone = await bus.request('rundown/@cue-move', { list: 'show', cue: 'c-B', before: 'c-C' });
+  await bus.request('rundown/@cue-remove', { list: 'show', cue: 'c-B' });
+  await refused(gone, 'not-found'); // and does not make a removed cue again
+  assert.deepEqual(await titles(), ['C2', 'A', 'G']);
+  const under = await bus.request('rundown/@cue-move', { list: 'show', cue: 'c-A', parent: 'g' });
+  const out = await take(under);
+  await bus.request('rundown/@cue-remove', { list: 'show', cue: 'g' });
+  await refused(out); // its group is gone
+
+  // A deleted list comes back with its cues, and its file; the redo leaves one that was edited since.
+  await bus.kv.put('rundown/active', '');
+  const before = await list();
+  const deleted = await bus.request('rundown/@delete', { id: 'show' });
+  assert.equal(await list(), undefined);
+  const restored = await take(deleted);
+  assert.deepEqual(await list(), before);
+  const file = path.join(hub.home, 'files', 'rundown', 'show.rundown.json');
+  await wait(400);
+  assert.equal(JSON.parse(await fsp.readFile(file, 'utf8')).items.length, before.items.length);
+  await refused(deleted, 'exists');
+  await bus.kv.put('rundown/list/show/cues/c-A', { title: 'A2' }, { merge: true });
+  await refused(restored);
+
+  // A new one goes again while nobody has put anything into it, also when it was opened; the show is back at the one it had.
+  await bus.kv.put('rundown/active', 'show');
+  const made = await bus.request('rundown/@create', { name: 'New' });
+  await bus.kv.put('rundown/active', made.id);
+  await take(made);
+  assert.deepEqual([await list(made.id), await bus.kv.fetch('rundown/active')], [undefined, 'show']);
+  const used = await bus.request('rundown/@create', { name: 'New' });
+  await bus.request('rundown/@cue-add', { list: used.id, cue: { title: 'X', actions: [] } });
+  await refused(used);
 });
 
 test('rundown/@check: what each cue would run into is found before GO, and nothing is applied', { timeout: 60_000 }, async (t) => {

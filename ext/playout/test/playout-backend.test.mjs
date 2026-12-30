@@ -89,7 +89,7 @@ function fakeKv() {
   };
 }
 
-async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: existing, httpUrl = 'http://127.0.0.1:9' } = {}) {
+async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: existing, httpUrl = 'http://127.0.0.1:9', onServe = () => {} } = {}) {
   const kv = existing ?? fakeKv();
   if (!existing) for (const [k, v] of Object.entries(seed)) await kv.put(k, v);
   const events = [];
@@ -121,6 +121,7 @@ async function startBackend(seed = {}, { filesDir = '/tmp/studio-files', kv: exi
     alive: () => Object.assign(() => {}, { ready: Promise.resolve() }), // no agents up: no ext/gst/<agent> record counts
     serve(key, fn) {
       served.set(key, fn);
+      onServe(key);
       const stop = () => served.delete(key);
       stop.ready = Promise.resolve();
       return stop;
@@ -682,6 +683,162 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
     await until(() => b.kv.stored.has('playout/main/output/kept/status') && b.kv.stored.has('gst/main/consumer/out=main=kept'), {
       what: 'the kept output rebuilt',
     });
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: playout/@create and @remove make channels, inputs and outputs, and an output removal drops on and status', async () => {
+  const b = await startBackend({
+    'channel/playout/main': CHANNEL,
+    'channel/media/main': { name: 'Playback', order: 0 },
+  });
+  try {
+    const create = (arg) => b.served.get('playout/@create')(arg);
+    const remove = (arg) => b.served.get('playout/@remove')(arg);
+    const one = await create({ type: 'input', kind: 'stream', name: 'Stream 1' });
+    assert.equal(one.key, 'playout/input/stream-1');
+    assert.equal(one.record.order, 0);
+    assert.equal(one.record.uri, 'srt://0.0.0.0:9000');
+    assert.deepEqual(one.record.audio, { gain: 0, delay: 0 });
+    const two = await create({ type: 'input', kind: 'stream', name: 'Stream 2' });
+    assert.equal(two.record.order, 1);
+    assert.equal(two.record.uri, 'srt://0.0.0.0:9001', 'the next listener gets a free port');
+    const mediaInput = await create({ type: 'input', kind: 'media', channel: 'main' });
+    assert.equal(mediaInput.record.kind, 'media');
+    assert.equal(mediaInput.record.channel, 'main');
+    assert.equal(mediaInput.record.name, 'Playback');
+
+    const ch = await create({ type: 'channel', name: 'Channel 1', preset: { width: 1280, height: 720 } });
+    assert.equal(ch.key, 'channel/playout/channel-1');
+    assert.equal(ch.record.order, 1);
+    assert.equal(ch.record.width, 1280);
+    assert.equal(ch.record.frameRate, 60);
+
+    const out = await create({ type: 'output', channel: 'main', kind: 'record', name: 'Recording 1' });
+    assert.equal(out.key, 'playout/main/output/recording-1');
+    assert.equal(out.record.file, 'shared/recordings/recording-1.ts');
+    assert.equal(out.record.video.bitrate, 6000);
+    await b.request('playout/main/output/recording-1/on', true);
+    await until(() => b.kv.stored.has('playout/main/output/recording-1/status'), { what: 'the output status' });
+
+    const goneOut = await remove({ type: 'output', channel: 'main', id: out.id });
+    await until(() => !b.kv.stored.has('playout/main/output/recording-1') && !b.kv.stored.has('playout/main/output/recording-1/on') && !b.kv.stored.has('playout/main/output/recording-1/status'), {
+      what: 'the output and its derived keys gone',
+    });
+    assert.equal(goneOut.undo.request, 'playout/@restore');
+    const restored = await b.served.get('playout/@restore')(goneOut.undo.data);
+    assert.equal(restored.record.name, 'Recording 1');
+    assert.equal(b.kv.stored.get('playout/main/output/recording-1').name, 'Recording 1');
+    assert.equal(restored.undo.request, 'playout/@remove');
+    await remove({ type: 'output', channel: 'main', id: out.id });
+    await remove({ type: 'input', id: one.id });
+    assert.equal(b.kv.stored.has('playout/input/stream-1'), false);
+    await remove({ type: 'channel', id: ch.id });
+    assert.equal(b.kv.stored.has('channel/playout/channel-1'), false);
+    assert.equal([...b.kv.stored.keys()].some((k) => k.startsWith('playout/channel-1/')), false, 'a removed channel takes its keys along');
+    await assert.rejects(create({ type: 'output', channel: 'nope', kind: 'stream', name: 'X' }), (err) => err.code === 'not-found');
+    await assert.rejects(remove({ type: 'input', id: 'nope' }), (err) => err.code === 'not-found');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: undoing a removal brings back what the record held, and is refused when it was used since', async () => {
+  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'gst/main/status': GST_STATUS });
+  const ask = (name, arg) => b.served.get(`playout/@${name}`)(arg);
+  const take = (reply) => b.served.get(reply.undo.request)(reply.undo.data);
+  const held = () => Object.fromEntries([...b.kv.stored].filter(([k]) => /^playout\/side\/(output|stinger|master|layer\/5\/(producer|label|volume))/.test(k) && !k.endsWith('/status')));
+  try {
+    await ask('create', { type: 'channel', name: 'Side' });
+    await ask('create', { type: 'output', channel: 'side', kind: 'stream', name: 'Out' });
+    await b.write('playout/side/output/out/on', true);
+    await b.write('playout/side/layer/5/producer', color('#102030'));
+    await b.write('playout/side/layer/5/label', 'Lower third');
+    await b.write('playout/side/layer/5/volume', -6);
+    await b.write('playout/side/master', -3);
+    const before = held();
+    assert.equal(Object.keys(before).length, 6, JSON.stringify(before));
+
+    const gone = await ask('remove', { type: 'channel', id: 'side' });
+    await settle();
+    assert.deepEqual([...b.kv.stored.keys()].filter((k) => k.startsWith('playout/side/')), []);
+    const back = await take(gone);
+    await settle();
+    assert.deepEqual(held(), before);
+    assert.ok(b.kv.stored.has('gst/main/consumer/out=side=out'), 'the output runs again');
+    assert.equal(b.kv.stored.get('playout/side/layer/5/live')?.producer?.color, '#102030', 'and so does the layer');
+
+    // The redo: refused while somebody uses it, done when it is as the undo left it.
+    await ask('create', { type: 'output', channel: 'side', kind: 'record', name: 'New' });
+    await assert.rejects(take(back), (err) => err.code === 'busy');
+    assert.ok(b.kv.stored.has('channel/playout/side'));
+    await ask('remove', { type: 'output', channel: 'side', id: 'new' });
+    const again = await take(back);
+    await settle();
+    assert.equal(b.kv.stored.has('channel/playout/side'), false);
+    await take(again);
+    await settle();
+    assert.deepEqual(held(), before);
+
+    // An output comes back running, as it was.
+    const out = await ask('remove', { type: 'output', channel: 'side', id: 'out' });
+    await settle();
+    assert.equal(b.kv.stored.has('playout/side/output/out/on'), false);
+    await take(out);
+    assert.equal(b.kv.stored.get('playout/side/output/out/on'), true);
+
+    // A channel just made that somebody uses stays.
+    const made = await ask('create', { type: 'channel', name: 'Third' });
+    await b.write('playout/third/master', -3);
+    await assert.rejects(take(made), (err) => err.code === 'busy');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: a new input goes again by an undo while only a multiview shows it', async () => {
+  const b = await startBackend({ 'channel/playout/main': CHANNEL, 'channel/playout/mv': { ...CHANNEL, name: 'MV', order: 1, multiview: 'auto' } });
+  const make = (name) => b.served.get('playout/@create')({ type: 'input', kind: 'color', name });
+  const take = (reply) => b.served.get(reply.undo.request)(reply.undo.data);
+  try {
+    const red = await make('Red');
+    assert.equal(red.undo.unused, 'playout/input/red', 'the page asks the other extensions who uses it');
+    await until(() => b.kv.stored.get('playout/mv/layer/1/producer')?.input === 'red', { what: 'the input on the multiview' });
+    const gone = await take(red);
+    assert.equal(b.kv.stored.has('playout/input/red'), false);
+    const back = await take(gone);
+    await b.write('playout/main/layer/10/producer', { type: 'input', input: 'red' });
+    await assert.rejects(take(back), (err) => err.code === 'busy');
+    const blue = await make('Blue');
+    await b.write('playout/main/layer/11/next', { type: 'input', input: 'blue' });
+    await assert.rejects(take(blue), (err) => err.code === 'busy');
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: records are made only once the saved ones are known', async () => {
+  const kv = fakeKv();
+  const mine = { ...CHANNEL, name: 'Channel 1', width: 1280, height: 720 };
+  await kv.put('channel/playout/channel-1', mine);
+  // The storage takes a while to answer for the channels: a request sent meanwhile must not find an empty show.
+  const watch = kv.watch;
+  kv.watch = (pattern, fn) => {
+    if (pattern !== 'channel/playout/*') return watch(pattern, fn);
+    let off = () => {};
+    const ready = settle(80).then(() => (off = watch(pattern, fn)).ready);
+    return Object.assign(() => off(), { ready });
+  };
+  const served = [];
+  const starting = startBackend({}, { kv, onServe: (key) => served.push(key) });
+  await settle(40);
+  assert.equal(served.includes('playout/@create'), false, 'not served before the replay');
+  const b = await starting;
+  try {
+    const made = await b.served.get('playout/@create')({ type: 'channel', name: 'Channel 1' });
+    assert.notEqual(made.id, 'channel-1');
+    assert.deepEqual(kv.stored.get('channel/playout/channel-1'), mine);
   } finally {
     b.stop();
   }

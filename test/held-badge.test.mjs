@@ -86,15 +86,16 @@ test('tables and headers show it too: a layer, a lighting group, the media chann
   await shows(`document.querySelectorAll('.sf-knob').length === 2`, 'the masters of the groups');
   assert.equal(await page.eval(`${marks('body')} + document.querySelectorAll('.is-held').length`), 0);
 
+  await bus.kv.put('media/program/file', '/files/ograf/media/clip.webm'); // a channel with nothing on it has no volume to show
   const held = [VOLUME, 'playout/main/layer/10/on', 'dmx/group/2/master', 'media/program/volume', 'media/program/blank'];
   await bus.kv.store('playback/rundown/show.duck', { name: 'Speech', band: 'cue', startedAt: Math.round(bus.now()), then: [] });
   for (const key of held) await bus.kv.store(`held/${key}`, { under: 1, by });
   await shows(`${marks('.pl-row[data-layer="20"] .pl-vol')} === 1 && ${marks('.pl-row[data-layer="10"] .pl-on')} === 1 && ${marks('.sf-knob')} === 1 && document.querySelectorAll('.is-held').length === 2`, 'the marks');
   assert.equal(await page.eval(`${marks('.pl-row')}`), 2, 'no other one in the layers');
-  assert.match(await page.eval(`document.querySelector('.tb-btn.is-held').title`), /\nHeld by Speech$/);
+  assert.match(await page.eval(`document.querySelector('.is-held').title`), /\nHeld by Speech$/);
   await page.shot('held-tables');
-  // A header's button has the menu under the right button of the mouse.
-  const [x, y] = await page.eval(`(() => { const r = [...document.querySelectorAll('.tb-btn.is-held')].at(-1).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  // A button has the menu under the right button of the mouse.
+  const [x, y] = await page.eval(`(() => { const r = [...document.querySelectorAll('.is-held')].at(-1).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   await page.click(x, y, 'right');
   await shows(`document.querySelectorAll('.picker-item').length === 3`, 'the menu');
   await page.key('Escape');

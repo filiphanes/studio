@@ -97,7 +97,7 @@ test('a slideshow fades on the output page; its pictures and clips have thumbnai
   if (hasClip) await until(async () => JSON.stringify(await thumbs('.rd-rows .rd-cue', '.rd-t')) === JSON.stringify(inList), { what: 'the thumbnails of the list' }).catch(async () => assert.deepEqual(await thumbs('.rd-rows .rd-cue', '.rd-t'), inList));
   const library = [['a.svg', true], ['b.svg', true], ...clips];
   await until(async () => JSON.stringify(await thumbs('.lib-item:not(.is-folder, [data-id^="playlist:"])', '.lib-name')) === JSON.stringify(library), { what: 'the library' }).catch(async () => assert.deepEqual(await thumbs('.lib-item:not(.is-folder, [data-id^="playlist:"])', '.lib-name'), library));
-  if (hasClip) assert.equal(await page.eval(`[...document.querySelectorAll('.md-badge')].find((x) => !x.hidden)?.textContent`), '3s');
+  if (hasClip) assert.equal(await page.eval(`[...document.querySelectorAll('.md-badge')].find((x) => !x.hidden)?.textContent`), '3');
   await page.eval(`document.querySelector('#output').remove()`);
   await page.shot('slideshow-2-thumbnails');
   assert.deepEqual(page.errors(), []);

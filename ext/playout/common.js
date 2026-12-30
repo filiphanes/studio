@@ -1,12 +1,8 @@
 /**
- * What the playout panels share: the engine notice of Inputs and Outputs, their status cell, the remove action, and
- * the names, ids and defaults of a record the operator adds. Every function takes what it needs; nothing here keeps
- * state of its own.
+ * What the playout panels share: the engine notice of Inputs and Outputs, their status cell, the remove action and
+ * the ordering of records. Every function takes what it needs; nothing here keeps state of its own.
  */
 import { extensionStatus } from '@studio/extensions';
-import { idFrom } from '@studio/keyexpr';
-import { defaultsFor } from '@studio/schema-registry';
-import { schemaFor } from '@studio/schemas';
 import { engineNotice, engineRecord } from './engine-notice.js';
 import { CONFIG_KEY, nodeOf, watchNode } from './node.js';
 import { missingFactories } from './pipelines.js';
@@ -94,38 +90,16 @@ export const removeAction = (title, onRemove) => ({
 
 // ───────────────────────── a new record ─────────────────────────
 
-/** A new record's declared defaults, or `fallback` while the key's schema is not known. */
-export function recordDefaults(key, fallback) {
-  const hit = schemaFor(key);
-  return hit ? (defaultsFor(hit.schema, hit.root) ?? {}) : fallback;
-}
+/** The first of `nameOf(1)`, `nameOf(2)`, … that no record is called; the panel passes the translated label. */
+export { numberedName } from './server/records.js';
 
-/** An id made from the name that none of `taken` has, or null. The backend checks it again. */
-export function freeId(name, taken, fallback) {
-  const ids = new Set(taken);
-  const id = idFrom(name, ids, { max: 40, fallback });
-  return ids.has(id) ? null : id;
-}
-
-/** The first of `nameOf(1)`, `nameOf(2)`, … that no record is called. */
-export function numberedName(records, nameOf) {
-  const names = new Set([...records].map((rec) => rec?.name));
-  let n = 1;
-  while (names.has(nameOf(n))) n++;
-  return nameOf(n);
-}
-
-/** The `order` that puts a new record last. */
-export const nextOrder = (records) => [...records].reduce((max, rec) => Math.max(max, Number(rec?.order) + 1 || 0), 0);
+/** A backend request with the panel's error toast when it fails; resolves to the reply or null. */
+export const requestRecord = (ctx, key, arg, message) =>
+  ctx.bus.request(key, arg).catch((err) => {
+    ctx.toast?.(message ? `${message}: ${err.message}` : err.message, 'error');
+    return null;
+  });
 
 /** Sorts `[id, record]` entries by the record's `order`, then name, then id. */
 export const byOrder = ([a, ra], [b, rb]) =>
   (Number(ra?.order) || 0) - (Number(rb?.order) || 0) || String(ra?.name || a).localeCompare(String(rb?.name || b)) || a.localeCompare(b);
-
-/** The first SRT port from `from` that no `urls` entry uses, so two listener defaults do not fight over one socket. */
-export function freeSrtPort(urls, from) {
-  const used = new Set([...urls].map((url) => Number(/^srt:\/\/[^/?#]*:(\d+)/i.exec(String(url ?? ''))?.[1])));
-  let port = from;
-  while (used.has(port)) port++;
-  return port;
-}

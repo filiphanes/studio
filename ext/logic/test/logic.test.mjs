@@ -281,6 +281,27 @@ test('logic: fields, parameter links, refusals, unfinished and old rules', { tim
   assert.doesNotMatch(hub.logs(), /activation failed/);
 });
 
+test('logic: logic.cleanup prunes generated links to a deleted or absent record and leaves other rules', { timeout: 60_000 }, async (t) => {
+  const { bus } = await hubWithLogic(t);
+  await until(async () => (await bus.kv.fetch('catalog/dmx').catch(() => null))?.manifest?.contributes?.['logic.cleanup'], { what: 'the dmx cleanup contribution in the catalog' });
+  await bus.kv.put('probe/fader', 0.5);
+  // A generated link whose effect is already gone is pruned; a hand-written rule to the same address stays.
+  await bus.kv.put('logic/rule/gone', linkRule('dmx/effect/404/@follow/size', 'probe/fader'));
+  await bus.kv.put('logic/rule/manual', { name: 'manual', enabled: false, in: {}, then: [{ to: 'dmx/effect/404/@follow/size', from: 'src' }] });
+  await until(async () => (await bus.kv.fetch('logic/rule/gone')) === undefined, { what: 'the orphan link pruned' });
+  await wait(200);
+  assert.ok(await bus.kv.fetch('logic/rule/manual'), 'a hand-written rule is not a generated link');
+
+  // One whose effect exists stays until the effect is deleted.
+  await bus.kv.store('dmx/effect/9', { name: 'Effect', tempo: false, speedHz: 1, rows: [] });
+  await bus.kv.put('logic/rule/kept', linkRule('dmx/effect/9/@follow/size', 'probe/fader'));
+  await wait(400);
+  assert.ok(await bus.kv.fetch('logic/rule/kept'), 'the link stays while its effect exists');
+  await bus.kv.store('dmx/effect/9', undefined);
+  await until(async () => (await bus.kv.fetch('logic/rule/kept')) === undefined, { what: 'the link gone with its effect' });
+  assert.ok(await bus.kv.fetch('logic/rule/manual'));
+});
+
 test('logic: a followed field gets the newest value 44 times a second at most, is asked for, and is given back', { timeout: 60_000 }, async (t) => {
   const { bus } = await hubWithLogic(t);
   const to = followKey('probe/lamp', 'size');

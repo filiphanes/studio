@@ -23,6 +23,11 @@
 //! **Never over a file.** A recording makes a folder of its own; when that exists (the engine or the device was
 //! restarted while it recorded) the next one is `<folder> (2)`. `recording.json` in it says when it began in show time,
 //! which is what lines it up with the recorder's journal.
+//!
+//! **Staged, then uploaded through the hub.** The files are written to a local staging folder outside the files folder;
+//! once they are closed (and `recording.json` has its end), each track is put through the hub's files API (`PUT
+//! /files/<folder>/<file>`) and `recording.json` last. The hub announces them as `event/<ns>/file`, so libraries,
+//! Media and other agents see them exactly as any other upload; nothing here writes past the hub into its files folder.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -142,11 +147,20 @@ impl CaptureSpec {
     }
 }
 
+/// A test's replacement for the hub's files API: writes the staged file to its place under the files folder.
+pub type Deliver = Arc<dyn Fn(&str, &Path) -> anyhow::Result<()> + Send + Sync>;
+
 /// What a capture needs of the engine.
 #[derive(Clone)]
 pub struct Host {
-    /// The files folder.
+    /// The files folder (where a recording's destination folder is checked, never written directly).
     pub root: PathBuf,
+    /// The local staging root, outside `root`: recordings are written here until they are uploaded.
+    pub staging: PathBuf,
+    /// The hub's HTTP address (`STUDIO_HTTP_URL`) for `PUT /files/<folder>/<file>`.
+    pub http: Option<String>,
+    /// Test sink; production leaves it None and uploads over HTTP.
+    pub deliver: Option<Deliver>,
     /// Bytes the disk keeps free.
     pub reserve: u64,
     pub streams: Streams,
@@ -160,6 +174,15 @@ impl Host {
             Some(sample) => local_ms() + sample.offset_ms,
             None => crate::domain::wall_ms(),
         }
+    }
+
+    /// Puts a staged file at `<rel>` through the hub's files API (or the test sink).
+    fn upload(&self, rel: &str, path: &Path) -> anyhow::Result<()> {
+        if let Some(deliver) = &self.deliver {
+            return deliver(rel, path);
+        }
+        let http = self.http.as_deref().ok_or_else(|| anyhow!("the hub URL is not known, so {rel} cannot be uploaded"))?;
+        files::put_file(http, rel, path).map_err(|err| anyhow!(err))
     }
 }
 
@@ -468,10 +491,12 @@ struct Writing {
     rate: u32,
 }
 
-/// What the keeper has of a recording: where it is, and what `recording.json` says of it.
+/// What the keeper has of a recording: its local staging folder, its destination folder and what `recording.json`
+/// says of it.
 struct Sheet {
     pipeline: gst::Pipeline,
-    folder: PathBuf,
+    staging: PathBuf,
+    folder: String,
     about: Json,
 }
 
@@ -504,7 +529,7 @@ impl Writing {
             .context("the encoder cannot be made")?
             .downcast::<gst::Pipeline>()
             .map_err(|_| anyhow!("the encoder is no pipeline"))?;
-        let (folder, rel) = new_folder(&host.root, &spec.folder)?;
+        let (folder, rel) = new_folder(host, &spec.folder)?;
         let free = files::free_space(&folder).unwrap_or(u64::MAX);
         if free < host.reserve {
             let _ = std::fs::remove_dir(&folder);
@@ -544,7 +569,7 @@ impl Writing {
             "rate": rate,
             "tracks": spec.tracks.iter().map(|t| json!({ "file": t.file, "name": t.name, "channels": t.channels })).collect::<Vec<_>>(),
         });
-        let sheet = Sheet { pipeline: pipeline.clone(), folder, about };
+        let sheet = Sheet { pipeline: pipeline.clone(), staging: folder, folder: rel.clone(), about };
         Ok((Self { pipeline, tracks, rate }, sheet, rel))
     }
 
@@ -599,7 +624,7 @@ impl Sheet {
     /// Gives the files their final form, now that they are closed.
     fn settle(&self) {
         for file in self.about["tracks"].as_array().into_iter().flatten().filter_map(|track| track["file"].as_str()) {
-            if let Err(err) = plain_wav(&self.folder.join(file)) {
+            if let Err(err) = plain_wav(&self.staging.join(file)) {
                 tracing::warn!(%err, file, "stays an RF64");
             }
         }
@@ -613,9 +638,24 @@ impl Sheet {
             about[*name] = value.clone();
         }
         let text = serde_json::to_string_pretty(&about).unwrap_or_default();
-        if let Err(err) = std::fs::write(self.folder.join("recording.json"), text) {
-            tracing::warn!(%err, folder = %self.folder.display(), "cannot write recording.json");
+        if let Err(err) = std::fs::write(self.staging.join("recording.json"), text) {
+            tracing::warn!(%err, folder = %self.staging.display(), "cannot write recording.json");
         }
+    }
+
+    /// Uploads the files through the hub's files API: every track, then `recording.json` last.
+    fn upload(&self, host: &Host) -> anyhow::Result<()> {
+        for file in self.about["tracks"].as_array().into_iter().flatten().filter_map(|track| track["file"].as_str()) {
+            let path = self.staging.join(file);
+            if !path.is_file() {
+                tracing::warn!(file, folder = %self.folder, "the track file is missing; not uploaded");
+                continue;
+            }
+            host.upload(&format!("{}/{file}", self.folder), &path).with_context(|| format!("uploading {file} to {}", self.folder))?;
+        }
+        let about = self.staging.join("recording.json");
+        host.upload(&format!("{}/recording.json", self.folder), &about).with_context(|| format!("uploading recording.json to {}", self.folder))?;
+        Ok(())
     }
 }
 
@@ -665,11 +705,15 @@ impl Track {
     }
 }
 
-/// `rel` under `root`, or `rel (2)`, `rel (3)` … when it exists: made by this call, so nobody else writes there.
-fn new_folder(root: &Path, rel: &str) -> anyhow::Result<(PathBuf, String)> {
+/// Stages a new recording folder: `<staging>/<rel>`, or `rel (2)`, `rel (3)` … when that folder already exists in the
+/// files folder (or the staging one), returning the staging path and the destination `rel` under the files folder.
+fn new_folder(host: &Host, rel: &str) -> anyhow::Result<(PathBuf, String)> {
     for n in 1..1000 {
         let rel = if n == 1 { rel.to_string() } else { format!("{rel} ({n})") };
-        let path = files::local_path(root, &rel);
+        if files::local_path(&host.root, &rel).exists() {
+            continue; // never over a file of an earlier recording
+        }
+        let path = files::local_path(&host.staging, &rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot make {}", parent.display()))?;
         }
@@ -886,7 +930,7 @@ impl Keeper {
     /// Why the running recording cannot go on.
     fn trouble(&self) -> Option<String> {
         let sheet = self.sheet.as_ref()?;
-        let free = files::free_space(&sheet.folder).unwrap_or(u64::MAX);
+        let free = files::free_space(&sheet.staging).unwrap_or(u64::MAX);
         bus_error(&sheet.pipeline).or_else(|| (free < self.host.reserve).then(|| disk_full(free)))
     }
 
@@ -946,6 +990,17 @@ impl Keeper {
         made.error = why.or(closed);
         sheet.settle();
         sheet.write(&made, &[("endedAt", json!(ended_at.round())), ("frames", json!(frames)), ("lost", json!(lost))]);
+        match sheet.upload(&self.host) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&sheet.staging);
+            }
+            Err(err) => {
+                tracing::warn!(%err, folder = %made.folder, staging = %sheet.staging.display(), "cannot upload the recording");
+                if made.error.is_none() {
+                    made.error = Some(format!("cannot upload the recording: {err:#}"));
+                }
+            }
+        }
         tracing::info!(folder = %made.folder, error = made.error.as_deref().unwrap_or(""), "recording ended");
         self.shared.lock().made = Some(made);
         (self.notify)();

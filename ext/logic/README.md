@@ -96,6 +96,11 @@ is plain data, and no JavaScript runs.
   its manual control locked while the rule is enabled; a rule that acts once leaves the field free. Where the Inspector
   offers a followed field, that is the target of the link and of a new rule, and the address its menu copies.
 - Records from when rules were JavaScript (`code`) are kept and shown, never run. A link record is generated again.
+- **Generated links follow their record's life.** An extension declares `"contributes": { "logic.cleanup": { "<id>": { "object": "<record key template>", "target": "<link target pattern>" } } }`
+  (DMX: `dmx/effect/{id}` → `dmx/effect/{id}/@follow/**`). Logic watches those object keys and deletes a generated link rule
+  (`link: { target, source }`) when the record it targets is deleted or absent; hand-written rules and old-format records are
+  never touched. A record counts as absent only when a storage that answers does not have it, and one whose deletion was not seen only
+  when it is still missing two seconds later.
 
 ## State and API
 

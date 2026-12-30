@@ -1,6 +1,6 @@
 /**
- * The journal: an always-on record on disk of what was shown and when, one JSON object per line in one file per day
- * (`<dir>/2026-12-22.jsonl`, the local day of the show clock).
+ * The journal: an always-on record of what was shown and when, one JSON object per line in one file per day
+ * (`2026-12-22.jsonl` in the journal folder of the show's file storage, the local day of the show clock).
  *
  *   { "time": <show ms>, "key": "lyrics/live", "value": { … }, "revision": "…", "initial"?: true }
  *
@@ -9,11 +9,10 @@
  *
  * Only changes are written: owners write their keys again when a hub restarts, and that is not a take. A deletion is
  * not written either: a live record is never deleted, only missing while a storage starts.
- * Every batch is synced to the disk before it counts as written. After a failure the entries wait in memory and are
- * tried again. A line cut off by a power loss is left behind as one unreadable line: readers skip it.
+ * Every batch is written through the injected file store before it counts as written. After a failure the entries
+ * wait in memory and are tried again. A line cut off by a power loss is left behind as one unreadable line: readers
+ * skip it.
  */
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 
 const pad = (n) => String(n).padStart(2, '0');
 export function dayOf(ms) {
@@ -36,52 +35,43 @@ export function parseJournal(text) {
   return out;
 }
 
-/** `onStatus()` runs after every change of `status`; `onError(err)` once per failure, until a write works again. */
-export function createJournal({ dir, now, onStatus = () => {}, onError = () => {}, retryMs = 5000 }) {
-  const queue = []; // entries not on the disk yet
-  const last = new Map(); // key → its last entry on the disk
-  let handle = null;
+/**
+ * `store.read(name)` → the file's text or null when there is none; `store.write(name, text)` → writes the whole
+ * file through the hub's file storage (the backend gives it a `ctx.files` adapter). `onStatus()` runs after every
+ * change of `status`; `onError(err)` once per failure, until a write works again.
+ */
+export function createJournal({ store, now, onStatus = () => {}, onError = () => {}, retryMs = 5000 }) {
+  const queue = []; // entries not written yet
+  const last = new Map(); // key → its last entry written
   let day = '';
+  let content = null; // the open day's file as the store has it; null: read it again on the next try
   let count = 0; // entries in the open file
   let lastAt = null;
   let error = null;
   let running = null;
   let retry = null;
 
-  const close = async () => {
-    const h = handle;
-    handle = null;
-    await h?.close().catch(() => {});
-  };
-
   async function open(today) {
-    if (handle && day === today) return;
-    await close();
-    await fsp.mkdir(dir, { recursive: true });
-    const file = path.join(dir, `${today}.jsonl`);
-    const text = await fsp.readFile(file, 'utf8').catch((err) => {
-      if (err.code === 'ENOENT') return '';
-      throw err;
-    });
+    if (content !== null && day === today) return;
+    const file = `${today}.jsonl`;
+    const text = (await store.read(file)) ?? '';
     const entries = parseJournal(text);
     const here = new Set();
     for (const entry of entries) {
       here.add(entry.key);
       last.set(entry.key, entry);
     }
-    const h = await fsp.open(file, 'a');
-    try {
-      // The state this file does not have yet, so it can be read without yesterday's.
-      const carried = [...last.values()].filter((e) => !here.has(e.key)).map((e) => ({ ...e, initial: true }));
-      const head = (text && !text.endsWith('\n') ? '\n' : '') + carried.map((e) => `${JSON.stringify(e)}\n`).join('');
-      if (head) await h.appendFile(head);
-      count = entries.length + carried.length;
-    } catch (err) {
-      await h.close().catch(() => {});
-      throw err;
+    // The state this file does not have yet, so it can be read without yesterday's.
+    const carried = [...last.values()].filter((e) => !here.has(e.key)).map((e) => ({ ...e, initial: true }));
+    let next = text;
+    if (carried.length) {
+      const head = (next && !next.endsWith('\n') ? '\n' : '') + carried.map((e) => `${JSON.stringify(e)}\n`).join('');
+      next += head;
+      await store.write(file, next);
     }
-    handle = h;
     day = today;
+    content = next;
+    count = entries.length + carried.length;
   }
 
   async function drain() {
@@ -97,8 +87,10 @@ export function createJournal({ dir, now, onStatus = () => {}, onError = () => {
         batch.push(entry);
       }
       if (batch.length) {
-        await handle.appendFile(batch.map((e) => `${JSON.stringify(e)}\n`).join(''));
-        await handle.datasync();
+        const prefix = content && !content.endsWith('\n') ? '\n' : '';
+        const next = content + prefix + batch.map((e) => `${JSON.stringify(e)}\n`).join('');
+        await store.write(`${day}.jsonl`, next);
+        content = next;
         for (const [key, entry] of fresh) last.set(key, entry);
         count += batch.length;
         lastAt = batch.at(-1).time;
@@ -112,7 +104,7 @@ export function createJournal({ dir, now, onStatus = () => {}, onError = () => {
   const flush = () =>
     (running ??= drain()
       .catch(async (err) => {
-        await close(); // the next try reads what did reach the disk
+        content = null; // the next try reads what did reach the store
         const first = !error;
         error = err.message;
         clearTimeout(retry);
@@ -140,7 +132,6 @@ export function createJournal({ dir, now, onStatus = () => {}, onError = () => {
       clearTimeout(retry);
       if (queue.length) await flush();
       clearTimeout(retry);
-      await close();
     },
   };
 }

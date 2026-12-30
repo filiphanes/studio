@@ -7,14 +7,17 @@
  *   dmx-files/@import { file }         a GDTF file in files/dmx/gdtf/ → fixture-type records, artwork in
  *                                      files/dmx/media/; replies { fixtureTypes: [id], warnings }
  *
+ * The links of the show's effects (rules of Logic) are saved and loaded with it.
+ *
  * The files stay in DMX Lighting's namespace (files/dmx/), as before. This backend owns no keys: it writes the show
  * through the engine's set requests (ctx.kv), so the engine checks every record as it does any client's, and it
  * reads which keys a show holds from DMX Lighting's manifest in the catalog (shows.js). Files are read
  * through the agent's gateway, which answers from any agent that has them.
  */
 import { fail } from '@studio/codes';
+import { RULE_PREFIX } from '@studio/link-rule';
 import { importGdtf } from './gdtf.js';
-import { plan, recordsOf, showPath, snapshot, validName } from './shows.js';
+import { plan, planLinks, recordsOf, showPath, snapshot, validName } from './shows.js';
 
 export async function activate(ctx) {
   const files = ctx.files.in('dmx');
@@ -43,20 +46,22 @@ export async function activate(ctx) {
     } catch (err) {
       throw fail('invalid', `${showPath(name)}: ${err.message}`);
     }
-    return recordsOf(doc);
+    recordsOf(doc); // refuses what is not a show file
+    return doc;
   }
 
   async function save({ name }) {
     if (!validName(name)) throw fail('invalid', `invalid show name ${JSON.stringify(name)}`);
-    const doc = snapshot(await ctx.kv.fetchAll('dmx/**'), await manifest());
+    const doc = snapshot(await ctx.kv.fetchAll('dmx/**'), await manifest(), await ctx.kv.fetchAll(`${RULE_PREFIX}*`));
     await files.put(showPath(name), JSON.stringify(doc, null, 2) + '\n', { type: 'application/json' });
     ctx.log(`saved ${showPath(name)} (${Object.keys(doc.records).length} records)`);
   }
 
   async function load({ name }) {
     if (!validName(name)) throw fail('invalid', `invalid show name ${JSON.stringify(name)}`);
-    const records = await readShow(name);
-    const { deletes, puts, skipped } = plan(await ctx.kv.fetchAll('dmx/**'), records, await manifest());
+    const doc = await readShow(name);
+    const show = await manifest();
+    const { deletes, puts, skipped } = plan(await ctx.kv.fetchAll('dmx/**'), doc.records, show);
     for (const key of deletes) {
       // A delete cascades in the engine: a dependent may be gone already.
       await ctx.kv.delete(key).catch((err) => {
@@ -67,9 +72,18 @@ export async function activate(ctx) {
     for (const [key, value] of puts) {
       await ctx.kv.put(key, value).catch((err) => failed.push(`${key}: ${err.message}`));
     }
+    await loadLinks(doc, show).catch((err) => ctx.warn(`load ${name}: the links of its effects: ${err.message} (is Logic running?)`));
     if (skipped.length) ctx.warn(`load ${name}: skipped ${skipped.length} key(s) a show does not hold (${skipped.slice(0, 3).join(', ')})`);
     if (failed.length) throw fail('invalid', `${failed.length} record(s) refused: ${failed.slice(0, 3).join('; ')}`);
     ctx.log(`loaded ${name}: ${puts.length} written, ${deletes.length} deleted`);
+  }
+
+  /** After the records: Logic deletes a link whose effect is not there. */
+  async function loadLinks(doc, show) {
+    for (const [key, rule] of planLinks(await ctx.kv.fetchAll(`${RULE_PREFIX}*`), doc, show)) {
+      if (rule !== undefined) await ctx.kv.put(key, rule);
+      else await ctx.kv.delete(key).catch((err) => err.code === 'not-found' || Promise.reject(err)); // Logic was first
+    }
   }
 
   async function shows() {

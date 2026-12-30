@@ -98,6 +98,11 @@ test(
     for (const id of ['uri', 'mode', 'latency', 'passphrase', 'streamid', 'stream']) assert.ok(srtFields.includes(id), `an SRT stream shows ${id}: ${srtFields}`);
     for (const id of ['device', 'pageUrl', 'pipeline', 'transport', 'bandwidth', 'decklinkMode', 'color', 'text']) assert.ok(!srtFields.includes(id), `an SRT stream hides ${id}: ${srtFields}`);
     await page.shot('stream-srt');
+    // Times are in seconds, though the record has milliseconds; the sound's own (its delay) are in ms, as on a desk.
+    await bus.kv.put(inputKey, { ...(await bus.kv.fetch(inputKey)), latency: 200, audio: { gain: 0, delay: 20 } });
+    const bar = (id) => page.eval(`document.querySelector('.px [data-inspector-record^="playout/input/"] .sf-slider:has(input[id$="-${id}"]) .sf-slider-val')?.textContent`);
+    await until(async () => (await bar('latency')) === '0.2', { what: 'the latency in seconds' });
+    assert.equal(await bar('delay'), '20 ms');
     await address('ndi://HOST (Camera)');
     await until(async () => (await bus.kv.fetch(inputKey))?.uri === 'ndi://HOST (Camera)', { timeout: 5000, what: 'the address write' });
     await until(async () => (await shown()).includes('bandwidth'), { what: 'the fields follow the address' });
@@ -341,5 +346,53 @@ test(
     await bus.kv.put('playout/main/output/screen-1/on', true); // from another station
     await lit(true);
     assert.deepEqual(page.errors(), [], `console errors: ${JSON.stringify(page.errors())}`);
+  },
+);
+
+test(
+  'playout inputs: a new one goes again by an undo, unless a cue names it by now',
+  { timeout: 60_000, skip: !CHROME ? 'no Chromium-based browser found (set CHROME_BIN)' : undefined },
+  async (t) => {
+    const { bus, page } = await startStation(t, {
+      prefix: 'studio-playout-undo-',
+      layout: 'inputs',
+      seed: {
+        'config/ext/playout': { enabled: true },
+        'layout/inputs': { id: 'inputs', name: 'Inputs', order: 0, tree: { type: 'pane', id: 'p1', tabs: [{ id: 't1', panel: 'playout/inputs' }], activePanel: 't1' } },
+        'channel/playout/main': channel,
+        'rundown/list/show': { name: 'Show' },
+        'rundown/list/show/cues/one': { title: 'One', actions: [], order: 1 },
+      },
+    });
+    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const inputs = async () => (await bus.kv.keys('playout/input/*')).filter((k) => k.split('/').length === 3);
+    const centre = (js) => page.eval(`(() => { const r = ${js}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const add = async () => {
+      const item = `[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Stream')`;
+      await until(() => page.eval(`!!document.querySelector('.pane-toolbar .tb-btn[title="Add input"]')`), { timeout: 20_000, what: 'the panel' });
+      await page.click(...(await centre(`document.querySelector('.pane-toolbar .tb-btn[title="Add input"]')`)));
+      await until(() => page.eval(`!!${item}`), { what: 'the add menu' });
+      await page.click(...(await centre(item)));
+      const [key] = await until(async () => ((await inputs()).length ? inputs() : null), { what: 'the new input' });
+      await until(() => page.eval(`document.querySelectorAll('.pi-tbl .pi-name').length === 1`), { what: 'its row' });
+      await wait(200); // the reply is in the undo history
+      return key;
+    };
+    const undo = async () => {
+      for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90 });
+    };
+    const toast = () => page.eval(`[...document.querySelectorAll('.toast:not(.out) .toast-msg')].at(-1)?.textContent ?? ''`);
+
+    await add();
+    await undo();
+    await until(async () => (await inputs()).length === 0, { what: 'the input gone' });
+
+    await wait(450); // a click right after its menu closed does not open it again (ui-kit pickerDismissed)
+    const key = await add();
+    await bus.kv.put('rundown/list/show/cues/one', { actions: [{ op: 'set', key: 'playout/main/layer/1/producer', value: { type: 'input', input: key.split('/').pop() } }] }, { merge: true });
+    await undo();
+    await until(async () => /changed or used since/.test(await toast()), { what: 'the message' }).catch(async (err) => assert.fail(`${err.message}: ${await toast()}`));
+    assert.deepEqual(await inputs(), [key]);
+    assert.deepEqual(page.errors(), []);
   },
 );

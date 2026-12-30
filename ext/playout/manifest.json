@@ -790,6 +790,7 @@
             "duration": {
               "type": "number",
               "titleKey": "schemas.duration",
+              "x-ui": { "widget": "duration" },
               "minimum": 0
             },
             "easing": {
@@ -815,6 +816,7 @@
             "duration": {
               "type": "number",
               "titleKey": "schemas.duration",
+              "x-ui": { "widget": "duration" },
               "minimum": 0
             },
             "easing": {
@@ -841,6 +843,7 @@
                 "duration": {
                   "type": "number",
                   "titleKey": "schemas.duration",
+                  "x-ui": { "widget": "duration" },
                   "minimum": 0
                 },
                 "easing": {
@@ -913,10 +916,12 @@
         },
         "cutPoint": {
           "type": "integer",
+          "x-ui": { "widget": "duration" },
           "minimum": 0
         },
         "mix": {
           "type": "number",
+          "x-ui": { "widget": "duration" },
           "minimum": 0,
           "default": 0
         },
@@ -1107,6 +1112,7 @@
           "titleKey": "schemas.latency",
           "minimum": 0,
           "x-ui": {
+            "widget": "duration",
             "visibleWhen": {
               "kind": "stream",
               "uri": {
@@ -1550,6 +1556,7 @@
           "titleKey": "schemas.latency",
           "minimum": 0,
           "x-ui": {
+            "widget": "duration",
             "visibleWhen": [
               {
                 "kind": "aes67"
@@ -2525,6 +2532,7 @@
             },
             "trigger": {
               "type": "number",
+              "x-ui": { "widget": "duration" },
               "minimum": 0
             }
           },
@@ -2834,11 +2842,13 @@
           "cutPoint": {
             "type": "integer",
             "titleKey": "schemas.stinger.cutPoint",
+            "x-ui": { "widget": "duration" },
             "minimum": 0
           },
           "durationMs": {
             "type": "integer",
             "titleKey": "schemas.stinger.duration",
+            "x-ui": { "widget": "duration" },
             "minimum": 0
           },
           "startedAt": {
@@ -3006,6 +3016,7 @@
           },
           "cutPoint": {
             "type": "integer",
+            "x-ui": { "widget": "duration" },
             "minimum": 0
           }
         },

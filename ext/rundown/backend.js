@@ -71,9 +71,18 @@
  *           (or insert at `at`) the cue a contributed cue item builds (ui-kit's cue payload, see cues.js) to the
  *           active rundown (or `list`). The shell sends a panel's "add to the rundown" here when no Rundown panel is
  *           open (`shell.cueTarget` in the manifest). The items are the enabled extensions' manifest contributions.
- *           `parent` puts it in that group, `at` its place there.
+ *           `parent` puts it in that group, `at` its place there, `before` puts it before that cue.
  *           A payload may carry the cue's own fields too: plannedTime, continue, postWait, duration, transition,
  *           transitionDuration, fadeIn, fadeOut, enabled.
+ *           rundown/@cue-add { list?, cue, parent?, before? } → { id, key, list, title } — add a cue object (a note, a group…)
+ *           to the active or named list, at the end, into a group or before a cue.
+ *           rundown/@cue-move { list?, cue, parent?, before? } | { list?, cue, delta } → { id, list, moved, n?, total? } — place
+ *           a cue (a group with its subcues) before another or one place up/down (`delta`: ±1, leaving a group at its end).
+ *           rundown/@cue-remove { list?, cue } → { id, list } — remove a cue, a group with its subcues.
+ *           rundown/@cue-duplicate { list?, cue, title? } → { id, list } — duplicate a cue (a plain cue its actions, a group
+ *           or subcue its fields), inserting it after the original and its title as the copy title.
+ *           rundown/@delete { id } → { id } — delete a list (not the show's active one) and its file.
+ *           rundown/@cue-restore, @cue-place, @restore: what the `undo` of the replies above asks for (docs/extensions.md "Undo").
  *           rundown/@continue { address, value? } → { advanced } — a presenter at the end of what a cue gave it (the
  *           last page of a Bible passage, then NEXT) asks the show to go on: GO, but only when the last cue fired, or
  *           one still running, wrote it (an action with that address, and that value when given)
@@ -95,7 +104,7 @@ import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as
 import { groupOf, isGroup, isOn, lengthIn, nextIndex, seek, subcueFrom, subcuesOf } from './groups.js';
 import { isPlannedTime, nextPlanned } from './planned.js';
 import { createRunning } from './running.js';
-import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, split } from './store.js';
+import { assemble, CUES, cueKey, cueOf, cuePrefix, cueValue, isCueId, LIST, deletedKey, DELETED, listKey, listOf, newCueId, placeIn, split } from './store.js';
 import { idFrom, isStateKey, ownerOf } from '@studio/keyexpr';
 import { formatTimeOfDay, isObj, same } from '@studio/util';
 import { resolveLink, splitLink } from '@studio/link';
@@ -175,6 +184,23 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     const { order, moved } = placeIn(items, cue, at);
     for (const { id, order: n } of moved) await params.set(cueKey(listId, id), { ...cueValue(items.find((x) => x.id === id)), order: n });
     return order;
+  };
+  /** The index in `items` (a list's arranged cues) of a place `{ parent, before }`: a group's id or null, and the cue it is before (null: the end). */
+  const spotIndex = (items, { parent = null, before = null } = {}) => {
+    const i = before ? items.findIndex((x) => x.id === before) : -1;
+    if (i >= 0) return i;
+    if (parent) {
+      const group = items.find((x) => x.id === parent);
+      if (!group || !isGroup(group)) throw fail('not-found', `no group "${parent}"`);
+      return items.indexOf(group) + 1 + subcuesOf(items, group).length;
+    }
+    return items.length;
+  };
+  /** The cue after `cue` among the cues it is with (its group's subcues, or the cues of the list). */
+  const siblingAfter = (items, cue) => {
+    const peers = items.filter((x) => (x.parent ?? null) === (cue.parent ?? null));
+    const at = peers.findIndex((x) => x.id === cue.id);
+    return at < 0 ? null : (peers[at + 1] ?? null);
   };
   const activeList = (live) => {
     const id = params.get('rundown/active') ?? live.list ?? null;
@@ -871,14 +897,31 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     return { list: id, checked: enabled.length, cues: found, show };
   });
 
-  // List edits from here queue among themselves (not behind a firing cue's commands).
-  let edits = Promise.resolve();
+  // List edits from here queue among themselves (not behind a firing cue's commands). They begin after the replay: before it there
+  // seem to be no lists, and a new one would get the id of a saved one.
+  let openEdits;
+  let edits = new Promise((resolve) => (openEdits = resolve));
   const queued = (fn) => {
     const next = edits.then(fn);
     edits = next.catch(() => {});
     return next;
   };
-  bus.serve('rundown/@create', async ({ name, cues = [], loop, transition, transitionDuration } = {}) => {
+  /** The list a panel's edit names (or the active show rundown) and its cues as they are now. */
+  const editList = (list) => {
+    const id = typeof list === 'string' && list ? list : activeList(p.live);
+    const rec = readList(id);
+    if (!rec) throw fail('not-found', `no rundown "${id}"`);
+    return { id, rec };
+  };
+  const cueOfList = (rec, id, listId) => {
+    const cue = rec.items.find((x) => x.id === id);
+    if (!cue) throw fail('not-found', `no cue "${id}" in "${listId}"`);
+    return cue;
+  };
+  /** A list as it is stored: its own fields, and its cues as [id, value], in the order in which they were written. */
+  const stored = (id) => ({ list: params.get(listKey(id)), cues: params.entries(cuePrefix(id)).map(([key, value]) => [cueOf(key).cue, value]) });
+  const sameStored = (a, b) => isObj(b) && Array.isArray(b.cues) && same(a.list, b.list) && same(Object.fromEntries(a.cues), Object.fromEntries(b.cues));
+  bus.serve('rundown/@create', async ({ name, cues = [], loop, transition, transitionDuration, undoTitle } = {}) => {
     const items = await cueItems();
     return queued(async () => {
       const title = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Rundown';
@@ -892,8 +935,16 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       if (typeof loop === 'boolean') rec.loop = loop;
       if (typeof transition === 'string' && TRANSITIONS.has(transition) && transition) rec.transition = transition;
       if (Number.isFinite(Number(transitionDuration)) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = Math.max(0, Math.round(Number(transitionDuration)));
+      const back = params.get('rundown/active') ?? '';
       await store.save(rec); // the file now, not after the debounce: the caller may play it at once
-      return { id, name: title, url: files.url(`${id}.rundown.json`), n: list.length };
+      const called = typeof undoTitle === 'string' && undoTitle ? undoTitle : title;
+      return {
+        id,
+        name: title,
+        url: files.url(`${id}.rundown.json`),
+        n: list.length,
+        undo: { request: 'rundown/@delete', data: { id, expect: stored(id), back, undoTitle: called }, title: called, unused: listKey(id) },
+      };
     });
   });
   bus.serve('rundown/@add', async (payload = {}) => {
@@ -908,13 +959,194 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       if (payload.parent && !group) throw fail('not-found', `no group "${payload.parent}" in "${listId}"`);
       const cue = { id: newCueId(rec.items), ...built, ...extrasOf(payload), ...(group ? { parent: group.id } : {}) };
       const room = group ? subcuesOf(rec.items, group).length : rec.items.length;
-      const at = (group ? rec.items.indexOf(group) + 1 : 0) + (Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, room) : room);
+      const at = typeof payload.before === 'string' && payload.before
+        ? spotIndex(rec.items, { parent: group?.id ?? null, before: payload.before })
+        : (group ? rec.items.indexOf(group) + 1 : 0) + (Number.isInteger(payload.at) && payload.at >= 0 ? Math.min(payload.at, room) : room);
       const key = cueKey(listId, cue.id);
-      await params.set(key, { ...cueValue(cue), order: await placeAt(listId, rec.items, cue, at) });
-      return { id: cue.id, key, list: listId, rundown: rec.name ?? listId, title: built.title ?? '' };
+      const stored = { ...cueValue(cue), order: await placeAt(listId, rec.items, cue, at) };
+      await params.set(key, stored);
+      const undoTitle = typeof payload.undoTitle === 'string' && payload.undoTitle ? payload.undoTitle : (built.title || cue.id);
+      return {
+        id: cue.id,
+        key,
+        list: listId,
+        rundown: rec.name ?? listId,
+        title: built.title ?? '',
+        undo: { request: 'rundown/@cue-remove', data: { list: listId, cue: cue.id, guard: 'empty', expect: { [cue.id]: stored }, undoTitle }, title: undoTitle },
+      };
     };
     return queued(add);
   });
+
+  // The panel's list edits: the owner places cues (ids, order, groups) and removes them, so a panel only renders KV.
+  bus.serve('rundown/@cue-add', async (arg = {}) => queued(async () => {
+    const { id: listId, rec } = editList(arg.list);
+    const cue = isObj(arg.cue) ? { ...arg.cue } : {};
+    delete cue.id;
+    delete cue.order;
+    delete cue.media;
+    const parent = typeof arg.parent === 'string' && arg.parent ? arg.parent : (typeof cue.parent === 'string' && cue.parent ? cue.parent : null);
+    if (parent) {
+      const group = rec.items.find((x) => x.id === parent);
+      if (!group || !isGroup(group)) throw fail('not-found', `no group "${parent}" in "${listId}"`);
+      cue.parent = parent;
+    } else delete cue.parent;
+    if (cue.group && cue.parent) throw fail('invalid', 'a group cannot be in another group');
+    const id = newCueId(rec.items);
+    const item = { id, ...cue };
+    const at = spotIndex(rec.items, { parent, before: typeof arg.before === 'string' && arg.before ? arg.before : null });
+    const order = await placeAt(listId, rec.items, item, at);
+    const stored = { ...cueValue(item), order };
+    await params.set(cueKey(listId, id), stored);
+    const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : (typeof cue.title === 'string' && cue.title ? cue.title : id);
+    return {
+      id,
+      key: cueKey(listId, id),
+      list: listId,
+      title: typeof cue.title === 'string' ? cue.title : '',
+      undo: { request: 'rundown/@cue-remove', data: { list: listId, cue: id, guard: 'empty', expect: { [id]: stored }, undoTitle }, title: undoTitle },
+    };
+  }));
+  /** Where a cue is: what a move changes of it, and what the undo of one puts back. The rest may be somebody else's edit. */
+  const placeOf = ({ order, parent }) => ({ order: order ?? null, parent: parent ?? null });
+  // Takes a move back (or does it again): the places of the cues it moved, `cue` and those numbered again. Refused when one of them
+  // was moved since; one that is gone is left out.
+  bus.serve('rundown/@cue-place', async ({ list, cue, places, expect, undoTitle } = {}) => queued(async () => {
+    const { id: listId, rec } = editList(list);
+    const isPlaces = (x) => Array.isArray(x) && x.length > 0 && x.every((e) => Array.isArray(e) && isCueId(e[0]) && isObj(e[1]));
+    if (!isPlaces(places) || !isPlaces(expect)) throw fail('invalid', 'no places to put the cues in');
+    const moved = cueOfList(rec, cue, listId);
+    const now = (id) => params.get(cueKey(listId, id));
+    const left = expect.filter(([id]) => now(id) !== undefined);
+    for (const [id, place] of left) if (!same(placeOf(now(id)), placeOf(place))) throw fail('busy', `cue "${id}" was moved since`);
+    const back = places.filter(([id]) => now(id) !== undefined);
+    for (const [id, { parent }] of back) {
+      if (parent && !(isGroup(now(parent) ?? {}) && !isGroup(now(id)))) throw fail('busy', `the group of cue "${id}" is gone`);
+    }
+    for (const [id, place] of back) {
+      const { order, parent, ...rest } = now(id);
+      await params.set(cueKey(listId, id), { ...rest, ...(Number.isFinite(place.order) ? { order: place.order } : {}), ...(place.parent ? { parent: place.parent } : {}) });
+    }
+    const title = typeof undoTitle === 'string' && undoTitle ? undoTitle : moved.title || moved.id;
+    return { id: moved.id, list: listId, undo: { request: 'rundown/@cue-place', data: { list: listId, cue: moved.id, places: left, expect: back, undoTitle: title }, title } };
+  }));
+  bus.serve('rundown/@cue-move', async (arg = {}) => queued(async () => {
+    const { id: listId, rec } = editList(arg.list);
+    const cue = cueOfList(rec, arg.cue, listId);
+    const was = new Map(rec.items.map((x) => [x.id, placeOf(x)]));
+    let target;
+    if (Number.isInteger(arg.delta)) {
+      const all = rec.items.filter((x) => (x.parent ?? null) === (cue.parent ?? null));
+      const i = all.indexOf(cue) + arg.delta;
+      if (i >= 0 && i < all.length) target = { parent: cue.parent ?? null, before: (arg.delta < 0 ? all[i] : all[i + 1])?.id ?? null };
+      else {
+        const group = groupOf(rec.items, cue);
+        if (!group) return { id: cue.id, list: listId, moved: false };
+        target = { parent: null, before: (arg.delta < 0 ? group : siblingAfter(rec.items, group))?.id ?? null };
+      }
+    } else {
+      target = {
+        parent: typeof arg.parent === 'string' && arg.parent ? arg.parent : null,
+        before: typeof arg.before === 'string' && arg.before ? arg.before : null,
+      };
+      if (target.before === cue.id) target.before = siblingAfter(rec.items, cue)?.id ?? null;
+      if (target.parent === (cue.parent ?? null) && target.before === (siblingAfter(rec.items, cue)?.id ?? null)) return { id: cue.id, list: listId, moved: false };
+    }
+    if (target.parent) {
+      const group = rec.items.find((x) => x.id === target.parent);
+      if (!group || !isGroup(group)) throw fail('not-found', `no group "${target.parent}" in "${listId}"`);
+      if (isGroup(cue)) throw fail('invalid', 'a group cannot be in another group');
+    }
+    const block = new Set([cue.id, ...subcuesOf(rec.items, cue).map((x) => x.id)]);
+    const others = rec.items.filter((x) => !block.has(x.id));
+    const at = spotIndex(others, target);
+    const next = { ...cue, ...(target.parent ? { parent: target.parent } : {}) };
+    if (!target.parent) delete next.parent;
+    const { order, moved } = placeIn(others, next, at);
+    for (const m of moved) await params.set(cueKey(listId, m.id), { ...cueValue(others.find((x) => x.id === m.id)), order: m.order });
+    await params.set(cueKey(listId, cue.id), { ...cueValue(next), order });
+    const now = readList(listId)?.items ?? [];
+    const after = now.filter((x) => (x.parent ?? null) === (next.parent ?? null));
+    const at2 = after.findIndex((x) => x.id === cue.id);
+    const changed = now.filter((x) => was.has(x.id) && !same(was.get(x.id), placeOf(x)));
+    const title = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : cue.title || cue.id;
+    const undo = changed.length ? { request: 'rundown/@cue-place', data: { list: listId, cue: cue.id, places: changed.map((x) => [x.id, was.get(x.id)]), expect: changed.map((x) => [x.id, placeOf(x)]), undoTitle: title }, title } : null;
+    return { id: cue.id, list: listId, order, moved: true, n: at2 + 1, total: after.length, ...(undo ? { undo } : {}) };
+  }));
+  bus.serve('rundown/@cue-remove', async ({ list, cue, undoTitle, guard, expect } = {}) => queued(async () => {
+    const { id: listId, rec } = editList(list);
+    const found = cueOfList(rec, cue, listId);
+    const subs = subcuesOf(rec.items, found);
+    if (guard === 'empty' && subs.length) throw fail('busy', `cue "${found.id}" has subcues now`);
+    if (isObj(expect)) {
+      for (const [id, value] of Object.entries(expect)) {
+        const item = id === found.id ? found : rec.items.find((x) => x.id === id);
+        if (!item || !same(cueValue(item), value)) throw fail('busy', `cue "${id}" changed since`);
+      }
+    }
+    const records = [[found.id, cueValue(found)], ...subs.map((sub) => [sub.id, cueValue(sub)])];
+    for (const sub of subs) await params.delete(cueKey(listId, sub.id));
+    await params.delete(cueKey(listId, found.id));
+    const title = typeof undoTitle === 'string' && undoTitle ? undoTitle : found.title || found.id;
+    return {
+      id: found.id,
+      list: listId,
+      undo: { request: 'rundown/@cue-restore', data: { list: listId, records, undoTitle: title }, title },
+    };
+  }));
+  bus.serve('rundown/@cue-restore', async ({ list, records, undoTitle } = {}) => queued(async () => {
+    const { id: listId, rec } = editList(list);
+    if (!Array.isArray(records) || !records.length) throw fail('invalid', 'no cues to restore');
+    if (!records.every((entry) => Array.isArray(entry) && entry.length === 2 && isCueId(entry[0]))) throw fail('invalid', 'not a cue record to restore');
+    const seen = new Set();
+    for (const [id, value] of records) {
+      if (seen.has(id) || rec.items.some((x) => x.id === id)) throw fail('exists', 'the cues are no longer as they were left');
+      if (!isObj(value)) throw fail('invalid', `cue "${id}": not a cue record`);
+      seen.add(id);
+    }
+    for (const [id, value] of records) await params.set(cueKey(listId, id), value);
+    const [topId] = records[0];
+    const title = typeof undoTitle === 'string' && undoTitle ? undoTitle : topId;
+    return {
+      id: topId,
+      list: listId,
+      undo: { request: 'rundown/@cue-remove', data: { list: listId, cue: topId, expect: Object.fromEntries(records), undoTitle: title }, title },
+    };
+  }));
+  bus.serve('rundown/@cue-duplicate', async ({ list, cue, title, undoTitle } = {}) => queued(async () => {
+    const { id: listId, rec } = editList(list);
+    const source = cueOfList(rec, cue, listId);
+    const subs = subcuesOf(rec.items, source);
+    const taken = rec.items.map((x) => x.id);
+    const copyId = newCueId(taken);
+    taken.push(copyId);
+    const { order: _order, plannedTime: _planned, parent: _parent, ...whole } = cueValue(source);
+    // A plain cue copies its actions; a group or subcue copies its fields too (its parent is set below).
+    const copy = source.parent || isGroup(source) ? whole : { actions: whole.actions ?? [] };
+    if (typeof title === 'string' && title) copy.title = title;
+    const after = siblingAfter(rec.items, source);
+    const at = spotIndex(rec.items, { parent: source.parent ?? null, before: after?.id ?? null });
+    const order = await placeAt(listId, rec.items, { id: copyId, ...copy, ...(source.parent ? { parent: source.parent } : {}) }, at);
+    const copyStored = { ...copy, ...(source.parent ? { parent: source.parent } : {}), order };
+    await params.set(cueKey(listId, copyId), copyStored);
+    const expect = { [copyId]: copyStored };
+    let n = 0;
+    for (const sub of subs) {
+      const subId = newCueId(taken);
+      taken.push(subId);
+      const { order: _o, plannedTime: _p, parent: _parent2, ...subValue } = cueValue(sub);
+      // Subcues keep their title: an untitled one stays derived from its content.
+      const value = { ...subValue, parent: copyId, order: ++n };
+      await params.set(cueKey(listId, subId), value);
+      expect[subId] = value;
+    }
+    const label = typeof undoTitle === 'string' && undoTitle ? undoTitle : (copy.title || copyId);
+    return {
+      id: copyId,
+      list: listId,
+      undo: { request: 'rundown/@cue-remove', data: { list: listId, cue: copyId, expect, undoTitle: label }, title: label },
+    };
+  }));
 
   // A stored file renamed anywhere (in the Library, a rundown file renamed through the hub): every cue
   // value that names it, or something in a renamed folder, follows it, so cues and playlists keep playing.
@@ -967,14 +1199,33 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     if (n) log(`${from} renamed to ${to}: ${n} cue value(s) follow it`);
   };
 
-  // rundown/@delete: remove a list (and its file). The show's active rundown is refused: pick another one first.
-  bus.serve('rundown/@delete', ({ id } = {}) =>
+  // rundown/@delete: remove a list (and its file). The show's active rundown is refused: pick another one first. As the undo of a
+  // creation it says how it left the list (`expect`), and which one was active before (`back`): that one is again, unless a cue of
+  // the new one was fired.
+  bus.serve('rundown/@delete', ({ id, expect, back, undoTitle } = {}) =>
     queued(async () => {
       if (typeof id !== 'string' || !ID_RE.test(id)) throw fail('invalid', 'not a rundown id');
-      if ((params.get('rundown/active') ?? p.live.list) === id) throw fail('busy', `"${id}" is the show's rundown; pick another one first`);
+      const active = (params.get('rundown/active') ?? p.live.list) === id;
+      if (active && (typeof back !== 'string' || p.live.list === id)) throw fail('busy', `"${id}" is the show's rundown; pick another one first`);
       if (!params.get(listKey(id))) throw fail('not-found', `no rundown "${id}"`);
-      await params.delete(listKey(id)); // its cues go with it (the handler below)
-      return { id };
+      const now = stored(id);
+      if (expect !== undefined && !sameStored(now, expect)) throw fail('busy', `"${id}" changed since`);
+      if (active) await params.set('rundown/active', params.get(listKey(back)) ? back : '');
+      await params.delete(listKey(id)); // its cues go with it (the handler above)
+      const title = typeof undoTitle === 'string' && undoTitle ? undoTitle : now.list.name || id;
+      return { id, undo: { request: 'rundown/@restore', data: { id, ...now, undoTitle: title }, title } };
+    }),
+  );
+  // rundown/@restore: a deleted list again, with its cues. It does not become the active one.
+  bus.serve('rundown/@restore', ({ id, list, cues = [], undoTitle } = {}) =>
+    queued(async () => {
+      if (typeof id !== 'string' || !ID_RE.test(id)) throw fail('invalid', 'not a rundown id');
+      if (!isObj(list) || !Array.isArray(cues) || !cues.every((e) => Array.isArray(e) && isCueId(e[0]) && isObj(e[1]))) throw fail('invalid', 'not a rundown to restore');
+      if (params.get(listKey(id))) throw fail('exists', `there is a rundown "${id}"`);
+      await params.set(listKey(id), list, { create: true }); // the list first: its cues are refused without it
+      for (const [cue, value] of cues) await params.set(cueKey(id, cue), value);
+      const title = typeof undoTitle === 'string' && undoTitle ? undoTitle : list.name || id;
+      return { id, undo: { request: 'rundown/@delete', data: { id, expect: stored(id), undoTitle: title }, title } };
     }),
   );
   // rundown/@lists: the lists with their file, for a panel that offers them; `media: true` keeps the ones that are
@@ -1045,6 +1296,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     publishGroups();
   };
   await params.start(); // the saved state can be read once it is replayed
+  openEdits();
   restore(params.get('rundown/running') ?? [], params.get('rundown/groups') ?? []).catch((err) => warn(`what was running: ${err.message}`));
 
   log('rundown engine ready');

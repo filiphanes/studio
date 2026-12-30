@@ -24,6 +24,8 @@ import { isObj, clamp } from '@studio/util';
 
 const PREVIEW_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const DEFAULT_TRANSITION = { style: 'mix', duration: 500, easing: 'linear' };
+/** A transition's length as the header shows it: in seconds (the record has milliseconds). */
+const secondsOf = ({ duration }) => String((Number.isFinite(duration) ? duration : DEFAULT_TRANSITION.duration) / 1000);
 const BLACK = '#000000';
 
 const CSS = `
@@ -163,7 +165,8 @@ export function mount(el, ctx) {
   const styleOptions = (styleProp?.enum ?? ['cut', 'mix', 'dip']).map((v) => ({ value: v, label: styleLabels[v] ? t(styleLabels[v]) : String(v) }));
   const easingOptions = (easingProp?.enum ?? ['linear']).map((v) => ({ value: v, label: String(v) }));
   const styleSel = ctx.header.addSelect({ title: t('switcher.style'), options: styleOptions, value: DEFAULT_TRANSITION.style, onChange: (v) => patchTransition({ style: v }) });
-  const durationInput = ctx.header.addInput({ type: 'number', grow: false, title: t('switcher.duration'), value: String(DEFAULT_TRANSITION.duration), onInput: () => queueDuration() });
+  const durationInput = ctx.header.addInput({ type: 'number', grow: false, title: t('switcher.duration'), value: secondsOf(DEFAULT_TRANSITION), onInput: () => queueDuration() });
+  Object.assign(durationInput.el, { min: '0', step: '0.1' });
   durationInput.el.style.width = '72px';
   const easingSel = ctx.header.addSelect({ title: t('switcher.easing'), options: easingOptions, value: DEFAULT_TRANSITION.easing, onChange: (v) => patchTransition({ easing: v }) });
   const previewsBtn = ctx.header.addToggle({
@@ -393,7 +396,7 @@ export function mount(el, ctx) {
     const style = typeof transitionValue.style === 'string' && transitionValue.style ? transitionValue.style : DEFAULT_TRANSITION.style;
     styleSel.value = style;
     easingSel.value = typeof transitionValue.easing === 'string' && transitionValue.easing ? transitionValue.easing : DEFAULT_TRANSITION.easing;
-    if (document.activeElement !== durationInput.el) durationInput.value = String(Number.isFinite(transitionValue.duration) ? transitionValue.duration : DEFAULT_TRANSITION.duration);
+    if (document.activeElement !== durationInput.el) durationInput.value = secondsOf(transitionValue);
   }
 
   /** Every write of the bus transition enforces `swap` (the old program becomes the preview). */
@@ -406,7 +409,7 @@ export function mount(el, ctx) {
   function queueDuration() {
     const raw = durationInput.value.trim();
     if (!raw) return;
-    const value = Number(raw);
+    const value = Math.round(Number(raw) * 1000);
     if (!Number.isFinite(value) || value < 0) return;
     clearTimeout(transitionTimer);
     transitionTimer = setTimeout(() => patchTransition({ duration: value }), 250);
@@ -521,7 +524,7 @@ export function mount(el, ctx) {
       easingSel.value = typeof transitionValue.easing === 'string' && transitionValue.easing ? transitionValue.easing : DEFAULT_TRANSITION.easing;
     }
     if (document.activeElement !== durationInput.el) {
-      durationInput.value = String(Number.isFinite(transitionValue.duration) ? transitionValue.duration : DEFAULT_TRANSITION.duration);
+      durationInput.value = secondsOf(transitionValue);
     }
   }
 

@@ -1209,6 +1209,9 @@ impl Engine {
             UnitKey::Capture(id) => {
                 let host = capture::Host {
                     root: self.files.root.clone(),
+                    staging: self.files.staging.clone(),
+                    http: self.files.http.clone(),
+                    deliver: None,
                     reserve: self.files.reserve,
                     streams: self.streams.clone(),
                     clock: self.clock.clone(),

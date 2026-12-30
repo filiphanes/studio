@@ -1,15 +1,19 @@
 /**
  * Show files: what a save keeps and the order a load writes in. No I/O here (backend.js reads and writes).
  *
- * A show file is `{ "format": 1, "records": { "<key without dmx/>": value } }`. It holds every key of the DMX
+ * A show file is `{ "format": 1, "records": { "<key without dmx/>": value }, "links": { "<rule id>": rule } }`. `records` holds every key of the DMX
  * Lighting manifest's properties that is writable and persisted: no read-only outputs (status, live records) and
- * nothing with `persist: false` (the programmer, the timecode position).
+ * nothing with `persist: false` (the programmer, the timecode position). `links` are the parameter links of those records (what drives
+ * a field of an effect): Logic keeps them, and deletes them with their record (`logic.cleanup` in DMX Lighting's manifest), so without
+ * them a show would come back with its effects unlinked. A file from before it had them says nothing of links: a load leaves them alone.
  *
  * A load replaces the show through the engine's set requests: the savable keys the file does not hold are deleted
  * (dependents first), then the file's records are written in dependency order (families before channel types before
  * fixture types before fixtures…, a cuelist's `current` last), skipping a value already stored as it is.
  */
 import { fail } from '@studio/codes';
+import { matchKey } from '@studio/keyexpr';
+import { RULE_PREFIX } from '@studio/link-rule';
 import { isDeepStrictEqual } from 'node:util';
 
 export const FORMAT = 1;
@@ -55,12 +59,21 @@ export function rank(key) {
 
 const byRank = (a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
 
-/** The show file of the stored keys (Map full key → value). */
-export function snapshot(stored, manifest) {
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** The links of the show's records among the rules of Logic (Map full key → rule): { rule id: rule }. */
+export function linksIn(rules, manifest) {
+  const targets = Object.values(manifest?.contributes?.['logic.cleanup'] ?? {}).map((e) => String(e?.target ?? '').replace(/\{[^}]*\}/g, '*')).filter(Boolean);
+  const goes = (rule) => typeof rule?.link?.target === 'string' && targets.some((p) => matchKey(p, rule.link.target));
+  return Object.fromEntries([...rules].filter(([key, rule]) => key.startsWith(RULE_PREFIX) && goes(rule)).map(([key, rule]) => [key.slice(RULE_PREFIX.length), rule]));
+}
+
+/** The show file of the stored keys and the rules of Logic (Maps full key → value). */
+export function snapshot(stored, manifest, rules = new Map()) {
   const keep = savable(manifest);
   const records = {};
   for (const key of [...stored.keys()].filter(keep).sort(byRank)) records[key.slice(4)] = stored.get(key);
-  return { format: FORMAT, records };
+  return { format: FORMAT, records, links: linksIn(rules, manifest) };
 }
 
 /** The file's records, checked: throws `invalid` for anything that is not a show file. */
@@ -69,6 +82,20 @@ export function recordsOf(doc) {
     throw fail('invalid', `not a show file (format ${FORMAT} with records)`);
   }
   return doc.records;
+}
+
+/**
+ * What a load does to the links, given the rules that are there: `[[full key, rule, or undefined to delete it]]`. Only links of the
+ * show's records are written, whatever the file holds.
+ */
+export function planLinks(rules, doc, manifest) {
+  if (!isObj(doc?.links)) return [];
+  const there = linksIn(rules, manifest);
+  const wanted = linksIn(new Map(Object.entries(doc.links).map(([id, rule]) => [`${RULE_PREFIX}${id}`, rule])), manifest);
+  return [
+    ...Object.keys(there).filter((id) => !Object.hasOwn(wanted, id)).map((id) => [`${RULE_PREFIX}${id}`, undefined]),
+    ...Object.entries(wanted).filter(([id, rule]) => !isDeepStrictEqual(there[id], rule)).map(([id, rule]) => [`${RULE_PREFIX}${id}`, rule]),
+  ];
 }
 
 /**

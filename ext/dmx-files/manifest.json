@@ -12,6 +12,16 @@
   "author": "Studio",
   "enabled": false,
   "backend": "backend.js",
+  "contributes": {
+    "dmx.showFiles": {
+      "files": {
+        "list": "dmx-files/@shows",
+        "save": "dmx-files/@command/save",
+        "load": "dmx-files/@command/load",
+        "import": "dmx-files/@import"
+      }
+    }
+  },
   "commands": {
     "save": {
       "input": {

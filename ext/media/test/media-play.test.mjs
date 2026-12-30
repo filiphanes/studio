@@ -30,6 +30,43 @@ test('a blocked unmuted autoplay starts muted, then restores the caller’s mute
   assert.equal(el.muted, false, 'the element is audible again after it started');
 });
 
+test('where unmuting pauses the clip (Safari), it plays on muted until a gesture', async () => {
+  const listeners = {};
+  globalThis.window = { addEventListener: (type, fn) => (listeners[type] = fn) };
+  globalThis.window.parent = globalThis.window;
+  let allowed = false;
+  let muted = false;
+  const el = {
+    isConnected: true,
+    paused: true,
+    get muted() {
+      return muted;
+    },
+    set muted(v) {
+      muted = v;
+      if (!v && !allowed) this.paused = true;
+    },
+    async play() {
+      if (!muted && !allowed) throw Object.assign(new Error('no gesture'), { name: 'NotAllowedError' });
+      this.paused = false;
+    },
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    assert.equal(await playMedia(el), true);
+    assert.deepEqual([el.paused, el.muted], [false, true]);
+    listeners.keydown(); // a key that is no gesture for the browser
+    await settled();
+    assert.deepEqual([el.paused, el.muted], [false, true]);
+    allowed = true;
+    listeners.pointerdown();
+    await settled();
+    assert.deepEqual([el.paused, el.muted], [false, false]);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test('an element the caller muted stays muted', async () => {
   const el = element({ muted: true });
   assert.equal(await playMedia(el), true);

@@ -14,7 +14,7 @@
  *    is named by its content.
  *    The last row is Add cue: it appends an empty cue — a note until it gets actions — selects it for the
  *    Inspector and opens its name for typing.
- *    A picture or a clip has its thumbnail as its icon. The detail line names the content (song path, verse, graphic, level); the duration (10h11m12s) is
+ *    A picture or a clip has its thumbnail as its icon. The detail line names the content (song path, verse, graphic, level); the duration (10h11m12) is
  *    the cue's own or, dimmed, its media file's length; ⚠ marks an incomplete action and ⟶ the
  *    auto-continue wait. Red = running (its content is still on air; any number of cues), green = what GO fires
  *    next, blue = selection. A running row fills as its clip or its own duration goes, shows the time gone and left
@@ -27,9 +27,10 @@
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
- *  The panel is a pure editor/renderer: every change goes to KV — the key of each cue it changes (a move writes
- *  that cue's `order` alone, store.js), the list's own fields, rundown/active, rundown/cue to fire a cue now —
- *  GO/back/reset run the engine's commands, and the engine (backend.js) owns the playhead.
+ *  The panel is a pure editor/renderer: it renders from KV and asks the backend to change the list — field edits
+ *  merge the cue's key, compound edits (add, move, remove, duplicate, list create/delete) are backend requests, and
+ *  the backend writes the placed cues. rundown/active and rundown/cue (fire now) are parameters; GO/back/reset run
+ *  the engine's commands, and the engine (backend.js) owns the playhead.
  */
 export const icon = 'list'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'sequence';
@@ -37,7 +38,6 @@ import { openMenu } from '@studio/ui-kit';
 import { contextMenu, cueDrop, hasCueDrop, inlineEdit } from '@studio/ui-kit';
 import { extensionTitle } from '@studio/extensions';
 import { ownText, t as translate } from '@studio/i18n';
-import { idFrom } from '@studio/keyexpr';
 import { mediaElapsed, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { mediaThumb } from '@studio/media-thumb';
@@ -45,10 +45,10 @@ import { DEFAULT_TRANSITION_MS } from '@studio/rundown-format';
 import { formatLength, formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { onAirOf } from '../cues.js';
 import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
-import { cueValue } from '../store.js';
-import { addressOfAction, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatWait, iconOf, mediaOfCue, nameOf, newCueId, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
+import { addressOfAction, clipLength, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatWait, iconOf, mediaOfCue, nameOf, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
 
 const SIZES = ['compact', 'normal', 'large']; // the heights of a row (common.js CSS)
+const PRESS_MS = 1000; // how long a pointer held down keeps the list as it is
 
 export function mount(el, ctx) {
   const { van, t } = ctx;
@@ -69,7 +69,6 @@ export function mount(el, ctx) {
   const hold = van.state(false); // KV rundown/hold — planned cues wait
   const engineDown = van.state(!ctx.backend.online);
   const selId = van.state(selection.get().cueId);
-  const bump = van.state(0); // local cue patches suppress the KV echo; row bindings restyle on this instead
   let renameOnMount = null; // the id of a cue just added with the Add row: its name opens for typing once it renders
   const status = div({ class: 'visually-hidden', role: 'status' }); // one announcement per edit
   let checking = false; // a show check is under way
@@ -109,12 +108,39 @@ export function mount(el, ctx) {
     if (!activeKnown || !listsKnown || !lists.val.length || lists.val.some((l) => l.id === activeId.val)) return;
     ctx.kv.write('rundown/active', lists.val[0].id);
   };
-  // Our own edits echoing back leave a list as it is: no new value, so the row nodes stay (focus, scroll).
-  const offLists = R.watch((next) => {
+  const showLists = (next) => {
     lists.val = next;
     syncHeader();
     checkAuto();
+    tryOpenRename();
+  };
+  // A click is a press and a release on the same element. A press on another row ends a rename, whose echo is back before the
+  // release: rows drawn again in between would lose the click, so while the pointer is down the list waits (PRESS_MS at most).
+  let pressed = null; // the timer of a press
+  let waiting = null; // the lists that came meanwhile
+  const released = () => {
+    if (!pressed) return;
+    clearTimeout(pressed);
+    pressed = null;
+    setTimeout(() => {
+      if (pressed || disposed || !waiting) return;
+      const next = waiting;
+      waiting = null;
+      showLists(next);
+    }); // after the click
+  };
+  const onPress = () => {
+    clearTimeout(pressed);
+    pressed = setTimeout(released, PRESS_MS);
+  };
+  el.addEventListener('pointerdown', onPress, true);
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, released, true);
+  ctx.addDisposer(() => {
+    clearTimeout(pressed);
+    el.removeEventListener('pointerdown', onPress, true);
+    for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, released, true);
   });
+  const offLists = R.watch((next) => (pressed ? (waiting = next) : showLists(next)));
   const offActive = ctx.kv.watch('rundown/active', (_k, v) => {
     const before = activeId.val;
     activeId.val = typeof v === 'string' ? v : null;
@@ -153,7 +179,7 @@ export function mount(el, ctx) {
   /** The playing state of a group: { cue, followAt, followDuration, paused, left }, or null. */
   const playOf = (group) => (group && playing.rawVal.find((g) => g.group === group.id && g.list === activeId.val)) ?? null;
   const runShown = new Map(); // cue id → its row shows whether and how far it runs
-  const refreshed = new Map(); // cue id → its row on screen shows the cue's fields again
+
   const runOf = (id) => running.rawVal.find((r) => r.cue === id && r.list === activeId.val) ?? null;
   const runTick = setInterval(() => {
     for (const r of running.val) if (r.list === activeId.val) runShown.get(r.cue)?.();
@@ -176,12 +202,12 @@ export function mount(el, ctx) {
   });
   const offSel = selection.on((s) => (selId.val = s.cueId ?? null));
 
-  // ── playhead math (on the local mirror of the list; the engine is authoritative) ──
+  // ── playhead math (on the KV list; the engine is authoritative) ──
   // One memoized pass per state change: each row's class binding then compares ids (O(1)) instead of
   // scanning the cue array several times for every row.
   let playheadCache = null;
   const playhead = () => {
-    const key = [lists.val, activeId.val, live.val, bump.val];
+    const key = [lists.val, activeId.val, live.val];
     if (playheadCache && playheadCache.key.every((v, i) => v === key[i])) return playheadCache;
     const arr = items();
     let liveIndex = -1;
@@ -239,39 +265,30 @@ export function mount(el, ctx) {
     });
   };
 
-  // ── row-preserving DOM edits (the setlist pattern): reorder nodes in place, save through the queue ──
   const rowsEl = () => el.querySelector('.rd-rows');
   const rows = () => [...(rowsEl()?.children ?? [])];
-  const renumber = () =>
-    rows().forEach((row, i) => {
-      const n = row.querySelector('.rd-n');
-      const c = items()[i];
-      if (!n || !c) return;
-      n.textContent = numberOf(c);
-      rowLabel(row, numberOf(c));
+  /** What the undo history calls a cue edit: the schema's word for a cue and the cue's own title. */
+  const cueUndoTitle = (title) => [t('schemas.list.cues'), typeof title === 'string' ? title.trim() : ''].filter(Boolean).join(' ');
+  const listUndoTitle = (name) => [t('schemas.list'), String(name ?? '').trim()].filter(Boolean).join(' ');
+
+  const leaving = new Set(); // the cues this panel is removing
+  /**
+   * Every change draws the rows again, and the one with the focus would lose it: Alt+↓ would move a cue once. Called before the
+   * rows are drawn; afterwards the row of the same cue has the focus, or for one removed here the row in its place.
+   */
+  function keepFocus() {
+    const row = document.activeElement;
+    const i = row?.classList?.contains('rd-cue') ? rows().indexOf(row) : -1;
+    if (i < 0) return;
+    const id = row.dataset.cue;
+    queueMicrotask(() => {
+      if (row.isConnected || disposed || document.activeElement !== document.body) return;
+      const now = rows();
+      let next = now.find((x) => x.dataset.cue === id);
+      if (!next && leaving.has(id)) next = now.slice(i).find((x) => x.offsetHeight) ?? now.slice(0, i).findLast((x) => x.offsetHeight);
+      next?.focus({ preventScroll: true });
     });
-  // A view transition changes the rows a frame later, while the list has changed already. The next action applies
-  // that change first (flushRows), or it would count rows in the old order and act on another cue.
-  let pendingRows = null;
-  const flushRows = () => {
-    const update = pendingRows;
-    pendingRows = null;
-    update?.();
-  };
-  const reorderDom = (update) => {
-    flushRows();
-    const list = rowsEl();
-    const root = list?.startViewTransition ? list : document;
-    if (!root.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return update();
-    pendingRows = () => {
-      if (list === rowsEl()) update(); // else the list was drawn again meanwhile, in the new order
-    };
-    root.startViewTransition(flushRows).ready.catch((err) => {
-      // Only the animation is lost: a newer change replaced it (AbortError), or the list was drawn again.
-      if (err.name !== 'AbortError' && list === rowsEl()) throw err;
-    });
-  };
-  const place = (container, node, before) => (Object.hasOwn(Element.prototype, 'moveBefore') ? container.moveBefore(node, before) : container.insertBefore(node, before));
+  }
 
   /** Keep the next cue in view while the show moves; never fight an inline field being edited. */
   function scrollToPlayhead() {
@@ -293,52 +310,60 @@ export function mount(el, ctx) {
    * another station's edit has replaced that since. Every action on a cue starts here.
    */
   const current = (c) => (c && items().find((x) => x.id === c.id)) ?? null;
-  /** The index in `arr` of a place: `{ parent, before }`, a group (its id, or null) and the cue it is before (null: the end). */
-  const indexAt = (arr, { parent = null, before = null }) => {
-    const i = before ? arr.findIndex((x) => x.id === before.id) : -1;
-    if (i >= 0) return i;
-    const group = parent && arr.find((x) => x.id === parent);
-    return group ? arr.indexOf(group) + 1 + subcuesOf(arr, group).length : arr.length;
-  };
-  /** Move a cue, a group with its subcues, to a place. */
-  const moveTo = (cue, spot) => {
-    flushRows();
-    const arr = items();
-    const c = current(cue);
-    const parent = spot.parent ?? null;
-    if (!c || (parent && (isGroup(c) || !current({ id: parent })))) return;
-    const before = spot.before?.id === c.id ? siblingAfter(c) : current(spot.before);
-    if (parent === (c.parent ?? null) && before === siblingAfter(c)) return; // it is there
-    const nodes = new Map(rows().map((row, i) => [arr[i]?.id, row]));
-    const block = [c, ...subcues(c)];
-    const others = arr.filter((x) => !block.includes(x));
-    const at = indexAt(others, { parent, before });
-    const saved = R.cue.move(activeId.val, others, c, at, parent);
-    arr.splice(0, arr.length, ...others.slice(0, at), ...block, ...others.slice(at));
-    bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
-    const wasFocused = document.activeElement === nodes.get(c.id);
-    reorderDom(() => {
-      const ref = nodes.get(others[at]?.id) ?? null;
-      for (const x of block) if (nodes.get(x.id)) place(rowsEl(), nodes.get(x.id), ref);
-      renumber();
-      for (const show of runShown.values()) show();
-      if (wasFocused) nodes.get(c.id)?.focus({ preventScroll: true }); // Alt+↑/↓ stays on the cue it is moving
+  /** Open a cue's name for typing in its row. */
+  function renameInRow(c, row) {
+    inlineEdit(row?.querySelector('.rd-t'), {
+      value: c.title ?? '',
+      allowEmpty: true,
+      onCommit: (v) => {
+        const titleEl = row?.querySelector('.rd-t');
+        if (titleEl) titleEl.textContent = nameOf({ ...c, title: v }, t, R.cues.list()); // an emptied name falls back to the derived one
+        patchCueById(c.id, { title: v });
+      },
     });
-    const all = arr.filter((x) => (x.parent ?? null) === parent);
-    status.textContent = t('cue.moved', { title: cueName(c), n: all.indexOf(c) + 1, total: all.length });
-    if (parent) fitLength(c);
-    return saved;
-  };
-  /** Alt+↑/↓: one place up or down; past the end of its group, out of it. */
-  const step = (cue, delta) => {
+  }
+  let renameRaf = 0;
+  /** Open the name of a cue just added once its row is on screen (the KV echo may arrive before or after the reply). */
+  function tryOpenRename() {
+    if (!renameOnMount || renameRaf || disposed) return;
+    renameRaf = requestAnimationFrame(() => {
+      renameRaf = 0;
+      const id = renameOnMount;
+      if (!id || disposed) return;
+      const i = items().findIndex((x) => x.id === id);
+      const row = rows()[i];
+      if (!row) return;
+      renameOnMount = null;
+      row.scrollIntoView({ block: 'nearest' });
+      renameInRow(items()[i], row);
+    });
+  }
+  /** Move a cue, a group with its subcues, to a place; the backend writes the keys, KV redraws the list. */
+  const moveTo = (cue, spot) => {
     const c = current(cue);
-    if (!c) return;
-    const all = items().filter((x) => (x.parent ?? null) === (c.parent ?? null));
-    const i = all.indexOf(c) + delta;
-    const group = groupIn(c);
-    if (i >= 0 && i < all.length) moveTo(c, { parent: c.parent, before: delta < 0 ? all[i] : (all[i + 1] ?? null) });
-    else if (group) moveTo(c, { before: delta < 0 ? group : siblingAfter(group) });
+    if (!c || !activeId.val) return;
+    const listId = activeId.val;
+    const title = cueName(c);
+    let target;
+    let parent = null;
+    if (Number.isInteger(spot.delta)) target = { delta: spot.delta };
+    else {
+      parent = spot.parent ?? null;
+      if (parent && (isGroup(c) || !current({ id: parent }))) return;
+      const before = spot.before?.id === c.id ? siblingAfter(c) : current(spot.before);
+      if (parent === (c.parent ?? null) && (before?.id ?? null) === (siblingAfter(c)?.id ?? null)) return; // it is there
+      target = { parent, before: before?.id ?? null };
+    }
+    return R.cue.move(listId, c.id, target, cueUndoTitle(c.title)).then((res) => {
+      if (res?.moved) {
+        if (res.n != null) status.textContent = t('cue.moved', { title, n: res.n, total: res.total });
+        if (parent) fitLength({ ...c, parent });
+      }
+      return res;
+    });
   };
+  /** Alt+↑/↓: the backend moves the cue one place up or down; past the end of its group, out of it. */
+  const step = (cue, delta) => moveTo(cue, { delta });
   /** ↑/↓: the focus and the selection go together, so Enter and Delete act on the cue the Inspector shows. */
   const selectAt = (i, delta = 1) => {
     while (isHidden(items()[i])) i += delta;
@@ -347,107 +372,87 @@ export function mount(el, ctx) {
     rows()[i]?.focus();
     selection.set({ cueId: c.id });
   };
-  const removeCue = (cue) => {
-    flushRows();
+  const removeCue = async (cue) => {
     const c = current(cue);
-    // No dialog, also for the live cue: the removal is one KV write and the next cue takes over at once. A group's
-    // subcues go with it (the engine deletes them).
+    // No dialog, also for the live cue: the backend removes the cue (and a group's subcues) and the next cue takes over at once.
+    if (!c || !activeId.val) return;
+    const listId = activeId.val;
     const arr = items();
     const at = arr.indexOf(c);
     if (at < 0) return;
     const n = 1 + subcues(c).length;
     const fallback = arr[at + n] ?? arr[at - 1] ?? null;
-    const gone = rows().slice(at, at + n);
-    const next = rows()[at + n] ?? rows()[at - 1];
-    arr.splice(at, n);
-    bump.val++; // the local mirror changed in place: derive the playhead again (the KV echo is skipped)
-    reorderDom(() => {
-      for (const node of gone) node.remove();
-      renumber();
-    });
-    next?.focus();
-    status.textContent = t('cue.removed', { title: cueName(c), total: arr.length });
     if (selId.val === c.id || c.id === arr.find((x) => x.id === selId.val)?.parent) selection.set({ cueId: fallback?.id ?? null });
-    R.cue.remove(activeId.val, c.id);
+    const title = cueName(c);
+    leaving.add(c.id);
+    const res = await R.cue.remove(listId, c.id, cueUndoTitle(c.title));
+    setTimeout(() => leaving.delete(c.id), 1000); // the rows may be drawn after the reply
+    if (res) status.textContent = t('cue.removed', { title, total: arr.length - n });
   };
-  /** Patch one cue by id: locally (the rows we already have) and in its key (a merge of those fields). */
+  /** Patch one cue by id: a parameter request its owner applies; KV redraws the rows. */
   const patchCueById = (id, patch) => {
-    const c = items().find((x) => x.id === id);
-    if (!c) return;
-    Object.assign(c, patch);
-    bump.val++; // rows read this in their class bindings: enable/disable restyles at once
-    refreshed.get(id)?.(); // the row on screen: an edit may come from the menu of one drawn before it
-    R.cue.patch(activeId.val, id, patch);
+    if (!activeId.val || !items().some((x) => x.id === id)) return;
+    return R.cue.patch(activeId.val, id, patch);
   };
-  /** Put a new cue at a place (moveTo), select it, and say so. */
-  const insertCue = (c, spot = {}) => {
-    if (spot.parent) c.parent = spot.parent;
-    const saved = R.cue.insert(activeId.val, items(), c, indexAt(items(), spot));
-    lists.val = [...lists.val]; // the cue is in the local list already: its row now, the echo changes nothing
-    selection.set({ cueId: c.id });
-    status.textContent = t('cue.added', { title: cueName(c) });
-    fitLength(c);
-    return saved;
-  };
-  const duplicate = (cue) => {
+  const duplicate = async (cue) => {
     const c = current(cue);
-    if (!c) return;
-    const taken = items().map((x) => x.id);
-    const fresh = () => taken[taken.push(newCueId(taken)) - 1];
-    const { order, plannedTime, parent, ...whole } = structuredClone({ id: '', ...cueValue(c) });
-    // Actions are cloned: the copy must not share arrays with the original while the KV echo is in flight.
-    // An untitled cue stays untitled, so it keeps showing the same derived name.
-    const copy = {
-      ...(c.parent || isGroup(c) ? whole : { actions: whole.actions ?? [] }),
-      ...(c.title ? { title: t('cue.copyOf', { title: c.title }) } : {}),
-      id: fresh(),
-    };
-    const subs = subcues(c);
-    insertCue(copy, { parent: c.parent, before: siblingAfter(c) });
-    for (const x of subs) {
-      const { order: _, plannedTime: __, ...sub } = structuredClone(cueValue(x));
-      insertCue({ ...sub, id: fresh() }, { parent: copy.id });
-    }
-    if (subs.length) selection.set({ cueId: copy.id });
+    if (!c || !activeId.val) return;
+    const copyTitle = c.title ? t('cue.copyOf', { title: c.title }) : undefined;
+    const res = await R.cue.duplicate(activeId.val, c.id, copyTitle, cueUndoTitle(copyTitle));
+    if (res) selection.set({ cueId: res.id });
   };
   /** An empty cue, no title: the row derives one, the cue editor starts empty. */
-  const addCue = (spot = {}) => {
+  const addCue = async (spot = {}) => {
     if (!active()) return;
-    const c = { id: newCueId(items()), actions: [] };
-    renameOnMount = c.id; // a note is mostly its name: type it at once (Escape keeps the derived one)
+    const listId = activeId.val;
+    const before = spot.before?.id ? current(spot.before) : null;
     if (spot.parent) fold(spot.parent, false);
-    insertCue(c, spot);
+    const res = await R.cue.add(listId, { actions: [] }, { parent: spot.parent ?? null, before: before?.id ?? null, undoTitle: cueUndoTitle() });
+    if (!res) return;
+    selection.set({ cueId: res.id });
+    renameOnMount = res.id; // a note is mostly its name: type it at once (Escape keeps the derived one)
+    tryOpenRename();
+    status.textContent = t('cue.added', { title: t('cue.newDefault') });
+    fitLength({ ...items().find((x) => x.id === res.id), ...res });
   };
 
   // ── groups ──
   const GROUP_ICON = { step: 'list', playlist: 'loop', together: 'tiles' };
   /** A new group; one that plays by itself goes round and round, one picture fading into the next, like a slideshow. */
-  const newGroup = (mode) => ({ id: newCueId(items()), group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_MS } : {}), actions: [] });
+  const newGroup = (mode) => ({ group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_MS } : {}), actions: [] });
   const groupMenu = (make) => Object.entries(GROUP_ICON).map(([mode, icon]) => ({ icon, label: t(`group.${mode}`), title: t(`group.${mode}.hint`), onClick: () => make(newGroup(mode)) }));
   const addGroup = (e) =>
     openMenu(
       e.currentTarget,
-      groupMenu((group) => {
-        renameOnMount = group.id;
-        insertCue(group);
+      groupMenu(async (group) => {
+        if (!activeId.val) return;
+        const listId = activeId.val;
+        const res = await R.cue.add(listId, group, { undoTitle: cueUndoTitle(group.title) });
+        if (!res) return;
+        selection.set({ cueId: res.id });
+        renameOnMount = res.id;
+        tryOpenRename();
+        status.textContent = t('cue.added', { title: nameOf(group, t, R.cues.list()) });
       }),
       { fromKeyboard: e.detail === 0 },
     );
-  const wrap = (c, group) => {
-    insertCue(group, { before: c });
-    moveTo(c, { parent: group.id });
+  const wrap = async (c, group) => {
+    const res = await R.cue.add(activeId.val, group, { before: c.id });
+    if (res) await R.cue.move(activeId.val, c.id, { parent: res.id });
   };
   /** Its subcues take its place in the list. */
   const ungroup = async (group) => {
-    const after = siblingAfter(group);
-    await Promise.all(subcues(group).map((c) => moveTo(c, { before: after })));
-    removeCue(group);
+    const g = current(group);
+    if (!g || !activeId.val) return;
+    const after = siblingAfter(g);
+    for (const sub of subcues(g)) await R.cue.move(activeId.val, sub.id, { parent: null, before: after?.id ?? null });
+    await removeCue(g);
   };
   /** A clip in a group that plays by itself needs its length: the engine cannot read it from the file. */
   async function fitLength(c) {
     const url = isPlayed(c) && !ownDuration(c) ? mediaOfCue(c, R.cues.list()) : null;
     if (!['video', 'audio'].includes(mediaKindOfFile(url))) return;
-    const secs = await probeDuration(url);
+    const secs = clipLength(c, await probeDuration(url), R.cues.list());
     if (secs > 0 && !disposed && !ownDuration(c)) patchCueById(c.id, { duration: Math.round(secs * 1000) / 1000 });
     for (const show of runShown.values()) show();
   }
@@ -492,7 +497,7 @@ export function mount(el, ctx) {
     }
     if (disposed) return;
     // Their cues in one go, so each finds its place after the one before it.
-    if (activeId.val === listId) for (const url of urls) appendCue({ item: item.id, value: url }, spot);
+    if (activeId.val === listId) for (const url of urls) await appendCue({ item: item.id, value: url }, spot, listId);
     if (urls.length) ctx.toast?.(t('files.added', { n: urls.length }), 'info');
     const odd = all.filter((f) => !fits.includes(f)).map((f) => f.name);
     if (odd.length) ctx.toast?.(t('files.odd', { names: odd.slice(0, 3).join(', ') + (odd.length > 3 ? '…' : '') }), 'warn');
@@ -509,20 +514,25 @@ export function mount(el, ctx) {
    * appends). Dropped over nothing in particular — the empty list, the Add row — it appends.
    */
   /** Insert a cue built from a cue payload (a drop, or another panel's "add to rundown") at a place (else the end). */
-  const appendCue = (payload, spot = {}) => {
-    const item = payload?.channel == null && R.cues.list().find((x) => x.id === payload?.item);
-    const channel = item ? channelOf(spot.parent, item) : undefined;
-    const built = R.cueFrom(channel ? { ...payload, channel } : payload);
-    if (!built) return false;
-    if (!active()) {
+  const appendCue = async (payload, spot = {}, listId = activeId.val) => {
+    if (!listId) {
       ctx.toast?.(t('rundown.pick'), 'warn');
       return false;
     }
-    const c = { id: newCueId(items()), ...built };
-    if (Number(payload.duration) > 0) c.duration = Number(payload.duration);
-    insertCue(c, spot);
-    return { title: cueName(c), rundown: active()?.name ?? active()?.id };
+    if (spot.parent) fold(spot.parent, false);
+    const item = payload?.channel == null && R.cues.list().find((x) => x.id === payload?.item);
+    const channel = item ? channelOf(spot.parent, item) : undefined;
+    const res = await R.cue.drop(listId, channel ? { ...payload, channel } : payload, {
+      parent: spot.parent ?? null,
+      before: spot.before?.id ?? null,
+      undoTitle: cueUndoTitle(typeof payload?.title === 'string' ? payload.title : undefined),
+    });
+    if (!res) return false;
+    if (res.key) ctx.kv.fetch(res.key).then((value) => value && fitLength({ id: res.id, ...value })).catch(() => {});
+    status.textContent = t('cue.added', { title: res.title || payload?.title || t('cue.newDefault') });
+    return { title: res.title || payload?.title || '', rundown: res.rundown ?? listName(listId) };
   };
+  const listName = (id) => lists.val.find((l) => l.id === id)?.name ?? id;
   const dropCue = (e, spot) => (hasCueDrop(e) ? appendCue(cueDrop(e), spot) : addFiles(e.dataTransfer.files, spot));
   // Other panels offer content with ctx.ui.addCue(payload) (the Library's "+"): this panel appends it to the end.
   ctx.addDisposer(ctx.ui.onCueAdd((payload) => appendCue(payload)));
@@ -605,16 +615,13 @@ export function mount(el, ctx) {
   /** How long a subcue is on in a group that plays by itself (seconds), as far as it is known. */
   const lengthOf = (c) => {
     const url = mediaOfCue(c, R.cues.list());
-    return ownDuration(c) || (['video', 'audio'].includes(mediaKindOfFile(url)) ? (knownDuration(url) ?? 0) : holdOf(groupIn(c)));
+    return ownDuration(c) || (['video', 'audio'].includes(mediaKindOfFile(url)) ? clipLength(c, knownDuration(url), R.cues.list()) : holdOf(groupIn(c)));
   };
   let dragged = null; // the cue a drag inside the list moves
   const Row = (c) => {
     let row;
-    /** The row's place for an action: after a change still waiting for its animation. */
-    const at = () => {
-      flushRows();
-      return items().indexOf(items().find((x) => x.id === c.id));
-    };
+    /** The row's place for an action. */
+    const at = () => items().findIndex((x) => x.id === c.id);
     const detail = detailOf(c, t, R.cues.list());
     const target = targetOf(c, t, R.cues.list());
     const tech = summaryOf(c);
@@ -633,7 +640,7 @@ export function mount(el, ctx) {
     /** Whether the row stands for the cue `id`: its own, or, folded, one of its subcues. */
     const isAt = (x, id) => !!id && (x.id === id || (folded.val.has(x.id) && subcues(x).some((sub) => sub.id === id)));
     const classes = () => {
-      const p = playhead(); // one shared derivation; also re-evaluates on local cue patches (bump)
+      const p = playhead(); // one shared derivation
       running.val, playing.val; // isRunning reads them without following them
       return cx(
         'rd-cue',
@@ -650,18 +657,7 @@ export function mount(el, ctx) {
         planned.val?.cue === c.id && 'timed',
       );
     };
-    const rename = () =>
-      inlineEdit(row?.querySelector('.rd-t'), {
-        value: c.title ?? '',
-        allowEmpty: true,
-        onCommit: (v) => {
-          c.title = v;
-          const titleEl = row.querySelector('.rd-t');
-          if (titleEl) titleEl.textContent = cueName(c); // an emptied name falls back to the derived one
-          refresh();
-          patchCueById(c.id, { title: v });
-        },
-      });
+    const rename = () => renameInRow(c, row);
     /** The row's context menu (right-click, a long press, or the menu key on the focused row). */
     const menuItems = () => {
       selection.set({ cueId: c.id }); // the menu acts on this cue: the Inspector follows it
@@ -674,7 +670,7 @@ export function mount(el, ctx) {
         { icon: c.enabled === false ? 'dot' : 'empty', label: c.enabled === false ? t('cue.enable') : t('cue.disable'), onClick: () => patchCueById(c.id, { enabled: c.enabled === false }) },
         { icon: 'copy', label: t('cue.duplicate'), onClick: () => duplicate(c) },
         ...(c.group === 'step' || isPlayed(c) ? [] : [{ icon: 'follow', label: t(group ? 'group.follow' : 'cue.follow'), active: continues(c), onClick: toggleFollow }]),
-        ...(c.group === 'playlist' ? [{ icon: 'loop', label: t('group.loop'), active: c.loop === true, onClick: () => (patchCueById(c.id, { loop: c.loop !== true }), refresh()) }] : []),
+        ...(c.group === 'playlist' ? [{ icon: 'loop', label: t('group.loop'), active: c.loop === true, onClick: () => patchCueById(c.id, { loop: c.loop !== true }) }] : []),
         '-',
         ...(group ? [...addItems(), { icon: 'unlink', label: t('group.ungroup'), onClick: () => ungroup(c) }] : []),
         ...(c.parent ? [{ icon: 'arrowLeft', label: t('group.leave'), onClick: () => moveTo(c, { before: siblingAfter(groupIn(c)) }) }] : []),
@@ -707,7 +703,6 @@ export function mount(el, ctx) {
     function toggleFollow() {
       const follow = !continues(c);
       patchCueById(c.id, { continue: follow ? (group ? 'end' : 'follow') : 'manual' });
-      refresh();
       status.textContent = t(follow ? 'cue.followSet' : 'cue.followUnset', { title: cueName(c) });
     }
     const loopFlag = span({ class: 'rd-loop', role: 'img', title: t('group.loops'), 'aria-label': t('group.loops') }, ctx.ui.iconEl('loop', { size: 11 }));
@@ -806,7 +801,7 @@ export function mount(el, ctx) {
       const url = own ? null : mediaOfCue(c, R.cues.list());
       const known = url ? knownDuration(url) : undefined;
       if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && showDuration());
-      const secs = own || known || (isPlayed(c) && !noLength() ? holdOf(groupIn(c)) : 0);
+      const secs = own || clipLength(c, known, R.cues.list()) || (isPlayed(c) && !noLength() ? holdOf(groupIn(c)) : 0);
       // A cue whose file is gone says so before it is fired, not when nothing comes on air.
       const gone = !!url && known !== undefined && mediaMissing(url);
       durFlag.textContent = gone ? t('cue.mediaMissing') : formatLength(secs);
@@ -836,6 +831,7 @@ export function mount(el, ctx) {
     row = div(
       {
         class: classes,
+        'data-cue': c.id,
         tabindex: '0',
         draggable: 'true',
         title: tooltip(),
@@ -858,7 +854,6 @@ export function mount(el, ctx) {
         },
         ondragstart: (e) => {
           if (row.querySelector('input')) return e.preventDefault(); // renaming: a drag selects text
-          flushRows();
           dragged = c;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', c.id);
@@ -883,10 +878,11 @@ export function mount(el, ctx) {
           if (!dragged && !drop) return;
           e.preventDefault();
           e.currentTarget.classList.remove(...MARKS);
-          flushRows();
           const { mark, ...to } = dropAt(e);
+          const moved = dragged;
+          dragged = null; // its row is drawn again: a `dragend` may not reach it
           if (drop) dropCue(e, to); // it lands where it dropped
-          else moveTo(dragged, to);
+          else moveTo(moved, to);
         },
       },
       fill,
@@ -912,16 +908,7 @@ export function mount(el, ctx) {
     );
     contextMenu(row, menuItems);
     runShown.set(c.id, showRun);
-    refreshed.set(c.id, refresh);
     refresh();
-    if (renameOnMount === c.id) {
-      requestAnimationFrame(() => {
-        if (renameOnMount !== c.id || !row.isConnected) return; // drawn again meanwhile: that row opens it
-        renameOnMount = null;
-        row.scrollIntoView({ block: 'nearest' });
-        rename();
-      });
-    }
     return row;
   };
 
@@ -951,14 +938,16 @@ export function mount(el, ctx) {
           ondrop: (e) => {
             if (e.target.closest?.('.rd-cue') || (!dragged && !hasCueDrop(e) && !hasFiles(e))) return;
             e.preventDefault();
-            if (dragged) moveTo(dragged, {});
+            const moved = dragged;
+            dragged = null;
+            if (moved) moveTo(moved, {});
             else dropCue(e, {});
           },
         },
         () => {
           R.cues.version.val; // a backend registered a cue item: row icons and detail lines follow
+          keepFocus();
           runShown.clear();
-          refreshed.clear();
           if (!lists.val.length) return ctx.ui.Empty(t('rundown.none'));
           if (!active()) return ctx.ui.Empty(t('rundown.pick'));
           return div(
@@ -1109,14 +1098,10 @@ export function mount(el, ctx) {
   }
 
   async function createList(name, cues) {
-    const id = idFrom(name, lists.val.map((l) => l.id), { max: 64, fallback: 'rundown' });
-    try {
-      await R.list.create(id, name, cues);
-    } catch (err) {
-      return ctx.toast?.(t('error', { error: err.message }), 'error');
-    }
-    await ctx.kv.write('rundown/active', id);
-    return id;
+    const res = await R.list.create(name, cues, listUndoTitle(name));
+    if (!res) return null;
+    await ctx.kv.write('rundown/active', res.id);
+    return res;
   }
   /** Create a rundown with a default name and open it; rename it in place (the header select) afterwards. */
   const newList = () => {
@@ -1135,8 +1120,6 @@ export function mount(el, ctx) {
       label: t('rundown.nameLabel'),
       onCommit: (name) => {
         if (activeId.val !== list.id) return; // the active rundown changed while the field was open
-        list.name = name; // local: the echo is then identical and skips re-rendering
-        syncHeader();
         R.list.patch(list.id, { name });
       },
     });
@@ -1146,7 +1129,6 @@ export function mount(el, ctx) {
     const list = active();
     if (!list) return;
     const loop = list.loop !== true;
-    list.loop = loop;
     R.list.patch(list.id, { loop });
     status.textContent = t(loop ? 'rundown.loopOn' : 'rundown.loopOff', { name: list.name ?? list.id });
   };
@@ -1155,14 +1137,13 @@ export function mount(el, ctx) {
     const list = active();
     if (list) ctx.selection.set({ kind: 'rundown.list', id: list.id });
   };
-  const deleteList = () => {
+  const deleteList = async () => {
     const list = active();
     if (!list) return;
-    R.list.remove(list.id); // its owner deletes its cues along
-    if (activeId.val === list.id) {
-      const next = lists.val.find((l) => l.id !== list.id);
-      ctx.kv.write('rundown/active', next ? next.id : '');
-    }
+    const next = lists.val.find((l) => l.id !== list.id);
+    // The active rundown cannot be deleted: switch to another one first, then delete this one.
+    await ctx.kv.write('rundown/active', next ? next.id : '');
+    await R.list.remove(list.id, listUndoTitle(list.name ?? list.id)); // its owner deletes its cues along
   };
   /**
    * Import one list an extension offers (`"contributes": { "rundown.import": { id: { request } } }`). The endpoint
@@ -1184,13 +1165,8 @@ export function mount(el, ctx) {
         icon: 'list',
         label: `${l.name} (${l.cues.length})`,
         onClick: async () => {
-          const cues = [];
-          for (const payload of l.cues) {
-            const cue = R.cueFrom(payload);
-            if (cue) cues.push({ id: newCueId(cues), ...cue });
-          }
-          await createList(String(l.name ?? src.title), cues);
-          ctx.toast?.(t('rundown.imported', { name: l.name, n: cues.length }), 'info');
+          const made = await createList(String(l.name ?? src.title), l.cues);
+          if (made) ctx.toast?.(t('rundown.imported', { name: l.name, n: made.n }), 'info');
         },
       })),
       { fromKeyboard: kb },

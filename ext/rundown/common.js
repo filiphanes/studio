@@ -1,6 +1,6 @@
 /**
  * Shared by the Rundown panel and its Inspector editor (inspect-cue.js): the cue selection (the layout's
- * `ctx.selection`, kind `rundown.cue`), styles, and the KV list API.
+ * `ctx.selection`, kind `rundown.cue`), styles, and the requests that edit the list through the backend.
  *
  * The model is deliberately dumb: a cue is a flat list of actions, each a Zenoh operation (`{ op, key, value }`)
  * in the grammar every extension shares (address.js): a state key writes that parameter, `<ext>/@command/…` runs a
@@ -15,13 +15,13 @@ import { formatDuration, formatRunningTime, parseDuration as parseTime, shortFie
 import { deref } from '@studio/schema-registry';
 import { busSchemaFor, schemaFor, schemaT } from '@studio/schemas';
 import { addressKind, isValidAddress, normalizeAction, opOf } from './address.js';
-import { addressOfAction, channelsOf, chosenIn, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, takesTransition, targetsOfAction } from './cues.js';
+import { addressOfAction, channelsOf, chosenIn, clipLength, clipOf, cueFromDrop, cueItemFor, cueItemsFrom, firstChannel, hintFor, isActionIncomplete, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, takesTransition, targetsOfAction, withClip } from './cues.js';
 import { isGroup } from './groups.js';
-import { arrange, cueKey, cuePrefix, cueValue, listKey, placeIn, split } from './store.js';
+import { cueKey, listKey } from './store.js';
 import { rundownKeys } from './watch.js';
 
 // Cue items (what extensions contribute to the Add menu), cue building and naming hints: cues.js, shared with the backend.
-export { addressKind, addressOfAction, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, takesTransition, targetsOfAction };
+export { addressKind, addressOfAction, clipLength, clipOf, cueFromDrop, cueItemFor, cueItemsFrom, hintFor, isActionIncomplete, isValidAddress, isValueMissing, keysOfTarget, mediaOfCue, moveTarget, newActions, newCueId, opOf, takesTransition, targetsOfAction, withClip };
 
 export const KIND_ICON = { note: 'edit', param: 'media', command: 'actions', bus: 'actions' };
 
@@ -72,17 +72,17 @@ export function titleOfAddress(address, items) {
 /** The duration the cue sets itself (seconds), or 0. */
 export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
 
-/** The time left to a planned cue (ms) → "4m5s", "1h2m9s"; a day and more in days and hours. */
+/** The time left to a planned cue (ms) → "4m5", "1h2m9"; a day and more in days and hours. */
 export function formatCountdown(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return s >= 86400 ? formatDuration(s - (s % 3600)) : formatRunningTime(s);
 }
 
-/** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5s", 250 → "250ms"; 0 → "". */
+/** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5", 250 → "0.25"; 0 → "". */
 export const formatWait = (ms) => formatDuration(Math.max(0, Number(ms) || 0) / 1000);
 
 /**
- * What an operator types for a duration → seconds, as every duration field reads it ("1h2m3s", "2m", "90s",
+ * What an operator types for a duration → seconds, as every duration field reads it ("1h2m3", "2m", "90s",
  * "1:30", a bare number of seconds…). Empty → 0 (no duration of its own). NaN when it cannot be read.
  */
 export function parseDuration(text) {
@@ -307,19 +307,22 @@ export function rundown(ctx) {
       return () => cueSubs.delete(fn);
     },
   };
-  // Every edit is a write of the keys it changes (store.js): a cue's fields as a merge, a move its `order` alone.
-  // A read-modify-write of one cue goes through a queue, from the storage (not the watch cache), so two quick edits
-  // from this station never overwrite each other with an older copy.
+  // Field edits are parameter requests to the owner (a cue's fields as a merge). Compound edits (add, move, remove,
+  // duplicate, list create/delete) are requests to the backend, which places cues and writes their keys; the panel
+  // renders from KV only. Requests are serialized so rapid UI actions keep their order.
   const failed = (err) => ctx.toast?.(ctx.t('error', { error: err.message }), 'error');
   let queue = Promise.resolve();
-  const queued = (fn) => (queue = queue.then(fn).catch(failed));
+  const queued = (fn) => {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  };
   const keys = rundownKeys(ctx.kv);
   const write = (key, value, opts) => keys.write(key, value, opts).catch(failed);
-  /** The keys that go with a cue when it is deleted, for the undo (public/undo.js `along`). */
-  const subcuesOf = (list, id) => [{ keys: `${cuePrefix(list)}*`, where: { parent: id } }];
+  const send = (key, arg) => queued(() => ctx.bus.request(key, arg)).catch((err) => (failed(err), null));
   const cues = {
     /** Merge `patch` into one cue (a field set to null is removed). */
-    patch: (list, id, patch) => write(cueKey(list, id), patch, { merge: true }),
+    patch: (list, id, patch) => queued(() => write(cueKey(list, id), patch, { merge: true })),
     /** `fn(cue)` → the cue as it should be (or null to leave it): only the fields it changes are written. */
     edit: (list, id, fn) =>
       queued(async () => {
@@ -331,52 +334,28 @@ export function rundown(ctx) {
         const after = fn(cue);
         const patch = after && patchOf(before, after);
         if (patch) await keys.write(key, patch, { merge: true });
-      }),
-    /** Delete a cue, and a group with its subcues: the owner deletes them. */
-    remove: (list, id) => write(cueKey(list, id), undefined, { along: subcuesOf(list, id) }),
-    /**
-     * Insert `cue` (with its id) at index `at` of `items` (the list's cues in order, without it; −1 appends). When no
-     * `order` fits between its neighbours any more, they are numbered again first. The cue goes into `items` at once, so a
-     * second insert before the echo places itself after it. Its `parent` is the group it goes into.
-     */
-    insert: (list, items, cue, at = -1) => {
-      const i = at < 0 ? items.length : Math.min(at, items.length);
-      const done = place(list, items.slice(), cue, i, { create: true, along: subcuesOf(list, cue.id) });
-      items.splice(i, 0, cue);
-      items.splice(0, items.length, ...arrange(items));
-      return done;
-    },
-    /**
-     * Move `cue` to index `at` of `items` (the list's cues in order, without it and its subcues), into the group `parent`
-     * (null: none). Only the cue is written, its `order` and, when that changes, its group.
-     */
-    move: (list, items, cue, at, parent = null) => {
-      const joins = (cue.parent ?? null) !== parent;
-      if (parent) cue.parent = parent;
-      else delete cue.parent;
-      return place(list, items, cue, at, { merge: true, ...(joins && { patch: { parent } }) });
-    },
+      }).catch(failed),
+    /** Add a cue object (a note, a group…) to a list, at the end or before a cue in a group. */
+    add: (list, cue, { parent = null, before = null, undoTitle = null } = {}) =>
+      send('rundown/@cue-add', { list, cue, ...(parent ? { parent } : {}), ...(before ? { before } : {}), ...(undoTitle ? { undoTitle } : {}) }),
+    /** Move a cue to `{ parent, before }` or `{ delta: ±1 }`; the backend places it. */
+    move: (list, cue, target, undoTitle = null) => send('rundown/@cue-move', { list, cue, ...target, ...(undoTitle ? { undoTitle } : {}) }),
+    /** Remove a cue (and a group's subcues). */
+    remove: (list, cue, undoTitle = null) => send('rundown/@cue-remove', { list, cue, ...(undoTitle ? { undoTitle } : {}) }),
+    /** Duplicate a cue (and a group's subcues) with a new title when given. */
+    duplicate: (list, cue, title, undoTitle = null) =>
+      send('rundown/@cue-duplicate', { list, cue, ...(typeof title === 'string' ? { title } : {}), ...(undoTitle ? { undoTitle } : {}) }),
+    /** Build a cue from a contributed cue-item payload and insert it (a drop or another panel's add). */
+    drop: (list, payload, { parent = null, before = null, undoTitle = null } = {}) =>
+      send('rundown/@add', { ...payload, list, ...(parent ? { parent } : {}), ...(before ? { before } : {}), ...(undoTitle ? { undoTitle } : {}) }),
   };
-  const place = (...args) => keys.hold(() => placeNow(...args)); // the cues numbered again and the cue: one edit
-  async function placeNow(list, others, cue, at, { patch = {}, ...opts }) {
-    const { order, moved } = placeIn(others, cue, at);
-    cue.order = order; // the local copies too, so the echo leaves the rows as they are
-    for (const { id, order: n } of moved) others.find((x) => x.id === id).order = n;
-    // With nothing to number again it is sent at once: a removal right after it must not overtake it.
-    if (moved.length) await Promise.all(moved.map((x) => write(cueKey(list, x.id), { order: x.order }, { merge: true })));
-    return write(cueKey(list, cue.id), opts.merge ? { order, ...patch } : { ...cueValue(cue), order }, opts);
-  }
   const lists = {
     /** Merge `patch` into a list's own fields (name, loop, transition…). */
-    patch: (list, patch) => write(listKey(list), patch, { merge: true }),
-    /** A new list of `items` (cues with ids): its key, then its cues'. */
-    create: async (id, name, items = []) => {
-      const [[key, value], ...rest] = split({ id, name, items });
-      await ctx.kv.put(key, value, { create: true });
-      await Promise.all(rest.map(([k, v]) => ctx.kv.put(k, v, { create: true })));
-    },
-    /** Delete a list: its owner deletes its cues along. */
-    remove: (list) => write(listKey(list), undefined),
+    patch: (list, patch) => queued(() => write(listKey(list), patch, { merge: true })),
+    /** A new list of cue item payloads; returns the backend's reply `{ id, name, url, n }`. */
+    create: (name, cues = [], undoTitle = null) => send('rundown/@create', { name, cues, ...(undoTitle ? { undoTitle } : {}) }),
+    /** Delete a list (not the active one: switch first). */
+    remove: (id, undoTitle = null) => send('rundown/@delete', { id, ...(undoTitle ? { undoTitle } : {}) }),
   };
   return {
     request,
@@ -384,8 +363,6 @@ export function rundown(ctx) {
     list: lists,
     watch: keys.watch,
     cues: cueItems,
-    /** The cue a dropped payload names (ui-kit's `cueDrop`), or null when it names no cue item. */
-    cueFrom: (payload) => cueFromDrop(payload, { items: cueItems.list(), channelOf }),
   };
 }
 
@@ -518,6 +495,11 @@ export const CSS = `
 .rd-action-b { --field-label: max(50px, calc(clamp(58px, 30%, 130px) - 23px)); }
 .rd-action-b.no-value > :not(.rd-target, .rd-hold) .sc-field:not(.sc-field ~ .sc-field) > .sc-field-label b::before,
 .rd-target.missing .sc-field-label b::before { content:'⚠ '; color:var(--warn); }
+/* a media cue's own trim and speed: the actions that hold them have no row of their own */
+.rd-clip { margin:3px 0; }
+.rd-clip-h { display:flex; align-items:center; gap:4px; min-height:20px; font:11.5px var(--mono); color:var(--text-dim); font-variant-numeric:tabular-nums; }
+.rd-clip-h [hidden] { display:none; }
+.sf-rep-row:has(> .sf-rep-body > .rd-in-clip) { display:none; }
 .rd-field-add { margin-top:2px; font:11.5px var(--sans); color:var(--text-dim); }
 .rd-field-add:hover, .rd-field-add:focus-visible { color:var(--text); background:var(--border); }
 `;

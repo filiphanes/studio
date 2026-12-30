@@ -99,7 +99,7 @@ export async function activate(ctx) {
       if (!itemKind) throw fail('invalid', `unknown media type: ${file}`);
       const way = ways.get(id);
       ways.delete(id);
-      p.update((itemKind === 'image' ? begin : start)({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, transition: way?.file === file ? way.transition : null }));
+      p.update((itemKind === 'image' ? begin : start)({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, speed: 1, transition: way?.file === file ? way.transition : null }));
     },
     paused(p, value) {
       if (!value) return play(p);
@@ -138,10 +138,13 @@ export async function activate(ctx) {
       const advanced = l.blank || l.paused || !Number.isFinite(origin) || origin <= 0 ? 0 : Math.max(0, mediaElapsed(l, t) - base);
       p.update({ speed: next, startedAt: origin > t ? origin : t - (advanced * 1000) / next });
     },
-    // Trim points do not move the origin. In and out are separate parameters (a panel writes both when a
+    // Trim points do not move the origin, except that what is before the in point goes on from there. In and out are separate parameters (a panel writes both when a
     // marker moves); an out point at or before the in point simply means "no out point" (mediaLimit).
     in(p, value) {
-      p.update({ start: Math.max(0, num(value)) });
+      const from = Math.max(0, num(value));
+      const l = p.live ?? {};
+      if (!l.file || mediaElapsed({ ...l, start: 0, end: 0, duration: 0 }, now()) >= from) return p.update({ start: from });
+      p.update((l.blank || l.paused ? begin : start)({ start: from, position: from }));
     },
     out(p, value) {
       p.update({ end: Math.max(0, num(value)) });

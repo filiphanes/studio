@@ -21,6 +21,7 @@ impl Folder {
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("gst-capture-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(staging_of(&path));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -28,7 +29,11 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(staging_of(&self.0));
     }
+}
+fn staging_of(root: &Path) -> PathBuf {
+    root.with_file_name(format!("{}-staging", root.file_name().unwrap().to_string_lossy()))
 }
 
 struct Run {
@@ -43,7 +48,17 @@ fn run(root: &Path, reserve: u64, spec: &CaptureSpec) -> Run {
     let (streams, frames) = tokio::sync::mpsc::channel(256);
     let (clock_tx, clock) = watch::channel(None);
     let (tell, news) = mpsc::channel();
-    let host = Host { root: root.to_path_buf(), reserve, streams, clock };
+    let staging = staging_of(root);
+    std::fs::create_dir_all(&staging).unwrap();
+    let dest = root.to_path_buf();
+    let deliver: Deliver = Arc::new(move |rel, path| {
+        let to = files::local_path(&dest, rel);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(path, &to).map(|_| ()).map_err(anyhow::Error::from)
+    });
+    let host = Host { root: root.to_path_buf(), staging, http: None, deliver: Some(deliver), reserve, streams, clock };
     let mut capture = Capture::new(spec, &host, Arc::default()).unwrap();
     capture.start(host, Arc::new(move || { let _ = tell.send(()); })).unwrap();
     Run { capture, frames, news, _clock: clock_tx }

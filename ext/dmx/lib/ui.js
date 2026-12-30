@@ -3,6 +3,7 @@
  * command-line api and its input, reference selects for schema forms and tables, thumbnails and the
  * extension's CSS. Every function takes the panel's ctx; nothing here keeps state of its own.
  */
+import { contributions } from '@studio/extensions';
 import { deref, isReadOnly } from '@studio/schema-registry';
 import * as schemas from '@studio/schemas';
 import { RULE_PREFIX } from '@studio/link-rule';
@@ -114,12 +115,14 @@ export function thumbCanvas(spec, { w = 64, h = 40, cls = 'dmx-thumb' } = {}) {
   return cv;
 }
 
-/** Upload a GDTF file into files/dmx/gdtf/ and ask dmx-files to import it: resolves { fixtureTypes } or null. */
+/** Upload a GDTF file into files/dmx/gdtf/ and ask the dmx.showFiles contribution to import it: resolves { fixtureTypes } or null. */
 export async function importGdtf(ctx) {
+  const service = contributions('dmx.showFiles').find((e) => typeof e.import === 'string' && e.import);
+  if (!service) throw new Error(ctx.t('types.importUnavailable'));
   const file = await pickFile('.gdtf');
   if (!file) return null;
   await ctx.files.upload(file, 'gdtf');
-  return ctx.bus.request('dmx-files/@import', { file: file.name }, { timeout: 30000 });
+  return ctx.bus.request(service.import, { file: file.name }, { timeout: 30000 });
 }
 
 // ───────────────────────── selection ─────────────────────────
@@ -317,10 +320,15 @@ export function programmerWriter(ctx) {
   };
 }
 
-/** The keys that the engine deletes with a record: a cuelist's cues, for the undo (public/undo.js `along`). */
+/**
+ * The keys that are deleted with a record, for the undo (public/undo.js `along`): a cuelist's cues, by the engine; the links of an
+ * effect's fields, by Logic (`logic.cleanup` in the manifest).
+ */
 function goesWith(key) {
   const k = parseKey(key);
-  return k?.type === 'record' && k.kind === 'cuelist' ? [`dmx/cue/${k.id}/*`] : undefined;
+  if (k?.type !== 'record') return undefined;
+  if (k.kind === 'cuelist') return [`dmx/cue/${k.id}/*`];
+  return k.kind === 'effect' ? [{ keys: `${RULE_PREFIX}*`, where: (rule) => linksEffect(rule, k.id) }] : undefined;
 }
 
 /** Write a whole record; a record this client has not seen yet is created (refused if it appeared meanwhile). */
@@ -335,14 +343,9 @@ export function patchRecord(ctx, key, patch) {
   return ctx.kv.write(key, patch, { merge: true, message: (err) => ctx.t('write.failed', { key, error: err.message }) });
 }
 
-/** Delete a record, and with an effect the links of its fields: they would drive the next effect with its number. */
+/** Delete a record; what else goes with it is deleted by its owner (`goesWith`). */
 export async function removeRecord(ctx, key) {
-  const k = parseKey(key);
-  const gone = await ctx.kv.write(key, undefined, { along: goesWith(key) });
-  if (gone === null || k?.type !== 'record' || k.kind !== 'effect') return gone;
-  const rules = await ctx.kv.fetchAll(`${RULE_PREFIX}*`).catch(() => new Map());
-  for (const [rule, r] of rules) if (linksEffect(r, k.id)) ctx.kv.write(rule, undefined);
-  return gone;
+  return ctx.kv.write(key, undefined, { along: goesWith(key) });
 }
 
 // ───────────────────────── command line ─────────────────────────

@@ -145,6 +145,8 @@ export function extensionPanels() {
         icon: p.icon ?? null,
         title: ownText(`panels.${p.id}`, ext.id) ?? p.id,
         description: ownText(`panels.${p.id}.description`, ext.id) ?? '',
+        // The English names, which the picker's search finds in every language.
+        keywords: [ext.name, ownText(`panels.${p.id}`, ext.id, 'en'), ownText(`panels.${p.id}.description`, ext.id, 'en')],
         moduleUrl: p.module,
         baseUrl: ext.baseUrl,
         locales: ext.locales,

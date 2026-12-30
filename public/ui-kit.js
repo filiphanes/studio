@@ -154,13 +154,13 @@ export function endPressOnContextMenu() {
  * Popup menu anchored to its trigger: a native popover="auto" (top layer, light dismiss, Esc),
  * placed in JS (script fallback included), arrow-key navigation via focusgroup (script fallback
  * without it). Keyboard opens focus the first item; closing returns focus to the trigger.
- * items: { label, icon?, title?, active?, disabled?, confirm?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
+ * items: { label, icon?, title?, keywords?, active?, disabled?, confirm?, onClick } | { group } | { row: [{ icon, title, onClick, active?, danger? }] } | '-'.
  * `at: { x, y }` opens it at a point (a right-click) instead of under the anchor; `detached` puts it in the body
  * rather than after the anchor (an anchor inside a list, whose children and keys must not see the menu).
  * `manual` drops the browser's light dismiss for a press outside, Esc or the window losing focus of its own: a menu
  * opened mid-press (a right-click opens on the press, a long press before the lift) would otherwise close on release.
- * `search` adds a filter field at the top, focused as the menu opens: typing narrows the items by label, hint, title
- * and group, ↑/↓ step into the matches and Enter runs the first one. `{ placeholder, label, empty }` overrides its
+ * `search` adds a filter field at the top, focused as the menu opens: typing narrows the items by label, hint, title,
+ * group and `keywords` (words found but not shown), ↑/↓ step into the matches and Enter runs the first one. `{ placeholder, label, empty }` overrides its
  * strings; the action row stays visible (search narrows the list, never the menu's own controls).
  */
 export function openMenu(anchor, items, { fromKeyboard = false, at = null, detached = false, manual = false, search = false } = {}) {
@@ -208,7 +208,7 @@ export function openMenu(anchor, items, { fromKeyboard = false, at = null, detac
       it.hint ? h('span', { class: 'ac-hint' }, it.hint) : null,
     );
     if (it.confirm) confirmable(btn, { onConfirm: run(it.onClick) });
-    if (searchField) btn.dataset.search = [heading, it.label, it.hint, it.title].filter(Boolean).join(' ').toLowerCase();
+    if (searchField) btn.dataset.search = [heading, it.label, it.hint, it.title, ...(it.keywords ?? [])].filter(Boolean).join(' ').toLowerCase();
     return btn;
   });
   const group = h('div', { focusgroup: 'menu nomemory', 'aria-label': anchor.getAttribute('aria-label') || anchor.textContent.trim() }, entries);

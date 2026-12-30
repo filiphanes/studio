@@ -7,6 +7,7 @@
  */
 export const icon = 'database'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'configure';
+import { contributions, extensionOnline } from '@studio/extensions';
 import { mergeLibrary } from '../lib/library.js';
 import { mountObjects } from '../lib/objects.js';
 import { picture } from '../lib/pictures.js';
@@ -49,11 +50,18 @@ export function mount(el, ctx) {
       header: () => {
         ctx.header.addButton({ icon: 'library', label: t('types.library'), title: t('types.libraryTitle'), onClick: addStandard });
         const importBtn = ctx.header.addButton({ icon: 'upload', label: t('types.import'), title: t('types.importTitle'), onClick: importFile });
-        return () => {
+        const importer = () => contributions('dmx.showFiles').find((e) => typeof e.import === 'string' && e.import && extensionOnline(e.extension));
+        const sync = () => {
+          const up = !!ctx.backend.online;
+          const there = !!importer();
           importBtn.el.hidden = api.kind !== 'fixture-type';
-          importBtn.setDisabled(!ctx.backend.online);
-          importBtn.setTitle(ctx.backend.online ? t('types.importTitle') : t('types.importDown'));
+          importBtn.setDisabled(!up || !there);
+          importBtn.setTitle(!up ? t('types.importDown') : there ? t('types.importTitle') : t('types.importUnavailable'));
         };
+        ctx.onExtensionsChange((_id, change) => {
+          if (change.manifest || change.state || change.status) sync();
+        });
+        return sync;
       },
       fields: ['name', 'image', 'channels', 'gobos'],
       hidden: ['panRange', 'tiltRange'],

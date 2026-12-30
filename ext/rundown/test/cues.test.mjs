@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { isUnchosen, isValidAddress } from '../address.js';
 import { checkCues } from '../check.js';
-import { cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete } from '../cues.js';
+import { clipLength, clipOf, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, withClip } from '../cues.js';
 
 const EXT = new URL('../../', import.meta.url);
 const entries = fs.readdirSync(EXT).flatMap((extension) => {
@@ -56,4 +56,17 @@ test('the show check calls a cue with nothing chosen unfinished, not invalid', a
   const ask = () => Promise.reject(new Error('nobody is asked'));
   const problems = await checkCues([{ id: 'a', actions: [item('audio.fader').actions[0]] }], { items, request: ask, hub: '', declares: () => true });
   assert.deepEqual(problems.map((p) => p.code), ['empty']);
+});
+
+test('a media cue has a trim and a speed of its own, right after its file, and lasts that long', () => {
+  const file = { op: 'set', key: 'media/foyer/file', value: '/files/ograf/media/a.mp4' };
+  const volume = { op: 'set', key: 'media/foyer/volume', value: 50 };
+  const actions = withClip([file, volume], 0, { start: 2, speed: 2 }, items);
+  assert.deepEqual(actions, [file, { op: 'set', key: 'media/foyer/in', value: 2 }, { op: 'set', key: 'media/foyer/speed', value: 2 }, volume]);
+  assert.deepEqual({ ...clipOf(file, actions, items), keys: null }, { keys: null, start: 2, end: 0, speed: 2, of: [1, 2] });
+  assert.equal(clipLength({ actions }, 12, items), 5);
+  assert.equal(clipLength({ actions: withClip(actions, 0, { end: 6 }, items) }, 12, items), 2);
+  assert.equal(clipLength({ actions: [file] }, 12, items), 12);
+  assert.deepEqual(withClip(actions, 0, { start: 0, speed: 1 }, items), [file, volume], 'a default is no action');
+  assert.equal(clipOf(volume, actions, items), null);
 });

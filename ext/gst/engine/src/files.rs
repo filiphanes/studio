@@ -4,9 +4,13 @@
 //! A reference becomes a file under this machine's files folder (`STUDIO_FILES_DIR`): a plain path for a `location`
 //! property (`filesink`, `filesrc`), a `file://` URI for any other (`uridecodebin3 uri=…`). The agent of this machine
 //! keeps that folder (core/src/files.rs). What it has not copied yet a Producer reads through the agent, `/files/…` over
-//! HTTP, which streams it from the agent that has it. A Consumer writes what it names (a recording).
+//! HTTP, which streams it from the agent that has it. A Consumer writes what it names (a recording); the recordings
+//! by track of a Capture are staged outside the files folder and uploaded through the hub's `/files` API (capture.rs).
 use gstreamer as gst;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const SCHEME: &str = "studio-file:";
 
@@ -137,6 +141,8 @@ pub fn free_space(_path: &Path) -> Option<u64> {
 #[derive(Debug, Clone)]
 pub struct Files {
     pub root: PathBuf,
+    /// Where a recording by track is written before it is uploaded through the hub's files API; outside `root`.
+    pub staging: PathBuf,
     /// The agent's HTTP address (`STUDIO_HTTP_URL`).
     pub http: Option<String>,
     /// The bytes a recording leaves free on the disk.
@@ -148,8 +154,15 @@ impl Files {
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         let dir = var("STUDIO_FILES_DIR").unwrap_or_else(|| "files".into());
+        let staging = var("STUDIO_RECORDING_STAGING_DIR").map(PathBuf::from).unwrap_or_else(|| {
+            match var("STUDIO_HOME") {
+                Some(home) => PathBuf::from(home).join("staging").join(format!("gst-{}", std::process::id())),
+                None => std::env::temp_dir().join(format!("gst-staging-{}", std::process::id())),
+            }
+        });
         Self {
             root: std::path::absolute(&dir).unwrap_or_else(|_| PathBuf::from(dir)),
+            staging,
             http: var("STUDIO_HTTP_URL"),
             reserve: var("STUDIO_FILES_RESERVE_MB").and_then(|v| v.parse::<u64>().ok()).unwrap_or(RESERVE_MB).saturating_mul(1024 * 1024),
         }
@@ -179,6 +192,51 @@ impl Files {
         out.push_str(&pipeline[last..]);
         Ok(out)
     }
+}
+
+/// Uploads a local file to the hub's files API: `PUT /files/<rel>` (`rel` is `<namespace>/<path>`). The hub answers
+/// 201 and announces `event/<namespace>/file` to every client, the same as a panel's or a backend's upload.
+pub fn put_file(http: &str, rel: &str, path: &Path) -> Result<(), String> {
+    let rest = http.strip_prefix("http://").ok_or_else(|| format!("hub URL {http:?} is not http://"))?;
+    let (authority, prefix) = match rest.find('/') {
+        Some(at) => (&rest[..at], rest[at..].trim_end_matches('/')),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return Err(format!("hub URL {http:?} has no host"));
+    }
+    let endpoint = format!("{prefix}/files/{}", encode(rel));
+    let addrs: Vec<_> = authority.to_socket_addrs().map_err(|err| format!("cannot resolve {authority}: {err}"))?.collect();
+    let Some(addr) = addrs.first() else {
+        return Err(format!("{authority} resolved to no address"));
+    };
+    let mut stream = TcpStream::connect_timeout(addr, Duration::from_secs(5)).map_err(|err| format!("cannot reach {authority}: {err}"))?;
+    let file = std::fs::File::open(path).map_err(|err| format!("cannot open {}: {err}", path.display()))?;
+    let len = file.metadata().map_err(|err| format!("cannot read {}: {err}", path.display()))?.len();
+    let head = format!(
+        "PUT {endpoint} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).map_err(|err| format!("cannot send {endpoint}: {err}"))?;
+    let mut file = BufReader::new(file);
+    std::io::copy(&mut file.by_ref().take(len), &mut stream).map_err(|err| format!("cannot send {endpoint}: {err}"))?;
+    stream.flush().map_err(|err| format!("cannot send {endpoint}: {err}"))?;
+    let mut reader = BufReader::new(stream);
+    let mut status = String::new();
+    reader.read_line(&mut status).map_err(|err| format!("cannot read the answer of {endpoint}: {err}"))?;
+    let code = status.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+    let mut line = String::new();
+    let mut body = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(|err| format!("cannot read the answer of {endpoint}: {err}"))? == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+    }
+    let _ = reader.by_ref().take(64 * 1024).read_to_string(&mut body);
+    if code != 200 && code != 201 {
+        return Err(format!("PUT {endpoint} failed ({code}): {}", body.trim()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

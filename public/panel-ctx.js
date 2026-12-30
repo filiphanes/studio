@@ -473,7 +473,7 @@ export const undo = createUndo({
     return bases.filter(below).map((base) => `${base}/**`);
   },
   restorable: (key) => isKept(schemaFor(key)?.schema ?? { readOnly: true }),
-  users: async (key) => (await Promise.all(contributions('shell.inUse').map(async (e) => (await usersModule(e)).usedBy(key, bus.kv)))).flat(),
+  users: (key) => usersOf(key),
   gesture: () => ({ id: gestures, held }),
 });
 
@@ -486,15 +486,23 @@ const usersModule = ({ extension, module }) => {
   });
 };
 
+/** The records that name this one, as the extensions that hold them know. */
+const usersOf = async (key) => (await Promise.all(contributions('shell.inUse').map(async (e) => (await usersModule(e)).usedBy(key, bus.kv)))).flat();
+
 /** The requests of the page's panels that have no reply yet. */
 const waiting = new Set();
 /**
- * A reply that says how to take back what the request did: `undo: { request, data, title }`. The reply to that request says in the
- * same way how to do it again.
+ * A reply that says how to take back what the request did: `undo: { request, data, title, unused? }`. The reply to that request says
+ * in the same way how to do it again. `unused`: the key of a record that was made; it stays when another record names it.
  */
 const actionOf = (reply) => {
-  const { request, data, title } = reply?.undo ?? {};
-  return typeof request === 'string' ? { title: title || request, send: async () => actionOf(await bus.request(request, data)) } : null;
+  const { request, data, title, unused } = reply?.undo ?? {};
+  if (typeof request !== 'string') return null;
+  const send = async () => {
+    if (typeof unused === 'string' && (await usersOf(unused)).length) throw Object.assign(new Error(`${unused} is in use`), { code: 'busy' });
+    return actionOf(await bus.request(request, data));
+  };
+  return { title: title || request, send };
 };
 function asked(reply) {
   const action = actionOf(reply);

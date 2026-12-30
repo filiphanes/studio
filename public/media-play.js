@@ -11,7 +11,8 @@
  * that muted it) stays muted.
  *
  * Chromium logs an "Unmuting failed and the element was paused instead" warning for the no-activation
- * unmute; the element keeps playing, so the warning is expected and not a failed start.
+ * unmute; the element keeps playing, so the warning is expected and not a failed start. Safari does pause it: it then
+ * plays on muted, in step with its channel, and has its sound with the next click or key in the page or in the one around it.
  *
  * Returns whether playback was started. Callers may ignore the promise; a rejected play never throws.
  */
@@ -19,6 +20,7 @@ export async function playMedia(el) {
   if (!el || typeof el.play !== 'function') return false;
   try {
     await el.play();
+    silent.delete(el);
     return true;
   } catch (err) {
     if (err?.name !== 'NotAllowedError') return false;
@@ -26,12 +28,48 @@ export async function playMedia(el) {
     try {
       el.muted = true;
       await el.play();
-      el.muted = muted;
+      if (!muted) await unmute(el);
       return true;
     } catch {
       el.muted = muted;
       return false;
     }
+  }
+}
+
+const silent = new Set(); // elements that play muted until the browser allows their sound
+const GESTURES = ['pointerdown', 'pointerup', 'keydown'];
+let listening = false;
+
+/** Give a playing element its sound; where the browser pauses it for that, it plays on muted until a gesture. */
+async function unmute(el) {
+  el.muted = false;
+  await new Promise((resolve) => setTimeout(resolve)); // the pause may come a task later
+  if (!el.paused) return void silent.delete(el);
+  el.muted = true;
+  silent.add(el);
+  listen();
+  await el.play();
+}
+
+/** The next gesture, here or in a page of ours around this one (the Preview panel), brings the sound. */
+function listen() {
+  if (listening || typeof window === 'undefined') return;
+  listening = true;
+  const onGesture = () => {
+    for (const el of silent) {
+      // Gone, given its sound by somebody else, or paused by now: its next start asks again.
+      if (!el.isConnected || !el.muted || el.paused) silent.delete(el);
+      else unmute(el).catch(() => {});
+    }
+  };
+  for (let w = window; ; w = w.parent) {
+    try {
+      for (const type of GESTURES) w.addEventListener(type, onGesture, { capture: true, passive: true });
+    } catch {
+      break; // a page of another origin
+    }
+    if (w === w.parent) break;
   }
 }
 

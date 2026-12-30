@@ -4,6 +4,7 @@
  *   const files = createFiles('my-extension', { bus });   // ctx.files is this, scoped to the panel's extension
  *   files.url('backgrounds/sunset.jpg')       → '/files/my-extension/backgrounds/sunset.jpg' (use in <img>, <video>, CSS)
  *   await files.list('backgrounds')           → [{ name, path, type:'file'|'dir', size, mtime, url }]
+ *   await files.read('notes.txt')             → Uint8Array of the file's bytes
  *   await files.put('notes.txt', 'hello')     → { path, size, sha256, url }   (string, Blob/File, ArrayBuffer, or JSON-able object)
  *   await files.upload(fileInput.files[0], 'backgrounds')   → same, named after the File
  *   await files.remove('notes.txt')           (files or whole folders)
@@ -75,6 +76,10 @@ export function createFiles(namespace, { bus = null, base = '', headers = {}, on
     async list(dir = '') {
       const res = await fetch(`${url(dir)}${dir ? '/' : ''}`, { cache: 'no-store' });
       return (await (await check(res)).json()).entries;
+    },
+    async read(p) {
+      const res = await check(await fetch(url(p), { cache: 'no-store', headers }));
+      return new Uint8Array(await res.arrayBuffer());
     },
     async put(p, body, { type } = {}) {
       const isRaw = typeof body === 'string' || body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);

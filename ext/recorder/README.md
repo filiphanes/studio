@@ -23,8 +23,9 @@ It appends to `files/recorder/journal/<day>.jsonl` (the local day), one JSON obj
   its start in show time (`startedAt` in its `recording.json`), so it lines up with the journal.
 - `initial: true` marks the state found when recording began (or carried into a new day's file), not a take.
   Leave it out when learning timing.
-- Every change is synced to the disk at once. If the disk fails, operators see one error, and the changes wait in memory
-  and are written when it works again. A power loss can cut off the last line; readers skip a line that does not parse
-  (`parseJournal` in `journal.js`).
-- Files are never deleted by the recorder. In a show with several hubs they are on the machine whose recorder leads.
+- Every change is written through the hub's file storage at once. If the write fails, operators see one error, and the
+  changes wait in memory and are written when it works again. A power loss can cut off the last line; readers skip a
+  line that does not parse (`parseJournal` in `journal.js`).
+- Files are never deleted by the recorder. They are in the show's file library (`files.library`), so every agent keeps a
+  copy and the next recorder leader goes on in the same file.
 - No audio is recorded here (the Tracks panel of the Playout extension does that), and nothing says which operator made a change.

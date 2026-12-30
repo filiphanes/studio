@@ -81,14 +81,25 @@ Every key with its fields, ranges and defaults, every command and every event is
   editor for a layer's `producer` or `next` (only the fields of the type in the cue's value, the input and channel
   pickers filled) or the input record with the devices of `gst/devices`. With no address it returns the catalog
   `{ inputs, channels: [{ id, name, layers }], devices, media, producers }`.
+- **Records** (`playout/@create` and `playout/@remove`): a channel, input or output is made and removed by the backend; panels pass
+  only the operator's choice (a translated label, a kind, a channel preset, or an output page) and select the reply.
+  `@create { type: "input", kind, name?, channel? (media), output? ({ extension, channel, url }) }`, `{ type: "output", channel,
+  kind, name? }`, `{ type: "channel", name?, preset? ({ width, height }) }` → `{ id, key, record }`; the backend picks the id,
+  order, free SRT port, manifest defaults, kind templates, capture device and page viewport (`server/records.js`).
+  `@remove { type: "input" | "channel", id }` or `{ type: "output", channel, id }` removes it; an output's `on` goes with its
+  record and the derive step removes its derived `status`. Their replies carry `undo`, so panels never write a record's lifecycle or
+  a read-only status: `@restore` puts a removed record back with the keys it held (a channel its layers, outputs, master and labels),
+  and taking back a creation or a restore is refused (`busy`) when the record or its keys changed since, or a layer took the input. The
+  three are served once the saved records are loaded.
 
 ## Files
 
 | File | What |
 | --- | --- |
 | `manifest.json` | the interface: properties, commands, events and streams, output, HTTP mount, cue items |
-| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands and `playout/@schema` |
+| `backend.js` | the wiring: channels, parameter checks, the layer machines, the derive step, tally, the media audio probe, commands, record lifecycle and `playout/@schema` |
 | `server/interface.js` | pure: key parsing and id rules, producer checks, seeds, schema replies |
+| `server/records.js` | pure: making and placing channels, inputs and outputs (ids, order, defaults, ports, device modes, page viewports) |
 | `server/templates.js`, `pipelines.js` | pure: the ProducerSpec, ChannelSpec and ConsumerSpec builders and the encoder table; the `gst-launch` strings they share with the panels |
 | `server/names.js`, `server/canon.js` | pure: the names of graphs and sources; a value as canonical JSON |
 | `server/routes.js` | pure: route source names and the cycle check |
@@ -108,7 +119,7 @@ Every key with its fields, ranges and defaults, every command and every event is
 | `view.html` | the output page of a channel: a full-viewport muted autoplay video over WHEP |
 | `easing.js`, `audio.js` | the 41 tween easings; the audio contract |
 | `node.js` | the engine node from `config/playout/node`; maps node-relative `gst/…` keys to `gst/<node>/…` |
-| `common.js`, `fields.js`, `engine-notice.js`, `selection.js` | what the panels share: the engine banner, status cells and new records; editing one field in a table; the notice when the engine is not running or renders in software; the item selection |
+| `common.js`, `fields.js`, `engine-notice.js`, `selection.js` | what the panels share: the engine banner, status cells, remove action and record requests; editing one field in a table; the notice when the engine is not running or renders in software; the item selection |
 | `panels/`, `inspect-item.js` | the panels; the Inspector's editor of an input, a channel, an output, a layer or a master |
 
 ## How it works
@@ -565,7 +576,9 @@ it comes in. A mixing desk connected by USB is such a device. No playout channel
 - **The files** are in the Library, in **Media** › `recordings`, a folder for each recording named by date and time
   (`files/ograf/media/recordings/…`), with names such as `01 Kick.flac` and `05-06 Keys.flac`. `recording.json` beside
   them holds the rate, the tracks, the start and end in show time (`startedAt`, `endedAt`), the frames and how many were
-  lost.
+  lost. The engine records to a local staging folder outside the files folder and, once they are closed, uploads every track
+  through the hub's `/files` API and `recording.json` last; the hub announces them as ordinary file uploads, so Media and
+  every other library follow them without anyone forging an event.
 - **Panels, tabs and browsers have nothing to do with the recording:** they may all be closed. When the device is
   unplugged, or the computer or the hub restarts, the files so far are whole, and the recording goes on by itself in a
   folder `… (2)`, except when the hub was away for more than ten minutes. It ends by itself only when a file cannot be

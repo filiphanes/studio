@@ -273,9 +273,9 @@ export function mount(el, ctx) {
       class: 'sc-input',
       type: 'number',
       min: 0,
-      step: 1,
+      step: 0.1,
       value: 0,
-      placeholder: 'ms',
+      placeholder: 's',
       'aria-label': t('inspector.time'),
       title: t('inspector.timeTitle'),
     });
@@ -285,7 +285,7 @@ export function mount(el, ctx) {
       div(
         { class: 'sc-field-control sf-inline' },
         timeInput,
-        button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Number(timeInput.value) || 0 }) }, t('inspector.go')),
+        button({ class: 'og-mini sc-btn sc-btn-xs', title: t('inspector.goTitle'), onclick: () => act('goToTime', { timestamp: Math.round(Number(timeInput.value) * 1000) || 0 }) }, t('inspector.go')),
       ),
     );
     // X and Y share one row: an XY pad (relative drag, a pixel per pixel) beside their two bars.

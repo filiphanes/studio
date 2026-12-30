@@ -107,6 +107,17 @@ test('media transport keeps its position and restarts at the out point', { timeo
   await set('duration', 10);
   await changed((l) => Number(l.duration) === 10);
 
+  // What a cue sets after its file: it plays from the in point at once, at its speed; the next file has neither.
+  await set('in', 4);
+  await set('speed', 2);
+  const trimmed = await changed((l) => l.start === 4 && l.speed === 2);
+  assert.equal(trimmed.position, 4);
+  assert.ok(trimmed.startedAt > started.startedAt, 'it starts from there, a moment later');
+  await set('file', '/files/ograf/media/clip.webm');
+  assert.deepEqual(await changed((l) => l.start === 0).then((l) => [l.position, l.speed]), [0, 1]);
+  await set('duration', 10);
+  await changed((l) => Number(l.duration) === 10);
+
   // Pausing captures the running position (the clip starts 150 ms after the take).
   await wait(500);
   await set('paused', true);

@@ -26,7 +26,7 @@ fn bad_references_are_refused() {
 #[test]
 fn locations_are_paths_and_other_properties_uris() {
     gst::init().unwrap();
-    let files = Files { root: "/srv/show files".into(), http: None, reserve: 0 };
+    let files = Files { root: "/srv/show files".into(), staging: "/srv/staging".into(), http: None, reserve: 0 };
     let p = r#"uridecodebin3 uri="studio-file:ograf/media/clip%20a.mp4" ! mux. mux. ! filesink location=studio-file:playout/rec/%22x%22.ts sync=false"#;
     let out = files.resolve(p).unwrap();
     assert_eq!(
@@ -43,7 +43,7 @@ fn a_file_that_is_not_here_is_read_through_the_agent() {
     let root = std::env::temp_dir().join(format!("gst-files-test-{}", std::process::id()));
     std::fs::create_dir_all(root.join("ograf")).unwrap();
     std::fs::write(root.join("ograf/here.mp4"), b"x").unwrap();
-    let files = Files { root: root.clone(), http: Some("http://127.0.0.1:8080/".into()), reserve: 0 };
+    let files = Files { root: root.clone(), staging: root.with_file_name("gst-files-staging"), http: Some("http://127.0.0.1:8080/".into()), reserve: 0 };
     let read = |rel: &str| files.resolve(&format!("uridecodebin3 uri=\"studio-file:{rel}\"")).unwrap();
     assert!(read("ograf/here.mp4").contains("file://"), "this machine's copy");
     assert_eq!(read("ograf/a%20b%23%C3%A1.mp4"), r#"uridecodebin3 uri="http://127.0.0.1:8080/files/ograf/a%20b%23%C3%A1.mp4""#);

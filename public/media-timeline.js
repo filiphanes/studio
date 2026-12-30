@@ -1,22 +1,57 @@
 /**
- * The Player's transport timeline: one rail with the trim band, in/out markers and the playhead.
+ * The timeline of a clip, in the Player and in the Inspector of a cue: one rail with the trim band, in/out markers and the playhead.
  *
- * `createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate })` returns
+ * `createTimeline({ t, id?, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate })` returns
  * `{ el, update({ span, start, end, shown }), seekValue, trimDrag }`. The panel owns the channel's
  * state and writes parameters; the timeline owns only the pointer/keyboard drag, so a re-render
- * while scrubbing does not lose the drag.
+ * while scrubbing does not lose the drag. `t` gives the words `start`, `end` and `seek`; with an `id` the markers have ids of
+ * their own, for a form that is drawn again. TIMELINE_CSS is for the caller's `injectCss`.
  */
-import { clamp } from '@studio/ui-kit';
-import { formatDuration, formatLength, formatRunningTime } from '@studio/schema-form';
+import { clamp } from './util.js';
+import { formatDuration, formatLength, formatRunningTime } from './schema-form.js';
+
+export const TIMELINE_CSS = `
+/* Full-width trim timeline: dimmed out-of-trim rail, accent in-range band, draggable in/out
+   markers and a playhead. Every part is one rail, so the markers read as one control. */
+.md-tl { position:relative; min-width:0; padding:0 1px; }
+.md-tl-rail { position:relative; height:21px; border-radius:0; background:var(--bg-deep); border:1px solid var(--border); }
+/* A separate seek slider over the rail keeps the ARIA sliders siblings (no focusable children), while
+   the visual markers stay above it. */
+.md-tl-seek { position:absolute; inset:0; z-index:1; border-radius:0; cursor:pointer; touch-action:none; outline:none; }
+.md-tl-seek:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+/* Opaque on purpose: the kept band must cover the trimmed-away parts. */
+.md-tl-range { position:absolute; top:2px; bottom:2px; border-radius:0; pointer-events:none;
+  background:color-mix(in srgb, var(--accent) 16%, var(--bg-deep));
+  outline:1px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset:-1px; }
+.md-tl-fill { position:absolute; top:2px; bottom:2px; border-radius:0; pointer-events:none;
+  background:color-mix(in srgb, var(--accent) 34%, var(--bg-deep)); }
+.md-tl-head { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; pointer-events:none; background:var(--text); }
+.md-tl-head::after { content:''; position:absolute; top:-1px; left:50%; width:7px; height:7px; border-radius:0;
+  transform:translateX(-50%); background:var(--text); }
+.md-tl-handle { position:absolute; z-index:2; top:1px; bottom:1px; width:12px; margin-left:-6px; box-sizing:border-box; border-radius:0;
+  background:var(--accent); cursor:ew-resize; touch-action:none; outline:none; display:grid; place-items:center; }
+.md-tl-handle:hover, .md-tl-handle:focus-visible, .md-tl-handle.dragging { background:color-mix(in srgb, var(--accent) 80%, var(--text)); outline:2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset:-2px; }
+/* The visual grip stays narrow; the hit area is twice as wide so a marker is easy to catch. */
+.md-tl-handle::before { content:''; position:absolute; inset:-3px -6px; }
+.md-tl-grip { width:1px; height:9px; pointer-events:none; background:rgba(255,255,255,.85); }
+.md-tl-tips { position:relative; height:12px; margin-top:1px; container-type:inline-size; }
+/* Centred under its marker (--at, percent of the rail), and never past either end. */
+.md-tl-tip { position:absolute; top:0; left:0; transform:translateX(clamp(0px, var(--at) * 1cqw - 50%, 100cqw - 100%)); font:11px var(--mono); color:var(--text-dim);
+  white-space:nowrap; pointer-events:none; font-variant-numeric:tabular-nums; }
+.md-tl.empty .md-tl-range, .md-tl.empty .md-tl-fill, .md-tl.empty .md-tl-head,
+.md-tl.empty .md-tl-handle, .md-tl.empty .md-tl-tip { display:none; }
+.md-tl.empty .md-tl-rail, .md-tl.empty .md-tl-seek { cursor:default; }
+.md-tl.dragging, .md-tl.dragging * { cursor:ew-resize !important; }
+`;
 
 /** Seconds; neither marker may cross the other. */
 export const MIN_TRIM = 0.2;
 export const round1 = (v) => Math.round(v * 10) / 10;
 
 /** A trim marker's time, to a tenth; the start of the file is a time too. */
-const formatTrimTime = (seconds) => formatDuration(round1(Math.max(0, Number(seconds) || 0))) || '0s';
+const formatTrimTime = (seconds) => formatDuration(round1(Math.max(0, Number(seconds) || 0))) || '0';
 
-export function createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate }) {
+export function createTimeline({ t, id = null, getSpan, getTrim, getPlayhead, onSeek, onTrim, onUpdate }) {
   const rail = document.createElement('div');
   rail.className = 'md-tl-rail';
   const range = document.createElement('div');
@@ -44,6 +79,7 @@ export function createTimeline({ t, getSpan, getTrim, getPlayhead, onSeek, onTri
   endH.setAttribute('aria-label', t('end'));
   endH.title = t('end');
   endH.append(Object.assign(document.createElement('div'), { className: 'md-tl-grip' }));
+  if (id) for (const [name, part] of Object.entries({ seek, start: startH, end: endH })) part.id = `${id}-${name}`;
   rail.append(range, fill, head, seek, startH, endH);
   const startTip = document.createElement('span');
   startTip.className = 'md-tl-tip';

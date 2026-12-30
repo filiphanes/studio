@@ -120,6 +120,16 @@ test(
     assert.deepEqual(none, { groups: 0, items: 0, empty: 'No matches' });
     await page.key('Escape');
     await until(() => page.eval(`!(${menuOpen})`), { what: 'Escape closing the menu' });
+
+    // In another language the English names are found as well as the shown ones.
+    await page.eval(`import('./i18n.js').then((m) => m.setLocale('sk'))`);
+    await wait(500);
+    await click(page, '.tab-add');
+    await until(() => page.eval(menuOpen), { what: 'the menu in Slovak' });
+    for (const query of ['commands', 'príkazy']) {
+      const found = await page.eval(`(() => { const s = document.querySelector('.picker:popover-open .picker-search'); s.value = ${JSON.stringify(query)}; s.dispatchEvent(new Event('input', { bubbles: true })); return [...document.querySelectorAll('.picker:popover-open .picker-item:not(.is-filtered)')].map((b) => b.textContent.trim()); })()`);
+      assert.ok(found.some((label) => label.startsWith('Príkazy')), `${query}: ${found}`);
+    }
     assert.deepEqual(page.errors(), [], 'zero console errors');
   },
 );

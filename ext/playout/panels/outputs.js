@@ -13,8 +13,7 @@ export const role = 'configure';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { CONSUMER_DRAFT, CONSUMER_TEMPLATES } from '../pipelines.js';
-import { engineBanner, freeId, freeSrtPort, kindLabel, numberedName, recordDefaults, removeAction, stateLabel, statusCell } from '../common.js';
+import { engineBanner, kindLabel, numberedName, removeAction, requestRecord, stateLabel, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
@@ -176,42 +175,20 @@ export function mount(container, ctx) {
 
   const records = () => [...outputs.values()].map((entry) => entry.record);
 
-  function kindDefaults(kind, id = '') {
-    // A stream starts as one that receivers call on a free port of this machine.
-    if (kind === 'stream') return { uri: `srt://0.0.0.0:${freeSrtPort(records().map((rec) => rec?.uri), 9100)}` };
-    // A recording writes one MPEG-TS file under the files folder, in the shared library (every agent lists and serves
-    // `shared/`, and `config/files` can have them pull it); the Inspector edits the path.
-    if (kind === 'record') return { file: `shared/recordings/${id || 'output'}.ts` };
-    // A screen output is a full-screen window on the hub's primary display until the Inspector picks one.
-    if (kind === 'screen') return { screenMode: 'fullscreen' };
-    // A custom output starts as a valid, quiet video-only chain with the required entry element; the
-    // operator replaces it with their own pipeline (the draft lives in ../pipelines.js).
-    if (kind === 'custom') {
-      return { stream: 'video', pipeline: CONSUMER_TEMPLATES.custom({ pipeline: CONSUMER_DRAFT }).pipeline };
-    }
-    return {};
-  }
-
   function addOutput(kind) {
     if (!channel) return;
     const name = numberedName(records(), (n) => t('outputs.defaultName', { kind: t(`kind.${kind}`), n }));
-    const id = freeId(name, outputs.keys(), 'output');
-    if (!id) return void ctx.toast(t('outputs.duplicate'), 'warn');
-    const key = keyOf(id);
-    const base = recordDefaults(key, { video: { bitrate: 6000, keyint: 60 }, audio: { bitrate: 128 } });
     const picked = channel;
-    write(key, { ...base, name, kind, ...kindDefaults(kind, id) }).then((ok) => ok && selectOutput(picked, id));
+    requestRecord(ctx, 'playout/@create', { type: 'output', channel: picked, kind, name, undoTitle: `${t('schemas.output')} ${name}` }, t('outputs.writeError')).then((res) => {
+      if (res?.id) selectOutput(picked, res.id);
+    });
   }
 
-  /**
-   * Removing an output removes its whole life: the record, its `on` key and its read-only `status` key (a deletion is
-   * allowed; the backend would drop the last two itself, but the panel should not leave them for a race to show).
-   */
+  /** Removing an output removes its record; the backend drops its `on` key and the derive step removes its status. */
   function removeOutput(id) {
-    const key = keyOf(id);
-    ctx.kv.write(key, undefined, { message: t('outputs.deleteError') });
-    ctx.kv.write(`${key}/on`, undefined, { message: t('outputs.deleteError') });
-    ctx.kv.write(`${key}/status`, undefined, { message: t('outputs.deleteError') });
+    if (!channel) return;
+    const name = outputs.get(id)?.record?.name ?? id;
+    requestRecord(ctx, 'playout/@remove', { type: 'output', channel, id, undoTitle: `${t('schemas.output')} ${name}` }, t('outputs.deleteError'));
   }
 
   // ── header: channel first, utilities (add) last ──

@@ -26,9 +26,10 @@ say.
   `<id>.rundown.json.bak` and written again from KV, and a file older than its list's deletion (`rundown/deleted/<id>`) is only kept
   as the `.bak`. **To replace a list with a file, upload it while the Rundown runs.** Files written before keys lost their `kv/`
   prefix still load (`kv/lyrics/song` reads as `lyrics/song`, `command/lyrics/next` as `lyrics/@command/next`).
-- **Order** is a number in each cue: a move writes the moved cue alone, with a number between its new neighbours' (when none fits any
-  more, the station numbers them 1, 2, 3… again). Subcues are ordered among themselves, so a group moves with one write. A deleted
-  group takes its subcues along, a deleted list its cues. A cue of a list that does not exist is refused (`not-found`).
+- **Order** is a number in each cue: the backend places a cue on a move request, writing the moved cue alone with a number between
+  its new neighbours' (when none fits any more, it numbers them 1, 2, 3… again). Subcues are ordered among themselves, so a group
+  moves with one write. A deleted group takes its subcues along, a deleted list its cues. A cue of a list that does not exist is
+  refused (`not-found`). The panel renders from KV and edits through backend requests, never by changing its own copy of a list.
 - **An edit sends only the fields it changes** (`merge`); of two operators who edit the same field of one cue, the last one wins.
 - **In the file** every cue that shows a file carries `media` (its URL), computed on each write and never stored
   in KV.
@@ -181,12 +182,22 @@ start at their first verse (`lyrics/song`, `lyrics/index` = 1).
 
 | Request | Does |
 | --- | --- |
-| `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` in `list`, into the group `parent`. Replies `{ id, key, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
+| `rundown/@add { item, value?, title?, actions?, channel?, list?, parent?, at?, before? }` | builds the cue a contributed item names (the payload panels drag) and appends it to the active rundown, or inserts it at `at` / before `before` in `list`, into the group `parent`. Replies `{ id, key, list, rundown, title }`. A panel's **Add to the Rundown** uses it when no Rundown panel is open |
 | `rundown/@create { name, cues: [payload], loop?, transition?, transitionDuration? }` | makes a rundown of cue payloads, which may carry a cue's own fields too (`plannedTime`, `continue`, `duration`…). Its file is written before the reply `{ id, name, url, n }`; it does not become the active one. The Library makes its media playlists this way |
+| `rundown/@cue-add { list?, cue, parent?, before? }` | adds a cue object (a note, a group…) to the active or named rundown; replies `{ id, key, list, title }` |
+| `rundown/@cue-move { list?, cue, parent?, before? }` or `{ list?, cue, delta }` | places a cue (a group with its subcues) before a cue or one place up/down (`delta`: ±1, leaving a group at its end); replies `{ id, list, moved, n?, total? }` |
+| `rundown/@cue-remove { list?, cue }` | removes a cue, and a group with its subcues |
+| `rundown/@cue-duplicate { list?, cue, title? }` | duplicates a cue after itself (and a group's subcues), with `title` when given; replies `{ id, list }` |
 | `rundown/@delete { id }` | removes a list, its cues and its file; the active rundown is refused (`busy`) |
 | `rundown/@lists { media? }` | `{ items: [{ id, name, url, cues, loop }] }`, the rundowns with their files; `media: true`: only playlists, whose every enabled cue shows an image or video. `event/rundown/lists` says they changed |
 | `rundown/@check { list? }` | the show check, above |
 | `rundown/@continue { address, value }` | a presenter that runs out of content hands on to the show: the Rundown GOes only if the last cue fired, or one still running, wrote that value to that address (so a hand-taken passage never moves the show), and answers `{ advanced }`. NEXT after the last page of a Bible passage taken by a cue goes to the next cue this way |
+
+**Undo.** The replies of the requests that edit a list carry `undo: { request, data, title }` (docs/extensions.md "Undo"), so a panel's
+request is one undo step and a panel never writes a cue key itself. It names one of these, which refuse with `busy`, `exists` or
+`not-found` when things are no longer as they were left: `rundown/@cue-remove` and `@delete` with how the cue or the list was made
+(`expect`), `@cue-restore { list?, records }` and `@restore { id, list, cues }` for what was removed, and `@cue-place { list?, cue,
+places, expect }` for a move, which puts back only where the cues were, not what somebody has edited in them since.
 
 **Renames follow into the cues.** A stored file renamed anywhere (`event/<ns>/file` with `op: rename`) rewrites every cue value that is its
 `/files/…` address, or one inside a renamed folder, with or without an origin and keeping a query. A library item renamed by its owner

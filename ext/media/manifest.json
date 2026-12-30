@@ -50,6 +50,12 @@
           },
           "pause": "media/{channel}/paused"
         },
+        "clip": {
+          "start": "media/{channel}/in",
+          "end": "media/{channel}/out",
+          "speed": "media/{channel}/speed",
+          "position": "media/{channel}/position"
+        },
         "transition": {
           "address": "media/@command/take",
           "value": {

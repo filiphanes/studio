@@ -22,7 +22,8 @@
  * reported as a `clash`. There is no compare-and-set, so two stations that do this in the same instant can still cross.
  *
  * An owner deletes more than it was asked to: a channel takes its parameters along, a list its cues. What is below the
- * deleted key (`parts`), and what the caller names with `along` (a pattern, or `{ keys, where }`: those of it with these fields), is
+ * deleted key (`parts`), and what the caller names with `along` (a pattern, or `{ keys, where }`: those of it with these fields, or
+ * that `where(value)` accepts), is
  * therefore kept with the step and written again after the record is back, in the order in which it was written, which is the
  * order the owner once accepted. And a record is not deleted when any of that was written since the step: a channel that went on
  * air, a list that somebody else put cues into (a `clash`). Nor is one that was made here and named by another record since
@@ -180,7 +181,8 @@ export function createUndo({ kv, about, parts = () => [], restorable = () => tru
       const all = new Map(kv.entries(keys).filter((e) => kv.watched(e.key)).map((e) => [e.key, { value: clone(e.value), revision: e.revision }]));
       const stored = kv.fetchEntries(keys);
       for (const [k, e] of await (sure ? stored : stored.catch(() => []))) all.set(k, e);
-      return [...all].filter(([, e]) => Object.entries(where).every(([field, value]) => same(e.value?.[field], value)));
+      const goes = typeof where === 'function' ? where : (v) => Object.entries(where).every(([field, value]) => same(v?.[field], value));
+      return [...all].filter(([, e]) => goes(e.value));
     });
     return Promise.all(read).then((found) =>
       [...new Map(found.flat())]

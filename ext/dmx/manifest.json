@@ -1917,6 +1917,12 @@
         "on": "dmx/effect/{id}/live",
         "frames": "dmx/effect/{id}/@rgb"
       }
+    },
+    "logic.cleanup": {
+      "effects": {
+        "object": "dmx/effect/{id}",
+        "target": "dmx/effect/{id}/@follow/**"
+      }
     }
   }
 }

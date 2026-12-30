@@ -803,7 +803,7 @@ export class LayoutEngine {
       },
       ...[...this.#groups()].flatMap(([g, defs]) => [
         { group: g },
-        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
+        ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', keywords: d.keywords, active: d.id === tab.panel, disabled: locked, onClick: () => this.setPanel(node.id, tab.id, d.id) })),
       ]),
     ];
   }
@@ -999,7 +999,7 @@ export class LayoutEngine {
     if (this.locked) return;
     openMenu(
       anchor,
-      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', onClick: () => onPick(d.id) }))]),
+      [...this.#groups()].flatMap(([g, defs]) => [{ group: g }, ...defs.map((d) => ({ icon: d.icon ?? 'panel', label: d.title, hint: this.#roleTitle(d), title: d.description ?? '', keywords: d.keywords, onClick: () => onPick(d.id) }))]),
       { fromKeyboard, search: { placeholder: t('engine.searchPanels') } },
     );
   }

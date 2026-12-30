@@ -14,8 +14,7 @@ import { extensionOutputs } from '@studio/extensions';
 import { createTable } from '@studio/table';
 import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
-import { PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
-import { byOrder, engineBanner, freeId, freeSrtPort, kindLabel, inputStateLabel, nextOrder, numberedName, recordDefaults, removeAction, statusCell } from '../common.js';
+import { byOrder, engineBanner, kindLabel, inputStateLabel, numberedName, removeAction, requestRecord, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
@@ -41,10 +40,8 @@ export function mount(container, ctx) {
   const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
   const statuses = new Map(); // input id → `playout/input/<i>/status`
   const tallies = new Map(); // input id → `playout/input/<i>/tally`
-  const devices = []; // `playout/@schema` catalog: the default capture device of a new device input
   const mediaChannels = ctx.kv.map('channel/media/*'); // media channel id → `channel/media/<id>` (the media input's link)
 
-  const write = (key, value) => ctx.kv.write(key, value, { message: t('inputs.writeError') });
   const editField = (r, prop) => fieldEdit(ctx, { key: `playout/input/${r.id}`, record: r.record, prop, message: t('inputs.writeError') });
 
   const engine = engineBanner(ctx, 'pi-banner');
@@ -167,59 +164,25 @@ export function mount(container, ctx) {
 
   const values = () => [...records.values()].map((entry) => entry.value);
 
-  /** A name no input uses yet (the media channel's name, numbered when taken). */
-  function uniqueName(base) {
-    const names = new Set(values().map((rec) => rec?.name));
-    let name = String(base || '').trim().slice(0, 80) || t('kind.media');
-    for (let n = 2; names.has(name); n++) name = `${String(base || t('kind.media')).slice(0, 76)} ${n}`;
-    return name;
-  }
-
-  /** Sensible, schema-valid defaults per kind. A stream starts as one that waits for an SRT sender on a free port. */
-  function kindDefaults(kind, name = '') {
-    if (kind === 'color') return { color: '#ff0000' };
-    if (kind === 'text') return { text: name, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
-    if (kind === 'stream') return { uri: `srt://0.0.0.0:${freeSrtPort(values().map((rec) => rec?.uri), 9000)}` };
-    // The AES67 fields' defaults come from the manifest schema; a 10 ms RTP jitter buffer is the live starting point.
-    if (kind === 'aes67') return { latency: 10 };
-    // A custom input is a gst-launch bin description the operator edits; start from the draft the pipeline
-    // templates define (../pipelines.js), so the panel and the server builders share one value.
-    if (kind === 'custom') {
-      const { pipeline, has_video: hasVideo, has_audio: hasAudio } = PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT);
-      return { pipeline, hasVideo, hasAudio };
-    }
-    return {};
-  }
-
-  /** Write a new input under a free id, last in the order, and select it. */
-  function createInput(name, fields) {
-    const id = freeId(name, records.keys(), 'input');
-    if (!id) return void ctx.toast(t('inputs.duplicate'), 'warn');
-    const key = `playout/input/${id}`;
-    const base = recordDefaults(key, { audio: { gain: 0, delay: 0 } });
-    write(key, { ...base, name, order: nextOrder(values()), ...fields }).then((ok) => ok && selectInput(id));
+  /** Ask the backend to make an input (it picks the id, order, defaults and kind-specific fields) and select it. */
+  function createInput(fields) {
+    const undoTitle = fields.undoTitle ?? (fields.name ? `${t('schemas.input')} ${fields.name}` : undefined);
+    requestRecord(ctx, 'playout/@create', { type: 'input', ...fields, ...(undoTitle ? { undoTitle } : {}) }, t('inputs.writeError')).then((res) => {
+      if (res?.id) selectInput(res.id);
+    });
   }
 
   function addInput(kind) {
     const name = numberedName(values(), (n) => t('inputs.defaultName', { kind: t(`kind.${kind}`), n }));
-    const record = { kind, ...kindDefaults(kind, name) };
-    if (kind === 'device' && devices.length) {
-      record.device = devices[0].id;
-      const modes = Array.isArray(devices[0].modes) ? devices[0].modes : [];
-      const wide = modes.find((m) => {
-        const p = /^(\d+)x(\d+)/.exec(m);
-        return p && Math.abs(Number(p[1]) / Number(p[2]) - 16 / 9) < 0.02;
-      });
-      if (wide) record.deviceMode = wide;
-    }
-    createInput(name, record);
+    createInput({ kind, name });
   }
 
   const outputLabel = (o) => (o.detail ? `${o.title} · ${o.detail}` : o.title);
 
   /** An input that follows a media channel: the channel's file, playhead, pause and loop (a still holds at EOS). */
   function addMediaInput(channel) {
-    createInput(uniqueName(String(mediaChannels.get(channel)?.name || channel)), { kind: 'media', channel });
+    const base = String(mediaChannels.get(channel)?.name || channel);
+    createInput({ kind: 'media', channel, undoTitle: `${t('schemas.input')} ${base}` });
   }
 
   /** The media channels the Add menu offers: the input follows the selected channel's live record. */
@@ -235,15 +198,11 @@ export function mount(container, ctx) {
 
   /** An input that opens an extension's output page (an OGraf renderer, a multiview page, …) in the engine browser. */
   function addPageInput(output) {
-    const record = { kind: 'page', pageUrl: output.url };
-    // A channel output names the size its page is laid out for; open the browser at that viewport.
-    const channel = output.channel ? ctx.kv.get(`channel/${output.extension}/${output.channel}`) : null;
-    if (isObj(channel)) {
-      if (Number.isInteger(channel.width)) record.width = channel.width;
-      if (Number.isInteger(channel.height)) record.height = channel.height;
-      if (Number.isFinite(channel.frameRate)) record.frameRate = channel.frameRate;
-    }
-    createInput(outputLabel(output).slice(0, 80), record);
+    createInput({
+      kind: 'page',
+      name: outputLabel(output).slice(0, 80),
+      output: { url: output.url, extension: output.extension, channel: output.channel ?? null },
+    });
   }
 
   /** The output pages of the other enabled extensions, grouped by extension (playout's own view pages would loop). */
@@ -265,7 +224,8 @@ export function mount(container, ctx) {
   }
 
   function removeInput(id) {
-    ctx.kv.write(`playout/input/${id}`, undefined, { message: t('inputs.deleteError') });
+    const name = records.get(id)?.value?.name ?? id;
+    requestRecord(ctx, 'playout/@remove', { type: 'input', id, undoTitle: `${t('schemas.input')} ${name}` }, t('inputs.deleteError'));
   }
 
   // ── header: utilities last (an input is global, so there is no channel picker) ──
@@ -285,14 +245,6 @@ export function mount(container, ctx) {
   ctx.kv.watch('playout/input/**', onKey);
   const offSelection = selection.on(schedule);
   ctx.backend.onChange((up) => root.classList.toggle('offline', !up));
-  // The capture device picker is the backend's catalog, not a list hard-coded here.
-  ctx.bus
-    .request('playout/@schema', {}, { timeout: 2000 })
-    .then((reply) => {
-      if (!Array.isArray(reply?.devices)) return;
-      devices.splice(0, devices.length, ...reply.devices.filter((d) => isObj(d) && typeof d.id === 'string' && d.id));
-    })
-    .catch(() => {});
 
   render();
   // The ctx releases the watches; selection belongs to the Inspector, writable table cells edit in place.

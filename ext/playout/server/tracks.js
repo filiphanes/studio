@@ -1,7 +1,8 @@
 /**
  * Recording by track: every channel of an audio device, a desk's USB for one, as a file of its own. The gst engine opens the
- * device, writes the files and measures the waveform (ext/gst/engine/src/capture.rs); this module says what it is to do, which is one
- * spec, `gst/<node>/capture/tracks`. The node is the one the device is on, not the one that plays the channels out.
+ * device, records the files to its staging folder, uploads them through the hub's files API (which announces them) and
+ * measures the waveform (ext/gst/engine/src/capture.rs); this module says what it is to do, which is one spec,
+ * `gst/<node>/capture/tracks`. The node is the one the device is on, not the one that plays the channels out.
  *
  *   KV      config/playout/recording         { node, device, name, format }: the device, and what the files are
  *           playout/recording/track/<n>      { name, on, stereo }: channel n; `on` unless it is false, `stereo` with the next one
@@ -54,7 +55,6 @@ export function createTracks({ bus, kv, params, log, warn }) {
   let last = null; // what the engine said of the last recording
   let given = null; // { node, spec } the engine has
   let refused = '';
-  let announced = null; // the folder and state last told of
   let trouble = ''; // why the device is not open; the engine tries again and again
   let lingering = null;
   let retrying = null;
@@ -113,11 +113,6 @@ export function createTracks({ bus, kv, params, log, warn }) {
   // ── what is said of it ──
 
   const say = (key, value) => JSON.stringify(params.get(key)) === JSON.stringify(value) || params.set(key, value).catch((err) => warn(err.message));
-  /** The engine writes past the hub, which would tell of new files: whoever lists the folder has to hear of them. */
-  function announce(folder) {
-    const [ns, ...path] = folder.split('/');
-    bus.publish(`event/${ns}/file`, { data: { op: 'put', path: path.join('/') } });
-  }
   const ours = (said) => !!said && (said.folder === recording?.folder || said.folder.startsWith(`${recording?.folder} (`));
 
   function changed() {
@@ -128,8 +123,6 @@ export function createTracks({ bus, kv, params, log, warn }) {
     if (said) last = said;
     // Stopped while nobody looks: the capture goes before the engine has said that the files are closed.
     else if (!recording && last?.state === 'recording') last = { ...last, state: 'done' };
-    const written = said && `${said.folder} ${said.state}`;
-    if (written !== announced && (announced = written)) announce(said.folder);
     if (status?.state === 'error') trouble = status.error?.message || '—';
     else if (capture?.epoch) trouble = '';
     if (recording && ours(said) && said.state === 'failed') {

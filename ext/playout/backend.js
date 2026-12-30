@@ -2,7 +2,9 @@
  * Playout backend: the wiring of the playout state model to the `gst` engine.
  *
  * Clients write `playout/<c>/layer/<n>/*`, `playout/<c>/master|masterProcessor|output.*` and
- * `playout/input/<i>`; this backend checks every write (see server/interface.js), keeps the layer state machines
+ * `playout/input/<i>`; records (a channel, input or output) are made and removed by `playout/@create` and
+ * `playout/@remove` (server/records.js), never written as lifecycle by a panel. This backend checks every write
+ * (see server/interface.js), keeps the layer state machines
  * (server/layer.js), derives the `gst/producer/*`, `gst/channel/*` and `gst/consumer/*` keys (server/derive.js
  * with the pure builders) and writes back the read-only records: `…layer/<n>/live`, `playout/<c>/live`,
  * `playout/input/<i>/tally`, `playout/<c>/output/<o>/status` and `playout/engine`. Recording by track (`playout/recording/…`) is
@@ -21,6 +23,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { codeOf, fail, isCode } from '@studio/codes';
+import { matchKey } from '@studio/keyexpr';
 import { isReadOnly } from '@studio/schema-registry';
 import { handle } from '@studio/node/ext-http';
 import { filesUrlPath, resolveWithin } from '@studio/node/files';
@@ -28,6 +31,7 @@ import { mediaCarries, mediaElapsed, mediaKindOfFile, mediaLimit } from '@studio
 import { clone, hubNow, isId } from '@studio/util';
 import { liveAgents, liveRecords } from '@studio/agent-records';
 import { ease } from './easing.js';
+import { usedBy } from './in-use.js';
 import { createDerive } from './server/derive.js';
 import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
 import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, layoutCells, layoutNames, OVERLAY_LAYER, resolveLayout } from './multiview.js';
@@ -35,7 +39,9 @@ import { containRect, sourceAspect } from './source-aspect.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
+import { createChannel, createInput, createOutput } from './server/records.js';
 import { createSamplers } from './server/samplers.js';
+import { deviceModes } from './server/templates.js';
 import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
 import { createWhep, WhepError, whepRoutes } from './server/whep.js';
@@ -937,6 +943,251 @@ export async function activate(ctx) {
     scheduleSync();
   }
 
+  // ── record lifecycle: playout/@create and playout/@remove ──
+  const inputEntries = () =>
+    [...snapshot]
+      .filter(([key, entry]) => /^playout\/input\/[^\/]+$/.test(key) && isObj(entry.value))
+      .map(([key, entry]) => [key.split('/')[2], entry.value]);
+  const outputEntries = (channel) =>
+    [...snapshot]
+      .filter(([key, entry]) => {
+        const m = /^playout\/([^\/]+)\/output\/([^\/]+)$/.exec(key);
+        return m && m[1] === channel && isObj(entry.value);
+      })
+      .map(([key, entry]) => [key.split('/')[3], entry.value]);
+  const schemaForRecord = (key) => schemas.entry(key);
+  /**
+   * What a channel or an output holds in keys of its own (`<base>/…`) that a client may write: they go with its record, and come
+   * back with it. Not what this backend keeps by itself: the layers of a multiview, and the clip of a stinger.
+   */
+  const heldUnder = (base) =>
+    params.entries(`${base}/`).filter(([key]) => {
+      const schema = schemas.entry(key)?.schema;
+      if (!schema || isReadOnly(schema) || schema.persist === false) return false;
+      const k = parseKey(key);
+      return k?.kind !== 'layer' || (Number(k.layer) < STINGER_LAYER && !isMultiview(channels.get(k.channel)));
+    });
+  /** Refuses (`busy`) when a record's own keys are no longer `held`, as the request that this one takes back left them. */
+  const unchangedUnder = (base, name, held) => {
+    if (Array.isArray(held) && !isDeepStrictEqual(new Map(heldUnder(base)), new Map(held))) throw fail('busy', `${name} was used since`);
+  };
+  /** Writes back what a removed record held. A value that does not work any more is reported and left out. */
+  async function putBack(base, held) {
+    for (const entry of Array.isArray(held) ? held : []) {
+      const [key, value] = Array.isArray(entry) ? entry : [];
+      if (typeof key !== 'string' || !key.startsWith(`${base}/`) || value === undefined || isReadOnly(schemas.entry(key)?.schema)) continue;
+      try {
+        await params.set(key, value);
+        setSnapshot(key, value);
+      } catch (err) {
+        warn(`playout: ${key}: ${err.message}`);
+        events?.error?.('error', err, { address: key });
+      }
+    }
+  }
+  /** The keys that put an input on a layer (in-use.js, on what this backend holds). */
+  const usesOf = async (key) => {
+    const fetchEntries = async (pattern) => new Map([...snapshot].filter(([k]) => matchKey(pattern, k)));
+    return (await usedBy(key, { fetchEntries })).map((use) => use.key);
+  };
+  async function createRecord(arg = {}) {
+    const type = arg.type;
+    if (type === 'input') {
+      const kind = arg.kind;
+      const channel = typeof arg.channel === 'string' && arg.channel ? arg.channel : null;
+      let mediaChannelRecord = null;
+      if (kind === 'media') {
+        if (!channel) throw fail('not-found', 'a media input needs a media channel');
+        mediaChannelRecord = snapshotValue(`channel/media/${channel}`) ?? (await kv.fetch(`channel/media/${channel}`).catch(() => null));
+        if (!isObj(mediaChannelRecord)) throw fail('not-found', `no media channel "${channel}"`);
+      }
+      let pageChannel = null;
+      if (kind === 'page') {
+        if (!isObj(arg.output) || typeof arg.output.url !== 'string' || !arg.output.url) throw fail('invalid', 'a page input needs an output URL');
+        if (typeof arg.output.extension === 'string' && typeof arg.output.channel === 'string' && arg.output.channel) {
+          pageChannel = await kv.fetch(`channel/${arg.output.extension}/${arg.output.channel}`).catch(() => null);
+        }
+      }
+      const made = createInput({
+        kind,
+        name: typeof arg.name === 'string' && arg.name ? arg.name : undefined,
+        channel,
+        mediaChannelRecord,
+        output: arg.output,
+        pageChannel,
+        devices: (Array.isArray(snapshotValue('gst/devices')) ? snapshotValue('gst/devices') : []).map((d) =>
+          isObj(d) && typeof d.id === 'string' && d.id ? { id: d.id, modes: Array.isArray(d.modes) ? d.modes : deviceModes(d.caps) } : d,
+        ),
+        existing: inputEntries(),
+        schema: schemaForRecord('playout/input/x'),
+      });
+      check(made.record, { key: made.key, own: false });
+      await params.set(made.key, made.record, { create: true });
+      setSnapshot(made.key, made.record);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : made.record.name || made.id;
+      return {
+        type,
+        ...made,
+        undo: { request: 'playout/@remove', data: { type, id: made.id, expect: made.record, uses: [], undoTitle }, title: undoTitle, unused: made.key },
+      };
+    }
+    if (type === 'output') {
+      const channel = typeof arg.channel === 'string' && arg.channel ? arg.channel : null;
+      if (!channel) throw fail('invalid', 'an output needs a channel');
+      if (!channels.has(channel)) throw fail('not-found', `no channel "${channel}"`);
+      const made = createOutput({
+        channel,
+        kind: arg.kind,
+        name: typeof arg.name === 'string' && arg.name ? arg.name : undefined,
+        existing: outputEntries(channel),
+        schema: schemaForRecord(`playout/${channel}/output/x`),
+      });
+      check(made.record, { key: made.key, own: false });
+      await params.set(made.key, made.record, { create: true });
+      setSnapshot(made.key, made.record);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : made.record.name || made.id;
+      return {
+        type,
+        channel,
+        ...made,
+        undo: { request: 'playout/@remove', data: { type, id: made.id, channel, expect: made.record, held: [], undoTitle }, title: undoTitle, unused: made.key },
+      };
+    }
+    if (type === 'channel') {
+      const made = createChannel({
+        name: typeof arg.name === 'string' && arg.name ? arg.name : undefined,
+        preset: arg.preset,
+        existing: [...channels],
+        schema: schemaForRecord('channel/playout/x'),
+      });
+      check(made.record, { key: made.key, own: false });
+      await params.set(made.key, made.record, { create: true });
+      channels.set(made.id, made.record);
+      setSnapshot(made.key, made.record);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : made.record.name || made.id;
+      return {
+        type,
+        ...made,
+        undo: { request: 'playout/@remove', data: { type, id: made.id, expect: made.record, held: [], undoTitle }, title: undoTitle, unused: made.key },
+      };
+    }
+    throw fail('invalid', `unknown record type ${JSON.stringify(type)}`);
+  }
+  /**
+   * Removes a record with everything it holds. As an undo or a redo the request also says how things were left, and is refused
+   * (`busy`) when they changed since: `expect` the record, `held` its own keys, `uses` the layers that had the input.
+   */
+  async function removeRecord(arg = {}) {
+    const type = arg.type;
+    const id = typeof arg.id === 'string' ? arg.id : '';
+    if (!id) throw fail('invalid', 'which record to remove?');
+    const unchanged = (key, record, expect) => {
+      if (!isObj(expect)) return;
+      if (!isDeepStrictEqual(snapshotValue(key), expect)) throw fail('busy', `${record} changed since`);
+    };
+    if (type === 'input') {
+      const key = `playout/input/${id}`;
+      const record = snapshotValue(key);
+      if (record === undefined) throw fail('not-found', `no input "${id}"`);
+      unchanged(key, `input ${id}`, arg.expect);
+      if (Array.isArray(arg.uses) && (await usesOf(key)).some((use) => !arg.uses.includes(use))) throw fail('busy', `input "${id}" is used by a layer`);
+      await params.delete(key);
+      setSnapshot(key, undefined);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : record.name || id;
+      return { type, id, undo: { request: 'playout/@restore', data: { type, id, record, undoTitle }, title: undoTitle } };
+    }
+    if (type === 'output') {
+      const channel = typeof arg.channel === 'string' ? arg.channel : '';
+      if (!channel) throw fail('invalid', 'an output needs a channel');
+      const key = `playout/${channel}/output/${id}`;
+      const record = snapshotValue(key);
+      if (record === undefined) throw fail('not-found', `no output "${channel}/${id}"`);
+      unchanged(key, `output ${channel}/${id}`, arg.expect);
+      unchangedUnder(key, `output "${channel}/${id}"`, arg.held);
+      const held = heldUnder(key);
+      await params.delete(key);
+      setSnapshot(key, undefined);
+      // The output's `on` goes with its record; its derived `status` goes on the next sync.
+      await dropOutputOn(`${key}/on`);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : record.name || id;
+      return { type, channel, id, undo: { request: 'playout/@restore', data: { type, id, channel, record, held, undoTitle }, title: undoTitle } };
+    }
+    if (type === 'channel') {
+      const key = `channel/playout/${id}`;
+      const record = channels.get(id);
+      if (!record) throw fail('not-found', `no channel "${id}"`);
+      unchanged(key, `channel ${id}`, arg.expect);
+      unchangedUnder(`playout/${id}`, `channel "${id}"`, arg.held);
+      const held = heldUnder(`playout/${id}`);
+      // A channel's record owns everything under playout/<id>/**: remove its keys, then the record itself.
+      for (const under of [...snapshot.keys()].filter((k) => k.startsWith(`playout/${id}/`))) {
+        await params.delete(under);
+        setSnapshot(under, undefined);
+      }
+      channels.delete(id);
+      stingerGenerations.delete(id);
+      dropStinger(id, null, 'cancelled');
+      for (const key of [...machines.keys()]) if (splitMachineKey(key)[0] === id) machines.delete(key);
+      await params.delete(key);
+      setSnapshot(key, undefined);
+      await syncNow();
+      const undoTitle = typeof arg.undoTitle === 'string' && arg.undoTitle ? arg.undoTitle : record.name || id;
+      return { type, id, undo: { request: 'playout/@restore', data: { type, id, record, held, undoTitle }, title: undoTitle } };
+    }
+    throw fail('invalid', `unknown record type ${JSON.stringify(type)}`);
+  }
+  /** Puts back what `removeRecord` removed: the record, then the keys it held. */
+  async function restoreRecord({ type, id, channel, record, held, undoTitle } = {}) {
+    if (!isObj(record)) throw fail('invalid', 'no record to restore');
+    let left; // how it is now, for the redo
+    if (typeof id !== 'string' || !isId(id)) throw fail('invalid', `invalid ${type} id ${JSON.stringify(id)}`);
+    if (type === 'input') {
+      const key = `playout/input/${id}`;
+      if (snapshotValue(key) !== undefined) throw fail('exists', `input "${id}" exists`);
+      check(record, { key, own: false });
+      await params.set(key, record, { create: true });
+      setSnapshot(key, record);
+      await syncNow();
+      left = { uses: await usesOf(key) };
+    } else if (type === 'output') {
+      const ch = typeof channel === 'string' ? channel : '';
+      if (!ch || !channels.has(ch)) throw fail('not-found', `no channel "${ch}"`);
+      const key = `playout/${ch}/output/${id}`;
+      if (snapshotValue(key) !== undefined) throw fail('exists', `output "${ch}/${id}" exists`);
+      check(record, { key, own: false });
+      await params.set(key, record, { create: true });
+      setSnapshot(key, record);
+      await putBack(key, held);
+      await syncNow();
+      left = { held: heldUnder(key) };
+    } else if (type === 'channel') {
+      const key = `channel/playout/${id}`;
+      if (channels.has(id)) throw fail('exists', `channel "${id}" exists`);
+      check(record, { key, own: false });
+      await params.set(key, record, { create: true });
+      channels.set(id, record);
+      setSnapshot(key, record);
+      await putBack(`playout/${id}`, held);
+      // The layers start from their keys, as they do when this backend starts.
+      const layers = new Set([...snapshot.keys()].map(parseKey).filter((k) => k?.kind === 'layer' && k.channel === id).map((k) => k.layer));
+      for (const layer of layers) await ensureMachine(id, layer);
+      await syncNow();
+      left = { held: heldUnder(`playout/${id}`) };
+    } else throw fail('invalid', `unknown record type ${JSON.stringify(type)}`);
+    const label = typeof undoTitle === 'string' && undoTitle ? undoTitle : record?.name || id;
+    return {
+      type,
+      id,
+      ...(channel ? { channel } : {}),
+      record,
+      undo: { request: 'playout/@remove', data: { type, id, channel, expect: snapshotValue(type === 'channel' ? `channel/playout/${id}` : type === 'input' ? `playout/input/${id}` : `playout/${channel}/output/${id}`), ...left, undoTitle: label }, title: label },
+    };
+  }
   // ── commands ──
   const firstChannel = () => [...channels.entries()].sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0))[0]?.[0] ?? null;
   /**
@@ -1252,6 +1503,13 @@ export async function activate(ctx) {
   // The replay (the host's own later params.start() is then a no-op): the channels first, then the saved keys, which
   // restart the layer machines; the first derive follows, on the whole snapshot, and adopts what the engine already runs.
   await params.start();
+  // Only now: before the replay there seem to be no records, and a new one would get the id, and the place, of a saved one.
+  const lifecycle = [
+    ['playout/@create', createRecord],
+    ['playout/@remove', removeRecord],
+    ['playout/@restore', restoreRecord],
+  ].map(([key, fn]) => bus.serve(key, (arg) => serial(() => fn(arg))));
+  await Promise.all(lifecycle.map((stop) => stop?.ready));
   const begin = () => {
     if (replayed || stopped) return;
     replayed = true;
@@ -1283,6 +1541,7 @@ export async function activate(ctx) {
     stingers.clear();
     for (const off of offs) off?.();
     stopSchema?.();
+    for (const stop of lifecycle) stop?.();
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.
     void whep.closeAll().catch((err) => warn(`playout: WHEP shutdown: ${err.message}`));
