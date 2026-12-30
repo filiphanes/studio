@@ -25,6 +25,9 @@ test('what is on air wins over the record, a capture mode over a hint, the devic
   assert.equal(of({ ...device, deviceMode: null, aspect: null }), 4 / 3);
   assert.equal(of({ kind: 'device', device: 'gone' }), null);
   assert.equal(of({ kind: 'color' }), 16 / 9);
+  assert.equal(of({ kind: 'screen', regionX: 0, regionY: 0, regionWidth: 1280, regionHeight: 720 }), 16 / 9);
+  assert.equal(of({ kind: 'screen', regionWidth: 0, regionHeight: 0, aspect: 2 }), 2);
+  assert.equal(of({ kind: 'screen', regionWidth: 0, regionHeight: 0 }), null);
   assert.equal(of({ kind: 'page', width: 1080, height: 1920 }), 9 / 16);
   assert.equal(of(null), null);
   assert.equal(sourceAspect({ type: 'route', channel: 'main' }, { channel: (id) => id === 'main' && { width: 1920, height: 1080 } }), 16 / 9);

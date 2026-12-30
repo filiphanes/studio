@@ -5,6 +5,7 @@ import {
   formatsForItem,
   isUrlLike,
   mediaFilename,
+  parsePexelsInput,
   parseYouTubeInput,
   sanitizeFilenamePart,
   uniqueItemKey,
@@ -37,6 +38,28 @@ test('YouTube links parse videos and playlists across hosts', () => {
   assert.equal(parseYouTubeInput('hello'), null);
 });
 
+test('Pexels links parse photos and videos across slugs and locale prefixes', () => {
+  assert.deepEqual(parsePexelsInput('https://www.pexels.com/photo/brown-wooden-house-2014422/'), {
+    type: 'photo',
+    id: '2014422',
+    url: 'https://www.pexels.com/photo/2014422/',
+  });
+  assert.deepEqual(parsePexelsInput('pexels.com/video/a-man-walking-856973/'), {
+    type: 'video',
+    id: '856973',
+    url: 'https://www.pexels.com/video/856973/',
+  });
+  assert.deepEqual(parsePexelsInput('https://www.pexels.com/en-us/photo/12345/'), {
+    type: 'photo',
+    id: '12345',
+    url: 'https://www.pexels.com/photo/12345/',
+  });
+  assert.equal(parsePexelsInput('https://www.pexels.com/search/dog/'), null);
+  assert.equal(parsePexelsInput('https://www.pexels.com/@someone/'), null);
+  assert.equal(parsePexelsInput('https://example.com/photo/12345/'), null);
+  assert.equal(parsePexelsInput('dog'), null);
+});
+
 test('input detection chooses links and searches, and unsupported hosts are urls', () => {
   assert.equal(parseYouTubeInput('youtu.be/dQw4w9WgXcQ')?.type, 'video');
   for (const link of ['https://example.com/a', 'example.com/a', 'www.youtube.com/watch?v=x']) assert.equal(isUrlLike(link), true);
@@ -58,6 +81,7 @@ test('item keys, durations, filenames and format availability follow the panel r
   assert.equal(sanitizeFilenamePart('con'), '_con');
   assert.equal(mediaFilename({ artist: 'Artist', title: 'Song/One' }, 'audio'), 'Artist - Song One.mp3');
   assert.equal(mediaFilename({ artist: 'Artist', title: 'Clip' }, 'video'), 'Artist - Clip.mp4');
+  assert.equal(mediaFilename({ artist: 'Photographer', title: 'Photo' }, 'image'), 'Photographer - Photo.jpg');
   assert.equal(mediaFilename({ artist: '', title: 'Solo' }, 'audio'), 'Solo.mp3');
 
   assert.equal(uniqueMediaName('Song.mp3', []), 'Song.mp3');
@@ -66,4 +90,6 @@ test('item keys, durations, filenames and format availability follow the panel r
 
   assert.deepEqual(formatsForItem({ live: true }), []);
   assert.deepEqual(formatsForItem({ live: false }), ['audio', 'video']);
+  assert.deepEqual(formatsForItem({ live: false, provider: 'pexels', kind: 'image' }), ['image']);
+  assert.deepEqual(formatsForItem({ live: false, provider: 'pexels', kind: 'video' }), ['video']);
 });

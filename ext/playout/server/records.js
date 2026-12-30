@@ -15,7 +15,7 @@ import { isObj } from '@studio/util';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
 
 /** The UI labels a generated name uses when a caller did not pass one (the panels pass their translated label). */
-const INPUT_KINDS = Object.freeze({ color: 'Color', text: 'Text', stream: 'Stream', aes67: 'AES67', device: 'Device', decklink: 'DeckLink', page: 'Page', media: 'Media channel', custom: 'Custom' });
+const INPUT_KINDS = Object.freeze({ color: 'Color', text: 'Text', stream: 'Stream', aes67: 'AES67', device: 'Device', screen: 'Screen', decklink: 'DeckLink', page: 'Page', media: 'Media channel', custom: 'Custom' });
 const OUTPUT_KINDS = Object.freeze({ stream: 'Stream', record: 'Recording', decklink: 'DeckLink', screen: 'Screen', custom: 'Custom' });
 
 /** An id made from `name` that none of `taken` has. */
@@ -107,6 +107,7 @@ export function createInput({ kind, name, channel = null, mediaChannelRecord = n
     const { pipeline, has_video: hasVideo, has_audio: hasAudio } = PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT);
     fields = { pipeline, hasVideo, hasAudio };
   } else if (kind === 'device') fields = pickDevice(devices);
+  else if (kind === 'screen') fields = { display: 0, cursor: true };
   else if (kind === 'media') {
     if (typeof channel !== 'string' || !channel) throw fail('not-found', 'a media input needs a media channel');
     fields = { channel };

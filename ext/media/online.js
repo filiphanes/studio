@@ -4,8 +4,9 @@
  */
 
 export const JOB_PREFIX = 'media/job/';
-export const FORMATS = Object.freeze(['audio', 'video']);
-/** The most lines a downloaded video may have; YouTube gives the best it has up to that. */
+export const FORMATS = Object.freeze(['audio', 'video', 'image']);
+const YOUTUBE_FORMATS = Object.freeze(['audio', 'video']);
+/** The most lines a downloaded video may have; YouTube and Pexels give the best they have up to that. */
 export const VIDEO_HEIGHTS = Object.freeze([2160, 1440, 1080, 720, 480, 360]);
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -78,6 +79,32 @@ export function parseYouTubeInput(input) {
   return null;
 }
 
+/** A Pexels photo or video page link. Null for anything else, including Pexels search pages. */
+export function parsePexelsInput(input) {
+  const u = webUrl(input);
+  if (!u) return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+  if (host !== 'pexels.com') return null;
+  let parts;
+  try {
+    parts = u.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
+  } catch {
+    return null;
+  }
+  // Pexels may put a language in front of the section (/en-us/photo/…, /cs/video/…).
+  if (parts.length > 1 && /^[a-z]{2}(?:-[a-z]{2})?$/i.test(parts[0])) parts = parts.slice(1);
+  const section = parts[0]?.toLowerCase();
+  if (section !== 'photo' && section !== 'video') return null;
+  const rest = parts.slice(1);
+  if (!rest.length) return null;
+  const lastSegment = rest[rest.length - 1];
+  const tail = /(?:^|-)(\d{1,12})$/.exec(lastSegment)?.[1];
+  const id = tail ?? (/^\d{1,12}$/.test(rest[0]) ? rest[0] : null);
+  if (!id) return null;
+  const type = section === 'photo' ? 'photo' : 'video';
+  return { type, id, url: `https://www.pexels.com/${type}/${id}/` };
+}
+
 /** A key unique within one source (duplicate tracks in a playlist get `#2`, `#3` …). */
 export function uniqueItemKey(base, seen = new Set()) {
   let key = base;
@@ -88,12 +115,17 @@ export function uniqueItemKey(base, seen = new Set()) {
 }
 
 export function formatExtension(format) {
-  return format === 'video' ? 'mp4' : 'mp3';
+  if (format === 'video') return 'mp4';
+  if (format === 'image') return 'jpg';
+  return 'mp3';
 }
 
-/** Formats that can be downloaded for an item. Live streams have none. */
+/** Formats that can be downloaded for an item. Live streams have none, and Pexels photos only images. */
 export function formatsForItem(item) {
-  return !item || item.live ? [] : [...FORMATS];
+  if (!item || item.live) return [];
+  if (item.kind === 'image') return ['image'];
+  if (item.provider === 'pexels') return ['video'];
+  return [...YOUTUBE_FORMATS];
 }
 
 function trimUtf8(text, maxBytes) {

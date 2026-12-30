@@ -318,6 +318,19 @@ export function mount(container, ctx) {
           if (modes.length) properties.deviceMode = { ...properties.deviceMode, enum: modes };
           changed = true;
         }
+        // A screen input's display is picked from the engine's monitors, like a screen output's.
+        if (record?.kind === 'screen' && isObj(properties.display) && screens.length) {
+          const values = screens.map((_s, i) => i);
+          const labels = Object.fromEntries(
+            screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.input.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
+          );
+          if (Number.isInteger(record.display) && !values.includes(record.display)) {
+            values.push(record.display);
+            labels[record.display] = String(record.display + 1);
+          }
+          properties.display = { ...properties.display, enum: values, gddOptions: { labels } };
+          changed = true;
+        }
         // The media channels a media input can follow; the picker lists the channel records the Media extension
         // owns. It is built from the catalog and the `channel/media/*` watch, not from the record, so it exists
         // before the record's first watch delivery.
@@ -444,7 +457,8 @@ export function mount(container, ctx) {
     screens = list;
     screensSig = sig;
     const cur = selection.get();
-    if (!disposed && cur.kind === 'output' && !body.contains(document.activeElement)) renderSelection();
+    const screenInput = cur.kind === 'input' && ctx.kv.get(`playout/input/${cur.id}`)?.kind === 'screen';
+    if (!disposed && (cur.kind === 'output' || screenInput) && !body.contains(document.activeElement)) renderSelection();
   });
 
   const offSelection = selection.on(() => renderSelection());

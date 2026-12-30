@@ -90,6 +90,10 @@ pub struct ScreenInfo {
     /// Device pixels per point (2 on a Retina display).
     pub scale: f64,
     pub primary: bool,
+    /// The platform's own monitor index, where it differs from the ordered `index` (macOS: the NSScreen index
+    /// avfvideosrc's device-index counts, before ordering).
+    #[serde(rename = "captureIndex", skip_serializing_if = "Option::is_none")]
+    pub capture_index: Option<u32>,
 }
 
 /// Called by `main` on macOS just before it runs the event loop: from then on windows can be created.
@@ -239,6 +243,7 @@ mod macos {
                     scale: screen.backingScaleFactor(),
                     // AppKit's first screen is the one with the menu bar.
                     primary: i == 0,
+                    capture_index: Some(i as u32),
                 },
                 screen,
             ));
@@ -359,6 +364,7 @@ mod tests {
             height: 1080.0,
             scale: 1.0,
             primary,
+            capture_index: None,
         }
     }
 

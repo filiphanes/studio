@@ -43,6 +43,9 @@ export function sourceAspect(producer, { channel = () => null, input = () => nul
     if (mode) return mode.width / mode.height;
   }
   if (Number.isFinite(record.aspect) && record.aspect > 0) return record.aspect;
+  if (record.kind === 'screen' && Number.isInteger(record.regionWidth) && Number.isInteger(record.regionHeight) && record.regionWidth > 0 && record.regionHeight > 0) {
+    return record.regionWidth / record.regionHeight;
+  }
   if (record.kind === 'color') return 16 / 9;
   if (record.kind === 'page' || record.kind === 'text') return dimensions(record);
   if (record.kind === 'device') {

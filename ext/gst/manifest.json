@@ -198,6 +198,14 @@
         "gstreamer": {
           "type": "string"
         },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "darwin",
+            "win32",
+            "linux"
+          ]
+        },
         "gpu": {
           "type": "object",
           "properties": {
@@ -322,6 +330,10 @@
                   },
                   "primary": {
                     "type": "boolean"
+                  },
+                  "captureIndex": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 }
               }
@@ -335,6 +347,7 @@
       "required": [
         "version",
         "gstreamer",
+        "platform",
         "gpu",
         "browser",
         "elements",

@@ -225,7 +225,7 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
     const refused = problems.length;
-    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, live, hasAudio }));
+    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, live, hasAudio, platform }));
     for (const g of graphs) put(g.key, g.value);
     const t = inputTransport(record, live, at);
     if (t) {

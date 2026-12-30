@@ -1,0 +1,166 @@
+{
+  "id": "xtouch",
+  "name": "X-Touch",
+  "version": "0.1.0",
+  "description": "A Behringer X-Touch control surface over Ethernet (Xctl, UDP 10111): its motor faders, encoders and buttons are bound to values and commands, and its faders, scribble strips, button LEDs, LED rings and clock show the studio's state back. Bindings are records you edit in the panel or the Inspector; each control can drive a value in a range (or step a dial), toggle a value, or run a command, and changes made anywhere move the surface. Stays off until an operator enables it.",
+  "i18n": {
+    "sk": {
+      "name": "X-Touch",
+      "description": "Ovládací pult Behringer X-Touch cez Ethernet (Xctl, UDP 10111): motorické fadre, enkodéry a tlačidlá sú prepojené s hodnotami a príkazmi a fadre, displeje, LED tlačidiel, LED krúžky a hodiny pultu ukazujú stav štúdia. Prepojenia sú záznamy, ktoré upravíte v paneli alebo v Inspektore; každý ovládač môže meniť hodnotu v rozsahu (alebo krokom enkodéra), prepínať hodnotu alebo spúšťať príkaz, a zmena odkiaľkoľvek pohol pultom. Zostáva vypnuté, kým ho operátor nepovolí."
+    }
+  },
+  "author": "Studio",
+  "enabled": false,
+  "backend": "backend.js",
+  "config": {
+    "port": 10111
+  },
+  "contributes": {
+    "logic.learn": {
+      "in": {
+        "key": "xtouch/@in/**",
+        "except": [
+          "xtouch/@in/touch/**"
+        ]
+      }
+    }
+  },
+  "properties": {
+    "xtouch/bind/*": {
+      "type": "object",
+      "undo": true,
+      "titleKey": "schemas.bind",
+      "descriptionKey": "schemas.bind.description",
+      "required": [
+        "control"
+      ],
+      "properties": {
+        "control": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "x-ui": {
+            "suggest": "xtouch/@controls"
+          }
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 200,
+          "x-ui": {
+            "suggest": "xtouch/@commands"
+          }
+        },
+        "arg": {},
+        "value": {},
+        "min": {
+          "type": "number",
+          "default": 0
+        },
+        "max": {
+          "type": "number",
+          "default": 1
+        },
+        "digits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "default": 2
+        },
+        "step": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "bar",
+            "pan"
+          ],
+          "default": "auto"
+        },
+        "write": {
+          "type": "boolean",
+          "default": true
+        },
+        "show": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 7
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 6
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "off",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white"
+          ],
+          "default": "white"
+        },
+        "inverted": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "xtouch/status": {
+      "type": "object",
+      "readOnly": true,
+      "persist": false,
+      "titleKey": "schemas.status",
+      "descriptionKey": "schemas.status.description",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "listening",
+            "connected",
+            "error"
+          ]
+        },
+        "port": {
+          "type": "integer"
+        },
+        "address": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "port"
+      ]
+    }
+  },
+  "commands": {
+    "refresh": {
+      "idempotent": true
+    }
+  },
+  "events": {
+    "error": {},
+    "in": {
+      "key": "xtouch/@in/**",
+      "data": {
+        "descriptionKey": "events.in.description"
+      }
+    }
+  }
+}

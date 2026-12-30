@@ -717,7 +717,7 @@ export function mount(_el, ctx, library) {
   Optional: `view: 'rows'` (it has no pictures, so never cards), `empty` (the text of an empty folder), `tools`
   (`[{ icon, label, make?, run(anchor, path) }]`, header buttons; `make` ones stand in an empty folder too), `upload`
   (`{ label, hint?, accept?, run(files, path) }`: a button, and files dropped on the panel), `refresh(path)` (before the ⟳ button asks again) and, with
-  `onEnter`, `offer(query)` (the text of the button that does what Enter does).
+  `onEnter`, `offer(query)` (the text of the section's search button; the button asks only its library, Enter asks every `onEnter` library).
 - **`library.changed()`** asks again. **`library.redraw()`** draws the last answer once more: give `entries` as a function where a mark or a
   label can change without the list. Items keep their element by `id`, so do not worry about the focus, a menu that is open or a player.
 

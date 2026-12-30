@@ -15,6 +15,16 @@ use crate::kv;
 
 pub const STATUS_KEY: &str = "gst/status";
 
+/// The engine machine's platform in `process.platform` names, as playout templates choose platform-specific
+/// pipelines (encoders, screen capture) by it.
+pub const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "darwin"
+} else if cfg!(target_os = "windows") {
+    "win32"
+} else {
+    "linux"
+};
+
 /// The factories the playout graphs use, the WebRTC
 /// and RTSP paths and the channel mixer (`glvideomixer`). Each is reported in `elements`.
 const ELEMENTS: &[&str] = &[
@@ -56,6 +66,10 @@ const ELEMENTS: &[&str] = &[
     // A screen output (screen.rs): the picture through glimagesink, the sound to the default audio device.
     "glimagesink",
     "autoaudiosink",
+    // Screen and window capture inputs (playout "screen" kind): one source per platform.
+    "avfvideosrc",
+    "d3d11screencapturesrc",
+    "ximagesrc",
     // An AES67 input: RTP PCM audio over UDP, buffered by the RTP jitter buffer.
     "udpsrc",
     "rtpjitterbuffer",
@@ -196,6 +210,7 @@ pub fn engine_status(
         "display": display,
         "version": st.version,
         "gstreamer": st.gstreamer,
+        "platform": PLATFORM,
         "gpu": st.gpu.as_ref().map(|gpu| json!({
             "backend": gpu.backend,
             "adapter": gpu.adapter,

@@ -84,21 +84,27 @@ the state. Out-of-range numbers are clamped (the reply carries the value written
 
 ## Online
 
-Enter in the Library's search also searches YouTube, or opens a YouTube link that was pasted
-([library-online.js](library-online.js)). A result can be listened to in the operator's browser and downloaded as audio or video;
-from then on it is a file of the media library like any other. Nothing goes on air directly from the internet, and nothing is downloaded
-without a click. Commands and keys: [docs/reference/media.md](../../docs/reference/media.md).
+Enter in the Library's search also searches YouTube and Pexels, or opens a YouTube or Pexels link that was pasted.
+YouTube is the **Online** section ([library-online.js](library-online.js)); Pexels has its own **Pexels** section beside it
+([library-pexels.js](library-pexels.js)), with its own search button and results. A result can be previewed in the operator's
+browser and downloaded; from then on it is a file of the media library like any other. Nothing goes on air directly from the
+internet, and nothing is downloaded without a click. Commands and keys: [docs/reference/media.md](../../docs/reference/media.md).
 
-- **Tools.** Searches and links use `yt-dlp`, downloads `ffmpeg` too: on `PATH`, or `config.ytDlp` / `config.ffmpeg`,
-  `STUDIO_YTDLP` / `STUDIO_FFMPEG`. A missing tool is reported as `unsupported` before a job starts. Keep `yt-dlp` current for YouTube.
-- **Formats.** **Audio** is MP3 and **Video** is MP4; its button asks for the quality,
-  the most lines it may have (360p to 4K), and YouTube gives the best it has up to that.
-  Live streams can be listened to but not downloaded.
-- **Files.** Downloads land in `files/ograf/media/` as `Artist - Title.mp3|.mp4` (names made unique) through the hub's
-  `/files` API, so they replicate like any other media file. Keep Media and OGraf enabled.
-- **Commands.** `media.resolve { input }` and `media.search { query, limit? }` reply with what they found, to the one who asked: each
-  item has its `pageUrl`, and in `formats` the files the library has of it already, by the name a download gets.
-  `media.download { url, format, height? }` takes the `pageUrl` of an item, or any link to one video, and replies with the job id; the
-  progress is in `media/job/<id>`, cleared on restart. A video without `height` has at most `videoHeight` lines (720).
+- **Tools.** YouTube searches and links use `yt-dlp`, downloads `ffmpeg` too: on `PATH`, or `config.ytDlp` / `config.ffmpeg`,
+  `STUDIO_YTDLP` / `STUDIO_FFMPEG`. A missing tool is reported as `unsupported` before a job starts. Keep `yt-dlp` current for
+  YouTube. Pexels searches and links use the Pexels API: set `config.pexelsApiKey` or `STUDIO_PEXELS_API_KEY` (a free key from
+  pexels.com/api). Pexels downloads are direct HTTP and need neither tool. Without a key, YouTube results still show and the
+  Pexels section says why it failed; one provider failing does not hide the other's results.
+- **Formats.** YouTube: **Audio** is MP3 and **Video** is MP4; its button asks for the quality, the most lines it may have
+  (360p to 4K), and YouTube gives the best it has up to that. Live streams can be listened to but not downloaded. Pexels: a photo
+  downloads as its original JPG (**Image**), a video as the best MP4 up to the chosen quality.
+- **Files.** Downloads land in `files/ograf/media/` as `Artist - Title.mp3|.mp4` or `Photographer - Title.jpg` (names made unique)
+  through the hub's `/files` API, so they replicate like any other media file. Keep Media and OGraf enabled.
+- **Commands.** `media.resolve { input }` and `media.search { query, limit? }` (YouTube) or `media.searchPexels { query, limit? }`
+  (Pexels photos and videos, interleaved) reply with what they found, to the one who asked: each item has its `pageUrl`, and in
+  `formats` the files the library has of it already, by the name a download gets. `media.download { url, format, height? }` takes
+  the `pageUrl` of an item, or any link to one YouTube video, Pexels photo or Pexels video, and replies with the job id; the progress
+  is in `media/job/<id>`, cleared on restart. Formats are `audio` and `video` for YouTube, `video` for Pexels videos and `image` for
+  Pexels photos. A video without `height` has at most `videoHeight` lines (720).
 - **Limits.** Jobs run `maxConcurrent` at a time (1) and keep `maxJobs` (50); files are capped by `maxFileMb` (2048 MB). There
   is no authentication on the hub.

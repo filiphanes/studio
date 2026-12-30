@@ -61,7 +61,7 @@ Turn them on and off in the **Extensions** panel. Those marked "off" stay off un
 | [lyrics](ext/lyrics/README.md) | Songs from the show's library, output pages, a stage screen for the musicians, setlist import | on |
 | [bible](ext/bible/README.md) | Verses from the show's translations, with full-text search and paging | on |
 | [ograf](ext/ograf/README.md) | An EBU OGraf graphics server: layered renderer pages, the OGraf Server API | on |
-| [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library, playlists, and YouTube downloads for offline playout | on |
+| [media](ext/media/README.md) | Images, video and audio, in step on every screen; a library, playlists, and YouTube/Pexels downloads for offline playout | on |
 | [rundown](ext/rundown/README.md) | The show's cue list: a cue sets values and runs commands of any extension, by GO, by itself or at a planned time | on |
 | [recorder](ext/recorder/README.md) | A journal of every song, verse and scripture shown | on |
 | [logic](ext/logic/README.md) | Rules without code: values that follow others, and commands when conditions become true | on |
@@ -73,6 +73,7 @@ Turn them on and off in the **Extensions** panel. Those marked "off" stay off un
 | [audio](ext/audio/README.md) | Mixing desks, several at once: Behringer WING, X32 and X-Air, Midas M32 and M-Air, Allen & Heath SQ, or a mix of Playout | off |
 | [osc](ext/osc/README.md) | Open Sound Control in and out: QLab, TouchOSC and other control software | off |
 | [midi](ext/midi/README.md) | MIDI in and out: keyboards, pads, control surfaces, timecode | off |
+| [xtouch](ext/xtouch/README.md) | Behringer X-Touch over Ethernet (Xctl): faders, dials and buttons bound to values and commands, with motor faders, scribble strips, LEDs and rings | off |
 | [novastar](ext/novastar/README.md) | NovaStar LED processors (VX400, VX600, VX1000, …) over Ethernet or USB: arranging, wiring and testing the screen without SmartLCT | off |
 
 The **shell** extension holds the general panels: Inspector, All Channels, Clock, Commands, Extensions, Web, Tree (all state, down to a single value) and Bus Monitor.
@@ -81,7 +82,7 @@ The **shell** extension holds the general panels: Inspector, All Channels, Clock
 
 What is worth knowing before a show:
 
-- **Layouts belong to everyone.** Each has its own URL: `/td-desk` (Director), `/worship`, `/graphics`, `/audio`, `/playout-audio`, `/lighting`, `/engineering`. Renaming, reordering or closing something changes it on every station; Undo puts it back. The channel a panel shows is part of its layout too, so two operators on two channels need two layouts.
+- **Layouts belong to everyone.** Each has its own URL: `/td-desk` (Director), `/worship`, `/graphics`, `/audio`, `/playout-audio`, `/lighting`, `/engineering`, `/led`, `/xtouch`. Renaming, reordering or closing something changes it on every station; Undo puts it back. The channel a panel shows is part of its layout too, so two operators on two channels need two layouts.
 - **Factory layouts** come with their extension, the first time the show has it. A layout's context menu resets it to the factory one.
 - **Undo is for edits, not for the show.** Ctrl/Cmd+Z takes back what was edited in this browser tab: cues, fixtures, inputs, rules, layouts. It never touches a take, a fader or BLANK, nor what another station changed since, and what was made here and is in use since stays: a channel that plays, an input on a layer, a fixture in somebody's group. An edit of what is on air goes back on air at once, as it came. Up to 100 steps, gone when the page is reloaded. Songs (saved, added, renamed, deleted) and renamed or deleted media files are undone too; what is deleted is kept for a day, or less when the disk is nearly full. Uploaded media, OGraf presets and a loaded show file cannot be undone.
 - **The padlock and the language** (English, Slovak) are this station's own. So is the **selection**: clicking a source, layer or cue selects it for the layout, and the Inspector edits it.

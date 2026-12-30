@@ -16,7 +16,16 @@
  */
 import { mediaCarries, mediaItemKind, mediaKindOfFile } from '@studio/media-channel';
 import { filesRelative } from '@studio/node/files';
-import { element, props, RUNTIME_FACTORIES, SRT_DEFAULT_LATENCY, srtQueueTime } from '../pipelines.js';
+import {
+  element,
+  props,
+  RUNTIME_FACTORIES,
+  SCREEN_CAPTURE_FACTORIES,
+  SCREEN_CAPTURE_HINTS,
+  SRT_DEFAULT_LATENCY,
+  srtQueueTime,
+  statusPlatform,
+} from '../pipelines.js';
 import { parseDeviceMode } from '../source-aspect.js';
 import { isOwnAddress, srtModeOf, streamScheme } from '../stream-address.js';
 import { isObj } from '@studio/util';
@@ -28,8 +37,8 @@ const el = (factory, props) => (props && Object.keys(props).length ? { factory, 
 
 /**
  * A record that cannot become a primitive: `code` is one of the codes below, the message names the field.
- * `runtime` names the optional runtime the machine lacks (`ndi-runtime`, `decklink-runtime`, `text-runtime`)
- * when `code` is `unavailable`, so the status and the event can say which install is missing.
+ * `runtime` names the optional runtime the machine lacks (`ndi-runtime`, `decklink-runtime`, `text-runtime`,
+ * `screen-capture-runtime`) when `code` is `unavailable`, so the status and the event can say which install is missing.
  */
 export class GraphError extends Error {
   constructor(code, message, runtime) {
@@ -658,7 +667,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
 function requireFactories(status, factories, runtime, where, hint) {
   const missing = factories.filter((factory) => status?.elements?.[factory] !== true);
   if (!missing.length) return;
-  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'text-runtime': 'Pango text', 'screen-runtime': 'local window' }[runtime] ?? 'optional';
+  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'text-runtime': 'Pango text', 'screen-runtime': 'local window', 'screen-capture-runtime': 'screen capture' }[runtime] ?? 'optional';
   fail('unavailable', `${where}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed (no ${optional} runtime); install ${hint}, or disable this record`, runtime);
 }
 
@@ -722,15 +731,11 @@ export const ENCODERS = Object.freeze({
 });
 
 /**
- * The platform of the engine as `process.platform` names it. The engine runs on the hub's machine, as playout
- * does, so a caller passes its own `process.platform`; without one it is read from the GPU backend in
- * `gst/status` (metal → darwin, dx12 → win32, anything else → linux).
+ * The platform of the engine as `process.platform` names it: `gst/status#platform` when the engine reports it,
+ * else the older GPU-backend hint (metal → darwin, dx12 → win32, anything else → linux).
  */
 export function platformOf(status) {
-  const backend = status?.gpu?.backend;
-  if (backend === 'metal') return 'darwin';
-  if (backend === 'dx12') return 'win32';
-  return 'linux';
+  return statusPlatform(status);
 }
 
 /** Whether `gst/status` reports a factory installed: `elements[name]` true, or listed in `encoders.video|audio`. */
@@ -896,6 +901,9 @@ function fileTag(file) {
  * - `device`: the device's element with its props, from `devices` (`gst/devices`), by the record's `device` id.
  * - `decklink`: decklinkvideosrc (always, also for audio-only, drained to a fakesink) and decklinkaudiosrc on the
  *   same device; `stream` drops one branch. See `decklinkSettings`.
+ * - `screen`: a display or window of the engine's machine (`display`, `window`, `cursor`, `frameRate`, `region`):
+ *   `avfvideosrc capture-screen=true` on macOS, `d3d11screencapturesrc` on Windows (window-handle with WGC), or
+ *   `ximagesrc` on Linux/X11. Video only; the engine attaches silence for a layer's audio branch.
  * - `page`: a browser page (`pageUrl`, `width`, `height`, `frameRate`) through the engine's `pagesrc`, e.g. an
  *   OGraf renderer output, with its alpha and its sound (silence while it plays none).
  * - `media`: a media channel's file (`channel`), through `uridecodebin3`; the channel's `live` record also becomes
@@ -937,6 +945,112 @@ export function deviceModes(caps) {
     .map(([key]) => key);
 }
 
+/** A window handle as a decimal or 0x-hex id: a BigInt, so a 64-bit HWND survives. */
+function windowId(text, where, what) {
+  const value = String(text ?? '').trim();
+  const m = /^(?:0x([0-9a-f]+)|([0-9]+))$/i.exec(value);
+  if (!m) fail('invalid', `${whereAt(where)}${what} ${JSON.stringify(text)} is not a decimal or 0x hexadecimal window id`);
+  const id = BigInt(m[1] !== undefined ? `0x${m[1]}` : m[2]);
+  if (id <= 0n || id > 0xffffffffffffffffn) fail('invalid', `${whereAt(where)}${what} ${JSON.stringify(text)} is not a window id from 1 to 2^64-1`);
+  return id;
+}
+
+/**
+ * The settings of a screen or window capture input (`kind: "screen"`): `{ display, window, cursor, frameRate,
+ * region }`. `display` is the engine machine's monitor (0 by default); `window` names a window instead (a handle
+ * on Windows, an X11 id or title on Linux; macOS captures a display only); `region` is an optional
+ * `{ x, y, width, height }` crop of the display (0 width and height mean the whole display). A window and a
+ * region cannot be combined.
+ */
+export function screenInputSettings(record, where = '') {
+  const at = whereAt(where);
+  const r = isObj(record) ? record : {};
+  const display = r.display ?? 0;
+  if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
+  const cursor = r.cursor ?? true;
+  if (typeof cursor !== 'boolean') fail('invalid', `${at}cursor ${JSON.stringify(cursor)} is not true or false`);
+  let window = '';
+  if (r.window !== undefined && r.window !== null) {
+    if (typeof r.window !== 'string') fail('invalid', `${at}a screen input "window" is a string (a handle, id or title)`);
+    window = r.window.trim();
+    if (window.length > 200) fail('invalid', `${at}a screen input "window" is longer than 200 characters`);
+  }
+  const frameRate = r.frameRate ?? 60;
+  if (typeof frameRate !== 'number' || !Number.isFinite(frameRate) || frameRate < 1 || frameRate > 240) {
+    fail('invalid', `${at}frameRate ${JSON.stringify(frameRate)} is not a number from 1 to 240`);
+  }
+  const region = {};
+  for (const [name, field] of [['x', 'regionX'], ['y', 'regionY'], ['width', 'regionWidth'], ['height', 'regionHeight']]) {
+    const value = r[field] ?? 0;
+    if (!Number.isInteger(value) || value < 0 || value > 16384) fail('invalid', `${at}${field} ${JSON.stringify(value)} is not a whole number from 0 to 16384`);
+    region[name] = value;
+  }
+  const hasRegion = region.x > 0 || region.y > 0 || region.width > 0 || region.height > 0;
+  if (hasRegion) {
+    if (!(region.width > 0) || !(region.height > 0)) fail('invalid', `${at}a screen region needs regionWidth and regionHeight above 0`);
+    if (window) fail('invalid', `${at}a screen input captures a window or a region, not both: clear "window" or the region`);
+  }
+  return { display, window: window || null, cursor, frameRate, region: hasRegion ? region : null };
+}
+
+/** The screen/window capture source pipeline of the engine's platform. */
+function screenCapturePipeline(input, status, fallbackPlatform, where) {
+  const s = screenInputSettings(input, where);
+  const at = whereAt(where);
+  const platform =
+    status && Object.hasOwn(SCREEN_CAPTURE_FACTORIES, status.platform)
+      ? status.platform
+      : fallbackPlatform && Object.hasOwn(SCREEN_CAPTURE_FACTORIES, fallbackPlatform)
+        ? fallbackPlatform
+        : platformOf(status);
+  const factory = SCREEN_CAPTURE_FACTORIES[platform];
+  if (!factory) fail('unsupported', `${at}screen capture is not supported on platform ${JSON.stringify(platform)}`);
+  requireFactories(status, [factory], 'screen-capture-runtime', where, SCREEN_CAPTURE_HINTS[platform]);
+  const fps = element('capsfilter', { caps: `video/x-raw,framerate=${fraction(s.frameRate)}` });
+  if (platform === 'darwin') {
+    if (s.window) fail('unsupported', `${at}macOS screen capture captures a display, not one window; leave "window" empty and crop the display with region`);
+    const screens = Array.isArray(status?.display?.screens) ? status.display.screens.filter(isObj) : [];
+    const info = screens.find((screen) => screen.index === s.display) ?? screens[s.display];
+    const captureIndex = Number.isInteger(info?.captureIndex) ? info.captureIndex : s.display;
+    const values = { 'capture-screen': true, 'capture-screen-cursor': s.cursor, 'device-index': captureIndex };
+    if (s.region) {
+      Object.assign(values, {
+        'screen-crop-x': s.region.x,
+        'screen-crop-y': s.region.y,
+        'screen-crop-width': s.region.width,
+        'screen-crop-height': s.region.height,
+      });
+    }
+    return { pipeline: `${element('avfvideosrc', values)} ! ${fps}`, has_video: true, has_audio: false };
+  }
+  if (platform === 'win32') {
+    if (s.window) {
+      const handle = windowId(s.window, where, 'window handle');
+      return {
+        pipeline: `${element('d3d11screencapturesrc', { 'capture-api': 'wgc', 'window-handle': handle, 'show-cursor': s.cursor })} ! ${fps}`,
+        has_video: true,
+        has_audio: false,
+      };
+    }
+    const values = { 'monitor-index': s.display, 'show-cursor': s.cursor };
+    if (s.region) Object.assign(values, { 'crop-x': s.region.x, 'crop-y': s.region.y, 'crop-width': s.region.width, 'crop-height': s.region.height });
+    return { pipeline: `${element('d3d11screencapturesrc', values)} ! ${fps}`, has_video: true, has_audio: false };
+  }
+  // Linux: ximagesrc over X11 (XWayland included). It captures one X display or window, not one monitor.
+  if (s.display !== 0) fail('unsupported', `${at}ximagesrc captures the whole X display; leave display 0 and crop it with region`);
+  const values = { 'use-damage': false, 'show-pointer': s.cursor };
+  if (s.window) {
+    if (/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(s.window)) values.xid = windowId(s.window, where, 'window id');
+    else values.xname = s.window;
+  } else if (s.region) {
+    values.startx = s.region.x;
+    values.starty = s.region.y;
+    values.endx = s.region.x + s.region.width - 1;
+    values.endy = s.region.y + s.region.height - 1;
+  }
+  return { pipeline: `${element('ximagesrc', values)} ! ${fps}`, has_video: true, has_audio: false };
+}
+
 export function inputRecordProblem(record) {
   if (!isObj(record)) return null;
   try {
@@ -945,6 +1059,7 @@ export function inputRecordProblem(record) {
     } else if (record.kind === 'stream') streamSettings(record);
     else if (record.kind === 'aes67') aes67Settings(record);
     else if (record.kind === 'decklink') decklinkSettings(record, { where: 'decklink input' });
+    else if (record.kind === 'screen') screenInputSettings(record, 'screen input');
     else if (record.kind === 'page') pageUrl(record.pageUrl, 'http://localhost');
     else if (record.kind === 'media') {
       // The media channel the input follows; the file and the transport come from `media/<channel>/live`.
@@ -1164,6 +1279,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     if (s.stream === 'video') return { pipeline: video, has_video: true, has_audio: false };
     return { pipeline: `${video} ${audio}`, has_video: true, has_audio: true };
   }
+  if (input.kind === 'screen') return screenCapturePipeline(input, status, opts.platform, `input "${opts.id ?? ''}"`);
   if (input.kind === 'page') {
     const url = pageUrl(input.pageUrl, status?.httpUrl || opts.httpUrl);
     const width = Number.isInteger(input.width) ? input.width : 1920;

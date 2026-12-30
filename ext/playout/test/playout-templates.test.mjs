@@ -26,6 +26,7 @@ import {
   pageUrl,
   parseSrtUri,
   platformOf,
+  screenInputSettings,
   srtQueueTime,
   SRT_DEFAULT_LATENCY,
 } from '../server/templates.js';
@@ -227,6 +228,47 @@ test('an aes67 input is an audio producer receiving RTP PCM through the jitter b
   ]) assert.match(inputRecordProblem({ kind: 'aes67', ...bad }), why, JSON.stringify(bad));
 });
 
+test('screen capture inputs follow the engine platform: display, region, window and cursor', () => {
+  const status = (platform, elements, more = {}) => ({ ...MAC, platform, elements: { ...MAC.elements, ...elements }, ...more });
+  const mac = status('darwin', { avfvideosrc: true }, {
+    display: { available: true, screens: [{ index: 0, name: 'Built-in', x: 0, y: 0, width: 1512, height: 982, scale: 2, primary: true, captureIndex: 1 }] },
+  });
+  const screen = (input, st = mac) => inputProducer('desk', { kind: 'screen', ...input }, st, [], OPTS)[0].value;
+  const whole = screen({ display: 0, cursor: false, frameRate: 30 });
+  assert.equal(whole.pipeline, 'avfvideosrc capture-screen=true capture-screen-cursor=false device-index=1 ! capsfilter caps="video/x-raw,framerate=30/1"');
+  assert.equal(whole.has_video, true);
+  assert.equal(whole.has_audio, false);
+  assert.match(screen({ display: 0, cursor: true, regionX: 10, regionY: 20, regionWidth: 400, regionHeight: 300 }).pipeline, /screen-crop-x=10 screen-crop-y=20 screen-crop-width=400 screen-crop-height=300/);
+  throwsCode(() => screen({ window: '1' }), 'unsupported');
+  assert.throws(
+    () => screen({}, { ...mac, elements: { ...MAC.elements, avfvideosrc: false } }),
+    (err) => err instanceof GraphError && err.code === 'unavailable' && err.runtime === 'screen-capture-runtime',
+  );
+
+  const win = status('win32', { d3d11screencapturesrc: true });
+  assert.equal(screen({ display: 1, cursor: true, frameRate: 60 }, win).pipeline, 'd3d11screencapturesrc monitor-index=1 show-cursor=true ! capsfilter caps="video/x-raw,framerate=60/1"');
+  assert.match(screen({ display: 0, regionX: 5, regionY: 6, regionWidth: 300, regionHeight: 200 }, win).pipeline, /crop-x=5 crop-y=6 crop-width=300 crop-height=200/);
+  assert.equal(screen({ window: '0x1A2B', cursor: false, frameRate: 60 }, win).pipeline, 'd3d11screencapturesrc capture-api="wgc" window-handle=6699 show-cursor=false ! capsfilter caps="video/x-raw,framerate=60/1"');
+
+  const linux = status('linux', { ximagesrc: true });
+  assert.equal(screen({ display: 0, cursor: true, frameRate: 60 }, linux).pipeline, 'ximagesrc use-damage=false show-pointer=true ! capsfilter caps="video/x-raw,framerate=60/1"');
+  assert.match(screen({ display: 0, regionX: 10, regionY: 20, regionWidth: 300, regionHeight: 200 }, linux).pipeline, /startx=10 starty=20 endx=309 endy=219/);
+  assert.match(screen({ window: '1234' }, linux).pipeline, /^ximagesrc use-damage=false show-pointer=true xid=1234 /);
+  assert.match(screen({ window: 'Browser window' }, linux).pipeline, /xname="Browser window"/);
+  throwsCode(() => screen({ display: 1 }, linux), 'unsupported');
+  throwsCode(() => screen({ window: '0x0' }, win), 'invalid');
+  throwsCode(() => screen({ window: 'nope' }, win), 'invalid');
+
+  assert.deepEqual(screenInputSettings({ kind: 'screen' }), { display: 0, window: null, cursor: true, frameRate: 60, region: null });
+  assert.equal(inputRecordProblem({ kind: 'screen', display: 0, cursor: true, regionX: 0, regionY: 0, regionWidth: 0, regionHeight: 0 }), null);
+  assert.match(inputRecordProblem({ kind: 'screen', display: -1 }), /display/);
+  assert.match(inputRecordProblem({ kind: 'screen', cursor: 'yes' }), /cursor/);
+  assert.match(inputRecordProblem({ kind: 'screen', frameRate: 0 }), /frameRate/);
+  assert.match(inputRecordProblem({ kind: 'screen', regionWidth: 10 }), /regionHeight/);
+  assert.match(inputRecordProblem({ kind: 'screen', window: 'x', regionWidth: 10, regionHeight: 10 }), /not both/);
+  assert.match(inputRecordProblem({ kind: 'screen', regionX: -1 }), /regionX/);
+});
+
 test('ndi and decklink producers keep their stream modes and refuse a missing runtime', () => {
   const FULL = { ...MAC, elements: { ...MAC.elements, ndisrc: true, ndisrcdemux: true, ndisink: true, ndisinkcombiner: true, decklinkvideosrc: true, decklinkaudiosrc: true, decklinkvideosink: true, decklinkaudiosink: true } };
   const ndi = inputProducer('cam', { kind: 'stream', uri: 'ndi://HOST (Camera)', bandwidth: 100 }, FULL, [], OPTS)[0].value;
@@ -242,9 +284,13 @@ test('ndi and decklink producers keep their stream modes and refuse a missing ru
 });
 
 test('what a node can run is what its engine reports: the add menus mark a kind whose runtime is missing', () => {
-  const FULL = { elements: { ndisrc: true, ndisrcdemux: true, ndisink: true, decklinkvideosrc: true, decklinkvideosink: true, textrender: true, glimagesink: true, udpsrc: true, rtpjitterbuffer: true, rtpL16depay: true, rtpL24depay: true } };
+  const FULL = { platform: 'darwin', elements: { avfvideosrc: true, d3d11screencapturesrc: true, ximagesrc: true, ndisrc: true, ndisrcdemux: true, ndisink: true, decklinkvideosrc: true, decklinkvideosink: true, textrender: true, glimagesink: true, udpsrc: true, rtpjitterbuffer: true, rtpL16depay: true, rtpL24depay: true } };
   for (const side of ['input', 'output']) for (const kind of ['ndi', 'decklink', 'text', 'screen', 'srt']) assert.deepEqual(missingFactories(FULL, side, kind), []);
   assert.deepEqual(missingFactories(FULL, 'input', 'aes67'), []);
+  assert.deepEqual(missingFactories({ ...FULL, platform: 'linux' }, 'input', 'screen'), []);
+  assert.deepEqual(missingFactories({ ...FULL, platform: 'linux', elements: { ...FULL.elements, ximagesrc: false } }, 'input', 'screen'), ['ximagesrc']);
+  assert.deepEqual(missingFactories({ ...FULL, platform: 'win32', elements: { ...FULL.elements, d3d11screencapturesrc: false } }, 'input', 'screen'), ['d3d11screencapturesrc']);
+  assert.deepEqual(missingFactories({ ...FULL, platform: 'darwin', elements: { ...FULL.elements, avfvideosrc: false } }, 'input', 'screen'), ['avfvideosrc']);
   const bare = { elements: { textrender: true, ndisrc: false, udpsrc: true } };
   assert.deepEqual(missingFactories(bare, 'input', 'ndi'), ['ndisrc', 'ndisrcdemux']);
   assert.deepEqual(missingFactories(bare, 'input', 'aes67'), ['rtpjitterbuffer', 'rtpL16depay', 'rtpL24depay']);
@@ -417,6 +463,9 @@ test('the address of a stream output chooses the protocol, who calls, and the fi
 });
 
 test('the encoder preference follows the platform and the software GPU', () => {
+  assert.equal(platformOf({ platform: 'win32', elements: {} }), 'win32');
+  assert.equal(platformOf({ platform: 'linux', elements: {} }), 'linux');
+  assert.equal(platformOf({ platform: 'darwin', elements: {} }), 'darwin');
   assert.equal(chooseEncoder('h264', MAC, platformOf(MAC)).factory, 'vtenc_h264_hw');
   assert.equal(chooseEncoder('h264', { ...MAC, elements: { vtenc_h264_hw: true }, encoders: { video: [], audio: [] } }).factory, 'vtenc_h264_hw');
   const software = { gpu: { software: true }, elements: { x264enc: true, vtenc_h264_hw: true }, encoders: { video: [], audio: [] } };

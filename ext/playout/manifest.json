@@ -1496,6 +1496,7 @@
             "stream",
             "aes67",
             "device",
+            "screen",
             "decklink",
             "page",
             "media",
@@ -1508,6 +1509,7 @@
               "stream": "kind.stream",
               "aes67": "kind.aes67",
               "device": "kind.device",
+              "screen": "kind.screen",
               "decklink": "kind.decklink",
               "page": "kind.page",
               "media": "kind.media",
@@ -1836,6 +1838,78 @@
             }
           }
         },
+        "display": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "window": {
+          "type": "string",
+          "maxLength": 200,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "cursor": {
+          "type": "boolean",
+          "default": true,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "regionX": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384,
+          "default": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "regionY": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384,
+          "default": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "regionWidth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384,
+          "default": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
+        "regionHeight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384,
+          "default": 0,
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "screen"
+            }
+          }
+        },
         "pageUrl": {
           "type": "string",
           "x-ui": {
@@ -1885,7 +1959,8 @@
             "visibleWhen": {
               "kind": [
                 "page",
-                "text"
+                "text",
+                "screen"
               ]
             }
           }
@@ -1964,6 +2039,7 @@
               "kind": [
                 "stream",
                 "device",
+                "screen",
                 "decklink",
                 "custom"
               ]

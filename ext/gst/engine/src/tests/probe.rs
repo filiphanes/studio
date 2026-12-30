@@ -25,6 +25,20 @@ fn the_aes67_elements_are_listed() {
     }
 }
 
+#[test]
+fn the_screen_capture_elements_are_listed() {
+    for name in ["avfvideosrc", "d3d11screencapturesrc", "ximagesrc"] {
+        assert!(ELEMENTS.contains(&name), "{name} is not probed");
+    }
+}
+
+#[test]
+fn the_status_names_the_platform() {
+    let status = engine_status(&statics(None), None, &serde_json::Value::Null);
+    assert_eq!(status["platform"], PLATFORM);
+    assert!(matches!(PLATFORM, "darwin" | "win32" | "linux"));
+}
+
 /// The twelve `stromdsp-*` factories are in the probe list, so `gst/status#elements`
 /// reports them.
 #[test]

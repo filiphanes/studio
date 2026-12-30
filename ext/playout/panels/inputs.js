@@ -18,7 +18,7 @@ import { byOrder, engineBanner, kindLabel, inputStateLabel, numberedName, remove
 import { isObj } from '@studio/util';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
-const INPUT_KINDS = ['color', 'text', 'stream', 'aes67', 'device', 'decklink', 'custom'];
+const INPUT_KINDS = ['color', 'text', 'stream', 'aes67', 'device', 'screen', 'decklink', 'custom'];
 
 const CSS = `
 .pi { position:relative; }

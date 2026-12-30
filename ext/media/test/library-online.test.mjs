@@ -46,6 +46,8 @@ test('library: Enter searches the web, and a download is a media file', { timeou
   assert.equal(await page.eval(names), '');
   await page.key('Enter');
   await sees(`${names} === 'Test Song,Live Now,Broken Song'`, 'the results');
+  await sees(`document.querySelector('[data-source="media/pexels"] .sc-banner')?.textContent.includes('Pexels API key is not set')`, 'why Pexels was skipped');
+  assert.doesNotMatch(await page.eval(`document.querySelector('[data-source="media/online"]')?.textContent ?? ''`), /Pexels API key/, 'the sections are apart');
   const acts = (key) => page.eval(`[...${row(key)}.querySelectorAll('.lib-act')].map((b) => b.dataset.act).join()`);
   assert.deepEqual([await acts(SONG), await acts(LIVE)], ['listen,audio,video', 'listen'], 'no + without a file, and no download of a live stream');
   assert.equal(await page.eval(`${row(SONG)}.querySelector('.lib-sub').textContent`), 'Test Channel · 2:05');
@@ -123,8 +125,8 @@ test('library: Enter searches the web, and a download is a media file', { timeou
   await sees(`${names} === 'Resolved Video'`, 'the video of the link');
   await type('https://example.com/x');
   await page.key('Enter');
-  await sees(`document.querySelector('[data-source="media/online"] .sc-banner')?.textContent.includes('only YouTube')`, 'the refusal');
-  assert.doesNotMatch(await page.eval(`document.querySelector('.toasts')?.textContent ?? ''`), /only YouTube/, 'said once, in its place');
+  await sees(`document.querySelector('[data-source="media/online"] .sc-banner')?.textContent.includes('only YouTube and Pexels')`, 'the refusal');
+  assert.doesNotMatch(await page.eval(`document.querySelector('.toasts')?.textContent ?? ''`), /only YouTube and Pexels/, 'said once, in its place');
   assert.deepEqual(page.errors(), []);
 });
 

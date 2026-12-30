@@ -55,14 +55,42 @@ export const RUNTIME_FACTORIES = Object.freeze({
   output: Object.freeze({ ndi: ['ndisink'], decklink: ['decklinkvideosink'], screen: ['glimagesink'] }),
 });
 
+/** The screen/window capture source of each platform (`process.platform` names), for playout's `screen` input. */
+export const SCREEN_CAPTURE_FACTORIES = Object.freeze({ darwin: 'avfvideosrc', win32: 'd3d11screencapturesrc', linux: 'ximagesrc' });
+
+/** What to install when a platform's screen capture factory is missing. */
+export const SCREEN_CAPTURE_HINTS = Object.freeze({
+  darwin: 'GStreamer’s AVFoundation plugin (gst-plugins-bad: avfvideosrc)',
+  win32: 'GStreamer’s D3D11 plugin (gst-plugins-bad: d3d11screencapturesrc)',
+  linux: 'GStreamer’s X11 capture plugin (gst-plugins-good: ximagesrc) and an X11 display (DISPLAY)',
+});
+
+/**
+ * The platform of the engine as `process.platform` names it: `gst/status#platform` from an engine that reports it,
+ * else the older GPU-backend hint (`metal` → darwin, `dx12` → win32, anything else → linux).
+ */
+export function statusPlatform(status) {
+  const platform = status?.platform;
+  if (platform === 'darwin' || platform === 'win32' || platform === 'linux') return platform;
+  const backend = status?.gpu?.backend;
+  if (backend === 'metal') return 'darwin';
+  if (backend === 'dx12') return 'win32';
+  return 'linux';
+}
+
 /**
  * The factories of `kind` (on `side`, `input` or `output`) the engine status reports missing. Empty while there
- * is no status or it lists no elements: an engine that has not reported is not judged.
+ * is no status or it lists no elements: an engine that has not reported is not judged. A screen capture input
+ * needs the one source of the engine's platform.
  */
 export function missingFactories(status, side, kind) {
   const elements = status?.elements;
   if (!elements || typeof elements !== 'object') return [];
-  return (RUNTIME_FACTORIES[side]?.[kind] ?? []).filter((factory) => elements[factory] !== true);
+  const factories =
+    side === 'input' && kind === 'screen'
+      ? [SCREEN_CAPTURE_FACTORIES[statusPlatform(status)]].filter(Boolean)
+      : (RUNTIME_FACTORIES[side]?.[kind] ?? []);
+  return factories.filter((factory) => elements[factory] !== true);
 }
 
 // ── drafts ──────────────────────────────────────────────────────────────────────────────────────────

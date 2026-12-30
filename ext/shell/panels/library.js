@@ -71,7 +71,7 @@ export function mount(el, ctx) {
   let at = { source: saved.source ?? null, path: saved.path ?? '' };
   let rows = saved.rows === true;
   let query = '';
-  let asked = ''; // the search that Enter sent to the web
+  const asked = new Map(); // web source key → the search it was asked for
   let disposed = false;
 
   const sources = new Map(); // `<extension>/<id>` → { key, rev, title, icon, order, onEnter, api, error, dispose }
@@ -132,10 +132,11 @@ export function mount(el, ctx) {
     if (!source.api) return; // it is asked once it is here
     if (!query) return void ask(g, () => source.api.list(at.path));
     if (source.onEnter) {
-      if (asked === query && ready(g) && !g.answer.error && !g.answer.offer) return; // once for each search
+      const wasAsked = asked.get(source.key) === query;
+      if (wasAsked && ready(g) && !g.answer.error && !g.answer.offer) return; // once for each search
       g.run++; // what it was asked before is over
-      answered(g, { entries: [], ...(asked === query ? { busy: true } : { offer: source.api.offer(query) }) });
-      if (asked !== query) return;
+      answered(g, { entries: [], ...(wasAsked ? { busy: true } : { offer: source.api.offer(query) }) });
+      if (!wasAsked) return;
     }
     ask(g, () => source.api.search(query));
   }
@@ -311,7 +312,7 @@ export function mount(el, ctx) {
       const text = isOff(answer.error) ? t('common.backendDown') : answer.error.message;
       says.push(['error', text, Banner({ level: 'err' }, h('span', {}, text), Btn({ label: t('library.retry'), size: 'sm', onClick: () => load(g.source) }))]);
     } else if (answer.busy) says.push(['busy', '', Empty(t('library.searching'))]);
-    else if (answer.offer) says.push(['offer', answer.offer, Btn({ class: 'lib-offer', icon: g.source.icon, label: answer.offer, onClick: askWeb })]);
+    else if (answer.offer) says.push(['offer', answer.offer, Btn({ class: 'lib-offer', icon: g.source.icon, label: answer.offer, onClick: () => askSource(g.source) })]);
     else if (answer.note) says.push(['note', answer.note, Empty(answer.note)]);
     const said = JSON.stringify(says.map(([kind, text]) => [kind, text]));
     if (g.saying !== said) {
@@ -690,7 +691,7 @@ export function mount(el, ctx) {
       const before = query;
       query = text.trim();
       if (query === before) return;
-      asked = '';
+      asked.clear();
       drawPath();
       scrollTo = query ? 0 : (places.get(placeOf()) ?? 0);
       if (!before) places.set(placeOf(), scroll.scrollTop);
@@ -706,16 +707,26 @@ export function mount(el, ctx) {
     if (first.entry.folder === undefined) select(first, { soon: true });
   });
   function clearSearch() {
-    query = asked = sought = '';
+    query = sought = '';
+    asked.clear();
     search.el.value = '';
     searchSoon.cancel();
   }
+  /** One web library's button: ask it alone, once for each search. */
+  function askSource(source) {
+    if (!query || !source || asked.get(source.key) === query) return;
+    asked.set(source.key, query);
+    if (sought !== query) return seek();
+    load(source);
+  }
   /** Enter: the libraries on the web are asked too, once for each search. */
   function askWeb() {
-    if (!query || asked === query) return;
-    asked = query;
+    if (!query) return;
+    const pending = wanted().filter((source) => source.onEnter && asked.get(source.key) !== query);
+    if (!pending.length) return;
+    for (const source of pending) asked.set(source.key, query);
     if (sought !== query) return seek();
-    for (const source of wanted()) if (source.onEnter) load(source);
+    for (const source of pending) load(source);
   }
 
   const viewBtn = ctx.header.addToggle({

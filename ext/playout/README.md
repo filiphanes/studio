@@ -36,8 +36,8 @@ the panels. Several nodes for one channel (1+1) are [not built](../../docs/MESH.
 
 - **Input** `playout/input/<i>`: a live source opened once and shared by every channel. Its `kind` is a network
   `stream` ([Streams](#streams)), `aes67` ([AES67](#aes67)), `decklink` ([DeckLink](#decklink)), a capture `device`,
-  or a `page`, `media`, `color`, `text` or `custom` one ([Other inputs](#other-inputs)). `audio` is its gain (dB, at
-  most +24) and its delay (ms).
+  a `screen` capture of a display or window, or a `page`, `media`, `color`, `text` or `custom` one
+  ([Other inputs](#other-inputs)). `audio` is its gain (dB, at most +24) and its delay (ms).
   - It runs while a layer references it, while a WHEP viewer watches `input/<i>`, while lights take their colors from it
     ([Colors for lights](#colors-for-lights)), while its record says `always`, and all the time when it waits for a
     sender (an SRT listener).
@@ -52,8 +52,9 @@ the panels. Several nodes for one channel (1+1) are [not built](../../docs/MESH.
 - **Status** `playout/input/<i>/status`, `playout/<c>/output/<o>/status`: derived from the record and its graph's
   `gst/*/status`. It is `connecting` or `starting` until the engine reports, then `live`, `idle` (a media input with
   nothing to play), `retry` or `error`, or `unavailable` with the `code` of the missing runtime (`ndi-runtime`,
-  `decklink-runtime`, `text-runtime`, `screen-runtime`, `window-server`). A change to a failure or back is the event
-  `event/playout/input` (`lost`, `back`) or `event/playout/output` (`retrying`, `failed`, `connected`). An input that is
+  `decklink-runtime`, `text-runtime`, `screen-runtime`, `screen-capture-runtime`, `window-server`). A change to a
+  failure or back is the event `event/playout/input` (`lost`, `back`) or `event/playout/output` (`retrying`, `failed`,
+  `connected`). An input that is
   not in use and an output that is off have no status. The panels read the engine itself from the agents'
   `ext/gst/<agent>` records (the most alive one) and from `gst/status`.
 
@@ -399,6 +400,25 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
 
 ## Other inputs
 
+- **Screen** (`kind: "screen"`): captures a display of the engine's machine or, where the platform's GStreamer source
+  supports it, one window. It is video only (a layer gets silence).
+  - `display` picks the monitor by the engine's `gst/status#display.screens` order (0 is the first). On macOS the
+    engine maps it to the NSScreen index `avfvideosrc` takes (`captureIndex`); on Windows it is
+    `d3d11screencapturesrc`'s `monitor-index`. Linux/X11 captures the whole X display, so leave `display` 0 and crop
+    it with the region.
+  - `window` captures one window instead of a display: a window handle (HWND, decimal or `0x` hex) on Windows
+    (`d3d11screencapturesrc capture-api=wgc window-handle=…`), or an X11 window id or title on Linux (`ximagesrc
+    xid=…`/`xname=…`). macOS's `avfvideosrc` captures a display only: `window` there fails with `unsupported`, so
+    capture the display and crop it with the region. A window and a region cannot be combined.
+  - `regionX`, `regionY`, `regionWidth`, `regionHeight` crop the display; 0 width and height mean the whole display.
+    Coordinates are screen pixels, which are points on a Retina macOS display (as `gst/status#display.screens`
+    reports them).
+  - `cursor` draws the pointer (true by default); `frameRate` sets the capture rate (60 by default).
+  - The sources are `avfvideosrc capture-screen=true` on macOS, `d3d11screencapturesrc` on Windows and `ximagesrc`
+    on Linux/X11. A missing source is `unavailable` with `code: "screen-capture-runtime"`; the engine reports the
+    three factories in `gst/status#elements` and its platform in `gst/status#platform`. macOS asks for Screen
+    Recording permission the first time the engine captures (System Settings → Privacy & Security → Screen
+    Recording). Wayland's portal/PipeWire path is not built: use an X11 session or XWayland (`DISPLAY`).
 - **Page** (`kind: "page"`, `pageUrl`, and a `width`, `height` and `frameRate` for its viewport). The engine runs it
   through `pagesrc`, the same page source as a page producer, with the page's alpha and its sound
   ([ext/gst](../gst/README.md), "Web pages"). It needs `gst-page` installed once per engine machine; without

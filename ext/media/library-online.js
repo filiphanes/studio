@@ -1,26 +1,30 @@
 /**
- * YouTube in the Library's search (`"contributes": { "shell.library": … }`, `onEnter`): Enter searches it, or opens a
- * link that was pasted. What it finds is this panel's own; nobody else sees it.
+ * YouTube and Pexels in the Library's search (`"contributes": { "shell.library": … }`, `onEnter`): Enter searches them,
+ * or opens a link that was pasted. Each is its own section (`library-online.js` for YouTube, `library-pexels.js` for
+ * Pexels); what it finds is this panel's own and nobody else sees it.
  *
- * A result can be listened to here in the browser, and downloaded as audio or video into the media library, where it is a file
- * like any other (library-media.js) and plays without the internet. Once it is there, its button takes it on a media channel,
- * and it can be added to the Rundown.
+ * A result can be previewed here in the browser, and downloaded as audio, video or an image into the media library, where it is
+ * a file like any other (library-media.js) and plays without the internet. Once it is there, its button takes it on a media
+ * channel, and it can be added to the Rundown.
  */
-import { JOB_PREFIX, VIDEO_HEIGHTS, formatDuration, formatsForItem, isUrlLike } from './online.js';
+import { JOB_PREFIX, VIDEO_HEIGHTS, formatDuration, formatsForItem, isUrlLike, parsePexelsInput, parseYouTubeInput } from './online.js';
 import { mediaChannels, urlName } from './library-media.js';
 import { mediaKindOfFile, mediaTitle } from '@studio/media-channel';
 
 const TIMEOUT = 60_000; // a long playlist takes its time
-const FORMAT_ICONS = { audio: 'music', video: 'camera' };
+const FORMAT_ICONS = { audio: 'music', video: 'camera', image: 'media' };
 const CSS = `
 .on-thumb { position:relative; display:grid; place-items:center; width:100%; height:100%; color:var(--text-faint); }
 .on-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
 .on-player { display:block; box-sizing:border-box; width:100%; border:0; }
-iframe.on-player { max-width:480px; aspect-ratio:16/9; }
+iframe.on-player, video.on-player { max-width:480px; aspect-ratio:16/9; }
+video.on-player { background:#000; }
+img.on-player { width:auto; max-width:min(480px,100%); max-height:480px; }
 `;
 
-export function mount(_el, ctx, library) {
+function mountOnline(_el, ctx, library, service) {
   const { t } = ctx;
+  const pexelsSection = service === 'pexels';
   const { h, iconEl } = ctx.ui;
   ctx.ui.injectCss('media-online', CSS);
   const channels = mediaChannels(ctx, () => library.redraw());
@@ -35,8 +39,9 @@ export function mount(_el, ctx, library) {
     return job?.status === 'done' && job.file ? job.file : (item.formats[format]?.file ?? null);
   };
 
+  const isPexels = (item) => item.provider === 'pexels' || String(item.key ?? '').startsWith('pexels:');
   function picture(item) {
-    const box = h('div', { class: 'on-thumb' }, iconEl('play', { size: 16 }));
+    const box = h('div', { class: 'on-thumb' }, iconEl(item.kind === 'image' ? 'media' : 'play', { size: 16 }));
     if (item.thumbnail) {
       const img = h('img', { src: item.thumbnail, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' });
       img.addEventListener('error', () => img.remove());
@@ -45,6 +50,20 @@ export function mount(_el, ctx, library) {
     return box;
   }
   function player(item) {
+    if (isPexels(item)) {
+      if (item.kind === 'image') {
+        return h('img', { class: 'on-player', title: item.title, alt: item.title, src: item.preview || item.thumbnail, draggable: 'false' });
+      }
+      return h('video', {
+        class: 'on-player',
+        title: item.title,
+        src: item.preview,
+        poster: item.thumbnail || undefined,
+        controls: true,
+        autoplay: true,
+        playsinline: true,
+      });
+    }
     return h('iframe', {
       class: 'on-player',
       title: item.title,
@@ -53,7 +72,7 @@ export function mount(_el, ctx, library) {
       src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.id)}?autoplay=1&rel=0`,
     });
   }
-  function listen(item) {
+  function togglePreview(item) {
     playing = playing?.key === item.key ? null : { key: item.key, el: player(item) };
     library.redraw();
   }
@@ -85,9 +104,11 @@ export function mount(_el, ctx, library) {
   }
 
   const Result = (item) => {
+    const pexels = isPexels(item);
     const formats = formatsForItem(item);
     const file = [...formats].reverse().map((format) => fileOf(item, format)).find(Boolean); // the video before the sound
     const on = playing?.key === item.key;
+    const previewable = !pexels || Boolean(item.preview);
     return {
       id: item.key,
       title: item.title,
@@ -96,7 +117,13 @@ export function mount(_el, ctx, library) {
       thumbKey: item.thumbnail,
       fault: [...new Set(formats.map((format) => jobOf(item, format)).filter((job) => job?.status === 'error').map((job) => job.error))].join(' · '),
       actions: [
-        { id: 'listen', icon: on ? 'stop' : 'headphones', title: t(on ? 'online.stop' : 'online.listen'), active: on, run: () => listen(item) },
+        ...(previewable
+          ? [
+              pexels
+                ? { id: 'preview', icon: on ? 'stop' : 'preview', title: t(on ? 'online.stop' : 'online.preview'), active: on, run: () => togglePreview(item) }
+                : { id: 'listen', icon: on ? 'stop' : 'headphones', title: t(on ? 'online.stop' : 'online.listen'), active: on, run: () => togglePreview(item) },
+            ]
+          : []),
         ...formats.map((format) => formatButton(item, format)),
       ],
       below: on ? playing.el : null,
@@ -110,16 +137,38 @@ export function mount(_el, ctx, library) {
   };
 
   library.provide({
-    offer: (query) => (isUrlLike(query) ? t('online.open') : t('online.search', { query })),
+    offer: (query) => (isUrlLike(query) ? t('online.open') : t(pexelsSection ? 'online.searchPexels' : 'online.search', { query })),
     async search(query) {
       playing = null; // its row is gone
       const link = isUrlLike(query);
-      const source = await ctx.commands.request(link ? 'media.resolve' : 'media.search', link ? { input: query } : { query }, { timeout: TIMEOUT });
+      if (link) {
+        const own = pexelsSection ? parsePexelsInput(query) : parseYouTubeInput(query);
+        if (!own) {
+          // The other section opens links of its service; an unknown link is refused once, in Online.
+          const other = pexelsSection ? parseYouTubeInput(query) : parsePexelsInput(query);
+          if (pexelsSection || other) return { entries: [], note: '' };
+        }
+        const source = await ctx.commands.request('media.resolve', { input: query }, { timeout: TIMEOUT });
+        return {
+          title: source.kind === 'playlist' ? [source.title, source.subtitle].filter(Boolean).join(' · ') : null,
+          note: source.items.length ? '' : t('online.noItems'),
+          entries: () => source.items.map(Result),
+        };
+      }
+      const source = await ctx.commands.request(pexelsSection ? 'media.searchPexels' : 'media.search', { query }, { timeout: TIMEOUT });
       return {
-        title: source.kind === 'playlist' ? [source.title, source.subtitle].filter(Boolean).join(' · ') : null,
+        title: null,
         note: source.items.length ? '' : t('online.noItems'),
         entries: () => source.items.map(Result),
       };
     },
   });
+}
+
+export function mount(el, ctx, library) {
+  return mountOnline(el, ctx, library, 'youtube');
+}
+
+export function mountPexels(el, ctx, library) {
+  return mountOnline(el, ctx, library, 'pexels');
 }

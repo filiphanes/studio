@@ -57,7 +57,10 @@ hub passes to every backend (`STUDIO_ZENOH_URL` and the rest), `gst-host` fails 
 
 **NDI and DeckLink** are optional and not bundled. `probe.rs` reports their eight factories in `gst/status#elements`, and
 playout marks a record that needs a missing one `unavailable`, with an `event/playout/error` (`ndi-runtime`,
-`decklink-runtime`).
+`decklink-runtime`). The same table reports the platform's screen capture source: `avfvideosrc` (macOS),
+`d3d11screencapturesrc` (Windows) or `ximagesrc` (Linux/X11); playout marks a screen input whose source is missing
+`unavailable` with `code: "screen-capture-runtime"`. `gst/status#platform` names the engine machine's platform
+(`darwin`, `win32` or `linux`).
 
 | Runtime | Factories | Install |
 | --- | --- | --- |
@@ -82,8 +85,9 @@ its agent's rank, 100 when unset): one that finds the name held stays inert unti
 first one goes (why: docs/MESH.md "Controller leadership"), and of two that start together, the lower rank, then the lower
 zid, runs.
 
-`gst/status` says what a node can do: its capabilities, GPU, clock, and `httpUrl`, its agent's address on this machine
-(`STUDIO_HTTP_URL`), which a controller resolves relative page URLs against. `gst/devices` lists its capture devices.
+`gst/status` says what a node can do: its capabilities, platform, GPU, clock, and `httpUrl`, its agent's address on this
+machine (`STUDIO_HTTP_URL`), which a controller resolves relative page URLs against. `gst/devices` lists its capture
+devices.
 The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all four namespaces is
 in the engine.
 
@@ -455,9 +459,10 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
   queue holds two frames, so a slow display drops pictures instead of falling behind. With audio both sinks are
   synced for lip-sync ([Delay](#delay)).
 - **Status.** `gst/status#display` is `{ available, placement, screens: [{ index, name, x, y, width, height,
-  scale, primary }] }`, the monitors in points, top-left origin, ordered left to right then top to bottom, read
-  again every 5 s (a monitor plugged in shows up). Without a window server `available` is false, a screen
-  Consumer fails with "no window server", and playout reports the output `unavailable` with code
+  scale, primary, captureIndex? }] }`, the monitors in points, top-left origin, ordered left to right then top to
+  bottom, read again every 5 s (a monitor plugged in shows up). On macOS `captureIndex` is the monitor's NSScreen
+  index, which `avfvideosrc`'s screen capture takes as its `device-index`. Without a window server `available` is
+  false, a screen Consumer fails with "no window server", and playout reports the output `unavailable` with code
   `window-server` instead of writing it.
 
 ## Web pages

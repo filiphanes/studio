@@ -171,6 +171,34 @@ test(
     for (const id of ['address', 'port', 'encoding', 'channels', 'sampleRate', 'payload', 'latency']) assert.ok(aesFields.includes(id), `an AES67 input shows ${id}: ${aesFields}`);
     for (const id of ['uri', 'pipeline', 'device', 'color', 'text', 'passphrase']) assert.ok(!aesFields.includes(id), `an AES67 input hides ${id}: ${aesFields}`);
 
+    // ── a screen input: the capture defaults, its fields and the engine's monitor picker ──
+    await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
+    await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);
+    await until(() => page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].some((e) => e.textContent.trim() === 'Screen')`), { timeout: 10_000, what: 'the Screen input item' });
+    await page.eval(`[...document.querySelectorAll('.picker:not(.ac) .picker-item')].find((e) => e.textContent.trim() === 'Screen').click()`);
+    const screenInput = await until(async () => {
+      for (const key of await bus.kv.keys('playout/input/**')) {
+        const rec = await bus.kv.fetch(key);
+        if (rec?.kind === 'screen') return { key, rec };
+      }
+      return null;
+    }, { timeout: 10_000, what: 'the screen input record' });
+    assert.equal(screenInput.rec.name, 'Screen 1');
+    assert.equal(screenInput.rec.display, 0);
+    assert.equal(screenInput.rec.cursor, true);
+    assert.equal(screenInput.rec.regionWidth, 0);
+    assert.equal(screenInput.rec.frameRate, 60);
+    await until(() => page.eval(`[...document.querySelectorAll('.pi-tbl .pi-name')].some((e) => e.textContent === 'Screen 1')`), { timeout: 10_000, what: 'the screen input row' });
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('.pi-tbl .sc-tbl-row')].find((r) => r.querySelector('.pi-name')?.textContent === 'Screen 1');
+      row.querySelector('.pi-name').click();
+    })()`);
+    await until(() => page.eval(`!!document.querySelector('.px [data-inspector-record^="playout/input/"] input[id$="-display"]')`), { what: 'the screen input form' });
+    const screenFields = await shown();
+    for (const id of ['display', 'window', 'cursor', 'frameRate', 'regionX', 'regionY', 'regionWidth', 'regionHeight']) assert.ok(screenFields.includes(id), `a screen input shows ${id}: ${screenFields}`);
+    for (const id of ['uri', 'pipeline', 'device', 'color', 'text', 'pageUrl']) assert.ok(!screenFields.includes(id), `a screen input hides ${id}: ${screenFields}`);
+    await wait(400); // the closed input menu leaves the DOM after its 200 ms transition
+
     // ── an extension output page as an input: the OGraf renderer through the Add menu ──
     await wait(500); // the Add menu's trigger ignores a click right after its own menu was dismissed
     await page.eval(`[...document.querySelectorAll('.pane-toolbar .tb-btn')].find((b) => b.title === 'Add input').click()`);

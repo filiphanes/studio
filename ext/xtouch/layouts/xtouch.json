@@ -1,0 +1,6 @@
+{
+  "name": "X-Touch",
+  "i18n": { "sk": { "name": "X-Touch" } },
+  "order": 10,
+  "tree": { "type": "pane", "id": "xtouch-pane", "tabs": [{ "id": "xtouch-tab", "panel": "xtouch/bindings" }], "activePanel": "xtouch-tab" }
+}

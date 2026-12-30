@@ -115,6 +115,20 @@ test('a media input follows its channel: a producer, its transport and its fader
   assert.equal(held.entries.get('gst/producer/in=playback/volume').value, 0);
 });
 
+test('a screen input derives the engine platform’s capture source and reports a missing one unavailable', () => {
+  const input = at({ name: 'Desk', order: 0, kind: 'screen', display: 0, cursor: true, frameRate: 30, regionX: 0, regionY: 0, regionWidth: 0, regionHeight: 0, audio: { gain: 0, delay: 0 } }, 1300);
+  const mac = { ...STATUS, platform: 'darwin', elements: { ...STATUS.elements, avfvideosrc: true } };
+  const { entries, problems } = desiredKeys(base({ 'gst/status': at(mac), 'playout/input/desk': input }), OPTS);
+  assert.deepEqual(problems, []);
+  const producer = entries.get('gst/producer/in=desk').value;
+  assert.equal(producer.pipeline, 'avfvideosrc capture-screen=true capture-screen-cursor=true device-index=0 ! capsfilter caps="video/x-raw,framerate=30/1"');
+  assert.equal(producer.has_video, true);
+  assert.equal(producer.has_audio, false);
+  const missing = desiredKeys(base({ 'gst/status': at({ ...mac, elements: { ...STATUS.elements, avfvideosrc: false } }), 'playout/input/desk': input }), OPTS);
+  assert.equal(missing.problems.some((p) => p.runtime === 'screen-capture-runtime' && p.statusKey === 'playout/input/desk/status'), true, JSON.stringify(missing.problems));
+  assert.equal(missing.entries.has('gst/producer/in=desk'), false);
+});
+
 test('forget makes the next sync rewrite a primitive key deleted under it', async () => {
   const kv = fakeKv();
   const derive = createDerive(kv, OPTS);

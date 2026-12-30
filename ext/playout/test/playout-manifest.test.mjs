@@ -258,6 +258,13 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.match(inWrite(input({ uri: 'ndi://' }))?.message, /needs a name/);
   assert.match(inWrite(input({ uri: 'ndi://x', bandwidth: 101 }))?.message, /bandwidth/);
   assert.match(inWrite(input({ kind: 'decklink', audioChannels: 4 }))?.message, /audioChannels/);
+  const screen = { name: 'Desk', order: 0, kind: 'screen', display: 0, cursor: true, regionX: 0, regionY: 0, regionWidth: 0, regionHeight: 0, audio: { gain: 0, delay: 0 } };
+  assert.equal(inWrite(screen), null);
+  assert.equal(inWrite({ ...screen, window: '0x1A2B' }), null);
+  assert.equal(inWrite({ ...screen, regionX: 10, regionY: 20, regionWidth: 400, regionHeight: 300 }), null);
+  assert.match(inWrite({ ...screen, regionWidth: 400 })?.message, /regionHeight/);
+  assert.match(inWrite({ ...screen, window: '1', regionWidth: 400, regionHeight: 300 })?.message, /not both/);
+  assert.match(inWrite({ ...screen, cursor: 'yes' })?.message, /cursor/);
   const aes = { name: 'AES', order: 1, kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 0.01, multicastIface: 'en0', audio: { gain: 0, delay: 0 } };
   assert.equal(inWrite(aes), null);
   assert.match(inWrite({ ...aes, address: 'not-an-ip' })?.message, /address/);

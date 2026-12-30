@@ -708,6 +708,11 @@ test('backend: playout/@create and @remove make channels, inputs and outputs, an
     assert.equal(mediaInput.record.kind, 'media');
     assert.equal(mediaInput.record.channel, 'main');
     assert.equal(mediaInput.record.name, 'Playback');
+    const screenInput = await create({ type: 'input', kind: 'screen', name: 'Desk' });
+    assert.equal(screenInput.record.kind, 'screen');
+    assert.equal(screenInput.record.display, 0);
+    assert.equal(screenInput.record.cursor, true);
+    assert.equal(screenInput.record.regionWidth, 0);
 
     const ch = await create({ type: 'channel', name: 'Channel 1', preset: { width: 1280, height: 720 } });
     assert.equal(ch.key, 'channel/playout/channel-1');
