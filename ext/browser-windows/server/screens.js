@@ -12,22 +12,34 @@ export function parseScreensJson(text) {
   try {
     const parsed = JSON.parse(String(text ?? '').trim());
     const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
-    return list
-      .filter((screen) => screen && Number(screen.width) > 0 && Number(screen.height) > 0)
-      .map((screen) => ({
-        label: String(screen.label ?? ''),
-        left: Number(screen.left) || 0,
-        top: Number(screen.top) || 0,
-        width: Number(screen.width),
-        height: Number(screen.height),
-        availLeft: Number.isFinite(Number(screen.availLeft)) ? Number(screen.availLeft) : Number(screen.left) || 0,
-        availTop: Number.isFinite(Number(screen.availTop)) ? Number(screen.availTop) : Number(screen.top) || 0,
-        availWidth: Number(screen.availWidth) > 0 ? Number(screen.availWidth) : Number(screen.width),
-        availHeight: Number(screen.availHeight) > 0 ? Number(screen.availHeight) : Number(screen.height),
-        isPrimary: !!screen.isPrimary,
-        isInternal: !!screen.isInternal,
-        devicePixelRatio: Number(screen.devicePixelRatio) || 1,
-      }));
+    return list.flatMap((screen) => {
+      if (!screen) return [];
+      const width = Number(screen.width);
+      const height = Number(screen.height);
+      if (!(width > 0 && height > 0)) return [];
+      const left = Number(screen.left) || 0;
+      const top = Number(screen.top) || 0;
+      const availLeft = Number(screen.availLeft);
+      const availTop = Number(screen.availTop);
+      const availWidth = Number(screen.availWidth);
+      const availHeight = Number(screen.availHeight);
+      return [
+        {
+          label: String(screen.label ?? ''),
+          left,
+          top,
+          width,
+          height,
+          availLeft: Number.isFinite(availLeft) ? availLeft : left,
+          availTop: Number.isFinite(availTop) ? availTop : top,
+          availWidth: availWidth > 0 ? availWidth : width,
+          availHeight: availHeight > 0 ? availHeight : height,
+          isPrimary: !!screen.isPrimary,
+          isInternal: !!screen.isInternal,
+          devicePixelRatio: Number(screen.devicePixelRatio) || 1,
+        },
+      ];
+    });
   } catch {
     return [];
   }
@@ -39,17 +51,21 @@ export function parseXrandr(text) {
   for (const line of String(text ?? '').split('\n')) {
     const m = /^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/.exec(line.trim());
     if (!m) continue;
-    const [, label, primary, width, height, left, top] = m;
+    const [, label, primary, rawWidth, rawHeight, rawLeft, rawTop] = m;
+    const width = Number(rawWidth);
+    const height = Number(rawHeight);
+    const left = Number(rawLeft);
+    const top = Number(rawTop);
     out.push({
       label,
-      left: Number(left),
-      top: Number(top),
-      width: Number(width),
-      height: Number(height),
-      availLeft: Number(left),
-      availTop: Number(top),
-      availWidth: Number(width),
-      availHeight: Number(height),
+      left,
+      top,
+      width,
+      height,
+      availLeft: left,
+      availTop: top,
+      availWidth: width,
+      availHeight: height,
       isPrimary: !!primary,
       isInternal: /^(eDP|LVDS|DSI)/i.test(label),
       devicePixelRatio: 1,

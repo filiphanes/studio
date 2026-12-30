@@ -37,7 +37,7 @@ export function parseColor(text) {
   }
   m = /^rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/.exec(s);
   if (m) {
-    const a = m[4] == null ? 1 : m[5] ? Number(m[4]) / 100 : Number(m[4]);
+    const a = m[4] == null ? 1 : Number(m[4]) / (m[5] ? 100 : 1);
     const ch = [m[1], m[2], m[3]].map(Number);
     if (ch.some((n) => !(n >= 0 && n <= 255)) || !(a >= 0 && a <= 1)) return null;
     return { r: ch[0], g: ch[1], b: ch[2], a };

@@ -26,7 +26,11 @@ export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
 /** How long a transition takes when nothing says (seconds). */
 export const DEFAULT_TRANSITION_SECONDS = 0.8;
 const styleOf = (v) => (TRANSITIONS.includes(v) ? v : null);
-const secondsOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
+const secondsOf = (v) => {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, n) : null;
+};
 /** The way into a cue: its own, else its group's, else the rundown's → `{ transition, transitionDuration }`, null where none of them says. */
 export const wayInto = (...from) => ({
   transition: from.map((x) => styleOf(x?.transition)).find((v) => v != null) ?? null,

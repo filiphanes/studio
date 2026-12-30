@@ -1403,6 +1403,19 @@ impl Engine {
         }
     }
 
+    /// Reports a unit as playing now, with the state its status last recorded.
+    fn report_state(&mut self, key: &UnitKey) {
+        let since = self.since();
+        let state = self
+            .units
+            .get(key)
+            .and_then(|unit| unit.status.as_ref())
+            .and_then(|status| status["state"].as_str())
+            .unwrap_or("playing")
+            .to_string();
+        self.report(key, state_status(&state, since, true));
+    }
+
     fn eos(&mut self, key: &UnitKey) {
         if let UnitKey::Producer(id) = key
             && self.transports.contains_key(id)
@@ -1423,26 +1436,10 @@ impl Engine {
             {
                 let _ = pipeline.set_state(gst::State::Paused);
             }
-            let since = self.since();
-            let state = self
-                .units
-                .get(key)
-                .and_then(|unit| unit.status.as_ref())
-                .and_then(|status| status["state"].as_str())
-                .unwrap_or("playing")
-                .to_string();
-            self.report(key, state_status(&state, since, true));
+            self.report_state(key);
             return;
         }
-        let since = self.since();
-        let state = self
-            .units
-            .get(key)
-            .and_then(|unit| unit.status.as_ref())
-            .and_then(|status| status["state"].as_str())
-            .unwrap_or("playing")
-            .to_string();
-        self.report(key, state_status(&state, since, true));
+        self.report_state(key);
     }
 
     /// A running unit failed: it goes to NULL, its error is reported and it is retried after the backoff.

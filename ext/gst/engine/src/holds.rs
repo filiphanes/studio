@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_video as gst_video;
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
 use crate::mixer::props::{self, Group, Sizes};
 use crate::tween::{self, Timeline, TweenSpec};
@@ -234,6 +234,15 @@ impl Holds {
         }
     }
 
+    /// The `values` object of the group held for `target` in `graph`.
+    fn group_values<'a>(&'a self, graph: &str, target: &PropTarget) -> Option<&'a Map<String, Json>> {
+        self.graphs
+            .get(graph)
+            .and_then(|groups| groups.get(target))
+            .and_then(|held| held.group.get("values"))
+            .and_then(Json::as_object)
+    }
+
     /// Applies a `wipe` group to the `glshader` in front of an incoming layer side: the
     /// shader's uniforms, and for an animated wipe the one-shot first-buffer start latch. The elapsed time
     /// since the transition's hub start is taken from the engine's timeline, so a graph rebuilt mid-take
@@ -246,13 +255,7 @@ impl Holds {
         element: &gst::Element,
         timeline: Option<&Timeline>,
     ) {
-        let Some(values) = self
-            .graphs
-            .get(graph)
-            .and_then(|groups| groups.get(target))
-            .and_then(|held| held.group.get("values"))
-            .and_then(Json::as_object)
-        else {
+        let Some(values) = self.group_values(graph, target) else {
             tracing::warn!(graph, element = %target.element, group = %target.group, "a wipe group without \"values\"");
             return;
         };
@@ -283,13 +286,7 @@ impl Holds {
         element: &gst::Element,
         timeline: Option<&Timeline>,
     ) {
-        let Some(values) = self
-            .graphs
-            .get(graph)
-            .and_then(|groups| groups.get(target))
-            .and_then(|held| held.group.get("values"))
-            .and_then(Json::as_object)
-        else {
+        let Some(values) = self.group_values(graph, target) else {
             tracing::warn!(graph, element = %target.element, group = %target.group, "an fx group without \"values\"");
             return;
         };

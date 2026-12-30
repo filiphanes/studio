@@ -18,7 +18,7 @@ import { DEFAULT_IMAGE_SECONDS, loadPlaylist, playlistSeconds, playlistTitle } f
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { mediaThumb, whenSeen } from '@studio/media-thumb';
 import { formatLength } from '@studio/schema-form';
-import { JOB_PREFIX } from './online.js';
+import { JOB_PREFIX, isJobActive } from './online.js';
 
 const ROOT = 'media';
 const MOST = 50; // files in one answer to a search
@@ -29,7 +29,9 @@ const CSS = `
 `;
 
 const isDir = (entry) => entry.type === 'dir';
-const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+// One collator for every comparison: localeCompare re-reads its options each time.
+const collator = new Intl.Collator(undefined, { numeric: true });
+const byName = (a, b) => collator.compare(a.name, b.name);
 const extOf = (name) => /.\.[^.]+$/.exec(name)?.[0].slice(1) ?? '';
 /** The file name in a file's address. */
 export function urlName(url) {
@@ -46,15 +48,23 @@ export function urlName(url) {
  * channel)` puts a file on one; `cue(url, title)` the cue it makes. `onChange` runs when they change, or another is selected in the Player.
  */
 export function mediaChannels(ctx, onChange) {
-  const records = ctx.kv.map('channel/media/*', onChange);
-  ctx.selection.on((_item, { ext }) => ext === 'media' && onChange());
+  const cache = new Map(); // kind → the channels that play it, until a channel record or the selection changes
+  const changed = () => {
+    cache.clear();
+    onChange?.();
+  };
+  const records = ctx.kv.map('channel/media/*', changed);
+  ctx.selection.on((_item, { ext }) => ext === 'media' && changed());
   const order = (c) => (Number.isFinite(c.order) ? c.order : 1e9);
   const list = (kind) => {
+    if (cache.has(kind)) return cache.get(kind);
     const shown = ctx.selection.get('media.player').channel;
-    return [...records]
+    const channels = [...records]
       .map(([id, rec]) => ({ id, name: rec?.name || id, order: rec?.order, kind: MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any' }))
-      .sort((a, b) => Number(b.id === shown) - Number(a.id === shown) || order(a) - order(b) || a.name.localeCompare(b.name))
+      .sort((a, b) => (a.id === shown ? 0 : 1) - (b.id === shown ? 0 : 1) || order(a) - order(b) || a.name.localeCompare(b.name))
       .filter((c) => channelAccepts(c.kind, kind));
+    cache.set(kind, channels);
+    return channels;
   };
   return {
     list,
@@ -72,14 +82,39 @@ export function mount(_el, ctx, library) {
   const { t } = ctx;
   ctx.ui.injectCss('media-library', CSS);
   const files = ctx.files.in('ograf'); // the shared media store; nothing of OGraf's own
-  const channels = mediaChannels(ctx, () => library.redraw());
-  const live = ctx.kv.map('media/*/live', () => library.redraw()); // channel → its live record
+  let version = 0; // bumps when channels, live records or playlists change; entries are rebuilt then, not on job progress
+  const touched = () => {
+    version++;
+    library.redraw();
+  };
+  /** Caches an entries builder until `version` changes: job progress alone never rebuilds it. */
+  const cachedByVersion = (build) => {
+    let at = -1;
+    let entries = null;
+    return () => {
+      if (at !== version) {
+        at = version;
+        entries = build();
+      }
+      return entries;
+    };
+  };
+  const channels = mediaChannels(ctx, touched);
+  const live = ctx.kv.map('media/*/live', touched); // channel → its live record
 
   // ── files ──
   const inStore = (path) => (path ? `${ROOT}/${path}` : ROOT);
-  const markOf = (url) => {
-    const on = [...live.values()].filter((rec) => rec?.file === url);
-    return on.some((rec) => !rec.blank) ? 'live' : on.length ? 'loaded' : null;
+  /** url → 'live' | 'loaded' for every file on a channel now (live wins when two channels have it). */
+  const liveMarks = () => {
+    const marks = new Map();
+    for (const rec of live.values()) {
+      const url = rec?.file;
+      if (typeof url !== 'string' || !url) continue;
+      if (rec.blank === true) {
+        if (!marks.has(url)) marks.set(url, 'loaded');
+      } else marks.set(url, 'live');
+    }
+    return marks;
   };
 
   /** A file's picture with its length on it, as far as it has one. */
@@ -114,7 +149,7 @@ export function mount(_el, ctx, library) {
   const removeOf = (path, dir = false) => ({ label: t(dir ? 'deleteFolder' : 'delete'), run: () => files.remove(path).then(() => library.changed()) });
 
   /** `file`: { name, url, path, agent? }, `path` in the store. */
-  function File(file, { sub = '' } = {}) {
+  function File(file, { sub = '', marks }) {
     const kind = mediaKindOfFile(file.name);
     const title = mediaTitle(file.name);
     const [first, ...others] = channels.list(kind);
@@ -127,7 +162,7 @@ export function mount(_el, ctx, library) {
       title,
       sub,
       tip: [file.name, file.agent && t('onAgent', { agent: file.agent })].filter(Boolean).join('\n'),
-      mark: markOf(file.url),
+      mark: marks.get(file.url) ?? null,
       thumb: () => picture(file.url, kind),
       thumbKey: file.url,
       use: { icon: 'play', label: first ? t('playOn', { channel: first.name }) : t('noChannel'), disabled: !first, run: first && take(first) },
@@ -164,11 +199,15 @@ export function mount(_el, ctx, library) {
   const nameOfList = (rec) => rec.name || rec.id;
   const kindOf = (file) => mediaKindOfFile(file.name);
   /** The cue a file becomes in a playlist: it goes on at its end, with a length, an image the default and a video its own. */
-  const cueIn = async (file, seconds = null) => ({
-    ...channels.cue(file.url),
-    continue: 'end',
-    duration: Number(seconds) > 0 ? Number(seconds) : kindOf(file) === 'image' ? DEFAULT_IMAGE_SECONDS : (await probeDuration(file.url)) || undefined,
-  });
+  const cueIn = async (file, seconds = null) => {
+    const cue = channels.cue(file.url);
+    const duration = Number(seconds);
+    return {
+      ...cue,
+      continue: 'end',
+      duration: duration > 0 ? duration : kindOf(file) === 'image' ? DEFAULT_IMAGE_SECONDS : (await probeDuration(file.url)) || undefined,
+    };
+  };
   /** Make a playlist that loops; `list` holds files, or `{ file, duration }`. */
   async function makePlaylist(name, list) {
     const base = String(name ?? '').replace(/\.(m3u8?|rundown\.json)$/i, '').trim().slice(0, 80);
@@ -225,9 +264,12 @@ export function mount(_el, ctx, library) {
   });
 
   // ── downloads that are running: each is a file of this folder soon ──
-  const jobs = ctx.kv.map(`${JOB_PREFIX}*`, () => library.redraw());
+  const jobs = ctx.kv.map(`${JOB_PREFIX}*`, (id, job) => {
+    if (isJobActive(job)) library.redraw(`job:${id}`); // a progress tick changes that row alone
+    else library.redraw(); // it came or went: the list itself changed
+  });
   const Download = (job) => ({ id: `job:${job.id}`, title: job.title, sub: t(`online.stage.${job.stage}`), thumb: () => mediaThumb('', { icon: 'download' }), progress: job.progress });
-  const running = () => [...jobs.values()].filter((job) => job.status === 'queued' || job.status === 'running').sort((a, b) => a.createdAt - b.createdAt);
+  const running = () => [...jobs.values()].filter(isJobActive).sort((a, b) => a.createdAt - b.createdAt);
 
   // ── the library ──
   let here = []; // the files of the folder that was listed last
@@ -259,17 +301,33 @@ export function mount(_el, ctx, library) {
         throw err;
       });
       const all = found.map((x) => ({ ...x, path: `${inStore(path)}/${x.name}` })).sort(byName);
-      here = all.filter((x) => !isDir(x) && isMediaFile(x.name));
-      const files_ = here;
+      const shown = all.filter((x) => !isDir(x) && isMediaFile(x.name)); // this answer's own: `here` may be another folder's by the time it is redrawn
+      here = shown;
       const dirs = all.filter(isDir);
       const m3us = all.filter((x) => !isDir(x) && isM3uFile(x.name));
-      return { entries: () => [...(path ? [] : [...running().map(Download), ...lists.map(Playlist)]), ...dirs.map((x) => Folder(path, x)), ...m3us.map(M3u), ...files_.map((x) => File(x))] };
+      const staticEntries = cachedByVersion(() => {
+        const marks = liveMarks();
+        return [
+          ...(path ? [] : lists.map(Playlist)),
+          ...dirs.map((x) => Folder(path, x)),
+          ...m3us.map(M3u),
+          ...shown.map((x) => File(x, { marks })),
+        ];
+      });
+      return { entries: () => [...(path ? [] : running().map(Download)), ...staticEntries()] };
     },
     async search(query) {
       const words = fold(query).split(/\s+/);
       const { items = [] } = (await ctx.bus.request('media/@suggest', { q: query, limit: MOST })) ?? {};
       const found = items.map((x) => ({ name: x.label, url: x.value, folder: x.hint, path: `${inStore(x.hint)}/${x.label}` }));
-      return { entries: () => [...lists.filter((rec) => words.every((w) => fold(nameOfList(rec)).includes(w))).map(Playlist), ...found.map((x) => File(x, { sub: x.folder }))] };
+      const entries = cachedByVersion(() => {
+        const marks = liveMarks();
+        return [
+          ...lists.filter((rec) => words.every((w) => fold(nameOfList(rec)).includes(w))).map(Playlist),
+          ...found.map((x) => File(x, { sub: x.folder, marks })),
+        ];
+      });
+      return { entries };
     },
     tools: [{ icon: 'list', label: t('playlist.fromHere'), run: (anchor, path) => newPlaylist(anchor, here.filter((x) => SHOWN.has(kindOf(x))), path.split('/').pop() || t('playlist.kind')) }],
     upload: { label: t('upload'), hint: t('drop'), accept: 'image/*,video/*,audio/*,.m3u,.m3u8', run: upload },
@@ -286,7 +344,7 @@ export function mount(_el, ctx, library) {
     const res = await call('list', { media: true }).catch(() => null);
     if (run !== reads) return;
     lists = Array.isArray(res?.items) ? res.items : [];
-    library.redraw();
+    touched();
   }, 60);
   let offProvider = [];
   let followed = null;

@@ -5,6 +5,8 @@
 
 export const JOB_PREFIX = 'media/job/';
 export const FORMATS = Object.freeze(['audio', 'video', 'image']);
+/** Whether a download job is queued or running. */
+export const isJobActive = (job) => job?.status === 'queued' || job?.status === 'running';
 const YOUTUBE_FORMATS = Object.freeze(['audio', 'video']);
 /** The most lines a downloaded video may have; YouTube and Pexels give the best they have up to that. */
 export const VIDEO_HEIGHTS = Object.freeze([2160, 1440, 1080, 720, 480, 360]);
@@ -190,7 +192,8 @@ export function formatDuration(ms) {
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
 /** A human-readable error text for job records and event payloads. */

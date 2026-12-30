@@ -163,7 +163,6 @@
   "schemas.list.cues.duration": "Trvanie (s)",
   "schemas.list.cues.duration.description": "Trvanie narážky; prázdne berie trvanie jej mediálneho súboru",
   "schemas.list.cues.actions": "Akcie",
-  "schemas.action.address": "Adresa",
   "schemas.action.value": "Hodnota",
   "contributes.shell.inspector.cue": "Narážka",
   "cue.plannedAt": "Spustí sa sama o {time}",

@@ -211,7 +211,11 @@ export function mount(el, ctx) {
     });
   // Full frame (the renderer's own size, no rotation/opacity/crop) needs no Transform/Crop section; a source
   // the Compositor moved or cropped opens it by default. Absent values are the renderer defaults.
-  const num = (v, fallback) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback);
+  const num = (v, fallback) => {
+    if (v == null || v === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
   const eq = (a, b) => Math.abs(a - b) < 1e-6;
   const fullFrame = (l, st) => {
     const tr = l?.transform;

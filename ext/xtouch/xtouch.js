@@ -53,7 +53,10 @@ for (const [letter, bits] of Object.entries({ a: 0x77, b: 0x7c, c: 0x58, d: 0x5e
 }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const integer = (v, lo, hi) => (Number.isFinite(Number(v)) ? clamp(Math.trunc(Number(v)), lo, hi) : lo);
+const integer = (v, lo, hi) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? clamp(Math.trunc(n), lo, hi) : lo;
+};
 
 /** The seven bytes of one scribble line: ASCII, padded with NUL. */
 function scribbleLine(text) {

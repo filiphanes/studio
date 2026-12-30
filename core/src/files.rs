@@ -17,7 +17,7 @@ use crate::events::{self, Event};
 use crate::ext::Manager;
 use crate::gone::{Entry, Gone, Log};
 use crate::warn;
-use crate::http::{mime_of, not_modified, parse_range, send_json, serve_file, set_cors};
+use crate::http::{apply_range, mime_of, not_modified, send_json, serve_file, set_cors};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
 use futures::StreamExt;
@@ -1378,21 +1378,7 @@ impl FileStore {
             *r.status_mut() = StatusCode::NOT_MODIFIED;
             return Some(r);
         }
-        let range = match parse_range(req, len) {
-            Ok(range) => range,
-            Err(()) => {
-                *r.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
-                return Some(r);
-            }
-        };
-        let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
-        let n = if len == 0 { 0 } else { end - start + 1 };
-        if let Some((s, e)) = range {
-            *r.status_mut() = StatusCode::PARTIAL_CONTENT;
-            r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {s}-{e}/{len}")).unwrap());
-        }
-        r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(n));
+        let Some((start, end, n)) = apply_range(req, &mut r, len) else { return Some(r) };
         if head || n == 0 {
             return Some(r);
         }

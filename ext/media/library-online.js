@@ -7,7 +7,7 @@
  * a file like any other (library-media.js) and plays without the internet. Once it is there, its button takes it on a media
  * channel, and it can be added to the Rundown.
  */
-import { JOB_PREFIX, VIDEO_HEIGHTS, formatDuration, formatsForItem, isUrlLike, parsePexelsInput, parseYouTubeInput } from './online.js';
+import { JOB_PREFIX, VIDEO_HEIGHTS, formatDuration, formatsForItem, isJobActive, isUrlLike, parsePexelsInput, parseYouTubeInput } from './online.js';
 import { mediaChannels, urlName } from './library-media.js';
 import { mediaKindOfFile, mediaTitle } from '@studio/media-channel';
 
@@ -27,13 +27,39 @@ function mountOnline(_el, ctx, library, service) {
   const pexelsSection = service === 'pexels';
   const { h, iconEl } = ctx.ui;
   ctx.ui.injectCss('media-online', CSS);
-  const channels = mediaChannels(ctx, () => library.redraw());
-  const jobs = ctx.kv.map(`${JOB_PREFIX}*`, () => library.redraw());
   let playing = null; // { key, el }: the item that is listened to, and its player
+  const entriesCache = new Map(); // item key → its entry, rebuilt only when that item's job or player changes
+  let jobIndex = new Map(); // `${itemId}\0${format}` → the last job
+  let jobsDirty = true;
+  const jobItem = new Map(); // job id → item key, to know which row a removed job belonged to
 
-  const isActive = (job) => job?.status === 'queued' || job?.status === 'running';
-  /** The last download of an item in a format. */
-  const jobOf = (item, format) => [...jobs.values()].filter((job) => job.itemId === item.key && job.format === format).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const channels = mediaChannels(ctx, () => {
+    entriesCache.clear();
+    library.redraw();
+  });
+  const jobs = ctx.kv.map(`${JOB_PREFIX}*`, (id, job) => {
+    jobsDirty = true;
+    const itemId = job?.itemId ?? jobItem.get(id) ?? null;
+    if (job) jobItem.set(id, job.itemId);
+    else jobItem.delete(id);
+    if (!itemId) return;
+    entriesCache.delete(itemId);
+    library.redraw(itemId); // only the row of that item has changed, if it is in view
+  });
+
+  /** The last download of an item in a format, from an index built once per jobs change. */
+  const jobOf = (item, format) => {
+    if (jobsDirty) {
+      jobsDirty = false;
+      jobIndex = new Map();
+      for (const job of jobs.values()) {
+        const at = `${job.itemId}\u0000${job.format}`;
+        const known = jobIndex.get(at);
+        if (!known || job.createdAt > known.createdAt || (job.createdAt === known.createdAt && job.id > known.id)) jobIndex.set(at, job);
+      }
+    }
+    return jobIndex.get(`${item.key}\u0000${format}`);
+  };
   const fileOf = (item, format) => {
     const job = jobOf(item, format);
     return job?.status === 'done' && job.file ? job.file : (item.formats[format]?.file ?? null);
@@ -73,8 +99,11 @@ function mountOnline(_el, ctx, library, service) {
     });
   }
   function togglePreview(item) {
-    playing = playing?.key === item.key ? null : { key: item.key, el: player(item) };
-    library.redraw();
+    const before = playing?.key ?? null;
+    playing = before === item.key ? null : { key: item.key, el: player(item) };
+    const ids = before && before !== item.key ? [before, item.key] : [item.key];
+    for (const id of ids) entriesCache.delete(id);
+    library.redraw(ids); // the old player leaves its row, the new one enters its own
   }
 
   const download = (item, format, more) => ctx.commands.request('media.download', { url: item.pageUrl, format, ...more });
@@ -93,7 +122,7 @@ function mountOnline(_el, ctx, library, service) {
     const label = t(`online.format.${format}`);
     const button = { id: format, icon: FORMAT_ICONS[format] };
     const job = jobOf(item, format);
-    if (isActive(job)) return { ...button, title: `${label}: ${job.status === 'queued' ? t('online.stage.queued') : `${t(`online.stage.${job.stage}`)} ${job.progress}%`}`, disabled: true, progress: job.progress };
+    if (isJobActive(job)) return { ...button, title: `${label}: ${job.status === 'queued' ? t('online.stage.queued') : `${t(`online.stage.${job.stage}`)} ${job.progress}%`}`, disabled: true, progress: job.progress };
     const file = fileOf(item, format);
     if (file) {
       const [channel] = channels.list(mediaKindOfFile(file));
@@ -130,16 +159,28 @@ function mountOnline(_el, ctx, library, service) {
       cue: file ? () => channels.cue(file, mediaTitle(urlName(file))) : null,
       menu: () => [
         // The button plays a video that is here already: another quality of it is asked for in the menu.
-        ...(formats.includes('video') && fileOf(item, 'video') && !isActive(jobOf(item, 'video')) ? [{ icon: 'download', label: t('online.otherQuality'), run: (anchor) => pickQuality(anchor, item) }] : []),
+        ...(formats.includes('video') && fileOf(item, 'video') && !isJobActive(jobOf(item, 'video')) ? [{ icon: 'download', label: t('online.otherQuality'), run: (anchor) => pickQuality(anchor, item) }] : []),
         { icon: 'external', label: t('online.page'), run: () => void window.open(item.pageUrl, '_blank', 'noopener,noreferrer') },
       ],
     };
+  };
+
+  /** An entries function for an answer, cached per item. */
+  const entriesOf = (items) => {
+    entriesCache.clear(); // an item of the answer before can have the same key
+    return () =>
+      items.map((item) => {
+        let entry = entriesCache.get(item.key);
+        if (!entry) entriesCache.set(item.key, (entry = Result(item)));
+        return entry;
+      });
   };
 
   library.provide({
     offer: (query) => (isUrlLike(query) ? t('online.open') : t(pexelsSection ? 'online.searchPexels' : 'online.search', { query })),
     async search(query) {
       playing = null; // its row is gone
+      entriesCache.clear();
       const link = isUrlLike(query);
       if (link) {
         const own = pexelsSection ? parsePexelsInput(query) : parseYouTubeInput(query);
@@ -152,14 +193,14 @@ function mountOnline(_el, ctx, library, service) {
         return {
           title: source.kind === 'playlist' ? [source.title, source.subtitle].filter(Boolean).join(' · ') : null,
           note: source.items.length ? '' : t('online.noItems'),
-          entries: () => source.items.map(Result),
+          entries: entriesOf(source.items),
         };
       }
       const source = await ctx.commands.request(pexelsSection ? 'media.searchPexels' : 'media.search', { query }, { timeout: TIMEOUT });
       return {
         title: null,
         note: source.items.length ? '' : t('online.noItems'),
-        entries: () => source.items.map(Result),
+        entries: entriesOf(source.items),
       };
     },
   });

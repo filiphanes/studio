@@ -6,17 +6,12 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs test/leadership.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, exited, until, wait } from './helpers/browser-harness.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 async function writeExtension(dir) {
   await fsp.mkdir(dir, { recursive: true });
@@ -29,36 +24,27 @@ async function writeExtension(dir) {
 }
 
 async function startHub(t, name, env) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), `studio-lead-${name}-`));
-  await writeExtension(path.join(home, 'ext', 'probe1'));
-  const port = await freePort();
-  let log = '';
-  const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext'), STUDIO_WATCH_MS: '0', STUDIO_NAMESPACE: 'lead-test', STUDIO_NAME: name, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  proc.stdout.on('data', (d) => (log += d));
-  proc.stderr.on('data', (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  await until(async () => (await fetch(`${base}/api/info`).catch(() => ({}))).ok, { what: `hub ${name} HTTP\n${log}`, timeout: 20_000 });
-  const info = await (await fetch(`${base}/api/info`)).json();
-  const hub = {
-    base,
-    info,
-    log: () => log.replace(/\x1b\[[0-9;]*m/g, ''),
-    async stop() {
-      if (proc.exitCode == null) {
-        proc.kill('SIGINT');
-        await exited(proc);
-        if (proc.exitCode == null) proc.kill('SIGKILL');
-      }
+  const hub = await startHarnessHub({
+    prefix: `studio-lead-${name}-`,
+    env: (home) => ({
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+      STUDIO_WATCH_MS: '0',
+      STUDIO_NAMESPACE: 'lead-test',
+      STUDIO_NAME: name,
+      ...env,
+    }),
+    setup: async (home) => {
+      await writeExtension(path.join(home, 'ext', 'probe1'));
     },
-  };
-  t.after(async () => {
-    await hub.stop();
-    await fsp.rm(home, { recursive: true, force: true });
   });
-  return hub;
+  const base = `http://127.0.0.1:${hub.port}`;
+  const info = await (await fetch(`${base}/api/info`)).json();
+  const stop = () => hub.stop({ keep: true });
+  t.after(async () => {
+    await stop();
+    await fsp.rm(hub.home, { recursive: true, force: true });
+  });
+  return { base, info, log: () => hub.logs().replace(/\x1b\[[0-9;]*m/g, ''), stop };
 }
 
 test('one instance of an extension leads a show; the standby takes over when it goes', { timeout: 120_000 }, async (t) => {

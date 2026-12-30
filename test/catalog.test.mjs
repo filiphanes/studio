@@ -6,18 +6,13 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs test/catalog.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { exited, freePort, until } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until } from './helpers/browser-harness.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 async function writeExtension(dir, id, { backend = false } = {}) {
   await fsp.mkdir(path.join(dir, 'panels'), { recursive: true });
@@ -34,31 +29,27 @@ async function writeExtension(dir, id, { backend = false } = {}) {
 }
 
 async function startHub(t, name, id, env = {}) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-catalog-'));
-  const extDir = path.join(home, 'ext');
-  await writeExtension(path.join(extDir, id), id, { backend: true });
-  const port = await freePort();
-  let log = '';
-  const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_NAMESPACE: 'show-catalog', STUDIO_NAME: name, STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: extDir, STUDIO_WATCH_MS: '0', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const hub = await startHarnessHub({
+    prefix: 'studio-catalog-',
+    env: (home) => ({
+      STUDIO_NAMESPACE: 'show-catalog',
+      STUDIO_NAME: name,
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+      STUDIO_WATCH_MS: '0',
+      ...env,
+    }),
+    setup: async (home) => {
+      await writeExtension(path.join(home, 'ext', id), id, { backend: true });
+    },
   });
-  proc.stdout.on('data', (d) => (log += d));
-  proc.stderr.on('data', (d) => (log += d));
-  const stop = async () => {
-    if (proc.exitCode != null) return;
-    proc.kill('SIGINT');
-    await exited(proc);
-    if (proc.exitCode == null) proc.kill('SIGKILL');
-  };
+  const base = `http://127.0.0.1:${hub.port}`;
+  const info = await (await fetch(`${base}/api/info`)).json();
+  const stop = () => hub.stop({ keep: true });
   t.after(async () => {
     await stop();
-    await fsp.rm(home, { recursive: true, force: true });
+    await fsp.rm(hub.home, { recursive: true, force: true });
   });
-  const base = `http://127.0.0.1:${port}`;
-  await until(async () => (await fetch(`${base}/api/info`).catch(() => ({}))).ok, { what: `hub HTTP\n${log}`, timeout: 20_000 });
-  const info = await (await fetch(`${base}/api/info`)).json();
-  return { home, base, stop, log: () => log, endpoint: `tcp/127.0.0.1:${info.zenoh.port}` };
+  return { home: hub.home, base, stop, log: hub.logs, endpoint: `tcp/127.0.0.1:${info.zenoh.port}` };
 }
 
 test('the catalog: installed extensions, the gateway and its cache', { timeout: 90_000 }, async (t) => {

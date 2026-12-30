@@ -23,7 +23,10 @@ export const addressOfAction = (action) => {
 /** The channels of an extension (`channel/<ext>/<id>` records), by `order` then id: [{ id, name }]. */
 export function channelsOf(channels, ext) {
   const prefix = `${ext}/`;
-  const order = (v) => (Number.isFinite(Number(v?.order)) ? Number(v.order) : Number.MAX_SAFE_INTEGER);
+  const order = (v) => {
+    const n = Number(v?.order);
+    return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+  };
   return [...channels]
     .filter(([k]) => k.startsWith(prefix))
     .sort(([a, x], [b, y]) => order(x) - order(y) || a.localeCompare(b))
@@ -102,6 +105,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
     if (!actions.length || actions.some((action) => !action)) continue;
     const match = typeof e.match === 'string' && e.match.trim() ? normalizeAddress(fill(e.match.trim())) : actions[0].key;
     if (!match || !isValidKey(match, true)) continue;
+    const orderValue = Number(e.order);
     out.push({
       id: `${extension}.${id}`,
       extension,
@@ -117,7 +121,7 @@ export function cueItemsFrom(entries, { channelOf = () => null, titleOf = () => 
       files: e.files && typeof e.files === 'object' ? e.files : null, // { in, folder }: where a file dropped to make this cue is stored
       hints,
       match,
-      order: e.order != null && Number.isFinite(Number(e.order)) ? Number(e.order) : CUE_ORDER,
+      order: e.order != null && Number.isFinite(orderValue) ? orderValue : CUE_ORDER,
     });
   }
   out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));

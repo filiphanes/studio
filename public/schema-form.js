@@ -258,10 +258,15 @@ function levelStrip(host, level, frac, threshold = null) {
 /** "1.20" → "1.2" only past the places a value needs: keeps 0.50 fixed but shows a typed 0.555 whole. */
 function placesFor(d, fixed) {
   const exact = Number(d.toFixed(4));
-  return Number(d.toFixed(fixed)) === exact ? d.toFixed(fixed) : String(exact);
+  const text = d.toFixed(fixed);
+  return Number(text) === exact ? text : String(exact);
 }
 
-const numOr = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+const numOr = (v) => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
 
 /**
  * How a number stands on a bar or a knob and how it reads (paramSlider's options): `frac(v)` is its place (0…1), `fromFrac`
@@ -273,8 +278,10 @@ function numberScale({ min = null, max = null, span = null, step = null, integer
   const bounded = lo != null && hi != null && hi > lo;
   const [from, to] = bounded && Array.isArray(span) ? span : [lo, hi]; // the ends of the bar
   const log = bounded && scale === 'log' && from > 0;
-  const k = Number(factor) > 0 ? Number(factor) : 1;
-  const explicitStep = Number(step) > 0 ? Number(step) : null;
+  const factorValue = Number(factor);
+  const stepValue = Number(step);
+  const k = factorValue > 0 ? factorValue : 1;
+  const explicitStep = stepValue > 0 ? stepValue : null;
   // Per key press (and per pixel when unbounded): the step, else a whole number, else 1% of the range, else a
   // size that suits the unit (a millisecond, a tenth of a dB, a hundredth of a plain value).
   const unitStep =
@@ -312,11 +319,12 @@ function numberScale({ min = null, max = null, span = null, step = null, integer
   };
   const shownUnit = (v) => (unit === 'Hz' && Math.abs(v * k) >= 1000 ? 'kHz' : unit);
   const format = (v) => {
-    if (numOr(v) == null) return '—';
-    if (none != null && Number(v) === 0) return none;
-    if (formatValue) return formatValue(Number(v));
-    const u = shownUnit(Number(v));
-    const n = shownNumber(Number(v));
+    const value = numOr(v);
+    if (value == null) return '—';
+    if (none != null && value === 0) return none;
+    if (formatValue) return formatValue(value);
+    const u = shownUnit(value);
+    const n = shownNumber(value);
     return u ? `${n}${TIGHT_UNITS.has(u) ? '' : ' '}${u}` : n;
   };
   return { lo, hi, from, to, bounded, log, k, explicitStep, unitStep, frac, fromFrac, clampV, format };
@@ -464,7 +472,11 @@ export function paramSlider({
     return range[0] < range[1] ? range.map((v) => short(v, 3)).join('–') : '≠'; // one has the value, another has none
   };
   /** The exact value as typed text (display units, no rounding beyond float noise). */
-  const exactText = (v) => (numOr(v) == null ? '' : editValue ? editValue(Number(v)) : String(Number((Number(v) * k).toFixed(10))));
+  const exactText = (v) => {
+    const n = numOr(v);
+    if (n == null) return '';
+    return editValue ? editValue(n) : String(Number((n * k).toFixed(10)));
+  };
   /** Typed text → value: "−6", "-6 dB", "1,5", "1.2k", "2 kHz", "1.5s" for a ms field, "250ms" for an s field. */
   const parse = (raw) => {
     if (none != null && fold(raw).trim() === fold(none)) return 0;
@@ -706,21 +718,22 @@ export const fitsSegmented = (opts) => opts.length >= 2 && opts.length <= 4 && o
  * that disables it (fieldRow while linked, a read-only schema) disables the toggle. Returns { el, set(value) }.
  */
 export function segmented({ id = null, options = [], value = null, onChange = null, label = null } = {}) {
-  const sel = el('select', { id, class: 'sf-seg-value', hidden: true, tabindex: '-1', 'aria-hidden': 'true' }, options.map((o) => el('option', { value: String(o.value) }, o.label)));
+  const items = options.map((o) => ({ value: o.value, key: String(o.value), label: String(o.label), title: String(o.title ?? o.label) }));
+  const sel = el('select', { id, class: 'sf-seg-value', hidden: true, tabindex: '-1', 'aria-hidden': 'true' }, items.map((o) => el('option', { value: o.key }, o.label)));
   let current = value;
-  const btns = options.map((o) =>
-    el('button', { type: 'button', class: 'sf-seg-btn', role: 'radio', tabindex: '-1', title: String(o.title ?? o.label), onclick: () => pick(o.value, true) }, String(o.label)),
+  const btns = items.map((o) =>
+    el('button', { type: 'button', class: 'sf-seg-btn', role: 'radio', tabindex: '-1', title: o.title, onclick: () => pick(o.value, true) }, o.label),
   );
   const box = el('div', { class: 'sf-seg', role: 'radiogroup', ...(label ? { 'aria-label': label } : {}) }, ...btns, sel);
-  const indexOf = (v) => options.findIndex((o) => String(o.value) === String(v));
+  const indexOf = (v) => items.findIndex((o) => o.key === String(v));
   const locked = () => sel.disabled;
   const paint = () => {
     const i = indexOf(current);
-    sel.value = i >= 0 ? String(options[i].value) : '';
+    sel.value = i >= 0 ? items[i].key : '';
     btns.forEach((b, j) => {
       b.setAttribute('aria-checked', String(j === i));
       b.classList.toggle('on', j === i);
-      b.classList.toggle('some', current instanceof Several && current.values.some((v) => String(v) === String(options[j].value)));
+      b.classList.toggle('some', current instanceof Several && current.values.some((v) => String(v) === items[j].key));
       b.tabIndex = j === (i >= 0 ? i : 0) ? 0 : -1;
       b.disabled = locked();
     });
@@ -731,8 +744,8 @@ export function segmented({ id = null, options = [], value = null, onChange = nu
     const i = indexOf(v);
     if (i < 0) return;
     if (focus) btns[i].focus();
-    if (String(options[i].value) === String(current)) return paint();
-    current = options[i].value;
+    if (items[i].key === String(current)) return paint();
+    current = items[i].value;
     paint();
     onChange?.(current);
   }
@@ -1179,7 +1192,10 @@ export function schemaEditor(key, p = {}, value, { onChange, idPrefix = 'sf', fi
   } else if (kind === 'number') {
     // Typed in the units it shows, within its limits, as on a bar: 40 of a level in percent is 0.4.
     const { k, lo, hi, clampV } = numberScale({ min: p.minimum, max: p.maximum, integer: p.type === 'integer', factor: ui.factor });
-    const typed = (v) => (numOr(v) == null ? '' : String(Number((Number(v) * k).toFixed(10))));
+    const typed = (v) => {
+      const n = numOr(v);
+      return n == null ? '' : String(Number((n * k).toFixed(10)));
+    };
     node = el('input', {
       id,
       class: cls.input,

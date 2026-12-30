@@ -88,14 +88,15 @@ export function channelFx(plans) {
  * writes `master-fx-progress` and a zero duration.
  */
 export function masterFxGroup(fx) {
-  const running = isObj(fx) && Number(fx.duration) > 0 && Number.isFinite(fx.startedAt);
+  const duration = isObj(fx) ? Number(fx.duration) : 0;
+  const running = isObj(fx) && duration > 0 && Number.isFinite(fx.startedAt);
   const mode = isObj(fx) && isMasterFx(fx.mode) ? fx.mode : 'none';
   return {
     values: {
       'master-fx': mode,
       'master-fx-progress': mode === 'none' ? 0 : running ? 0 : clamp(Number(fx.position) || 0),
       'master-fx-start': running ? Number(fx.startedAt) : 0,
-      'master-fx-duration': running ? Number(fx.duration) : 0,
+      'master-fx-duration': running ? duration : 0,
       'master-fx-intensity': 1,
     },
   };

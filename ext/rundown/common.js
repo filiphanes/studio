@@ -70,7 +70,10 @@ export function titleOfAddress(address, items) {
 // ── cue duration: the cue's own `duration` (seconds), else the length of the media file it plays ──
 
 /** The duration the cue sets itself (seconds), or 0. */
-export const ownDuration = (item) => (Number(item?.duration) > 0 ? Number(item.duration) : 0);
+export const ownDuration = (item) => {
+  const duration = Number(item?.duration);
+  return duration > 0 ? duration : 0;
+};
 
 /** The time left to a planned cue (ms) → "4m5", "1h2m9"; a day and more in days and hours. */
 export function formatCountdown(ms) {

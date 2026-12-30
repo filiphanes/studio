@@ -187,8 +187,8 @@ export function mount(el, ctx) {
         },
         /** Its content is another: it is asked again. */
         changed: () => inView() && source.api && load(source),
-        /** The entries of its last answer look different: they are drawn as they are now. */
-        redraw: () => inView() && draw(),
+        /** The entries of its last answer look different: they are drawn as they are now; with ids, only those items. */
+        redraw: (ids) => inView() && requestRedraw(key, normalizeIds(ids)),
       });
       source.dispose = handle.dispose;
       handle.ready.catch((err) => {
@@ -245,7 +245,7 @@ export function mount(el, ctx) {
   const byEl = new WeakMap(); // an item's element → the item
 
   function newGroup(source) {
-    const g = { source, run: 0, answer: null, view: 0, items: new Map() };
+    const g = { source, run: 0, answer: null, view: 0, items: new Map(), count: 0 };
     g.title = h('div', { class: 'lib-title', hidden: true });
     g.said = h('div', { hidden: true }); // what the library says besides its items
     g.folders = h('div', { class: 'lib-folders', role: 'presentation' });
@@ -262,21 +262,22 @@ export function mount(el, ctx) {
     drawing = 0;
     if (disposed) return;
     if (naming) return void (stale = true);
+    clearTimeout(redrawing);
+    redrawing = 0;
+    pendingRedraw.clear();
     const want = wanted();
-    const own = want.filter((s) => !s.onEnter).map((s) => groups.get(s.key));
+    const own = ownOf(want);
     if (patient && !own.some(ready)) return;
-    const had = document.activeElement?.closest?.('.lib-item');
-    const index = had ? all().findIndex((x) => x.el === had) : -1;
-    let count = 0;
+    const anchor = focusAnchor();
     for (const source of want) {
       const g = groups.get(source.key);
       if (!g || (patient && !ready(g))) continue; // it keeps what it had, until its own answer
       if (!ready(g)) g.answer = null;
-      count += drawGroup(g);
+      drawGroup(g);
     }
     for (const [key, g] of groups) if (!want.includes(g.source)) groups.delete(key);
     place(list, want.map((s) => groups.get(s.key)?.el).filter((x) => x && !x.hidden));
-    drawNothing(own, count);
+    drawEmpty(want);
     viewBtn.el.hidden = !query && open()?.api?.view === 'rows';
 
     const items = all();
@@ -289,17 +290,100 @@ export function mount(el, ctx) {
     if (focusOn !== null && (lost || view.contains(document.activeElement))) {
       const aimed = items.find((x) => idOf(x.entry) === focusOn);
       (aimed ?? items[0])?.el.focus({ preventScroll: !aimed });
-    } else if (had && lost) (items[Math.min(index, items.length - 1)]?.el ?? list).focus({ preventScroll: true });
+    } else restoreFocus(anchor, items, lost);
     focusOn = null;
   }
 
   /** Every item in view, in order. */
   const all = () => [...list.querySelectorAll('.lib-item')].map((e) => byEl.get(e)).filter(Boolean);
+  /** The groups in view that are not searches on the web. */
+  const ownOf = (want) => want.filter((s) => !s.onEnter).map((s) => groups.get(s.key));
+  /** The entries of a group's answer, asking a function answer for them now. */
+  function entriesOf(g) {
+    const entries = g.answer?.entries;
+    return (typeof entries === 'function' ? entries() : entries) ?? [];
+  }
+  /** Redraws the "nothing here" note from the counts of the groups in view. */
+  function drawEmpty(want = wanted()) {
+    let count = 0;
+    for (const s of want) {
+      const g = groups.get(s.key);
+      if (g && ready(g)) count += g.count;
+    }
+    drawNothing(ownOf(want), count);
+  }
+  /** What has the focus in the list, so that a redraw can put it back on the same item. */
+  function focusAnchor() {
+    const had = document.activeElement?.closest?.('.lib-item');
+    return { had, index: had ? all().findIndex((x) => x.el === had) : -1 };
+  }
+  function restoreFocus(anchor, items, lost = !document.activeElement || document.activeElement === document.body) {
+    if (anchor.had && lost) (items[Math.min(anchor.index, items.length - 1)]?.el ?? list).focus({ preventScroll: true });
+  }
+
+  // ── redrawing a library's own group, or just the items that changed ──
+  let redrawing = 0;
+  let pendingRedraw = new Map(); // source key → null (the whole group) or Set of item ids
+  const normalizeIds = (ids) => (ids == null ? null : typeof ids === 'string' ? [ids] : typeof ids[Symbol.iterator] === 'function' ? [...ids] : []);
+  function requestRedraw(key, ids) {
+    if (disposed) return;
+    if (pendingRedraw.get(key) === null) return; // the whole group is already due
+    if (ids === null) pendingRedraw.set(key, null);
+    else {
+      let set = pendingRedraw.get(key);
+      if (!set) pendingRedraw.set(key, (set = new Set()));
+      for (const id of ids) set.add(id);
+    }
+    redrawing ||= setTimeout(redrawNow, 0);
+  }
+  function redrawNow() {
+    redrawing = 0;
+    if (disposed) return void pendingRedraw.clear();
+    const work = pendingRedraw;
+    pendingRedraw = new Map();
+    if (naming) return void (stale = true);
+    for (const [key, ids] of work) {
+      const g = groups.get(key);
+      if (!g || !ready(g) || !g.answer) continue;
+      if (ids === null) redrawGroup(g);
+      else redrawItems(g, ids);
+    }
+  }
+  /** Draws one library's last answer again, keeping its elements and leaving the other libraries alone. */
+  function redrawGroup(g) {
+    const anchor = focusAnchor();
+    drawGroup(g);
+    drawEmpty();
+    const items = all();
+    if (!stop?.el.isConnected && items[0]) rove(items[0]);
+    restoreFocus(anchor, items);
+  }
+  /** Draws only the named items of a group; if one was added or went, draws the whole group. */
+  function redrawItems(g, ids) {
+    if (!ids.size) return;
+    const entries = entriesOf(g);
+    const wantedEntries = new Map();
+    for (const entry of entries) {
+      const id = idOf(entry);
+      if (ids.has(id)) wantedEntries.set(id, entry);
+    }
+    let membership = false;
+    for (const id of ids) {
+      const entry = wantedEntries.get(id);
+      const item = g.items.get(id);
+      if (entry && item) show(item, entry);
+      else if (entry || item) {
+        membership = true;
+        break;
+      }
+    }
+    if (membership) redrawGroup(g);
+  }
 
   /** Returns how many items the group has. */
   function drawGroup(g) {
     const answer = g.answer ?? {};
-    const entries = (typeof answer.entries === 'function' ? answer.entries() : answer.entries) ?? [];
+    const entries = entriesOf(g);
     const cards = !rows && g.source.api?.view !== 'rows';
     g.el.classList.toggle('cards', cards);
     const heading = answer.title ?? g.source.title;
@@ -334,6 +418,7 @@ export function mount(el, ctx) {
     place(g.files, files);
     // An empty library is no line in the results; one that says something is.
     g.el.hidden = !!query && !entries.length && !says.length;
+    g.count = entries.length;
     return entries.length;
   }
 
@@ -778,6 +863,8 @@ export function mount(el, ctx) {
     disposed = true;
     clearTimeout(patience);
     clearTimeout(drawing);
+    clearTimeout(redrawing);
+    pendingRedraw.clear();
     searchSoon.cancel();
     tellSoon.cancel();
     for (const source of sources.values()) source.dispose();

@@ -16,6 +16,7 @@ test(
   async (t) => {
     const hits = [];
     let base = '';
+    const sourcePath = (id) => (id === 889 ? '/media/chunked.jpg' : id === 890 ? '/media/empty.jpg' : '/media/photo.jpg');
     const photo = (id = 2014422) => ({
       id,
       width: 3024,
@@ -25,9 +26,9 @@ test(
       photographer_url: 'https://www.pexels.com/@jill-burrow',
       alt: id === 2014422 ? 'Brown wooden house' : `Photo ${id}`,
       src: {
-        original: `${base}/media/photo.jpg`,
-        large: `${base}/media/photo.jpg`,
-        medium: `${base}/media/photo.jpg`,
+        original: `${base}${sourcePath(id)}`,
+        large: `${base}${sourcePath(id)}`,
+        medium: `${base}${sourcePath(id)}`,
       },
     });
     const video = () => ({
@@ -64,6 +65,17 @@ test(
         return send(res, 404, { error: 'not found' });
       }
       if (url.pathname === '/media/photo.jpg') return send(res, 200, 'fake-pexels-photo-bytes', 'image/jpeg');
+      if (url.pathname === '/media/chunked.jpg') {
+        res.writeHead(200, { 'content-type': 'image/jpeg' });
+        res.write('fake-chunked-');
+        res.end('photo');
+        return;
+      }
+      if (url.pathname === '/media/empty.jpg') {
+        res.writeHead(200, { 'content-type': 'image/jpeg' });
+        res.end();
+        return;
+      }
       if (url.pathname === '/media/poster.jpg') return send(res, 200, 'fake-pexels-poster', 'image/jpeg');
       if (url.pathname === '/media/video-1080.mp4') return send(res, 200, 'fake-pexels-video-1080', 'video/mp4');
       if (url.pathname === '/media/video-720.mp4') return send(res, 200, 'fake-pexels-video-720', 'video/mp4');
@@ -166,5 +178,14 @@ test(
     const direct = await waitJob(await ask('download', { url: 'https://www.pexels.com/photo/photo-777/', format: 'image' }));
     assert.deepEqual([direct.status, direct.title], ['done', 'Photo 777'], direct.error);
     assert.match(direct.file, /Jill%20Burrow%20-%20Photo%20777\.jpg$/);
+
+    // Pexels bytes stream straight into the hub: a reply without a length works, an empty one is refused.
+    const chunked = await waitJob(await ask('download', { url: 'https://www.pexels.com/photo/chunked-889/', format: 'image' }));
+    assert.equal(chunked.status, 'done', chunked.error);
+    assert.match(chunked.file, /Jill%20Burrow%20-%20Photo%20889\.jpg$/);
+    assert.equal(await (await fetch(`http://127.0.0.1:${hub.port}${chunked.file}`)).text(), 'fake-chunked-photo');
+    const empty = await waitJob(await ask('download', { url: 'https://www.pexels.com/photo/empty-890/', format: 'image' }));
+    assert.equal(empty.status, 'error');
+    assert.match(empty.error, /Pexels returned an empty file/);
   },
 );

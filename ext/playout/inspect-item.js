@@ -153,8 +153,8 @@ export function mount(container, ctx) {
     } else if (sel.kind === 'master') {
       kind = t('audio.master');
       name = channelName();
-      const db = records.get(`playout/${sel.channel}/master`);
-      sub = Number.isFinite(Number(db)) ? `${Number(db) > 0 ? '+' : ''}${Number(db).toFixed(1)} dB` : '';
+      const db = Number(records.get(`playout/${sel.channel}/master`));
+      sub = Number.isFinite(db) ? `${db > 0 ? '+' : ''}${db.toFixed(1)} dB` : '';
     }
     headKind.textContent = kind;
     headName.textContent = name;

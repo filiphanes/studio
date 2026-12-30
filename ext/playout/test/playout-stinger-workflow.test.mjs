@@ -10,15 +10,14 @@
  * `gst-launch-1.0` (pngenc, qtmux).
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const HUB = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -49,37 +48,7 @@ const FRAME_MS = 1000 / 50;
 
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-stinger-'));
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(HUB, [], {
-    env: { ...process.env, PORT: String(PORT), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: LIMIT.hub, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    port: PORT,
-    home,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
+  return startHarnessHub({ prefix: 'studio-stinger-' });
 }
 
 /** Writes two classic RGBA clips with gst-launch: 500 ms and 1 s. */

@@ -100,6 +100,24 @@ function resolveEncoding(enc) {
   return Encoding.from(enc);
 }
 
+/** The encoding and timestamp fields a put or reply carries on the wire. */
+function wireOptions(opts) {
+  let encId = 0;
+  let encSchema;
+  if (opts.encoding != null) {
+    const e = resolveEncoding(opts.encoding);
+    encId = e.id;
+    encSchema = e.schema;
+  }
+  let ntp64;
+  let tsId;
+  if (opts.timestamp) {
+    ntp64 = opts.timestamp.getNtp64();
+    tsId = opts.timestamp.getId().toLeBytes();
+  }
+  return { encId, encSchema, ntp64, tsId };
+}
+
 class Bytes {
   constructor(bytes) {
     this._b = bytes;
@@ -214,31 +232,13 @@ class Query {
   }
   reply(key, payload, opts = EMPTY_OPTS) {
     if (this._finalized) return Promise.reject(new Error('query already finalized'));
-    let encId = 0;
-    let encSchema;
-    if (opts.encoding != null) {
-      const e = resolveEncoding(opts.encoding);
-      encId = e.id;
-      encSchema = e.schema;
-    }
-    let ntp64;
-    let tsId;
-    if (opts.timestamp) {
-      ntp64 = opts.timestamp.getNtp64();
-      tsId = opts.timestamp.getId().toLeBytes();
-    }
+    const { encId, encSchema, ntp64, tsId } = wireOptions(opts);
     this._done.reply(typeof key === 'string' ? key : String(key), false, toBytes(payload), encId, encSchema, ntp64, tsId);
     return RESOLVED;
   }
   replyErr(payload, opts = EMPTY_OPTS) {
     if (this._finalized) return Promise.reject(new Error('query already finalized'));
-    let encId = 0;
-    let encSchema;
-    if (opts.encoding != null) {
-      const e = resolveEncoding(opts.encoding);
-      encId = e.id;
-      encSchema = e.schema;
-    }
+    const { encId, encSchema } = wireOptions(opts);
     this._done.reply(this._key, true, toBytes(payload), encId, encSchema, undefined, undefined);
     return RESOLVED;
   }
@@ -1052,19 +1052,7 @@ export class NativeSession {
     if (!block && this._congested()) return RESOLVED;
 
     const k = typeof key === 'string' ? key : String(key);
-    let encId = 0;
-    let encSchema;
-    if (opts.encoding != null) {
-      const e = resolveEncoding(opts.encoding);
-      encId = e.id;
-      encSchema = e.schema;
-    }
-    let ntp64;
-    let tsId;
-    if (opts.timestamp) {
-      ntp64 = opts.timestamp.getNtp64();
-      tsId = opts.timestamp.getId().toLeBytes();
-    }
+    const { encId, encSchema, ntp64, tsId } = wireOptions(opts);
     const qos = qosValue(opts.priority ?? 5, block, !!opts.express);
 
     // Locality.REMOTE: every subscriber but this session's own.

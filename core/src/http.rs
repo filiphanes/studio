@@ -165,6 +165,27 @@ pub fn parse_range(h: &HeaderMap, len: u64) -> Result<Option<(u64, u64)>, ()> {
     Ok(Some((start, end)))
 }
 
+/// Applies a file range request to `r`: 416 when the range is invalid, else Content-Range and Content-Length.
+/// Returns `(start, end, count)`, or None when the response is already a 416.
+pub fn apply_range(req: &HeaderMap, r: &mut Response<Body>, len: u64) -> Option<(u64, u64, u64)> {
+    let range = match parse_range(req, len) {
+        Ok(range) => range,
+        Err(()) => {
+            *r.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+            r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
+            return None;
+        }
+    };
+    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+    let n = if len == 0 { 0 } else { end - start + 1 };
+    if let Some((s, e)) = range {
+        *r.status_mut() = StatusCode::PARTIAL_CONTENT;
+        r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {s}-{e}/{len}")).unwrap());
+    }
+    r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(n));
+    Some((start, end, n))
+}
+
 /// Sends bytes (a page) with the hub's caching rules: revalidate, weak ETag.
 pub fn serve_bytes(req: &HeaderMap, head: bool, name: &Path, etag: &str, body: Vec<u8>) -> Response<Body> {
     let mut r = Response::new(Body::empty());
@@ -207,21 +228,7 @@ pub async fn serve_file(req: &HeaderMap, head: bool, file: &Path, md: &std::fs::
         *r.status_mut() = StatusCode::NOT_MODIFIED;
         return r;
     }
-    let range = match parse_range(req, len) {
-        Ok(r) => r,
-        Err(()) => {
-            *r.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-            r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap());
-            return r;
-        }
-    };
-    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
-    let n = if len == 0 { 0 } else { end - start + 1 };
-    if let Some((s, e)) = range {
-        *r.status_mut() = StatusCode::PARTIAL_CONTENT;
-        r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes {s}-{e}/{len}")).unwrap());
-    }
-    r.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(n));
+    let Some((start, _, n)) = apply_range(req, &mut r, len) else { return r };
     if head || n == 0 {
         return r;
     }

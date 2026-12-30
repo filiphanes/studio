@@ -8,59 +8,45 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from './helpers/browser-harness.mjs';
 import { writeState } from './helpers/state.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const DAY = 86_400_000;
 
 /** A hub with no extensions and the `probe` domain; stop() ends it cleanly, rm() also removes its home. */
-async function startHub(t, { home, env = {} } = {}) {
-  home ??= await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-mesh-'));
-  await fsp.mkdir(path.join(home, 'ext'), { recursive: true });
-  const port = await freePort();
-  let log = '';
-  const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_DOMAINS: 'probe', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext'), STUDIO_WATCH_MS: '0', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+async function startHub(t, { home: reuse, env = {} } = {}) {
+  const hub = await startHarnessHub({
+    home: reuse,
+    prefix: 'studio-mesh-',
+    env: (home) => ({
+      STUDIO_DOMAINS: 'probe',
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+      STUDIO_WATCH_MS: '0',
+      ...env,
+    }),
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'ext'), { recursive: true });
+    },
   });
-  proc.stdout.on('data', (d) => (log += d));
-  proc.stderr.on('data', (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  await until(async () => (await fetch(`${base}/api/info`).catch(() => ({}))).ok, { what: `hub HTTP\n${log}`, timeout: 20_000 });
+  const base = `http://127.0.0.1:${hub.port}`;
   const info = await (await fetch(`${base}/api/info`)).json();
   const bus = new BusClient(null, { hub: base }).connect();
   await until(() => bus.status === 'online', { what: 'bus' });
-  const hub = {
-    home,
-    info,
-    bus,
-    base,
-    log: () => log,
-    endpoint: `tcp/127.0.0.1:${info.zenoh.port}`,
-    async stop() {
-      bus.close();
-      if (proc.exitCode == null) {
-        proc.kill('SIGINT');
-        await exited(proc);
-        if (proc.exitCode == null) proc.kill('SIGKILL');
-      }
-    },
+  const stop = async () => {
+    bus.close();
+    await hub.stop({ keep: true });
   };
   t.after(async () => {
-    await hub.stop();
-    await fsp.rm(home, { recursive: true, force: true });
+    await stop();
+    await fsp.rm(hub.home, { recursive: true, force: true });
   });
-  return hub;
+  return { home: hub.home, info, bus, base, log: hub.logs, endpoint: `tcp/127.0.0.1:${info.zenoh.port}`, stop };
 }
 
 test('two hubs of one show replicate their KV: the second keeps the state when the first stops', { timeout: 120_000 }, async (t) => {

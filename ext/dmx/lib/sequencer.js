@@ -11,8 +11,9 @@ export const cueSeq = (show, cl) => cuesOf(show, cl).map((c) => c.id);
 
 /** The active cue (0 = off): the backend's live record when there is one, else the `current` parameter. */
 export function currentOf(show, cl) {
-  const live = show.live.clLive.get(Number(cl));
-  const v = typeof live?.current === 'number' ? live.current : show.live.current.get(Number(cl));
+  const id = Number(cl);
+  const live = show.live.clLive.get(id);
+  const v = typeof live?.current === 'number' ? live.current : show.live.current.get(id);
   return typeof v === 'number' && v > 0 ? v : 0;
 }
 

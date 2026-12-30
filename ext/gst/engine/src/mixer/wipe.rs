@@ -25,8 +25,9 @@
 //! monotonic in `p`. `wipe.glsl` is the GPU implementation of the same functions; the two must be kept in
 //! step (the GL test in `reconcile` reads back every pattern's endpoints and a few shapes at 0.5).
 
-use gst::prelude::*;
 use gstreamer as gst;
+#[cfg(test)]
+use gst::prelude::*;
 use serde_json::{Map, Value as Json};
 
 /// The fragment source: the ported shader with its upstream header.
@@ -403,21 +404,15 @@ impl Settings {
 /// probe that latches `u_start` on the first buffer. `elapsed_s` is the time since the transition's hub
 /// start, so a graph rebuilt mid-take resumes at its position instead of restarting.
 pub fn apply(element: &gst::Element, values: &Map<String, Json>, elapsed_s: f32) {
-    if element.property::<Option<String>>("fragment").is_none() {
-        element.set_property("fragment", FRAGMENT);
-    }
     let settings = Settings::of(values);
-    if settings.animated() {
-        crate::mixer::latch_start(
-            element,
-            settings.uniforms(crate::mixer::PARKED_START),
-            elapsed_s.max(0.0),
-        );
-    } else {
-        crate::mixer::cancel_start_latch(element);
-        element.set_property("uniforms", settings.uniforms(0.0));
-    }
-    crate::mixer::set_passthrough(element, settings.is_identity());
+    crate::mixer::apply_shader_group(
+        element,
+        FRAGMENT,
+        settings.animated(),
+        |start| settings.uniforms(start),
+        elapsed_s,
+        settings.is_identity(),
+    );
 }
 
 /// Upstream LIB.reveal: the soft-edged reveal of an ordering value at progress `p`.

@@ -21,6 +21,7 @@ import { schemaFor } from '@studio/schemas';
 import { createTable } from '@studio/table';
 import { followHeld } from '@studio/held';
 import { dbToFader, faderToDb, formatDb } from '../audio.js';
+import { inlineHeaderEditor } from '../common.js';
 import { valueEdit } from '../fields.js';
 import { playoutSelection } from '../selection.js';
 import { isObj } from '@studio/util';
@@ -406,7 +407,8 @@ export function mount(container, ctx) {
       dragging = true;
       const v = Math.max(0, Number(seek.value) || 0);
       const live = layers.get(n)?.get('live');
-      time.textContent = `${formatRunningTime(v)}${Number(live?.duration) > 0 ? ` / ${formatLength(live.duration)}` : ''}`;
+      const total = Number(live?.duration);
+      time.textContent = `${formatRunningTime(v)}${total > 0 ? ` / ${formatLength(total)}` : ''}`;
       write(layerKey(n, 'position'), v, { latest: true });
     });
     seek.addEventListener('change', () => write(layerKey(n, 'position'), Math.max(0, Number(seek.value) || 0), { latest: true }));
@@ -459,11 +461,12 @@ export function mount(container, ctx) {
         refs.pause.setAttribute('aria-label', title);
       }
       if (refs.dragging()) continue;
-      const limit = mediaLimit(mediaLive, Number(mediaLive?.duration) || 0);
-      const max = limit > 0 ? limit : Math.max(1, Number(mediaLive?.duration) || 0);
+      const duration = mediaLive ? Number(mediaLive.duration) || 0 : 0;
+      const limit = mediaLimit(mediaLive, duration);
+      const max = limit > 0 ? limit : Math.max(1, duration);
       refs.seek.max = String(max);
       refs.seek.disabled = !mediaLive?.file;
-      const pos = mediaLive?.file ? mediaElapsed(mediaLive, ctx.bus.now(), Number(mediaLive.duration) || 0) : 0;
+      const pos = mediaLive?.file ? mediaElapsed(mediaLive, ctx.bus.now(), duration) : 0;
       refs.seek.value = String(Math.min(pos, max));
       refs.time.textContent = mediaLive?.file ? formatRunningTime(pos) : '—';
     }
@@ -578,40 +581,9 @@ export function mount(container, ctx) {
   const offSelection = selection.on(() => render());
 
   /** Edit a layer number in place: a header input until Enter/Escape (no dialog). */
-  let inlineField = null;
+  const editLayer = inlineHeaderEditor(ctx);
   function askLayer(title, value, onCommit) {
-    if (inlineField) return;
-    const field = ctx.header.addInput({ value: String(value), title, grow: false });
-    field.el.style.width = '64px';
-    field.el.setAttribute('aria-label', title);
-    inlineField = field;
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      inlineField = null;
-      const raw = field.value;
-      field.remove();
-      if (commit) onCommit(Number(String(raw).trim()));
-    };
-    field.el.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(true);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(false);
-        }
-      },
-      true,
-    );
-    field.el.addEventListener('blur', () => finish(true));
-    field.focus();
-    field.el.select();
+    editLayer({ label: title, value, onCommit: (raw) => onCommit(Number(raw)) });
   }
 
   const nextLayer = () => {

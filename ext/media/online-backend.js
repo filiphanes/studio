@@ -23,9 +23,8 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { fail } from '@studio/codes';
+import { Readable } from 'node:stream';
+import { fail, isCode } from '@studio/codes';
 import {
   FORMATS,
   JOB_PREFIX,
@@ -33,6 +32,7 @@ import {
   errorText,
   formatExtension,
   formatsForItem,
+  isJobActive,
   isUrlLike,
   mediaFilename,
   parsePexelsInput,
@@ -63,6 +63,7 @@ export async function attachOnline(ctx) {
   const uploadTimeoutMs = clampInt(config.uploadTimeoutMs, 5000, 3_600_000, 600_000);
   const maxFileMb = clampInt(config.maxFileMb, 1, 8192, 2048);
   const maxFileBytes = maxFileMb * 1024 * 1024;
+  const tooLarge = () => fail('too-large', `file is larger than ${maxFileMb} MB`);
   const videoHeight = clampInt(config.videoHeight, 144, 2160, 720);
   const ytDlp = String(config.ytDlp ?? '').trim() || String(env.STUDIO_YTDLP ?? '').trim() || 'yt-dlp';
   const ffmpeg = String(config.ffmpeg ?? '').trim() || String(env.STUDIO_FFMPEG ?? '').trim() || 'ffmpeg';
@@ -168,8 +169,11 @@ export async function attachOnline(ctx) {
     }
   }
 
-  /** Stream a body to the hub files API under `media/<name>`; resolves with its `{ path, size, sha256, url }`. */
-  function putStream(name, body, { length = null, contentType = 'application/octet-stream', maxBytes = maxFileBytes, uploadTimeout = uploadTimeoutMs, onBytes = null } = {}) {
+  /**
+   * Stream a body to the hub files API under `media/<name>`; resolves with its `{ path, size, sha256, url }`.
+   * `minBytes` refuses a body shorter than that, with `emptyMessage`, before the upload is ended.
+   */
+  function putStream(name, body, { length = null, contentType = 'application/octet-stream', maxBytes = maxFileBytes, uploadTimeout = uploadTimeoutMs, onBytes = null, minBytes = 0, emptyMessage = 'the file is empty' } = {}) {
     if (!hubBase) return Promise.reject(fail('failed', 'STUDIO_HTTP_URL is not set; cannot upload to the hub files API'));
     let url;
     try {
@@ -178,7 +182,7 @@ export async function attachOnline(ctx) {
       return Promise.reject(fail('failed', `invalid hub URL "${hubBase}"`));
     }
     if (Number.isFinite(length) && length > maxBytes) {
-      return Promise.reject(fail('too-large', `file is larger than ${maxFileMb} MB`));
+      return Promise.reject(tooLarge());
     }
     const lib = url.protocol === 'https:' ? https : http;
     const iterator = body && typeof body[Symbol.asyncIterator] === 'function' ? body[Symbol.asyncIterator]() : null;
@@ -272,7 +276,7 @@ export async function attachOnline(ctx) {
             sent += chunk.length;
             if (sent > maxBytes) {
               req.destroy();
-              finish(reject, fail('too-large', `file is larger than ${maxFileMb} MB`));
+              finish(reject, tooLarge());
               return;
             }
             if (!req.write(chunk)) {
@@ -304,7 +308,14 @@ export async function attachOnline(ctx) {
               /* a progress listener must not break the upload */
             }
           }
-          if (!done) req.end();
+          if (!done) {
+            if (sent < minBytes) {
+              finish(reject, fail('failed', emptyMessage));
+              req.destroy();
+              return;
+            }
+            req.end();
+          }
         } catch (err) {
           if (done) return;
           req.destroy();
@@ -344,7 +355,7 @@ export async function attachOnline(ctx) {
       });
       if (stopped) throw fail('failed', 'download cancelled');
       const st = await fsp.stat(result.path);
-      if (st.size > maxFileBytes) throw fail('too-large', `file is larger than ${maxFileMb} MB`);
+      if (st.size > maxFileBytes) throw tooLarge();
       const expectedExt = formatExtension(format);
       if (path.extname(result.path).slice(1).toLowerCase() !== expectedExt) {
         throw fail('failed', `yt-dlp produced an unexpected file type (${path.basename(result.path)})`);
@@ -361,7 +372,7 @@ export async function attachOnline(ctx) {
           setStage(job, 'uploading', pct);
         },
       });
-      return { reply, name: job._name, size: reply.size ?? st.size };
+      return reply;
     } finally {
       tempDirs.delete(dir);
       job._dir = null;
@@ -369,96 +380,58 @@ export async function attachOnline(ctx) {
     }
   }
 
-  /** Stream a media URL into a local file; resolves with its byte size. Progress gets (received, expected). */
-  async function fetchToFile(url, file, { timeout = downloadTimeoutMs, maxBytes = maxFileBytes, onProgress = null } = {}) {
+  /**
+   * Pexels files are streamed straight from Pexels into the hub's files API: one download, one write, no temp file.
+   * Progress is bytes read from Pexels and written to the hub; the timeout covers the whole stream.
+   */
+  async function runPexelsJob(job) {
+    const { format } = job;
+    setStage(job, 'downloading', 5);
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, Math.max(1000, timeout));
+    }, Math.max(1000, downloadTimeoutMs));
     timer.unref?.();
     const onShutdown = () => controller.abort();
     shutdown.signal.addEventListener('abort', onShutdown, { once: true });
-    let res = null;
     try {
-      res = await fetch(url, { redirect: 'follow', signal: controller.signal });
+      const res = await fetch(job._downloadUrl, { redirect: 'follow', signal: controller.signal });
       if (!res.ok) {
         res.body?.cancel?.().catch?.(() => {});
         const code = res.status === 404 ? 'not-found' : res.status === 403 ? 'unsupported' : 'failed';
         throw fail(code, `Pexels download failed (${res.status})`);
       }
       if (!res.body) throw fail('failed', 'Pexels returned an empty reply');
-      const headerLength = Number(res.headers.get('content-length'));
+      // A compressed body's length is not the bytes the hub receives; leave the length out then.
+      const headerLength = res.headers.get('content-encoding') ? 0 : Number(res.headers.get('content-length'));
       const expected = Number.isFinite(headerLength) && headerLength > 0 ? headerLength : 0;
-      if (expected > maxBytes) throw fail('too-large', `file is larger than ${maxFileMb} MB`);
-      let received = 0;
-      const limiter = new Transform({
-        transform(chunk, _encoding, callback) {
-          received += chunk.length;
-          if (received > maxBytes) {
-            callback(fail('too-large', `file is larger than ${maxFileMb} MB`));
-            return;
-          }
-          try {
-            onProgress?.(received, expected);
-          } catch {
-            /* a progress listener must not break the download */
-          }
-          callback(null, chunk);
+      if (expected > maxFileBytes) {
+        res.body.cancel?.().catch?.(() => {});
+        throw tooLarge();
+      }
+      return await putStream(job._name, Readable.fromWeb(res.body), {
+        length: expected || null,
+        contentType: job._contentType || contentTypeFor(format),
+        maxBytes: maxFileBytes,
+        uploadTimeout: Math.max(uploadTimeoutMs, downloadTimeoutMs),
+        minBytes: 1,
+        emptyMessage: 'Pexels returned an empty file',
+        onBytes: (sent) => {
+          if (!expected) return;
+          const progress = Math.max(job.progress, Math.min(80, Math.round(5 + (sent / expected) * 75)));
+          if (progress > job.progress) setStage(job, 'downloading', progress);
         },
       });
-      await pipeline(Readable.fromWeb(res.body), limiter, fs.createWriteStream(file));
-      if (received <= 0) throw fail('failed', 'Pexels returned an empty file');
-      return received;
     } catch (err) {
-      if (err?.code) throw err;
-      if (timedOut) throw fail('timeout', `Pexels download timed out after ${Math.round(timeout / 1000)} s`);
+      if (timedOut) throw fail('timeout', `Pexels download timed out after ${Math.round(downloadTimeoutMs / 1000)} s`);
       if (shutdown.signal.aborted) throw fail('failed', 'download cancelled');
+      if (isCode(err?.code)) throw err;
       throw fail('failed', `cannot download from Pexels: ${err?.message ?? err}`);
     } finally {
       clearTimeout(timer);
       shutdown.signal.removeEventListener('abort', onShutdown);
-    }
-  }
-
-  async function runPexelsJob(job) {
-    const { format } = job;
-    setStage(job, 'downloading', 5);
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-online-'));
-    tempDirs.add(dir);
-    job._dir = dir;
-    try {
-      const file = path.join(dir, `${format}.${formatExtension(format)}`);
-      await fetchToFile(job._downloadUrl, file, {
-        timeout: downloadTimeoutMs,
-        maxBytes: maxFileBytes,
-        onProgress: (received, expected) => {
-          if (!expected) return;
-          const progress = Math.max(job.progress, Math.min(80, Math.round(5 + (received / expected) * 75)));
-          if (progress > job.progress) setStage(job, 'downloading', progress);
-        },
-      });
-      if (stopped) throw fail('failed', 'download cancelled');
-      const st = await fsp.stat(file);
-      if (st.size > maxFileBytes) throw fail('too-large', `file is larger than ${maxFileMb} MB`);
-      setStage(job, 'uploading', 85);
-      const reply = await putStream(job._name, fs.createReadStream(file), {
-        length: st.size,
-        contentType: job._contentType || contentTypeFor(format),
-        maxBytes: maxFileBytes,
-        uploadTimeout: uploadTimeoutMs,
-        onBytes: (sent) => {
-          if (!st.size) return;
-          const pct = Math.min(99, 85 + Math.floor((sent / st.size) * 14));
-          setStage(job, 'uploading', pct);
-        },
-      });
-      return { reply, name: job._name, size: reply.size ?? st.size };
-    } finally {
-      tempDirs.delete(dir);
-      job._dir = null;
-      await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
@@ -475,13 +448,13 @@ export async function attachOnline(ctx) {
       reserveName(job, name);
       setStage(job, 'downloading', 2);
       await publishNow(job);
-      const uploaded = job._source === 'pexels' ? await runPexelsJob(job) : await runYtDlpJob(job);
+      const reply = job._source === 'pexels' ? await runPexelsJob(job) : await runYtDlpJob(job);
       if (stopped) return;
       job.status = 'done';
       job.stage = 'done';
       job.progress = 100;
       job.error = '';
-      job.file = uploaded.reply.url;
+      job.file = reply.url;
       job.updatedAt = now();
       await publishNow(job);
     } catch (err) {
@@ -638,9 +611,7 @@ export async function attachOnline(ctx) {
         throw fail('unsupported', `"${format}" is not available for this item`);
       }
     }
-    const active = [...jobs.values()].find(
-      (job) => job.itemId === item.key && job.format === format && (job.status === 'queued' || job.status === 'running'),
-    );
+    const active = [...jobs.values()].find((job) => job.itemId === item.key && job.format === format && isJobActive(job));
     if (active) return active.id;
     if (source === 'youtube') await yt.ensureTools();
     await ensureCapacity();

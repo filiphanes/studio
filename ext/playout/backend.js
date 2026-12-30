@@ -73,7 +73,8 @@ function layerGraphOf(key) {
 function visibilityAt(on, fade, at) {
   if (isObj(fade) && finite(fade.startedAt) !== undefined && fade.duration > 0) {
     const t = Math.min(1, Math.max(0, (at - fade.startedAt) / fade.duration));
-    return Number(fade.from ?? 0) + (Number(fade.to ?? 0) - Number(fade.from ?? 0)) * ease(fade.easing ?? 'linear', t);
+    const from = Number(fade.from ?? 0);
+    return from + (Number(fade.to ?? 0) - from) * ease(fade.easing ?? 'linear', t);
   }
   return on === false ? 0 : 1;
 }
@@ -185,9 +186,10 @@ export async function activate(ctx) {
     for (const [snapKey, entry] of snapshot) {
       const m = /^playout\/([^\/]+)\/layer\/([^\/]+)\/(producer|next)$/.exec(snapKey);
       if (!m || !isObj(entry.value)) continue;
+      const layer = Number(m[2]);
       if (!layers.has(m[1])) layers.set(m[1], new Set());
-      layers.get(m[1]).add(Number(m[2]));
-      if (snapKey !== key && entry.value.type === 'route') routes.push({ channel: m[1], layer: Number(m[2]), producer: entry.value });
+      layers.get(m[1]).add(layer);
+      if (snapKey !== key && entry.value.type === 'route') routes.push({ channel: m[1], layer, producer: entry.value });
     }
     if (!layers.has(k.channel)) layers.set(k.channel, new Set());
     layers.get(k.channel).add(Number(k.layer));
@@ -670,7 +672,10 @@ export async function activate(ctx) {
   function dropStinger(c, layer = null, state = 'cancelled', opts = {}) {
     const token = stingers.get(c);
     if (!token) return null;
-    if (layer !== null && Number(layer) !== STINGER_LAYER && Number(layer) !== token.plan?.layer) return null;
+    if (layer !== null) {
+      const layerNumber = Number(layer);
+      if (layerNumber !== STINGER_LAYER && layerNumber !== token.plan?.layer) return null;
+    }
     clearStingerTimers(token);
     token.phase = state;
     stingers.delete(c);
@@ -688,7 +693,8 @@ export async function activate(ctx) {
       // preset names, or a clear of all layers is its cancellation. The newest command wins even if it is slower.
       const record = snapshotValue(`playout/${c}/stinger`);
       const target = Number.isInteger(record?.layer) ? record.layer : STINGER_BUS_LAYER;
-      if (layer === null || Number(layer) === STINGER_LAYER || Number(layer) === target) {
+      const layerNumber = layer === null ? NaN : Number(layer);
+      if (layer === null || layerNumber === STINGER_LAYER || layerNumber === target) {
         stingerGenerations.set(c, (stingerGenerations.get(c) ?? 0) + 1);
       }
       return false;
@@ -1427,7 +1433,8 @@ export async function activate(ctx) {
         let order = Infinity;
         for (const [id, record] of channels) {
           if (String(record?.name ?? '').toLowerCase() !== wanted) continue;
-          const at = Number.isFinite(Number(record?.order)) ? Number(record.order) : Infinity;
+          const order = Number(record?.order);
+          const at = Number.isFinite(order) ? order : Infinity;
           if (match === null || at < order) {
             match = id;
             order = at;

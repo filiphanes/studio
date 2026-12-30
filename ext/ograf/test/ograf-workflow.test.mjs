@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { assembleRenderer } from '../state.js';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
-import { writeState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
@@ -49,60 +44,22 @@ async function writeFixtures(dir) {
 }
 
 async function startHub({ seed } = {}) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ograf-'));
-  if (seed) {
-    await writeState(home, seed);
-  }
-  const lyrics = path.join(home, 'files', 'lyrics');
-  await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
-  await fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true });
-  await writeFixtures(path.join(home, 'files', 'ograf'));
-  await fsp.mkdir(path.join(lyrics, 'songs', 'Test'), { recursive: true });
-  await fsp.writeFile(
-    path.join(lyrics, 'songs', 'Test', 'workflow.txt'),
-    ['[Verse 1]', 'FIRST VERSE', '', '[Verse 2]', 'SECOND VERSE', '', '[Verse 3]', 'THIRD VERSE', '', '[Verse 4]', 'FOURTH VERSE', '', '[Verse 5]', 'FIFTH VERSE', ''].join('\n'),
-  );
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0', STUDIO_DOMAINS: 'probe',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+  return startHarnessHub({
+    seed,
+    prefix: 'studio-ograf-',
+    env: { STUDIO_DOMAINS: 'probe' },
+    setup: async (home) => {
+      const lyrics = path.join(home, 'files', 'lyrics');
+      await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
+      await fsp.cp(path.join(ROOT, 'ograf'), path.join(home, 'files', 'ograf'), { recursive: true });
+      await writeFixtures(path.join(home, 'files', 'ograf'));
+      await fsp.mkdir(path.join(lyrics, 'songs', 'Test'), { recursive: true });
+      await fsp.writeFile(
+        path.join(lyrics, 'songs', 'Test', 'workflow.txt'),
+        ['[Verse 1]', 'FIRST VERSE', '', '[Verse 2]', 'SECOND VERSE', '', '[Verse 3]', 'THIRD VERSE', '', '[Verse 4]', 'FOURTH VERSE', '', '[Verse 5]', 'FIFTH VERSE', ''].join('\n'),
+      );
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 test('lyrics changes drive an OGraf source, survive move/rename, and keep source links', { timeout: 60_000 }, async (t) => {

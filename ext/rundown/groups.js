@@ -21,14 +21,18 @@ export const groupOf = (items, cue) => (cue?.parent ? (items.find((x) => x?.id =
 export const subcuesOf = (items, group) => items.filter((x) => x?.parent === group?.id);
 /** Whether a cue is on: itself, and the group it is in. */
 export const isOn = (items, cue) => cue?.enabled !== false && groupOf(items, cue)?.enabled !== false;
-export const holdOf = (group) => (Number(group?.hold) > 0 ? Number(group.hold) : DEFAULT_HOLD);
+export const holdOf = (group) => {
+  const hold = Number(group?.hold);
+  return hold > 0 ? hold : DEFAULT_HOLD;
+};
 
 /**
  * How long a playlist shows a subcue (seconds): its own duration, else the group's hold; for a clip (`kind`, the media
  * kind of the file it plays: video or audio) its length `clip`, null while nobody knows it.
  */
 export function lengthIn(group, cue, kind = null, clip = 0) {
-  if (Number(cue?.duration) > 0) return Number(cue.duration);
+  const duration = Number(cue?.duration);
+  if (duration > 0) return duration;
   if (kind === 'video' || kind === 'audio') return clip > 0 ? clip : null;
   return holdOf(group);
 }

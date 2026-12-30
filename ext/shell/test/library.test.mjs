@@ -50,7 +50,11 @@ export function mount(_el, ctx, library) {
 }`;
 const NUTS = `
 export function mount(_el, ctx, library) {
-  library.provide({ view: 'rows', list: () => [], search: (q) => (q.includes('p') ? [{ id: 'pecan', title: 'Pecan', snippet: 'a nut' }] : []) });
+  library.provide({
+    view: 'rows',
+    list: () => [],
+    search: (q) => (q.includes('p') ? { entries: () => { globalThis.nutsBuilt = (globalThis.nutsBuilt ?? 0) + 1; return [{ id: 'pecan', title: 'Pecan', snippet: 'a nut' }]; } } : []),
+  });
 }`;
 const WEB = `
 export function mount(_el, ctx, library) {
@@ -177,12 +181,17 @@ test('library: one search over all, the web on Enter, and an answer that changes
   await type('zzz');
   await sees(`document.querySelector('.sc-scroll').innerText.includes('No matches.') && !!document.querySelector('.lib-offer')`, 'nothing here, and the web');
 
-  // An item whose looks change is the same element: its focus and its menu stay.
+  // An item whose looks change is the same element: its focus and its menu stay. A redraw of one item or one library
+  // leaves the other libraries alone.
   await type('p');
   await sees(`!!${item('Apple')} && !${item('Cherry')}`, 'the results again');
-  await page.eval(`(() => { window.apple = ${item('Apple')}; window.apple.focus(); lib.mark = 'Apple'; lib.title = 'Green apple'; lib.library.redraw(); })()`);
+  await page.eval(`(() => { window.apple = ${item('Apple')}; window.apple.focus(); window.nutsBefore = globalThis.nutsBuilt; lib.mark = 'Apple'; lib.title = 'Green apple'; lib.library.redraw('Apple'); })()`);
   await sees(`window.apple.classList.contains('is-live') && window.apple.querySelector('.lib-name').textContent === 'Green apple'`, 'the changed item');
   assert.equal(await page.eval(`document.activeElement === window.apple && window.apple.isConnected`), true);
+  assert.equal(await page.eval(`globalThis.nutsBuilt`), await page.eval(`window.nutsBefore`), 'one item redrawn, Nuts untouched');
+  await page.eval(`lib.library.redraw()`);
+  await wait(100);
+  assert.equal(await page.eval(`globalThis.nutsBuilt`), await page.eval(`window.nutsBefore`), 'a redraw is scoped to its own library');
 
   // Emptied, the folder is back; a folder that is slow leaves the old list for a moment, never for long.
   await type('');

@@ -6,20 +6,14 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs ext/rundown/test/rundown-restore.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { parseRundown, serializeRundown } from '@studio/rundown-format';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { writeState } from '../../../test/helpers/state.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { readRundown, split } from '../store.js';
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 const cue = (id, title) => ({ id, title, actions: [{ op: 'put', key: `probe/@fire/${id}`, value: 1 }] });
 const OLD = { id: 'show', name: 'Old name', items: [cue('c-1', 'Old title'), cue('c-gone', 'Removed since')] };
@@ -28,44 +22,35 @@ const brief = (rec) => rec && { name: rec.name, cues: rec.items.map((c) => `${c.
 
 /** A hub with the Rundown alone; `files` (id → record) are its rundown files, `state` its saved KV. */
 async function startHub(t, name, { files = {}, state = {}, env = {} } = {}) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), `studio-restore-${name}-`));
-  const dir = path.join(home, 'files', 'rundown');
-  await fsp.mkdir(dir, { recursive: true });
-  for (const [id, rec] of Object.entries(files)) await fsp.writeFile(path.join(dir, `${id}.rundown.json`), serializeRundown(rec));
-  await writeState(home, { [`config/agent/${name}`]: { launch: ['rundown'] }, ...state });
-  const port = await freePort();
-  let log = '';
-  const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_WATCH_MS: '0', STUDIO_NAME: name, ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const hub = await startHarnessHub({
+    seed: { [`config/agent/${name}`]: { launch: ['rundown'] }, ...state },
+    prefix: `studio-restore-${name}-`,
+    env: { STUDIO_WATCH_MS: '0', STUDIO_NAME: name, ...env },
+    setup: async (home) => {
+      const dir = path.join(home, 'files', 'rundown');
+      await fsp.mkdir(dir, { recursive: true });
+      for (const [id, rec] of Object.entries(files)) await fsp.writeFile(path.join(dir, `${id}.rundown.json`), serializeRundown(rec));
+    },
   });
-  proc.stdout.on('data', (d) => (log += d));
-  proc.stderr.on('data', (d) => (log += d));
-  const stop = async () => {
-    if (proc.exitCode != null) return;
-    proc.kill('SIGINT'); // its backend would outlive a killed agent
-    await exited(proc);
-    if (proc.exitCode == null) proc.kill('SIGKILL');
-  };
-  t.after(async () => {
-    await stop();
-    await fsp.rm(home, { recursive: true, force: true });
-  });
-  const base = `http://127.0.0.1:${port}`;
-  await until(async () => (await fetch(`${base}/api/info`)).ok, { what: `hub ${name}`, timeout: 20_000 }).catch((err) => {
-    throw new Error(`${err.message}\n${log}`);
-  });
+  const base = `http://127.0.0.1:${hub.port}`;
   const info = await (await fetch(`${base}/api/info`)).json();
   const bus = new BusClient(null, { hub: base }).connect();
-  t.after(() => bus.close());
+  const dir = path.join(hub.home, 'files', 'rundown');
+  const log = () => hub.logs().replace(/\x1b\[[0-9;]*m/g, '');
+  const stop = () => hub.stop({ keep: true });
+  t.after(async () => {
+    bus.close();
+    await stop();
+    await fsp.rm(hub.home, { recursive: true, force: true });
+  });
   return {
     bus,
     info,
     stop,
-    log: () => log.replace(/\x1b\[[0-9;]*m/g, ''),
+    log,
     list: async (id = 'show') => brief(await readRundown(bus.kv, id)),
     file: async (id = 'show', suffix = '') => brief(parseRundown(await fsp.readFile(path.join(dir, `${id}.rundown.json${suffix}`), 'utf8').catch(() => ''))),
-    ready: () => until(() => /rundown engine ready/.test(log), { what: `${name}'s rundown engine\n${log}`, timeout: 20_000 }),
+    ready: () => until(() => /rundown engine ready/.test(log()), { what: `${name}'s rundown engine\n${log()}`, timeout: 20_000 }),
   };
 }
 

@@ -4,59 +4,20 @@
  * (public/link-rule.js linkRule) are rules like any other. Runs a real hub in a scratch home; no browser.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { followKey } from '@studio/keyexpr';
 import { linkRule } from '@studio/link-rule';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 async function startHub(home) {
-  const port = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0', STUDIO_DOMAINS: 'probe',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    port,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-    },
-  };
+  const hub = await startHarnessHub({ home, prefix: 'studio-logic-', env: { STUDIO_DOMAINS: 'probe' } });
+  return { ...hub, stop: (opts = {}) => hub.stop({ keep: true, ...opts }) };
 }
 
 const status = (bus) => bus.request('logic/@status', null, { timeout: 2000 });

@@ -304,7 +304,11 @@ function openDesk(container, ctx, deskId) {
         label: t('send.fader', { strip: title() }),
         formatValue: (pos) => `${formatDb(positionToDb(pos))} dB`,
         editValue: (pos) => formatDb(positionToDb(pos)).replace('+', ''),
-        parseText: (text) => (/∞|oo/.test(text) ? 0 : Number.isFinite(parseFloat(text)) && parseFloat(text) <= 10 ? dbToPosition(parseFloat(text.replace(',', '.'))) : null),
+        parseText: (text) => {
+          if (/∞|oo/.test(text)) return 0;
+          const n = parseFloat(text);
+          return Number.isFinite(n) && n <= 10 ? dbToPosition(parseFloat(text.replace(',', '.'))) : null;
+        },
         onChange: (pos) => send(level, positionToDb(pos)),
       });
     slider?.el.addEventListener('keydown', (e) => e.key === 'End' && (e.preventDefault(), e.stopImmediatePropagation()), true);

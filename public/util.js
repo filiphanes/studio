@@ -81,8 +81,9 @@ export function parseTimeOfDay(text) {
   const m = units ? [s, ...[1, 2, 3].map((i) => (units[i] ?? '0').padStart(2, '0'))] : (/^(\d{1,2})(?:[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s) ?? /^(\d{1,2})(\d{2})$/.exec(s));
   if (!m) return null;
   const [h, min, sec] = [m[1], m[2] ?? '00', m[3]];
-  if (Number(h) > 23 || Number(min) > 59 || Number(sec ?? 0) > 59) return null;
-  return [h.padStart(2, '0'), min, ...(Number(sec) ? [sec] : [])].join(':');
+  const [hh, mm, ss] = [Number(h), Number(min), Number(sec ?? 0)];
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+  return [h.padStart(2, '0'), min, ...(ss ? [sec] : [])].join(':');
 }
 
 /** A stored time of day in the notation of durations, always with its hour: "09:55" → "9h55m", "00:30" → "0h30m", "18:30:15" → "18h30m15"; none → "". */
@@ -98,9 +99,11 @@ export function formatTimeOfDay(time) {
  * Zero is empty: a time that is not set shows nothing.
  */
 export function formatDuration(sec) {
-  if (sec == null || sec === '' || !Number.isFinite(Number(sec))) return '—';
-  const sign = Number(sec) < 0 ? '-' : '';
-  let ms = Math.round(Math.abs(Number(sec)) * 1000);
+  if (sec == null || sec === '') return '—';
+  const value = Number(sec);
+  if (!Number.isFinite(value)) return '—';
+  const sign = value < 0 ? '-' : '';
+  let ms = Math.round(Math.abs(value) * 1000);
   if (!ms) return '';
   const d = Math.floor(ms / 86400000);
   ms -= d * 86400000;
@@ -114,7 +117,10 @@ export function formatDuration(sec) {
 }
 
 /** A clip's length, in whole seconds: 63.487 → "1m3", 0.4 → "1"; not known → "". */
-export const formatLength = (sec) => (Number(sec) > 0 ? formatDuration(Math.max(1, Math.round(Number(sec)))) : '');
+export const formatLength = (sec) => {
+  const value = Number(sec);
+  return value > 0 ? formatDuration(Math.max(1, Math.round(value))) : '';
+};
 
 /**
  * The same notation for a time that runs (a clip's position, what is left of it), in whole seconds that always show:

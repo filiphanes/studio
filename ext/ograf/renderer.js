@@ -177,8 +177,9 @@ function applyLayout(inst, l) {
   s.height = `${frame.h}px`;
   s.transform = frame.rotation ? `rotate(${frame.rotation}deg)` : '';
   s.opacity = String(frame.opacity ?? 1);
-  s.zIndex = String(l.layer);
-  inst.wrap.dataset.layer = String(l.layer);
+  const layer = String(l.layer);
+  s.zIndex = layer;
+  inst.wrap.dataset.layer = layer;
   if (l.key) inst.wrap.dataset.source = l.key;
   s.display = visible ? '' : 'none';
   const srcW = Math.max(1, W - c.l - c.r);

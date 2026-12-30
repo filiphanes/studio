@@ -23,7 +23,10 @@ export function createComposition(ctx, og) {
   const normalizeDefs = (list) => {
     const seen = new Set();
     const out = [];
-    const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : d);
+    const clamp = (v, lo, hi, d) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d;
+    };
     for (const r of Array.isArray(list) ? list : []) {
       const id = String(r?.id ?? '').trim();
       const name = String(r?.name ?? id).trim();

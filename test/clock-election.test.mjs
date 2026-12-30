@@ -5,17 +5,12 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs test/clock-election.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient, elected } from '../public/bus-client.js';
-import { exited, freePort, until } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until } from './helpers/browser-harness.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 test('the elected clock is the lowest rank, then the lowest zid', () => {
   assert.equal(elected(['clock/100/bb', 'clock/100/aa', 'clock/50/zz']), 'clock/50/zz');
@@ -26,36 +21,26 @@ test('the elected clock is the lowest rank, then the lowest zid', () => {
 });
 
 async function startHub(t, env) {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-clock-'));
-  await fsp.mkdir(path.join(home, 'ext'));
-  const port = await freePort();
-  let log = '';
-  const proc = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext'), STUDIO_WATCH_MS: '0', STUDIO_NAMESPACE: 'clock-test', ...env },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  proc.stdout.on('data', (d) => (log += d));
-  proc.stderr.on('data', (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  await until(async () => (await fetch(`${base}/api/info`).catch(() => ({}))).ok, { what: `hub HTTP\n${log}`, timeout: 20_000 });
-  const info = await (await fetch(`${base}/api/info`)).json();
-  const hub = {
-    base,
-    info,
-    log: () => log,
-    async stop() {
-      if (proc.exitCode == null) {
-        proc.kill('SIGINT');
-        await exited(proc);
-        if (proc.exitCode == null) proc.kill('SIGKILL');
-      }
+  const hub = await startHarnessHub({
+    prefix: 'studio-clock-',
+    env: (home) => ({
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+      STUDIO_WATCH_MS: '0',
+      STUDIO_NAMESPACE: 'clock-test',
+      ...env,
+    }),
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'ext'));
     },
-  };
-  t.after(async () => {
-    await hub.stop();
-    await fsp.rm(home, { recursive: true, force: true });
   });
-  return hub;
+  const base = `http://127.0.0.1:${hub.port}`;
+  const info = await (await fetch(`${base}/api/info`)).json();
+  const stop = () => hub.stop({ keep: true });
+  t.after(async () => {
+    await stop();
+    await fsp.rm(hub.home, { recursive: true, force: true });
+  });
+  return { base, info, log: hub.logs, stop };
 }
 
 test('the lowest rank serves clock/time, and the next takes over when it stops', { timeout: 90_000 }, async (t) => {

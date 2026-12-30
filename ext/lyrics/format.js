@@ -592,7 +592,8 @@ export function songBeamerTag(line) {
   const [rawTag, ...rest] = trimmed.split(/\s+/);
   const group = SONGBEAMER_GROUPS[rawTag.toLowerCase()];
   if (!group) return null;
-  const number = rest.length && /^\d+$/.test(rest[0]) && Number(rest[0]) >= 1 ? Number(rest[0]) : null;
+  const parsed = rest.length && /^\d+$/.test(rest[0]) ? Number(rest[0]) : 0;
+  const number = parsed >= 1 ? parsed : null;
   return { group, number, keyId: `${group}${number ?? ''}`, name: `${group}${number ? ` ${number}` : ''}` };
 }
 

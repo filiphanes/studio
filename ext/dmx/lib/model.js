@@ -166,8 +166,9 @@ export function list(show, kind) {
 
 /** One record (with its id) or null. */
 export function get(show, kind, id) {
-  const r = show.rec[kind]?.get(Number(id));
-  return r ? { ...r, id: Number(id) } : null;
+  const n = Number(id);
+  const r = show.rec[kind]?.get(n);
+  return r ? { ...r, id: n } : null;
 }
 
 /** A cuelist's cues as [{ id, …record }] by cue number. */
@@ -224,9 +225,10 @@ export function resolveLines(show, lines, seen = new Set()) {
 
 /** What a group selects: [[fixture, part], …]. */
 export function resolveParts(show, groupId, seen = new Set()) {
-  const g = show.rec.group.get(Number(groupId));
-  if (!g || seen.has(Number(groupId))) return [];
-  seen.add(Number(groupId));
+  const id = Number(groupId);
+  const g = show.rec.group.get(id);
+  if (!g || seen.has(id)) return [];
+  seen.add(id);
   return resolveLines(show, g.lines, seen);
 }
 

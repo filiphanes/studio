@@ -7,11 +7,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { cdp, exited, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, cdp, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIBLE = path.join(ROOT, 'files', 'bible'); // this checkout's translations (not in git), read only
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -23,52 +22,16 @@ const CHROME =
 
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-tally-'));
-  await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
-  // Two songs with two sections each: one is on air while the other is loaded into the panel.
-  await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound\n\nTwas grace that taught\nmy heart to fear\n');
-  await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'two.txt'), 'Great is thy faithfulness\n\nMorning by morning\nnew mercies I see\n');
-  if (fs.existsSync(BIBLE)) await fsp.symlink(BIBLE, path.join(home, 'files', 'bible'), 'junction');
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+  return startHarnessHub({
+    prefix: 'studio-tally-',
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
+      // Two songs with two sections each: one is on air while the other is loaded into the panel.
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'one.txt'), 'Amazing grace\nhow sweet the sound\n\nTwas grace that taught\nmy heart to fear\n');
+      await fsp.writeFile(path.join(home, 'files', 'lyrics', 'songs', 'test', 'two.txt'), 'Great is thy faithfulness\n\nMorning by morning\nnew mercies I see\n');
+      if (fs.existsSync(BIBLE)) await fsp.symlink(BIBLE, path.join(home, 'files', 'bible'), 'junction');
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 /** A minimal CDP session over the built-in WebSocket client. */

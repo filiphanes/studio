@@ -48,7 +48,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export async function activate(ctx) {
   const port = Number(ctx.config.port ?? XTOUCH_PORT);
   const devicePort = Number(ctx.config.devicePort ?? port);
-  const timeoutMs = Number(ctx.config.timeoutMs) > 0 ? Number(ctx.config.timeoutMs) : DEFAULT_TIMEOUT_MS;
+  const configuredTimeout = Number(ctx.config.timeoutMs);
+  const timeoutMs = configuredTimeout > 0 ? configuredTimeout : DEFAULT_TIMEOUT_MS;
   const catalog = ctx.kv.map('catalog/*'); // extension id → its record, with its commands' declarations
 
   const bindings = new Map(); // id → { id, record, value, watchKey, offWatch, lastInput }

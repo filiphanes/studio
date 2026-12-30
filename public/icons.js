@@ -146,9 +146,10 @@ const GLYPH_ICONS = {
 export function icon(name, { size = 14, className = '' } = {}) {
   const body = name?.body ?? ICONS[GLYPH_ICONS[name] ?? name] ?? ICONS.panel;
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const sizeText = String(size);
   el.setAttribute('viewBox', '0 0 24 24');
-  el.setAttribute('width', String(size));
-  el.setAttribute('height', String(size));
+  el.setAttribute('width', sizeText);
+  el.setAttribute('height', sizeText);
   el.setAttribute('fill', 'none');
   el.setAttribute('stroke', 'currentColor');
   el.setAttribute('stroke-width', '1.7');

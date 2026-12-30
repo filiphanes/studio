@@ -223,6 +223,20 @@ pub enum Applied {
     Controlled,
 }
 
+/// The property spec a group value may set: it must exist, be writable and not be construct-only.
+fn property_spec(object: &gst::Object, prop: &str) -> anyhow::Result<glib::ParamSpec> {
+    let spec = object
+        .find_property(prop)
+        .ok_or_else(|| anyhow!("no property \"{prop}\""))?;
+    let flags = spec.flags();
+    ensure!(
+        flags.contains(glib::ParamFlags::WRITABLE)
+            && !flags.contains(glib::ParamFlags::CONSTRUCT_ONLY),
+        "{prop} cannot be set on a running element"
+    );
+    Ok(spec)
+}
+
 /// Applies one value of a group to an element or a pad: now, or animated by `tween` (see the module docs).
 /// Without a `timeline` (the hub clock is not sampled yet) a tween cannot be placed, so its final value
 /// applies now. A property that is missing, not writable or construct-only is an error.
@@ -233,15 +247,7 @@ pub fn apply(
     tween: Option<&TweenSpec>,
     timeline: Option<&Timeline>,
 ) -> anyhow::Result<Applied> {
-    let spec = object
-        .find_property(prop)
-        .ok_or_else(|| anyhow!("no property \"{prop}\""))?;
-    let flags = spec.flags();
-    ensure!(
-        flags.contains(glib::ParamFlags::WRITABLE)
-            && !flags.contains(glib::ParamFlags::CONSTRUCT_ONLY),
-        "{prop} cannot be set on a running element"
-    );
+    let spec = property_spec(object, prop)?;
     let (Some(tween), Some(timeline), Some(to)) = (tween, timeline, json.as_f64()) else {
         set(object, &spec, json)?;
         return Ok(Applied::Set);
@@ -302,15 +308,7 @@ pub fn bind_curve(
     now: i64,
     value: impl Fn(i64) -> f64,
 ) -> anyhow::Result<Applied> {
-    let spec = object
-        .find_property(prop)
-        .ok_or_else(|| anyhow!("no property \"{prop}\""))?;
-    let flags = spec.flags();
-    ensure!(
-        flags.contains(glib::ParamFlags::WRITABLE)
-            && !flags.contains(glib::ParamFlags::CONSTRUCT_ONLY),
-        "{prop} cannot be set on a running element"
-    );
+    let spec = property_spec(object, prop)?;
     let final_value = value(end);
     if end <= now || end - start < 1_000_000 || !is_numeric(spec.value_type()) {
         set(object, &spec, &Json::from(final_value))?;

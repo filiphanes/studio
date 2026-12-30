@@ -29,7 +29,7 @@ export function createLibrary(ctx, og) {
     url: files.url(root).replace(/\/$/, ''),
   }));
   const inGraphicsRoot = (p) => {
-    const rel = String(p ?? '');
+    const rel = p ?? '';
     return GRAPHICS_ROOTS.some((root) => rel === root.root || rel.startsWith(`${root.root}/`));
   };
 
@@ -223,7 +223,20 @@ export function createLibrary(ctx, og) {
 
 
   // `hidden` and `names` follow their parameters (ograf/hidden, ograf/names); the library is rescanned when graphics change: uploads and API writes
-  // (file events), or files copied in by hand (fs watch).
+  // (file events), or files copied in by hand (fs watch). Only a manifest or a folder can change the library; writing a
+  // script, a thumbnail or another asset does not rescan every manifest.
+  const isManifest = (p) => String(p ?? '').replaceAll('\\', '/').endsWith('.ograf.json');
+  /** `name` is what the watcher of `dir` reports. A path that is gone may have been a folder of graphics. */
+  const mayChangeLibrary = (dir, name) => {
+    const rel = String(name);
+    if (rel.split(/[\\/]/).some((part) => part.startsWith('.'))) return false;
+    if (isManifest(rel)) return true;
+    try {
+      return !fs.lstatSync(path.join(dir, rel)).isFile();
+    } catch {
+      return true;
+    }
+  };
   const offs = [];
   let rescanTimer = null;
   const rescanSoon = () => {
@@ -246,11 +259,12 @@ export function createLibrary(ctx, og) {
       }),
     );
     await scan();
-    offs.push(ctx.files.onChange((e) => inGraphicsRoot(e?.path) && rescanSoon()));
+    // A put of an asset is never a new or removed manifest; rename and delete may name a folder, so they always rescan.
+    offs.push(ctx.files.onChange((e) => inGraphicsRoot(e?.path) && (e?.op === 'put' ? isManifest(e.path) : true) && rescanSoon()));
     for (const root of GRAPHICS_ROOTS) {
       try {
         await fsp.mkdir(root.dir, { recursive: true });
-        const watcher = fs.watch(root.dir, { recursive: true }, (_ev, name) => name && !String(name).split(/[\\/]/).some((s) => s.startsWith('.')) && rescanSoon());
+        const watcher = fs.watch(root.dir, { recursive: true }, (_ev, name) => name && mayChangeLibrary(root.dir, name) && rescanSoon());
         watcher.on('error', () => {});
         offs.push(() => watcher.close());
       } catch {

@@ -133,7 +133,7 @@ export function mount(el, ctx) {
     title: t('multiview.targetLayer'),
     value: String(model.target.layer),
     onInput: (raw) => {
-      const n = Number(String(raw).trim());
+      const n = Number(raw.trim());
       if (!Number.isInteger(n) || n < 1) return;
       model.target.layer = n;
       persist();
@@ -357,8 +357,10 @@ export function mount(el, ctx) {
   /** The video's letterboxed picture area (`frameRect` is the same contain geometry the preview uses). */
   function layoutHit() {
     const channel = channels.get(model.channel);
-    const cw = Number(channel?.width) > 0 ? Number(channel.width) : 16;
-    const ch = Number(channel?.height) > 0 ? Number(channel.height) : 9;
+    const width = Number(channel?.width);
+    const height = Number(channel?.height);
+    const cw = width > 0 ? width : 16;
+    const ch = height > 0 ? height : 9;
     const rect = frameRect(stage, cw / ch);
     hit.style.left = `${rect.x}px`;
     hit.style.top = `${rect.y}px`;

@@ -100,6 +100,16 @@ test('library: a media folder becomes a playlist (a rundown file), a file\'s men
     );
   const cardNamed = (name, what = 'file') => `[...document.querySelectorAll('.lib-item')].find((c) => c.querySelector('.lib-name').textContent === ${JSON.stringify(name)} && /^folder:/.test(c.dataset.id) === ${what === 'folder'} && /^playlist:/.test(c.dataset.id) === ${what === 'playlist'})`;
 
+  // A running download at the top of the folder updates its row in place, and its row goes when the job does.
+  const job = (more = {}) => ({ id: 'j1', itemId: 'youtube:test', format: 'audio', title: 'Downloading Song', status: 'running', progress: 10, stage: 'downloading', error: '', file: '', createdAt: 1700000000000, updatedAt: 1700000000000, ...more });
+  await bus.kv.store('media/job/j1', job());
+  await until(() => page.eval(`document.querySelector('.lib-item[data-id="job:j1"] .lib-sub')?.textContent === 'Download' && document.querySelector('.lib-item[data-id="job:j1"] .lib-bar')?.style.width === '10%'`), { what: 'the running download' });
+  await page.eval(`window.jobRow = document.querySelector('.lib-item[data-id="job:j1"]')`);
+  await bus.kv.store('media/job/j1', job({ progress: 64, updatedAt: 1700000000100 }));
+  await until(() => page.eval(`document.querySelector('.lib-item[data-id="job:j1"]') === window.jobRow && document.querySelector('.lib-item[data-id="job:j1"] .lib-bar').style.width === '64%'`), { what: 'its progress in the same row' });
+  await bus.kv.store('media/job/j1', undefined);
+  await until(() => page.eval(`!document.querySelector('.lib-item[data-id="job:j1"]')`), { what: 'the row gone' });
+
   // The folder's menu makes a playlist of its files in name order — a rundown that loops, each cue going on at its
   // end (an image for 5 s). It heads the library's top level; there is no editor here (the Rundown edits cues).
   await until(() => page.eval(`!!${cardNamed('show', 'folder')}`), { what: 'the show folder' });

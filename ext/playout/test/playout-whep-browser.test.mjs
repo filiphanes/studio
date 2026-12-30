@@ -17,7 +17,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { stillPng } from '../../../test/helpers/png.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -51,47 +51,7 @@ const SKIP = !CHROME
 /** A minimal CDP session: evaluate and console errors (the rundown test's harness, trimmed). */
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-whep-'));
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(HUB, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
+  return startHarnessHub({ prefix: 'studio-whep-' });
 }
 
 test('WHEP: view.html plays the channel, getStats decodes frames, DELETE closes, the graph goes after 10 s', { timeout: 180_000, skip: SKIP }, async (t) => {

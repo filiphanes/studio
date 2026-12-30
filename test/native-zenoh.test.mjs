@@ -6,10 +6,7 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs test/native-zenoh.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +17,7 @@ import { decode, encodeJSON, JSON_ENCODING } from '../public/payload.js';
 import { NativeSession } from '../sdk/node/zenoh.js';
 import { NativeSession as Session } from '../public/zenoh-native/session.js';
 import { CongestionControl, Locality } from '../public/zenoh-native/types.js';
-import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, freePort, until, wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
@@ -28,39 +25,21 @@ const td = new TextDecoder();
 
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-native-'));
-  const [port, zenohPort, wsPort] = [await freePort(), await freePort(), await freePort()];
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(port),
+  const [zenohPort, wsPort] = [await freePort(), await freePort()];
+  const hub = await startHarnessHub({
+    prefix: 'studio-native-',
+    env: (home) => ({
       ZENOH_PORT: String(zenohPort),
       ZENOH_WS_PORT: String(wsPort),
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0', STUDIO_DOMAINS: 'native,t',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+      STUDIO_DOMAINS: 'native,t',
       STUDIO_EXT_DIR: path.join(home, 'ext'),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    }),
   });
-  hub.stdout.on('data', (d) => (log += d));
-  hub.stderr.on('data', (d) => (log += d));
-  await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
   return {
-    http: `http://127.0.0.1:${port}`,
+    http: `http://127.0.0.1:${hub.port}`,
     tcp: `tcp/127.0.0.1:${zenohPort}`,
     ws: `ws/127.0.0.1:${wsPort}`,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
+    stop: (opts) => hub.stop(opts),
   };
 }
 

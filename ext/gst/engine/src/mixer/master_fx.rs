@@ -9,8 +9,9 @@
 //!
 //! The CPU reference below mirrors the fragment for the reference-frame tests; it is test-only.
 
-use gst::prelude::*;
 use gstreamer as gst;
+#[cfg(test)]
+use gst::prelude::*;
 use serde_json::{Map, Value as Json};
 
 /// The fragment: the Strom master shaders combined into one `u_fx` switch.
@@ -176,22 +177,16 @@ impl Settings {
 /// animated run the one-shot probe that latches `u_start` on the first buffer. `elapsed_s` is the time
 /// since the take's hub start, so a graph rebuilt mid-take resumes at its position.
 pub fn apply(element: &gst::Element, values: &Map<String, Json>, elapsed_s: f32) {
-    if element.property::<Option<String>>("fragment").is_none() {
-        element.set_property("fragment", FRAGMENT);
-    }
     let settings = Settings::of(values);
-    if settings.animated() {
-        crate::mixer::latch_start(
-            element,
-            settings.uniforms(crate::mixer::PARKED_START),
-            elapsed_s.max(0.0),
-        );
-    } else {
-        crate::mixer::cancel_start_latch(element);
-        element.set_property("uniforms", settings.uniforms(0.0));
-    }
     // `u_fx == 0` is an exact copy: a passthrough glshader does no FBO bind and no fragment pass.
-    crate::mixer::set_passthrough(element, settings.is_identity());
+    crate::mixer::apply_shader_group(
+        element,
+        FRAGMENT,
+        settings.animated(),
+        |start| settings.uniforms(start),
+        elapsed_s,
+        settings.is_identity(),
+    );
 }
 
 #[cfg(test)]

@@ -60,7 +60,11 @@ export function read(bytes) {
   }
 }
 
-const whole = (text, min, max) => (/^\d+$/.test(text ?? '') && Number(text) >= min && Number(text) <= max ? Number(text) : null);
+const whole = (text, min, max) => {
+  if (!/^\d+$/.test(text ?? '')) return null;
+  const n = Number(text);
+  return n >= min && n <= max ? n : null;
+};
 
 /** A value as a data number up to `max`: true and false are its ends, a number past them is the nearest end. */
 function amount(value, max) {

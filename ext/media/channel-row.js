@@ -32,7 +32,10 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
   const write = (name, value, { fast = false } = {}) => ctx.kv.write(`media/${id}/${name}`, value, { latest: fast, message: (err) => t('error', { error: err.message }) });
   const run = (command) => ctx.commands.run(`media.${command}`, { channel: id });
   const now = () => ctx.bus.now();
-  const duration = () => (Number(live.duration) > 0 ? Number(live.duration) : knownDuration(live.file) || 0);
+  const duration = () => {
+    const value = Number(live.duration);
+    return value > 0 ? value : knownDuration(live.file) || 0;
+  };
   const still = () => mediaItemKind(live) === 'image';
   const onAir = () => !!live.file && !live.blank;
   const ended = () => onAir() && !still() && mediaEnded(live, now(), duration());
@@ -47,7 +50,8 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
     const length = span();
     if (!recent(trimmed)) trimmed = null;
     const of = rail.trimDrag ?? trimmed ?? live;
-    const end = Number(of.end) > 0 ? Math.min(Number(of.end), length) : length;
+    const endValue = Number(of.end);
+    const end = endValue > 0 ? Math.min(endValue, length) : length;
     return { start: clamp(Number(of.start) || 0, 0, Math.max(0, end - Math.min(MIN_TRIM, length))), end };
   };
 
@@ -62,7 +66,15 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
   const length = h('span', { class: 'md-dur' });
   const time = h('span', { class: 'md-time' }, at, ' / ', length);
   const loop = button('loop', t('loop'), () => write('loop', !live.loop), { class: 'md-loop' });
-  const mute = button('volume', t('volume'), () => write('volume', Number(live.volume ?? 100) > 0 ? 0 : lastVolume), { class: 'md-mute' });
+  const mute = button(
+    'volume',
+    t('volume'),
+    () => {
+      const volume = Number(live.volume ?? 100);
+      write('volume', volume > 0 ? 0 : lastVolume);
+    },
+    { class: 'md-mute' },
+  );
   const setVolume = () => {
     volumeAt = performance.now();
     write('volume', Number(volume.value), { fast: true });
@@ -155,7 +167,11 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
       const next = record ?? {};
       if (next.file !== live.file) seeked = trimmed = probed = null;
       if (seeked && next.position === seeked.value && next.startedAt !== live.startedAt) seeked = null;
-      if (trimmed && Math.abs((Number(next.start) || 0) - trimmed.start) < 0.05 && Math.abs((Number(next.end) || 0) - trimmed.end) < 0.05) trimmed = null;
+      if (trimmed) {
+        const start = Number(next.start) || 0;
+        const end = Number(next.end) || 0;
+        if (Math.abs(start - trimmed.start) < 0.05 && Math.abs(end - trimmed.end) < 0.05) trimmed = null;
+      }
       live = next;
       channel = rec;
       keepDuration();

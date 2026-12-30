@@ -1,78 +1,36 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { readState, writeState } from '../../../test/helpers/state.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { readState } from '../../../test/helpers/state.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
 async function startHub({ state, home: reuse } = {}) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
-  const home = reuse ?? (await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-media-')));
-  if (state) {
-    await writeState(home, state);
-  }
-  const ext = path.join(home, 'ext');
-  await fsp.mkdir(ext, { recursive: true });
-  await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
-  // The media store is the ograf namespace's `media` folder; the hub serves a namespace once its extension is there.
-  await fsp.mkdir(path.join(ext, 'ograf'), { recursive: true });
-  await fsp.writeFile(path.join(ext, 'ograf', 'manifest.json'), JSON.stringify({ id: 'ograf', name: 'OGraf', version: '1.0.0' }));
-  // The extension folder is self-contained except for public/ modules (key rules, transport contract).
-  await fsp.mkdir(path.join(home, 'public'), { recursive: true });
-  for (const file of ['files.js', 'keyexpr.js', 'media-channel.js', 'media-follower.js', 'media-play.js', 'util.js']) {
-    await fsp.cp(path.join(ROOT, 'public', file), path.join(home, 'public', file));
-  }
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
-      STUDIO_EXT_DIR: ext,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop({ keep = false } = {}) {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
+  return startHarnessHub({
+    seed: state,
+    home: reuse,
+    prefix: 'studio-media-',
+    env: (home) => ({ STUDIO_EXT_DIR: path.join(home, 'ext') }),
+    setup: async (home) => {
+      const ext = path.join(home, 'ext');
+      await fsp.mkdir(ext, { recursive: true });
+      await fsp.cp(path.join(ROOT, 'ext', 'media'), path.join(ext, 'media'), { recursive: true, force: true });
+      // The media store is the ograf namespace's `media` folder; the hub serves a namespace once its extension is there.
+      await fsp.mkdir(path.join(ext, 'ograf'), { recursive: true });
+      await fsp.writeFile(path.join(ext, 'ograf', 'manifest.json'), JSON.stringify({ id: 'ograf', name: 'OGraf', version: '1.0.0' }));
+      // The extension folder is self-contained except for public/ modules (key rules, transport contract).
+      await fsp.mkdir(path.join(home, 'public'), { recursive: true });
+      for (const file of ['files.js', 'keyexpr.js', 'media-channel.js', 'media-follower.js', 'media-play.js', 'util.js']) {
+        await fsp.cp(path.join(ROOT, 'public', file), path.join(home, 'public', file));
       }
-      if (!keep) await fsp.rm(home, { recursive: true, force: true });
     },
-  };
+  });
 }
 
 test('media transport keeps its position and restarts at the out point', { timeout: 30_000 }, async (t) => {

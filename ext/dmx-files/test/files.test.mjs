@@ -7,16 +7,14 @@
  * its engine sources) and ext/dmx-files; public/ and sdk/ are linked beside it, as the backend imports them.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { NativeSession } from '@studio/node/zenoh';
-import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until } from '../../../test/helpers/browser-harness.mjs';
 import { GDTF_XML, PNG, zip } from './gdtf-fixture.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -26,49 +24,30 @@ const GOARCH = { x64: 'amd64', arm64: 'arm64' }[process.arch];
 const HOST_BIN = path.join(ROOT, 'ext', 'dmx', 'bin', `${GOOS}-${GOARCH}`, 'dmx-host');
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-files-'));
-  const extDir = path.join(home, 'ext');
-  await fsp.mkdir(extDir);
-  const dmx = path.join(ROOT, 'ext', 'dmx');
-  const files = path.join(ROOT, 'ext', 'dmx-files');
-  await fsp.cp(dmx, path.join(extDir, 'dmx'), { recursive: true, filter: (src) => !src.startsWith(path.join(dmx, 'engine')) });
-  await fsp.cp(files, path.join(extDir, 'dmx-files'), { recursive: true, filter: (src) => !src.startsWith(path.join(files, 'test')) });
-  for (const dir of ['public', 'sdk']) await fsp.symlink(path.join(ROOT, dir), path.join(home, dir));
-  const [port, zenohPort] = [await freePort(), await freePort()];
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      ZENOH_PORT: String(zenohPort),
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+  const hub = await startHarnessHub({
+    prefix: 'studio-dmx-files-',
+    env: (home) => ({
       STUDIO_DATA_DIR: path.join(home, 'data'),
       STUDIO_FILES_DIR: path.join(home, 'files'),
-      STUDIO_EXT_DIR: extDir,
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+    }),
+    setup: async (home) => {
+      const extDir = path.join(home, 'ext');
+      await fsp.mkdir(extDir);
+      const dmx = path.join(ROOT, 'ext', 'dmx');
+      const files = path.join(ROOT, 'ext', 'dmx-files');
+      await fsp.cp(dmx, path.join(extDir, 'dmx'), { recursive: true, filter: (src) => !src.startsWith(path.join(dmx, 'engine')) });
+      await fsp.cp(files, path.join(extDir, 'dmx-files'), { recursive: true, filter: (src) => !src.startsWith(path.join(files, 'test')) });
+      for (const dir of ['public', 'sdk']) await fsp.symlink(path.join(ROOT, dir), path.join(home, dir));
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += d));
-  hub.stderr.on('data', (d) => (log += d));
-  await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`).catch(() => ({}))).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
+  const info = await (await fetch(`http://127.0.0.1:${hub.port}/api/info`)).json();
   return {
-    home,
-    http: `http://127.0.0.1:${port}`,
-    tcp: `tcp/127.0.0.1:${zenohPort}`,
-    log: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
+    home: hub.home,
+    http: `http://127.0.0.1:${hub.port}`,
+    tcp: `tcp/127.0.0.1:${info.zenoh.port}`,
+    log: hub.logs,
+    stop: (opts) => hub.stop(opts),
   };
 }
 

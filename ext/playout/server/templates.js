@@ -594,8 +594,9 @@ export function decklinkInterlace(mode) {
   if (mode === 'ntsc' || mode === 'ntsc2398' || mode === 'pal' || mode === 'ntsc-widescreen' || mode === 'ntsc2398-widescreen' || mode === 'pal-widescreen') return 'interleaved';
   if (mode === 'ntsc-p' || mode === 'pal-p' || mode === 'ntsc-p-widescreen' || mode === 'pal-p-widescreen') return 'progressive';
   if (mode === 'auto') return null;
-  if (/^(?:.*?)i\d+$/.test(String(mode))) return 'interleaved';
-  if (/^(?:.*?)p\d+$/.test(String(mode))) return 'progressive';
+  const name = String(mode);
+  if (/^(?:.*?)i\d+$/.test(name)) return 'interleaved';
+  if (/^(?:.*?)p\d+$/.test(name)) return 'progressive';
   return null;
 }
 
@@ -1119,9 +1120,10 @@ function streamOutput(record, where = 'stream output') {
   if (scheme === 'ndi') return { protocol: 'ndi', stream, name: ndiName(raw, where, 'ndi://Program') };
   if (RTSP_SCHEMES.includes(scheme)) return isOwnAddress(raw) ? { protocol: 'rtsp', stream, mount: rtspMount(raw, where) } : { protocol: 'rtsp', stream, location: raw };
   if (scheme === 'udp') {
-    const [, host, port] = /^udp:\/\/(\[[^\]]+\]|[^:/?#\s]+):(\d{1,5})\/?$/i.exec(raw) ?? [];
-    if (!host || isOwnAddress(raw) || !(Number(port) > 0 && Number(port) < 65536)) fail('invalid', `${at}a udp address names where to send: udp://239.0.0.1:5000`);
-    return { protocol: 'udp', stream, host: host.replace(/^\[|\]$/g, ''), port: Number(port) };
+    const [, host, rawPort] = /^udp:\/\/(\[[^\]]+\]|[^:/?#\s]+):(\d{1,5})\/?$/i.exec(raw) ?? [];
+    const port = Number(rawPort);
+    if (!host || isOwnAddress(raw) || !(port > 0 && port < 65536)) fail('invalid', `${at}a udp address names where to send: udp://239.0.0.1:5000`);
+    return { protocol: 'udp', stream, host: host.replace(/^\[|\]$/g, ''), port };
   }
   return fail('invalid', `${at}a stream cannot be sent to ${scheme}://; use ${schemes}`);
 }

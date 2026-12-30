@@ -718,8 +718,10 @@ export function mount(_el, ctx, library) {
   (`[{ icon, label, make?, run(anchor, path) }]`, header buttons; `make` ones stand in an empty folder too), `upload`
   (`{ label, hint?, accept?, run(files, path) }`: a button, and files dropped on the panel), `refresh(path)` (before the ⟳ button asks again) and, with
   `onEnter`, `offer(query)` (the text of the section's search button; the button asks only its library, Enter asks every `onEnter` library).
-- **`library.changed()`** asks again. **`library.redraw()`** draws the last answer once more: give `entries` as a function where a mark or a
-  label can change without the list. Items keep their element by `id`, so do not worry about the focus, a menu that is open or a player.
+- **`library.changed()`** asks again. **`library.redraw()`** draws this library's last answer once more (only its own group in view);
+  **`library.redraw(id)`** or `library.redraw([ids])` draws just those items, when a job writes to one row. Give `entries` as a function
+  where a mark or a label can change without the list. Items keep their element by `id`, so do not worry about the focus, a menu that is open
+  or a player.
 
 An entry:
 

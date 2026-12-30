@@ -1,67 +1,27 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { writeState } from '../../../test/helpers/state.mjs';
 import { readRundown, writeRundown } from '../store.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
 async function startHub({ prepare = null, env = () => ({}) } = {}) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-rundown-'));
-  await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
-  await prepare?.(home);
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
-      ...env(home),
+  return startHarnessHub({
+    prefix: 'studio-rundown-',
+    env: (home) => env(home),
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
+      await prepare?.(home);
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, back/reset, disabled and errors', { timeout: 60_000 }, async (t) => {

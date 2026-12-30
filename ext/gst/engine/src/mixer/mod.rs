@@ -197,3 +197,24 @@ pub fn set_passthrough(element: &gst::Element, on: bool) {
         transform.set_passthrough(on);
     }
 }
+
+/// Applies a shader group's fragment (once), its uniforms and, when animated, the first-buffer start latch.
+pub(crate) fn apply_shader_group(
+    element: &gst::Element,
+    fragment: &str,
+    animated: bool,
+    uniforms: impl Fn(f32) -> gst::Structure,
+    elapsed_s: f32,
+    passthrough: bool,
+) {
+    if element.property::<Option<String>>("fragment").is_none() {
+        element.set_property("fragment", fragment);
+    }
+    if animated {
+        latch_start(element, uniforms(PARKED_START), elapsed_s.max(0.0));
+    } else {
+        cancel_start_latch(element);
+        element.set_property("uniforms", uniforms(0.0));
+    }
+    set_passthrough(element, passthrough);
+}

@@ -131,7 +131,7 @@ export class CdpRunner {
     this.child = child;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
-      for (const line of String(chunk).split('\n')) if (line.trim()) this.stderr.push(line);
+      for (const line of chunk.split('\n')) if (line.trim()) this.stderr.push(line);
       if (this.stderr.length > 40) this.stderr.splice(0, this.stderr.length - 40);
     });
     if (!child.stdio[3] || !child.stdio[4]) {

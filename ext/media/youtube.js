@@ -286,8 +286,7 @@ export function createYouTube({
           }
         }
       };
-      const drain = (chunk) => {
-        const s = String(chunk);
+      const drain = (s) => {
         let start = 0;
         for (let i = 0; i < s.length; i++) {
           const ch = s[i];
@@ -328,7 +327,7 @@ export function createYouTube({
         } else {
           out = (out + s).slice(-TAIL);
         }
-        if (onLine) drain(chunk);
+        if (onLine) drain(s);
       });
       child.stderr?.on('data', (chunk) => {
         if (settled) return;

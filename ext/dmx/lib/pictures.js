@@ -28,8 +28,9 @@ export function picture(ctx, v, className = '') {
 /** An image's name: its label in the catalog, else the file's name. */
 function pictureName(t, v) {
   if (!v) return t('image.none');
-  const [set, name] = String(v).split(':');
-  return set === 'icon' || set === 'gobo' ? t(`${set}s.${name}`) : decodeURIComponent(String(v).split('/').pop());
+  const text = String(v);
+  const [set, name] = text.split(':');
+  return set === 'icon' || set === 'gobo' ? t(`${set}s.${name}`) : decodeURIComponent(text.split('/').pop());
 }
 
 /** Pick a file with the browser's picker (resolves the File or null). */

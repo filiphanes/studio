@@ -73,7 +73,8 @@ export class MediaFollower {
    * @param {{ live: object, media: object, now: number, at: number, frameRate?: number, latency?: number }} input
    */
   step({ live, media, now, at, frameRate = 60, latency = 0 }) {
-    const frame = 1 / (Number(frameRate) > 0 ? Number(frameRate) : 60);
+    const fps = Number(frameRate);
+    const frame = 1 / (fps > 0 ? fps : 60);
     if (this.src !== media.src) {
       this.reset();
       this.src = media.src;

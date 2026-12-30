@@ -1,64 +1,24 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { exited, freePort, until } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until } from '../../../test/helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
 async function startHub({ prepare = null } = {}) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-oglib-'));
-  await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
-  await prepare?.(home);
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+  return startHarnessHub({
+    prefix: 'studio-oglib-',
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'files', 'ograf'), { recursive: true });
+      await prepare?.(home);
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 // Rename and Delete in the Library are library state, never the graphic's files: a name replaces the
@@ -105,4 +65,29 @@ test('graphics library: rename gives a graphic the operator\'s name, delete hide
   const forced = await fetch(`http://127.0.0.1:${hub.port}/ograf/v1/graphics/${encodeURIComponent(g.id)}?force=true`, { method: 'DELETE' });
   assert.equal(forced.status, 200, await forced.text());
   await until(() => !fs.existsSync(manifestFile), { what: 'the backend removed the manifest' });
+});
+
+test('graphics library: a graphic folder with a dot in its name is found when it is moved in, and gone when it is moved out', { timeout: 60_000 }, async (t) => {
+  const hub = await startHub({
+    prepare: async (home) => {
+      const dir = path.join(home, 'lower-third.v2');
+      await fsp.mkdir(dir);
+      await fsp.writeFile(path.join(dir, 'lower.ograf.json'), JSON.stringify({ id: 'dotted', name: 'Dotted', main: 'main.mjs' }));
+    },
+  });
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
+  t.after(async () => {
+    bus.close();
+    await hub.stop();
+  });
+  await until(() => bus.status === 'online', { what: 'bus' });
+  await until(async () => (await bus.kv.fetch(`ext/ograf/${bus.server.name}`).catch(() => null))?.status === 'running', { timeout: 15_000, what: 'ograf backend' });
+  const has = async () => (await bus.request('ograf/@graphics', {})).some((x) => x.id === 'dotted');
+  assert.equal(await has(), false);
+  const outside = path.join(hub.home, 'lower-third.v2');
+  const inside = path.join(hub.home, 'files', 'ograf', 'graphics', 'lower-third.v2');
+  await fsp.rename(outside, inside);
+  await until(has, { timeout: 8000, what: 'the folder that was moved in' });
+  await fsp.rename(inside, outside);
+  await until(async () => !(await has()), { timeout: 8000, what: 'the folder that was moved out' });
 });

@@ -148,7 +148,7 @@ impl Producer {
             crate::spec_error::SpecError(format!(
                 "producer {:?}: cannot parse the pipeline: {}",
                 spec.id,
-                parse_error(&err)
+                crate::util::parse_error(&err)
             ))
         })?;
         if user.name().as_str().starts_with("pipeline") {
@@ -345,7 +345,7 @@ fn tail(
     // Ghost pads: a source outside the tail bin links to the bin's `sink` ghost pad, never directly to an
     // element inside another bin (GStreamer refuses a cross-bin link with WrongHierarchy).
     let bin = gst::parse::bin_from_description(description, true)
-        .map_err(|err| anyhow!("the producer tail cannot be built: {}", parse_error(&err)))?;
+        .map_err(|err| anyhow!("the producer tail cannot be built: {}", crate::util::parse_error(&err)))?;
     let entry = bin
         .static_pad("sink")
         .ok_or_else(|| anyhow!("the producer tail has no sink ghost pad"))?;
@@ -403,18 +403,6 @@ fn watch_delivery(pipeline: &gst::Pipeline, entry: &gst::Pad, delivered: &Arc<Mu
             gst::PadProbeReturn::Remove
         },
     );
-}
-
-/// The GStreamer error as the text a user reads (the top-level message, then its cause).
-fn parse_error(err: &gst::glib::Error) -> String {
-    let mut text = err.message().to_string();
-    let mut source = std::error::Error::source(err);
-    while let Some(err) = source {
-        text.push_str(": ");
-        text.push_str(&err.to_string());
-        source = err.source();
-    }
-    text
 }
 
 /// The two tails and what each already linked.

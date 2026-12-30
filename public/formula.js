@@ -14,7 +14,11 @@
  * is `undefined`, and Logic writes nothing for it.
  */
 
-const num = (v) => (typeof v === 'number' ? v : typeof v === 'boolean' ? Number(v) : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+const num = (v) => {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'boolean' || (typeof v === 'string' && v.trim() !== '')) return Number(v);
+  return NaN;
+};
 const text = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /** `x` moved from one range to another, clamped to the target range (either range may run downwards). */

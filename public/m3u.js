@@ -35,7 +35,10 @@ export function parseM3u(text, playlistUrl = '/') {
     if (!line) continue;
     if (line.startsWith('#')) {
       const m = /^#EXTINF:\s*(-?[\d.]+)[^,]*(?:,(.*))?$/i.exec(line);
-      if (m) info = { duration: Number(m[1]) > 0 ? Number(m[1]) : null, title: (m[2] ?? '').trim() };
+      if (m) {
+        const duration = Number(m[1]);
+        info = { duration: duration > 0 ? duration : null, title: (m[2] ?? '').trim() };
+      }
       continue;
     }
     items.push({ url: resolveUrl(line, playlistUrl), title: info?.title || '', duration: info?.duration ?? null });

@@ -94,14 +94,18 @@ export function mediaCarries(live) {
  * duration). `fallbackDuration` is the loaded element's duration, which is authoritative when the
  * live record was never told one. `limit` is 0 when neither is known.
  */
-export function mediaLimit(live, fallbackDuration = 0) {
-  const l = live || {};
+function mediaWindow(l, fallbackDuration) {
   const start = Math.max(0, Number(l.start) || 0);
   const end = Math.max(0, Number(l.end) || 0);
-  const duration = Number(fallbackDuration) > 0 ? Number(fallbackDuration) : Math.max(0, Number(l.duration) || 0);
+  const fallback = Number(fallbackDuration);
+  const duration = fallback > 0 ? fallback : Math.max(0, Number(l.duration) || 0);
   let limit = end > start ? end : duration;
   if (duration > 0 && limit > duration) limit = duration;
-  return limit > start ? limit : 0;
+  return { start, limit: limit > start ? limit : 0 };
+}
+
+export function mediaLimit(live, fallbackDuration = 0) {
+  return mediaWindow(live || {}, fallbackDuration).limit;
 }
 
 /**
@@ -114,20 +118,23 @@ export function mediaLimit(live, fallbackDuration = 0) {
  * one holds there, exactly like the media element. Without this the derived playhead ran past a
  * looping or finished file while the player had already stopped or wrapped.
  */
-export function mediaElapsed(live, now = Date.now(), fallbackDuration = 0) {
-  const l = live || {};
-  const base = Number.isFinite(Number(l.position)) ? Number(l.position) : 0;
+function elapsedIn(l, now, fallbackDuration, window = null) {
+  const { start, limit } = window ?? mediaWindow(l, fallbackDuration);
+  const position = Number(l.position);
+  const base = Number.isFinite(position) ? position : 0;
   if (l.blank || l.paused) return Math.max(0, base);
   const origin = Number(l.startedAt);
   if (!Number.isFinite(origin) || origin <= 0) return Math.max(0, base);
   const speed = Number(l.speed);
   const rate = Number.isFinite(speed) ? Math.min(4, Math.max(0.25, speed)) : 1;
   let elapsed = base + (Math.max(0, Number(now) - origin) / 1000) * rate;
-  const start = Math.max(0, Number(l.start) || 0);
-  const limit = mediaLimit(l, fallbackDuration);
   if (start > 0 && elapsed < start) elapsed = start;
   if (limit > start && elapsed >= limit) elapsed = l.loop ? start + ((elapsed - start) % (limit - start)) : limit;
   return Math.max(0, elapsed);
+}
+
+export function mediaElapsed(live, now = Date.now(), fallbackDuration = 0) {
+  return elapsedIn(live || {}, now, fallbackDuration);
 }
 
 /**
@@ -137,7 +144,7 @@ export function mediaElapsed(live, now = Date.now(), fallbackDuration = 0) {
 export function mediaEnded(live, now = Date.now(), fallbackDuration = 0) {
   const l = live || {};
   if (!l.file || l.loop) return false;
-  const limit = mediaLimit(l, fallbackDuration);
+  const { limit } = mediaWindow(l, fallbackDuration);
   if (!(limit > 0)) return false;
   const at = l.paused ? Math.max(0, Number(l.position) || 0) : mediaElapsed(l, now);
   return at >= limit - 1e-3;
@@ -158,12 +165,12 @@ export const MEDIA_SEEK_DRIFT = 5;
  */
 export function mediaSync(live, now, currentTime, frameRate = 60, duration = 0) {
   const l = live || {};
-  const fps = Number(frameRate) > 0 ? Number(frameRate) : 60;
-  const frame = 1 / fps;
+  const declaredFps = Number(frameRate);
+  const frame = 1 / (declaredFps > 0 ? declaredFps : 60);
   const rate = clamp(Number(l.speed) || 1, 0.25, 4);
-  const target = mediaElapsed(l, now, duration);
-  const start = Math.max(0, Number(l.start) || 0);
-  const limit = mediaLimit(l, duration);
+  const window = mediaWindow(l, duration);
+  const { start, limit } = window;
+  const target = elapsedIn(l, now, duration, window);
   const held = l.blank === true || l.paused === true;
   let drift = target - Math.max(0, Number(currentTime) || 0);
   // Across a loop boundary the raw difference is a whole cycle; compare the phase instead so a

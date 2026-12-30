@@ -241,7 +241,8 @@ export class Manager {
     if (!this.screens.length) return { screen: saved, missing: false, repaired: false };
     // Older plans can hold a zero-size placeholder returned by a privacy browser's Window
     // Management API. It never described a real display, so heal it to the best current one.
-    const invalid = !Number.isFinite(Number(saved.width)) || Number(saved.width) <= 1 || Number(saved.height) <= 1;
+    const width = Number(saved.width);
+    const invalid = !Number.isFinite(width) || width <= 1 || Number(saved.height) <= 1;
     if (invalid) {
       const items = [...this.plan.items, ...[...this.running.values()].map((runtime) => runtime.item)];
       const screen = defaultScreen(this.screens, items);

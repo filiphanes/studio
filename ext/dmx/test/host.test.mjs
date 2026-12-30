@@ -9,19 +9,17 @@
  * of ext/dmx (manifest, demo show, the installed binary).
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { NativeSession } from '@studio/node/zenoh';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { HOST_BIN, copyExtension } from './dmx-host-bin.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -30,45 +28,25 @@ const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-
 
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-dmx-'));
-  const extDir = path.join(home, 'ext');
-  await fsp.mkdir(extDir);
-  await copyExtension(extDir);
-  const [port, zenohPort] = [await freePort(), await freePort()];
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      ZENOH_PORT: String(zenohPort),
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+  const hub = await startHarnessHub({
+    prefix: 'studio-dmx-',
+    env: (home) => ({
       STUDIO_DATA_DIR: path.join(home, 'data'),
       STUDIO_FILES_DIR: path.join(home, 'files'),
-      STUDIO_EXT_DIR: extDir,
+      STUDIO_EXT_DIR: path.join(home, 'ext'),
+    }),
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'ext'));
+      await copyExtension(path.join(home, 'ext'));
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += d));
-  hub.stderr.on('data', (d) => (log += d));
-  await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { timeout: 15_000, what: `hub HTTP\n${log}` });
+  const info = await (await fetch(`http://127.0.0.1:${hub.port}/api/info`)).json();
   return {
-    home,
-    http: `http://127.0.0.1:${port}`,
-    tcp: `tcp/127.0.0.1:${zenohPort}`,
-    log: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
+    home: hub.home,
+    http: `http://127.0.0.1:${hub.port}`,
+    tcp: `tcp/127.0.0.1:${info.zenoh.port}`,
+    log: hub.logs,
+    stop: (opts) => hub.stop(opts),
   };
 }
 

@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { screenBounds } from '../plan.js';
-import { execFileAsync, fileId, sleep, tail } from './util.js';
+import { execFileAsync, fileId, sleep, trackChild } from './util.js';
 import { seedFirefoxProfile } from './browsers.js';
 
 const asAppleString = (value) => JSON.stringify(String(value));
@@ -47,22 +47,7 @@ export class DirectRunner {
     const args = [`-profile`, profile, `-no-remote`, `-new-window`, url];
     this.log(`launching Firefox ${item.mode} ${item.id}: ${browser.path}`);
     const child = spawn(browser.path, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    const runtime = { child, profile, stderr: [], stopping: false, finished: false, placed: false };
-    this.items.set(item.id, runtime);
-    const finish = (info) => {
-      if (runtime.stopping || runtime.finished) return;
-      runtime.finished = true;
-      this.items.delete(item.id);
-      fsp.rm(runtime.profile, { recursive: true, force: true }).catch(() => {});
-      this.onExit?.(item.id, info);
-    };
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      for (const line of String(chunk).split('\n')) if (line.trim()) runtime.stderr.push(line);
-      if (runtime.stderr.length > 40) runtime.stderr.splice(0, runtime.stderr.length - 40);
-    });
-    child.once('error', (err) => finish({ error: err.message, code: null }));
-    child.once('exit', (code, signal) => finish({ code, signal, stderr: tail(runtime.stderr) }));
+    const runtime = trackChild(this, item, child, profile, { placed: false });
     if (runtime.finished) throw new Error('browser exited during startup');
     runtime.placed = await this.placeNative(runtime, item, child.pid);
     if (runtime.finished) throw new Error('browser exited during startup');
@@ -101,12 +86,13 @@ export class DirectRunner {
   /** Place a normal window on its display and optionally fullscreen it. */
   async placeNative(runtime, item, pid) {
     const b = screenBounds(item.screen, item.mode);
+    const processId = Number(pid);
     if (process.platform === 'darwin') {
       try {
         await osascript([
           'tell application "System Events"',
-          '  set frontmost of (first application process whose unix id is ' + Number(pid) + ') to true',
-          '  tell (first application process whose unix id is ' + Number(pid) + ')',
+          '  set frontmost of (first application process whose unix id is ' + processId + ') to true',
+          '  tell (first application process whose unix id is ' + processId + ')',
           '    repeat 25 times',
           '      try',
           `        set position of front window to {${Math.round(b.left)}, ${Math.round(b.top)}}`,

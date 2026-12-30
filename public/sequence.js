@@ -9,7 +9,11 @@ import { isRundownFile, parseRundown } from './rundown-format.js';
 /** The length an image gets when neither the playlist nor the player names one (seconds). */
 export const DEFAULT_IMAGE_SECONDS = 5;
 
-const secondsOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
+const secondsOf = (v) => {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, n) : null;
+};
 
 /**
  * The images and videos of a rundown record (as its file has it) → `[{ url, title, duration, hold, follow }]`: the enabled
@@ -29,10 +33,12 @@ export function sequenceOf(record, url = '/') {
     if (kind !== 'image' && kind !== 'video') continue;
     const plays = group?.group === 'playlist'; // its subcues go on by themselves
     const cont = plays ? 'end' : cue.continue === 'end' || cue.continue === 'follow' ? cue.continue : 'manual';
+    const cueDuration = Number(cue.duration);
+    const groupHold = Number(group?.hold);
     items.push({
       url: resolveUrl(media, url),
       title: typeof cue.title === 'string' ? cue.title : '',
-      duration: Number(cue.duration) > 0 ? Number(cue.duration) : plays && kind === 'image' && Number(group.hold) > 0 ? Number(group.hold) : null,
+      duration: cueDuration > 0 ? cueDuration : plays && kind === 'image' && groupHold > 0 ? groupHold : null,
       hold: cont === 'manual',
       follow: cont === 'follow' ? secondsOf(cue.postWait) ?? 0 : null,
     });
@@ -49,7 +55,8 @@ export async function playlistSeconds(items, { probe = async () => 0 } = {}) {
   const lengths = await Promise.all(
     items.map(async (item) => {
       if (item.follow != null) return Number(item.follow);
-      if (Number(item.duration) > 0) return Number(item.duration);
+      const duration = Number(item.duration);
+      if (duration > 0) return duration;
       const probed = mediaKindOfFile(item.url) === 'image' ? 0 : Number(await probe(item.url).catch(() => 0));
       return probed > 0 ? probed : DEFAULT_IMAGE_SECONDS;
     }),

@@ -15,13 +15,9 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { cdp, exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
-import { writeState } from '../../../test/helpers/state.mjs';
+import { startHub as startHarnessHub, cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const CHROME =
   process.env.CHROME_BIN ??
   (fs.existsSync('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
@@ -34,56 +30,17 @@ const CHROME =
 
 /** A minimal CDP session over the built-in WebSocket client: evaluate(), navigate(), console errors. */
 
-async function startHub({ seed }, attempt = 0) {
-  if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found; run cargo dist`);
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-ogkey-'));
-  await writeState(home, seed);
-  await fsp.mkdir(path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
-  await fsp.mkdir(path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
-  await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
-  await fsp.mkdir(path.join(home, 'bible'), { recursive: true });
-  const PORT = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ZENOH_PORT: '0',
-      ZENOH_WS_PORT: '0',
-      ZENOH_REST_PORT: '0',
-      ZENOH_SCOUTING: '0',
-      STUDIO_MDNS: '0',
-      STUDIO_ROOT: ROOT,
-      STUDIO_HOME: home,
+async function startHub({ seed } = {}) {
+  return startHarnessHub({
+    seed,
+    prefix: 'studio-ogkey-',
+    setup: async (home) => {
+      await fsp.mkdir(path.join(home, 'files', 'ograf', 'graphics'), { recursive: true });
+      await fsp.mkdir(path.join(home, 'files', 'ograf', 'paper-shaders'), { recursive: true });
+      await fsp.mkdir(path.join(home, 'files', 'lyrics', 'songs', 'test'), { recursive: true });
+      await fsp.mkdir(path.join(home, 'bible'), { recursive: true });
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/info`)).ok, { timeout: 15_000, what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    await fsp.rm(home, { recursive: true, force: true });
-    // a free-port probe is a TOCTOU: something else may take the port before the hub binds it — just retry
-    if (attempt < 2) return startHub({ seed }, attempt + 1);
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    home,
-    port: PORT,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 test(

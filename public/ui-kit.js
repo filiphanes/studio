@@ -791,9 +791,13 @@ export function Grid({ min = '132px', class: cls = '', ...rest } = {}, ...childr
 
 /** Native select with the shared field styling. */
 export function Select({ options = [], value, class: cls = '', ...rest } = {}) {
+  const current = String(value);
   return vselect(
     { class: cx('sc-select', cls), ...rest },
-    ...options.map((o) => voption({ value: String(o.value), selected: String(o.value) === String(value) }, o.label ?? o.value)),
+    ...options.map((o) => {
+      const optionValue = String(o.value);
+      return voption({ value: optionValue, selected: optionValue === current }, o.label ?? o.value);
+    }),
   );
 }
 

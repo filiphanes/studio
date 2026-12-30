@@ -103,3 +103,45 @@ export const requestRecord = (ctx, key, arg, message) =>
 /** Sorts `[id, record]` entries by the record's `order`, then name, then id. */
 export const byOrder = ([a, ra], [b, rb]) =>
   (Number(ra?.order) || 0) - (Number(rb?.order) || 0) || String(ra?.name || a).localeCompare(String(rb?.name || b)) || a.localeCompare(b);
+
+// ───────────────────────── header editing ─────────────────────────
+
+/** A header input edited in place: Enter commits, Escape or blur ends it; one at a time. */
+export function inlineHeaderEditor(ctx) {
+  let active = null;
+  return ({ label, value, width = '64px', onCommit, onFinish }) => {
+    if (active) return;
+    const field = ctx.header.addInput({ value: String(value), title: label, grow: false });
+    field.el.style.width = width;
+    field.el.setAttribute('aria-label', label);
+    active = field;
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      active = null;
+      const raw = field.value;
+      field.remove();
+      if (commit) onCommit(raw.trim());
+      onFinish?.();
+    };
+    field.el.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+        }
+      },
+      true,
+    );
+    field.el.addEventListener('blur', () => finish(true));
+    field.focus();
+    field.el.select();
+  };
+}

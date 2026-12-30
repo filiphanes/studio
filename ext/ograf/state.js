@@ -36,10 +36,11 @@ export const encodeToken = (name) =>
   String(name).replace(/[^A-Za-z0-9_-]/g, (c) => [...te.encode(c)].map((b) => `=${b.toString(16).toUpperCase().padStart(2, '0')}`).join(''));
 
 export function decodeToken(token) {
+  const text = String(token);
   try {
-    return decodeURIComponent(String(token).replace(/=([0-9A-F]{2})/gi, '%$1'));
+    return decodeURIComponent(text.replace(/=([0-9A-F]{2})/gi, '%$1'));
   } catch {
-    return String(token);
+    return text;
   }
 }
 

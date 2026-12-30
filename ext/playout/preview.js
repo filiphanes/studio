@@ -35,7 +35,8 @@ const CSS = `
 export function frameRect(el, aspect) {
   const w = el.clientWidth;
   const h = el.clientHeight;
-  const a = Number(aspect) > 0 ? Number(aspect) : 16 / 9;
+  const value = Number(aspect);
+  const a = value > 0 ? value : 16 / 9;
   let fw = w;
   let fh = w / a;
   if (fh > h) {

@@ -850,12 +850,16 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   store.refresh(); // the lists written before the declarations were known get their media now
   // A payload's own cue fields (a playlist item's length and "at its end"), checked like the manifest declares them.
   const TRANSITIONS = new Set(['', 'cut', 'fade', 'dip', 'slide', 'zoom']);
-  const toMs = (seconds) => Math.max(0, Math.round(Number(seconds) * 1000) / 1000); // seconds, to the millisecond
+  const toMs = (seconds) => Math.max(0, Math.round(seconds * 1000) / 1000); // seconds, to the millisecond
   const extrasOf = (payload) => {
     const out = {};
     if (['manual', 'follow', 'end'].includes(payload?.continue)) out.continue = payload.continue;
-    for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = toMs(payload[k]);
-    if (Number(payload?.duration) > 0) out.duration = Math.round(Number(payload.duration) * 1000) / 1000;
+    for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) {
+      const n = Number(payload?.[k]);
+      if (Number.isFinite(n) && payload[k] !== '' && payload[k] != null) out[k] = toMs(n);
+    }
+    const duration = Number(payload?.duration);
+    if (duration > 0) out.duration = Math.round(duration * 1000) / 1000;
     if (typeof payload?.transition === 'string' && TRANSITIONS.has(payload.transition) && payload.transition) out.transition = payload.transition;
     if (isPlannedTime(payload?.plannedTime)) out.plannedTime = payload.plannedTime;
     if (payload?.enabled === false) out.enabled = false;
@@ -935,7 +939,8 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       const rec = { id, name: title, items: list };
       if (typeof loop === 'boolean') rec.loop = loop;
       if (typeof transition === 'string' && TRANSITIONS.has(transition) && transition) rec.transition = transition;
-      if (Number.isFinite(Number(transitionDuration)) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = toMs(transitionDuration);
+      const transitionSeconds = Number(transitionDuration);
+      if (Number.isFinite(transitionSeconds) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = toMs(transitionSeconds);
       const back = params.get('rundown/active') ?? '';
       await store.save(rec); // the file now, not after the debounce: the caller may play it at once
       const called = typeof undoTitle === 'string' && undoTitle ? undoTitle : title;

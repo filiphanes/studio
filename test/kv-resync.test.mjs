@@ -6,42 +6,19 @@
  *   HUB_BIN=dist/studio-agent node test/run.mjs test/kv-resync.test.mjs
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { BusClient } from '../public/bus-client.js';
-import { exited, freePort, until, wait } from './helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from './helpers/browser-harness.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 
 
 
 async function startHub() {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-resync-'));
-  const port = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: { ...process.env, PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_DOMAINS: 'resync', STUDIO_ROOT: ROOT, STUDIO_HOME: home, STUDIO_EXT_DIR: path.join(home, 'ext') },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  return startHarnessHub({
+    prefix: 'studio-resync-',
+    env: (home) => ({ STUDIO_DOMAINS: 'resync', STUDIO_EXT_DIR: path.join(home, 'ext') }),
   });
-  hub.stdout.on('data', (d) => (log += d));
-  hub.stderr.on('data', (d) => (log += d));
-  await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { what: `hub HTTP\n${log}` });
-  return {
-    port,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
-      }
-      await fsp.rm(home, { recursive: true, force: true });
-    },
-  };
 }
 
 test('a KV resync reports only the keys that changed while the client was away', { timeout: 60_000 }, async (t) => {

@@ -24,18 +24,16 @@
  *   runs/s    outputs the station saw per second under that load, summed over rules
  *   cpu       backend and hub CPU (µs) per trigger under load
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
 import { NativeSession } from '@studio/node/zenoh';
-import { exited, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { standIn } from '../../../test/helpers/owner.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const BIN = path.resolve(process.env.HUB_BIN ?? path.join(ROOT, 'dist', 'studio-agent'));
 const args = new Set(process.argv.slice(2));
 const JSON_OUT = args.has('--json');
 const QUICK = args.has('--quick');
@@ -69,48 +67,26 @@ function cpuUs(pid) {
 }
 
 async function startHub(configPatch = {}) {
-  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-logic-bench-'));
-  const root = path.join(scratch, 'root');
-  const home = path.join(scratch, 'home');
-  await fs.mkdir(path.join(root, 'ext'), { recursive: true });
-  await fs.mkdir(home);
-  for (const name of ['public', 'sdk', 'package.json']) await fs.symlink(path.join(ROOT, name), path.join(root, name));
-  for (const id of ['shell', 'logic']) await fs.cp(path.join(ROOT, 'ext', id), path.join(root, 'ext', id), { recursive: true });
-  if (Object.keys(configPatch).length) {
-    const file = path.join(root, 'ext', 'logic', 'manifest.json');
-    const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
-    Object.assign(manifest.config, configPatch);
-    await fs.writeFile(file, JSON.stringify(manifest, null, 2));
-  }
-  const port = await freePort();
-  let log = '';
-  const hub = spawn(BIN, [], {
-    env: { ...process.env, ...(process.env.PROFILE_DIR ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-dir=${process.env.PROFILE_DIR}` } : {}), PORT: String(port), ZENOH_PORT: '0', ZENOH_WS_PORT: '0', ZENOH_REST_PORT: '0', ZENOH_SCOUTING: '0', STUDIO_MDNS: '0', STUDIO_DOMAINS: 'bench', STUDIO_ROOT: root, STUDIO_HOME: home },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  hub.stdout.on('data', (d) => (log += String(d)));
-  hub.stderr.on('data', (d) => (log += String(d)));
-  try {
-    await until(async () => (await fetch(`http://127.0.0.1:${port}/api/info`)).ok, { what: 'hub HTTP' });
-  } catch (err) {
-    hub.kill('SIGINT'); // its backends would outlive a killed agent
-    await exited(hub);
-    if (hub.exitCode == null) hub.kill('SIGKILL');
-    throw new Error(`${err.message}\n${log}`);
-  }
-  return {
-    port,
-    pid: hub.pid,
-    logs: () => log,
-    async stop() {
-      if (hub.exitCode == null) {
-        hub.kill('SIGINT');
-        await exited(hub);
-        if (hub.exitCode == null) hub.kill('SIGKILL');
+  return startHarnessHub({
+    prefix: 'studio-logic-bench-',
+    env: (home) => ({
+      ...(process.env.PROFILE_DIR ? { NODE_OPTIONS: `--cpu-prof --cpu-prof-dir=${process.env.PROFILE_DIR}` } : {}),
+      STUDIO_DOMAINS: 'bench',
+      STUDIO_ROOT: path.join(home, 'root'),
+    }),
+    setup: async (home) => {
+      const root = path.join(home, 'root');
+      await fs.mkdir(path.join(root, 'ext'), { recursive: true });
+      for (const name of ['public', 'sdk', 'package.json']) await fs.symlink(path.join(ROOT, name), path.join(root, name));
+      for (const id of ['shell', 'logic']) await fs.cp(path.join(ROOT, 'ext', id), path.join(root, 'ext', id), { recursive: true });
+      if (Object.keys(configPatch).length) {
+        const file = path.join(root, 'ext', 'logic', 'manifest.json');
+        const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
+        Object.assign(manifest.config, configPatch);
+        await fs.writeFile(file, JSON.stringify(manifest, null, 2));
       }
-      await fs.rm(scratch, { recursive: true, force: true });
     },
-  };
+  });
 }
 
 /** A rule record (ext/logic/backend.js): `deps` inputs, the first one copied to `outputs` outputs. */

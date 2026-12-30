@@ -56,6 +56,7 @@ mod spec_error;
 mod streams;
 mod transport;
 mod tween;
+mod util;
 mod webrtc;
 
 

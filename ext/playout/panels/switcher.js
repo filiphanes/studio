@@ -17,7 +17,7 @@ export const role = 'operate';
 import { deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
-import { kindLabel } from '../common.js';
+import { inlineHeaderEditor, kindLabel } from '../common.js';
 import { createPreview } from '../preview.js';
 import { canon } from '../server/canon.js';
 import { isObj, clamp } from '@studio/util';
@@ -464,8 +464,9 @@ export function mount(el, ctx) {
   function tbarPosition() {
     const live = liveOf(busProps());
     const tr = live?.transition;
-    if (isObj(tr) && tr.manual !== true && Number.isFinite(tr.startedAt) && Number(tr.duration) > 0) {
-      const t = Math.min(1, Math.max(0, (ctx.bus.now() - tr.startedAt) / Number(tr.duration)));
+    const duration = isObj(tr) ? Number(tr.duration) : NaN;
+    if (isObj(tr) && tr.manual !== true && Number.isFinite(tr.startedAt) && duration > 0) {
+      const t = Math.min(1, Math.max(0, (ctx.bus.now() - tr.startedAt) / duration));
       return clamp(ease(tr.easing, t));
     }
     const mix = busProps()?.get('mix');
@@ -562,42 +563,8 @@ export function mount(el, ctx) {
 
   // ── header menu: the panel's own layout of the channel ──
   // No dialogs: a setting is edited in place, in a header input that replaces itself on Enter/Escape.
-  let inlineField = null;
-  function editInline({ label, value, width = '64px', onCommit }) {
-    if (inlineField) return;
-    const field = ctx.header.addInput({ value: String(value), title: label, grow: false });
-    field.el.style.width = width;
-    field.el.setAttribute('aria-label', label);
-    inlineField = field;
-    let done = false;
-    const finish = (commit) => {
-      if (done) return;
-      done = true;
-      inlineField = null;
-      const raw = field.value;
-      field.remove();
-      if (commit) onCommit(String(raw).trim());
-      settingsBtn.el.focus?.();
-    };
-    field.el.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(true);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(false);
-        }
-      },
-      true,
-    );
-    field.el.addEventListener('blur', () => finish(true));
-    field.focus();
-    field.el.select();
-  }
+  const edit = inlineHeaderEditor(ctx);
+  const editInline = (options) => edit({ ...options, onFinish: () => settingsBtn.el.focus?.() });
 
   function editBus() {
     editInline({

@@ -393,12 +393,13 @@ function collectErrors(value, schema, root, cache, force) {
     }
   }
   let blocked = null; // direct children already reported by `required` (their own error is the same path)
+  const forced = force?.length ? String(force[0]) : null;
   if (Array.isArray(value)) {
     if (typeof s.minItems === 'number' && value.length < s.minItems) push('minItems', { min: s.minItems });
     if (typeof s.maxItems === 'number' && value.length > s.maxItems) push('maxItems', { max: s.maxItems });
     if (s.items) {
       for (let i = 0; i < value.length; i++) {
-        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(i) ? force.slice(1) : null;
+        const next = force === null ? null : force.length === 0 ? force : forced === String(i) ? force.slice(1) : null;
         for (const e of collectErrors(value[i], s.items, root, cache, next)) out.push(prefixError(i, e));
       }
     }
@@ -415,14 +416,14 @@ function collectErrors(value, schema, root, cache, force) {
       // for-in rather than Object.entries: no pair array per property on a hot path (schemas are plain JSON)
       for (const key in props) {
         if (!hasOwn(props, key) || !hasOwn(value, key) || value[key] === undefined || blocked?.has(key)) continue; // JSON has no undefined: such a field is not there
-        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
+        const next = force === null ? null : force.length === 0 ? force : forced === String(key) ? force.slice(1) : null;
         for (const e of collectErrors(value[key], props[key], root, cache, next)) out.push(prefixError(key, e));
       }
     }
     if (isObj(s.additionalProperties)) {
       for (const key in value) {
         if (!hasOwn(value, key) || value[key] === undefined || hasOwn(props ?? {}, key) || blocked?.has(key)) continue;
-        const next = force === null ? null : force.length === 0 ? force : String(force[0]) === String(key) ? force.slice(1) : null;
+        const next = force === null ? null : force.length === 0 ? force : forced === String(key) ? force.slice(1) : null;
         for (const e of collectErrors(value[key], s.additionalProperties, root, cache, next)) out.push(prefixError(key, e));
       }
     }
@@ -494,8 +495,10 @@ export function coerce(value, schema, root = schema) {
   let v = value;
   if (types.length && !types.some((t) => matchesType(v, t))) {
     if (typeof v === 'string' && v.trim() !== '') {
-      if (numeric && Number.isFinite(Number(v))) v = Number(v);
-      else if (types.includes('boolean') && /^(true|false|1|0|on|off)$/i.test(v.trim())) v = /^(true|1|on)$/i.test(v.trim());
+      const text = v.trim();
+      const n = numeric ? Number(v) : NaN;
+      if (numeric && Number.isFinite(n)) v = n;
+      else if (types.includes('boolean') && /^(true|false|1|0|on|off)$/i.test(text)) v = /^(true|1|on)$/i.test(text);
     } else if (typeof v === 'number' && types.includes('boolean') && (v === 0 || v === 1)) v = v === 1;
   }
   if (typeof v === 'number' && Number.isFinite(v)) {

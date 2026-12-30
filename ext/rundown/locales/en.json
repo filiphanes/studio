@@ -161,7 +161,6 @@
   "schemas.list.cues.duration": "Duration (s)",
   "schemas.list.cues.duration.description": "The cue's length; empty takes the length of its media file",
   "schemas.list.cues.actions": "Actions",
-  "schemas.action.address": "Address",
   "schemas.action.value": "Value",
   "contributes.shell.inspector.cue": "Cue",
   "cue.plannedAt": "Goes by itself at {time}",

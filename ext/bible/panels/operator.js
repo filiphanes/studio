@@ -507,7 +507,10 @@ export function mount(el, ctx) {
   // How many verses of a longer passage are on screen at a time (bible/per; NEXT shows the next ones).
   let per = 0;
   const showPer = pick(msg('perTitle'), () => [0, 1, 2, 3, 4, 5].map((n) => ({ label: n ? String(n) : msg('perAll'), active: n === per, onClick: () => put('bible/per', n) })));
-  const syncPer = () => showPer(per ? String(per) : '∞', per ? String(per) : msg('perAll'));
+  const syncPer = () => {
+    const value = per ? String(per) : '∞';
+    showPer(value, per ? value : msg('perAll'));
+  };
   syncPer();
   ctx.kv.watch('bible/per', (_k, v) => {
     per = Number.isInteger(v) ? v : 0;

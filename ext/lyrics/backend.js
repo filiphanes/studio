@@ -37,6 +37,21 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   const fullText = new Map(); // path → { plain, folded }
   let indexing = 0;
 
+  const under = (p, from, isDir) => p === from || (isDir && p.startsWith(`${from}/`));
+  const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+  const songOf = (rel) => {
+    const title = path.basename(rel).replace(SONG_RE, '');
+    const folder = parentOf(rel);
+    return { path: rel, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) };
+  };
+  const textRecord = (sections) => {
+    const plain = sections
+      .map((x) => x.text)
+      .join('\n')
+      .slice(0, 6000);
+    return { plain, folded: fold(plain) };
+  };
+
   async function walk(dir, rel = '') {
     let entries = [];
     try {
@@ -49,10 +64,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       if (e.name.startsWith('.')) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) out.push(...(await walk(path.join(dir, e.name), r)));
-      else if (SONG_RE.test(e.name)) {
-        const title = e.name.replace(SONG_RE, '');
-        out.push({ path: r, title, folder: rel, key: fold(`${title} ${rel}`), foldedTitle: fold(title) });
-      }
+      else if (SONG_RE.test(e.name)) out.push(songOf(r));
     }
     return out;
   }
@@ -70,6 +82,11 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return { fmt: detectFormat(rel, raw), model: readSong(raw, { filename: rel }) };
   }
 
+  /** The searchable text of one song, at most 6000 characters. */
+  async function textOf(rel) {
+    return textRecord(toSections((await readModel(rel)).model));
+  }
+
   async function buildIndex() {
     const run = ++indexing;
     const t0 = Date.now();
@@ -83,18 +100,16 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     }
     if (run !== indexing) return;
     fullText.clear();
-    for (let i = 0; i < library.length; i += 16) {
+    // `found`, not `library`: a song written or removed meanwhile makes that another list.
+    for (let i = 0; i < found.length; i += 16) {
       if (run !== indexing) return; // superseded by a newer reindex
       await Promise.all(
-        library.slice(i, i + 16).map(async (s) => {
-          if (run !== indexing) return;
+        found.slice(i, i + 16).map(async (s) => {
+          if (run !== indexing || !byPath.has(s.path)) return;
           try {
-            const plain = toSections((await readModel(s.path)).model)
-              .map((x) => x.text)
-              .join('\n')
-              .slice(0, 6000);
-            if (run !== indexing) return; // a newer reindex owns the index now
-            fullText.set(s.path, { plain, folded: fold(plain) });
+            const text = await textOf(s.path);
+            if (run !== indexing || !byPath.has(s.path)) return; // a newer reindex owns the index now, or the song is gone
+            fullText.set(s.path, text);
           } catch {
             /* unreadable or malformed file: title search still works */
           }
@@ -104,6 +119,89 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     }
     if (run !== indexing) return;
     log(`full-text index ready (${fullText.size} songs, ${Date.now() - t0} ms)`);
+  }
+
+  /** Drops paths that another path in the set already covers (a folder covers everything under it). */
+  function prunePaths(paths) {
+    const list = [...new Set(paths)].sort();
+    const out = [];
+    for (const p of list) {
+      if (p === '') return [''];
+      if (out.some((a) => under(p, a, true))) continue;
+      out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * A path as the disk spells it, or null when it is gone. A disk that ignores case, or the form of an accent, still opens a
+   * renamed file by its old name, so the folder's own list decides.
+   */
+  async function pathOnDisk(rel) {
+    const name = path.basename(rel);
+    const names = await fsp.readdir(path.dirname(safePath(rel))).catch(() => []);
+    const found = names.includes(name) ? name : names.find((n) => n.normalize() === name.normalize());
+    if (found == null) return null;
+    return parentOf(rel) ? `${parentOf(rel)}/${found}` : found;
+  }
+
+  /**
+   * Updates the index for the paths a file watcher reported: a song file, a folder, or something gone. Only those
+   * subtrees are walked and only changed or new songs are re-read, so an edit never re-reads the whole library. When
+   * a path disappeared its parent is walked too, to find a rename or a new name; unchanged songs keep their text.
+   */
+  async function reindexPaths(paths, { reread = false } = {}) {
+    const reported = prunePaths(paths);
+    if (!reported.length) return;
+    const t0 = Date.now();
+    const known = new Set(library.map((s) => s.path));
+    const changed = new Set();
+    const roots = new Set();
+    for (const rel of reported) {
+      const at = await pathOnDisk(rel);
+      if (at != null) changed.add(at);
+      roots.add(at ?? parentOf(rel)); // '' is the songs root: a renamed or deleted top-level entry is found there
+    }
+    const plans = [];
+    for (const root of prunePaths([...roots])) {
+      const abs = root ? safePath(root) : songsDir;
+      const st = await fsp.lstat(abs).catch(() => null);
+      let found = [];
+      if (st?.isFile()) found = SONG_RE.test(path.basename(root)) ? [songOf(root)] : [];
+      else if (st?.isDirectory()) found = await walk(abs, root);
+      const oldPaths = library.filter((s) => root === '' || under(s.path, root, true)).map((s) => s.path);
+      const texts = new Map();
+      for (const s of found) {
+        if (!reread && known.has(s.path) && ![...changed].some((c) => under(s.path, c, true))) continue;
+        try {
+          texts.set(s.path, await textOf(s.path));
+        } catch {
+          texts.set(s.path, null); // unreadable or malformed: title search still works
+        }
+      }
+      plans.push({ root, found, oldPaths, texts });
+    }
+    // Apply in one step after the reads, so edits made meanwhile are not half overwritten.
+    const drop = new Set(plans.flatMap((p) => p.oldPaths));
+    const all = new Map(library.filter((s) => !drop.has(s.path)).map((s) => [s.path, s]));
+    for (const { found, oldPaths } of plans) {
+      for (const s of found) all.set(s.path, s);
+      const foundPaths = new Set(found.map((s) => s.path));
+      for (const p of oldPaths) if (!foundPaths.has(p)) fullText.delete(p);
+    }
+    library = [...all.values()];
+    const touchedLoaded = new Set();
+    const loaded = new Set([current?.path, p.live.path].filter(Boolean));
+    for (const plan of plans) {
+      for (const [p, text] of plan.texts) {
+        if (text) fullText.set(p, text);
+        else fullText.delete(p);
+        if (loaded.has(p)) touchedLoaded.add(p);
+      }
+    }
+    reindexed();
+    for (const rel of touchedLoaded) if (byPath.has(rel)) await refresh(rel).catch((err) => warn(`${rel} changed on disk: ${err.message}`));
+    log(`reindexed ${reported.length} path(s) in ${Date.now() - t0} ms (${fullText.size} songs)`);
   }
 
   function search(q, limit = 60) {
@@ -329,9 +427,9 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   }
 
   /**
-   * Write one song file through the hub, which tells the show's other hubs (they keep a copy), and index it at once (the
-   * folder watcher reindexes later as well). A text that reads as no verse is refused, so a wrong file never joins the library as an empty song.
-   * → { path, title, folder, verses }
+   * Write one song file through the hub, which tells the show's other hubs (they keep a copy), and index it at once
+   * (the folder watcher notices files changed by other programs). A text that reads as no verse is refused, so a wrong
+   * file never joins the library as an empty song. → { path, title, folder, verses }
    */
   async function writeSong(rel, text, known = null) {
     let sections = known;
@@ -345,13 +443,11 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     if (!sections.length) throw fail('invalid', 'no verses found');
     await files.put(`songs/${rel}`, text);
 
-    const title = path.basename(rel).replace(SONG_RE, '');
-    const folder = parentOf(rel);
-    library = [...library.filter((x) => x.path !== rel), { path: rel, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) }];
+    const song = songOf(rel);
+    library = [...library.filter((x) => x.path !== rel), song];
     reindexed();
-    const plain = sections.map((x) => x.text).join('\n').slice(0, 6000);
-    fullText.set(rel, { plain, folded: fold(plain) });
-    return { path: rel, title, folder, verses: sections.length };
+    fullText.set(rel, textRecord(sections));
+    return { path: rel, title: song.title, folder: song.folder, verses: sections.length };
   }
 
   /** A new .txt path for a song of `title` in `folder` that is not there yet (`Title (2).txt` when taken). */
@@ -535,8 +631,6 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     if (!r || r.split('/').some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) throw fail('invalid', `not a song or folder: ${r || '(empty)'}`);
     return { rel: r, abs: safePath(r) };
   };
-  const under = (p, from, isDir) => p === from || (isDir && p.startsWith(`${from}/`));
-  const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   const reindexed = () => {
     library.sort(byTitle);
     byPath = new Map(library.map((x) => [x.path, x]));
@@ -592,10 +686,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     const moved = (p) => (under(p, from, isDir) ? to + p.slice(from.length) : null);
     library = library.map((s) => {
       const np = moved(s.path);
-      if (np == null) return s;
-      const folder = parentOf(np);
-      const title = np.split('/').pop().replace(SONG_RE, '');
-      return { path: np, title, folder, key: fold(`${title} ${folder}`), foldedTitle: fold(title) };
+      return np == null ? s : songOf(np);
     });
     reindexed();
     for (const [p, ft] of [...fullText]) {
@@ -660,7 +751,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
       });
       const isDir = (await fsp.lstat(abs)).isDirectory();
       undo = { request: 'lyrics/@delete', data: { path: rel, base: await versionAt(abs, isDir) }, title: path.basename(rel).replace(SONG_RE, '') };
-      await buildIndex();
+      await reindexPaths([rel], { reread: true });
     } else {
       songPath(rel);
       if (typeof d.raw !== 'string' || Buffer.byteLength(d.raw) > MAX_SONG_BYTES) throw fail('invalid', 'not the text of a song');
@@ -699,20 +790,40 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   };
   for (const [op, fn] of Object.entries(requests)) bus.serve(`lyrics/@${op}`, fn);
 
-  // Reindex when the library changes.
+  // Reindex when the library changes: a song or folder that another program wrote, moved or removed is rescanned
+  // by path, not the whole library. A watcher event without a name falls back to a full rebuild after the pause.
   const watchers = [];
   let reindexTimer = null;
+  let pendingPaths = new Set();
+  let pendingFull = false;
   const watch = (dir, fn) => {
     try {
-      watchers.push(fs.watch(dir, { recursive: true }, fn));
+      const watcher = fs.watch(dir, { recursive: true }, fn);
+      watcher.on('error', () => {});
+      watchers.push(watcher);
     } catch {
       /* missing dir */
     }
   };
-  watch(songsDir, () => {
+  watch(songsDir, (_event, filename) => {
+    if (filename == null) pendingFull = true;
+    else {
+      const rel = filename.replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
+      if (!rel || rel.split('/').some((part) => part.startsWith('.'))) return; // hidden files are not songs
+      pendingPaths.add(rel);
+    }
     clearTimeout(reindexTimer);
     reindexTimer = setTimeout(async () => {
-      await buildIndex();
+      const full = pendingFull;
+      const paths = [...pendingPaths];
+      pendingFull = false;
+      pendingPaths = new Set();
+      try {
+        if (full || !paths.length) await buildIndex();
+        else await reindexPaths(paths);
+      } catch (err) {
+        warn(`reindexing failed: ${err.message}`);
+      }
       events.emit('changed', { data: {} });
     }, 1500);
   });

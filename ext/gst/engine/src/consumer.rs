@@ -272,7 +272,7 @@ fn build_pipeline(
         crate::spec_error::SpecError(format!(
             "consumer {:?}: cannot parse the pipeline: {}",
             spec.id,
-            parse_error(&err)
+            crate::util::parse_error(&err)
         ))
     })?;
     // A one-element description parses as that element rather than a pipeline; wrap it so every consumer is
@@ -433,17 +433,6 @@ fn collect(bin: &gst::Bin, out: &mut BTreeMap<String, gst::Element>) {
             collect(nested, out);
         }
     }
-}
-
-fn parse_error(err: &gst::glib::Error) -> String {
-    let mut text = err.message().to_string();
-    let mut source = std::error::Error::source(err);
-    while let Some(err) = source {
-        text.push_str(": ");
-        text.push_str(&err.to_string());
-        source = err.source();
-    }
-    text
 }
 
 #[cfg(test)]
