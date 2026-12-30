@@ -32,7 +32,7 @@ test('a cue holds values until it is stopped, or what it put on air is gone', { 
   const runs = (...cues) => until(async () => JSON.stringify(await running()) === JSON.stringify(cues), { ...WAIT, what: `running: ${cues}` });
   const over = () => until(async () => ![...(await bus.kv.fetchAll('held/**')), ...(await bus.kv.fetchAll('playback/**'))].length, { ...WAIT, what: 'nothing held' });
 
-  await cue('duck', [hold(FADER, -30), hold(VOLUME, 20)], { fadeIn: 300 });
+  await cue('duck', [hold(FADER, -30), hold(VOLUME, 20)], { fadeIn: 0.3 });
   await cue('film', [set('media/program/file', `${PIC}one.png`), { op: 'hold', key: FADER, formula: 'under - 10' }]);
   await cue('other', [set('media/program/file', `${PIC}two.png`)]);
   await cue('level', [set(FADER, -5)]);
@@ -46,7 +46,7 @@ test('a cue holds values until it is stopped, or what it put on air is gone', { 
   await nears(FADER, -30, 0.1);
   await reads(VOLUME, 20);
   const record = await get('playback/rundown/show.duck');
-  assert.deepEqual([record.name, record.band, record.fadeIn, record.fadeOut, record.then], ['duck', 'cue', 300, 300, [{ to: FADER, value: -30 }, { to: VOLUME, value: 20 }]]);
+  assert.deepEqual([record.name, record.band, record.fadeIn, record.fadeOut, record.then], ['duck', 'cue', 0.3, 0.3, [{ to: FADER, value: -30 }, { to: VOLUME, value: 20 }]]);
   assert.ok(desk.sets.length - before > 3, 'in steps');
   await run('stop', 'duck');
   await runs();

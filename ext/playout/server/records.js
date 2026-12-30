@@ -102,7 +102,7 @@ export function createInput({ kind, name, channel = null, mediaChannelRecord = n
     if (!label) label = numberedName(recordsOf(entries), (n) => `${INPUT_KINDS.text} ${n}`);
     fields = { text: label, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
   } else if (kind === 'stream') fields = { uri: `srt://0.0.0.0:${freeSrtPort(recordsOf(entries).map((rec) => rec?.uri), 9000)}` };
-  else if (kind === 'aes67') fields = { latency: 10 };
+  else if (kind === 'aes67') fields = { latency: 0.01 };
   else if (kind === 'custom') {
     const { pipeline, has_video: hasVideo, has_audio: hasAudio } = PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT);
     fields = { pipeline, hasVideo, hasAudio };

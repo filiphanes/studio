@@ -1,6 +1,6 @@
 /**
  * Lyrics backend over the show's song library, files/lyrics/songs, and setlists, files/lyrics/lists.
- * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, open, save, rename, delete, restore. Parameters:
+ * Requests: lyrics/@search, suggest, lists, setlists, folders, folder, upload, import, open, save, rename, delete, restore. Parameters:
  * lyrics/song|index|blank. Outputs: lyrics/current|live. Commands: lyrics/@command/next|prev|blank|clear.
  * Events: event/lyrics/error; event/lyrics/renamed { address: 'lyrics/song', from, to, folder } (a cue that loads the
  * song follows it: the Rundown rewrites the value), event/lyrics/deleted { path, folder }, event/lyrics/changed
@@ -18,10 +18,11 @@ import { codeOf, fail } from '@studio/codes';
 import { fold } from '@studio/util';
 import { resolveWithin } from '@studio/node/files';
 import { firstIndex, followVerse, isEmpty } from './follow.js';
-import { detectFormat, isPlain, readSong, toSections, toText } from './format.js';
+import { detectFormat, isPlain, readSong, readSongs, toSections, toText } from './format.js';
 import { emptySong, retitleSong, rewriteSong } from './write.js';
+import { BINARY_SONG_FILE, importSongs } from './importers.js';
 
-const SONG_RE = /\.(txt|md|xml|json)$/i;
+const SONG_RE = /\.(txt|md|xml|json|cho|crd|chopro|chordpro|chord|onsong|pro|sng|vpc|ssc|qsp)$/i;
 /** The verses of a model without where they start in the file (that is the editor's). */
 const versesOf = (model) => toSections(model).map(({ name, text }) => ({ name, text }));
 
@@ -332,12 +333,14 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
    * folder watcher reindexes later as well). A text that reads as no verse is refused, so a wrong file never joins the library as an empty song.
    * → { path, title, folder, verses }
    */
-  async function writeSong(rel, text) {
-    let sections;
-    try {
-      sections = versesOf(readSong(text, { filename: rel }));
-    } catch (err) {
-      throw fail('invalid', `cannot read the song (${err.message})`);
+  async function writeSong(rel, text, known = null) {
+    let sections = known;
+    if (!sections) {
+      try {
+        sections = versesOf(readSong(text, { filename: rel }));
+      } catch (err) {
+        throw fail('invalid', `cannot read the song (${err.message})`);
+      }
     }
     if (!sections.length) throw fail('invalid', 'no verses found');
     await files.put(`songs/${rel}`, text);
@@ -351,25 +354,103 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     return { path: rel, title, folder, verses: sections.length };
   }
 
+  /** A new .txt path for a song of `title` in `folder` that is not there yet (`Title (2).txt` when taken). */
+  async function freeTxtPath(folder, title) {
+    const base = String(title || '').trim().replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^\.+/, '').slice(0, 180) || 'Song';
+    let rel = folder ? `${folder}/${base}.txt` : `${base}.txt`;
+    for (let n = 2; byPath.has(rel) || (await fsp.lstat(safePath(rel)).catch(() => null)); n++) {
+      rel = folder ? `${folder}/${base} (${n}).txt` : `${base} (${n}).txt`;
+    }
+    return rel;
+  }
+
   /**
    * Add (or replace) one song file in the library: `{ folder, name, text }`, from an upload in the Library. The
-   * name keeps its extension (.txt .md .xml .json, the formats the library reads). A song that is loaded or on air
+   * name keeps its extension (the formats the library reads). A song that is loaded or on air
    * shows the new file. → { path, title, folder, verses }; an error message leaves out the file name (the caller has it).
    */
   async function upload(d) {
     const name = String(d?.name ?? '').trim();
+    if (typeof d?.data === 'string' && BINARY_SONG_FILE.test(name)) return importFile(d);
+    if (/\.(db|sps|sqlite)$/i.test(name) && typeof d?.text === 'string') return importFile({ ...d, data: d.text });
     const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
     if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
-    if (!SONG_RE.test(name)) throw fail('invalid', 'a song is a .txt, .md, .xml or .json file');
+    if (!SONG_RE.test(name)) throw fail('invalid', 'not a song file: a song is a .txt, .md, .xml, .json, .cho, .sng, .vpc, .ssc or .pro file');
     if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`); // no '', '.', '..' or hidden
     const text = songText(d?.text);
+    // A songbook file (several songs in one XML/JSON) becomes one song file for each, named after its title.
+    // Only those formats can hold several songs; other files are read once, by writeSong below.
+    let models = [];
+    if (['easyslides', 'verseview', 'videopsalm', 'mediashout'].includes(detectFormat(name, text))) {
+      try {
+        models = readSongs(text, { filename: name })
+          .map((m) => ({ title: m.title, verses: versesOf(m) }))
+          .filter((m) => m.verses.length);
+      } catch {
+        /* the single-file path below reports the read error */
+      }
+    }
+    if (models.length > 1) {
+      const stem = path.basename(name).replace(/\.[^.]+$/, '');
+      const songs = [];
+      for (const [i, m] of models.entries()) {
+        const title = String(m.title || `${stem} ${i + 1}`).trim() || `${stem} ${i + 1}`;
+        const relSong = await freeTxtPath(folder, title);
+        songs.push(await writeSong(relSong, toText(m.verses)));
+      }
+      const first = songs[0];
+      events.emit('changed', { data: { path: first.path } });
+      log(`imported ${songs.length} songs from ${name}`);
+      return { ...first, songs };
+    }
     const rel = folder ? `${folder}/${name}` : name;
     const was = await readRaw(safePath(rel));
-    const song = await writeSong(rel, text);
+    const song = await writeSong(rel, text, models.length === 1 ? models[0].verses : null);
     await refresh(song.path);
     events.emit('changed', { data: { path: song.path } });
     log(`uploaded ${song.path} (${song.verses} verses)`);
     return { ...song, undo: undoWrite(rel, was, text) };
+  }
+
+  /**
+   * Import a binary song library (`{ folder, name, data }`, `data` base64: SoftProjector .sps, OpenLP .sqlite,
+   * EasyWorship .db, Quelea .qsp, VideoPsalm .vpc). Each song becomes a plain text song in the folder, named after
+   * the song. → { path, title, folder, verses, songs }; an error message leaves out the file name.
+   */
+  async function importFile(d) {
+    const name = String(d?.name ?? '').trim();
+    const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
+    if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
+    if (!BINARY_SONG_FILE.test(name)) throw fail('invalid', 'not a song library file');
+    if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`);
+    if (typeof d?.data !== 'string' || !d.data) throw fail('invalid', 'the file is empty');
+    const bytes = Buffer.from(d.data, 'base64');
+    if (!bytes.length) throw fail('invalid', 'the file is empty');
+    if (bytes.length > 32 * 1024 * 1024) throw fail('too-large', 'larger than 32 MB');
+    let models;
+    try {
+      models = await importSongs(bytes, name);
+    } catch (err) {
+      throw fail('invalid', `cannot read the song library (${err.message})`);
+    }
+    const songsIn = models
+      .map((m) => ({ title: m.title, verses: versesOf(m) }))
+      .filter((m) => m.verses.length);
+    if (!songsIn.length) throw fail('invalid', 'no verses found');
+    const stem = path.basename(name).replace(/\.[^.]+$/, '');
+    const songs = [];
+    let firstText = '';
+    for (const [i, m] of songsIn.entries()) {
+      const title = String(m.title || `${stem} ${i + 1}`).trim() || `${stem} ${i + 1}`;
+      const relSong = await freeTxtPath(folder, title);
+      const text = toText(m.verses);
+      if (!firstText) firstText = text;
+      songs.push(await writeSong(relSong, text, m.verses));
+    }
+    const first = songs[0];
+    events.emit('changed', { data: { path: first.path } });
+    log(`imported ${songs.length} songs from ${name}`);
+    return { ...first, ...(songs.length > 1 ? { songs } : { undo: undoWrite(first.path, null, firstText) }) };
   }
 
   // ── the song editor (inspect-song.js) ──
@@ -401,7 +482,9 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   async function open(d) {
     const { rel, abs } = songPath(d?.path);
     const raw = await readRaw(abs);
-    const song = { path: rel, title: path.basename(rel).replace(SONG_RE, ''), folder: parentOf(rel), format: /\.md$/i.test(rel) ? 'markdown' : 'text', text: '', base: versionOf(raw) };
+    const plainText = raw != null && isPlain(rel, raw);
+    const format = plainText ? detectFormat(rel, raw) : 'text';
+    const song = { path: rel, title: path.basename(rel).replace(SONG_RE, ''), folder: parentOf(rel), format, text: '', base: versionOf(raw) };
     if (raw == null) {
       if (!d?.create) throw fail('not-found', `no song ${rel}`);
       return song;
@@ -422,7 +505,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     const text = songText(d?.text);
     const raw = await readRaw(abs);
     if (!d.force && versionOf(raw) !== (d.base ?? null)) throw raw == null ? fail('not-found', `no song ${rel}`) : fail('exists', `${rel} ${d.base == null ? 'is already there' : 'was changed meanwhile'}`);
-    const held = raw ?? (/\.(xml|json)$/i.test(rel) ? emptySong(rel, path.basename(rel).replace(SONG_RE, '')) : null);
+    const held = raw ?? (isPlain(rel, '') ? null : emptySong(rel, path.basename(rel).replace(SONG_RE, '')));
     let file = text;
     if (held != null && !isPlain(rel, held)) {
       const sections = versesOf(readSong(text, { format: 'text' }));
@@ -607,6 +690,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     folders: () => folders(),
     folder: (f) => library.filter((x) => x.folder === f).map(({ path: p, title, folder }) => ({ path: p, title, folder })),
     upload: inTurn(upload),
+    import: inTurn(importFile),
     open: (d) => open(d),
     save: inTurn(saveSong),
     rename: inTurn(rename),

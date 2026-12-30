@@ -42,7 +42,7 @@
   "schemas.transition.style.dip": "Cez čiernu",
   "schemas.transition.style.slide": "Posun",
   "schemas.transition.style.zoom": "Zoom",
-  "schemas.transition.duration": "Trvanie (ms)",
+  "schemas.transition.duration": "Trvanie (s)",
   "channel.menu": "Ponuka kanála",
   "channel.add": "Nový kanál",
   "channel.rename": "Premenovať kanál",

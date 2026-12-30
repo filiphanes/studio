@@ -5,22 +5,30 @@
  *  - Using a song loads it into the Song panel, at the empty slide before its first verse; its menu also takes it live at once.
  *  - A song that is selected is the layout's selection, so the Inspector shows its words (inspect-song.js).
  *  - A new song is asked for its title and opens in the editor; the first save makes the file. Song files (.txt, .md, .xml,
- *    .json) go into the open folder, one of the same name is replaced; the backend checks that each reads as verses.
+ *    .json, .cho, .sng, .vpc, .ssc and .pro) go into the open folder, one of the same name is replaced; the backend checks that each reads as verses.
  *  - A rename is the song's title, the file keeps its format and folder; the cues of a renamed song follow it.
  */
 import { SONG_KIND, lyrics } from './common.js';
 
-const SONG_FILE = /\.(txt|md|xml|json)$/i;
+const SONG_FILE = /\.(txt|md|xml|json|cho|crd|chopro|chordpro|chord|onsong|pro|sng|vpc|ssc)$/i;
+const BINARY_FILE = /\.(db|sps|sqlite|qsp|vpc)$/i;
 const MOST = 120; // songs in one answer to a search
 
 /** The text of a song file: UTF-8 when its bytes are valid UTF-8, else Windows-1250 (older Slovak and Czech files). */
-async function readText(file) {
-  const bytes = await file.arrayBuffer();
+function decodeText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return new TextDecoder('windows-1250').decode(bytes);
   }
+}
+function toBase64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(binary);
 }
 
 /** The direct subfolders of `path`, from the flat list of all ("a/b"), each with the songs in it and below it. */
@@ -80,8 +88,15 @@ export function mount(_el, ctx, library) {
     const done = [];
     for (const file of files) {
       try {
-        if (!SONG_FILE.test(file.name)) throw new Error(t('songs.uploadType'));
-        done.push(await L.upload({ folder, name: file.name, text: await readText(file) }));
+        if (!SONG_FILE.test(file.name) && !BINARY_FILE.test(file.name)) throw new Error(t('songs.uploadType'));
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+        const binary = /\.(db|sps|sqlite|qsp)$/i.test(file.name) || (file.name.toLowerCase().endsWith('.vpc') && isZip);
+        const res = binary
+          ? await L.importFile({ folder, name: file.name, data: toBase64(bytes) })
+          : await L.upload({ folder, name: file.name, text: decodeText(bytes) });
+        if (res?.songs?.length) done.push(...res.songs);
+        else done.push(res);
       } catch (err) {
         ctx.toast(t('songs.uploadFailed', { name: file.name, error: err.message }), 'error');
       }
@@ -105,7 +120,7 @@ export function mount(_el, ctx, library) {
       return { entries: () => songs.map((s) => Song(s, { folder: true })), note: reading ? t('noMatchesIndexing', { done: found.indexed, total: found.total }) : '' };
     },
     tools: [{ icon: 'plus', label: t('songs.new'), make: true, run: newSong }],
-    upload: { label: t('songs.uploadBtn'), hint: t('songs.dropHint'), accept: '.txt,.md,.xml,.json,text/plain,text/markdown,application/json,application/xml,text/xml', run: upload },
+    upload: { label: t('songs.uploadBtn'), hint: t('songs.dropHint'), accept: '.txt,.md,.xml,.json,.cho,.crd,.chopro,.chordpro,.chord,.onsong,.pro,.sng,.vpc,.ssc,.db,.sps,.sqlite,.qsp,text/plain,text/markdown,application/json,application/xml,text/xml', run: upload },
   });
 
   // Something was added, renamed or deleted, here or elsewhere; or the backend is there again.

@@ -62,7 +62,7 @@ is plain data, and no JavaScript runs.
   changes, until they no longer hold; the targets then keep their last value. It is for a knob on a fader: whoever moved it last wins.
 - **Hold** (`hold: true`): while the conditions are met, the targets have these values, and then what they had comes back
   ([docs/MESH.md](../../docs/MESH.md#held-values)). It is for ducking, and for what should be so only during something.
-  - `fadeIn` and `fadeOut` (ms) are the way there and back; without `fadeOut` it goes back as it came.
+  - `fadeIn` and `fadeOut` (seconds) are the way there and back; without `fadeOut` it goes back as it came.
   - A formula also has `under`, the value beneath, and `t`, the seconds since the rule began to hold: `under - 12`, or
     `under * (0.8 + 0.2 * abs(5 - t % 10) / 5)`. No source of a rule that holds can have one of these names, and the conditions cannot use them.
   - A cue lies over a rule, and a hand over both. Who moves the fader has it until the rule lets go.

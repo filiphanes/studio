@@ -208,7 +208,7 @@ test('producers: the fields per type, null and the schema subset', () => {
   const ok = [
     null,
     { type: 'color', color: '#000000' },
-    { type: 'media', file: 'ograf/media/clip.mp4', transition: { style: 'mix', duration: 500, easing: 'easeInOutSine' } },
+    { type: 'media', file: 'ograf/media/clip.mp4', transition: { style: 'mix', duration: 0.5, easing: 'easeInOutSine' } },
     { type: 'page', url: '/ograf/renderer.html', width: 1920, height: 1080, frameRate: 50 },
     { type: 'input', input: 'cam1' },
     { type: 'route', channel: 'aux', layer: 1 },
@@ -233,7 +233,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.match(write(out({ uri: 'srt://127.0.0.1:9000?latency' })).message, /no value/);
   assert.equal(write(out({ uri: 'srt://:9000', mode: 'caller' }))?.code, 'invalid');
   assert.equal(write(out({ uri: 'srt://:9000', mode: 'rendezvous' }))?.code, 'invalid');
-  assert.equal(write(out({ uri: 'srt://0.0.0.0:9000', mode: 'rendezvous', autoReconnect: false, waitForConnection: false, latency: 250, passphrase: '0123456789', pbkeylen: 32 })), null);
+  assert.equal(write(out({ uri: 'srt://0.0.0.0:9000', mode: 'rendezvous', autoReconnect: false, waitForConnection: false, latency: 0.25, passphrase: '0123456789', pbkeylen: 32 })), null);
   assert.equal(write(out({ passphrase: 'short' }))?.code, 'invalid', 'the builder’s libsrt 10–79 rule');
   assert.equal(write(out({ pbkeylen: 20 }))?.code, 'invalid', 'the manifest enum');
   assert.equal(write(out({ mode: 'auto', uri: 'rtmp://host/app', key: 'k' })), null);
@@ -258,7 +258,7 @@ test('outputs and inputs: an invalid SRT or RTMP URI is refused at the write', (
   assert.match(inWrite(input({ uri: 'ndi://' }))?.message, /needs a name/);
   assert.match(inWrite(input({ uri: 'ndi://x', bandwidth: 101 }))?.message, /bandwidth/);
   assert.match(inWrite(input({ kind: 'decklink', audioChannels: 4 }))?.message, /audioChannels/);
-  const aes = { name: 'AES', order: 1, kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 10, multicastIface: 'en0', audio: { gain: 0, delay: 0 } };
+  const aes = { name: 'AES', order: 1, kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 0.01, multicastIface: 'en0', audio: { gain: 0, delay: 0 } };
   assert.equal(inWrite(aes), null);
   assert.match(inWrite({ ...aes, address: 'not-an-ip' })?.message, /address/);
   assert.match(inWrite({ ...aes, port: 70000 })?.message, /port/);

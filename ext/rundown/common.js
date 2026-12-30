@@ -78,8 +78,8 @@ export function formatCountdown(ms) {
   return s >= 86400 ? formatDuration(s - (s % 3600)) : formatRunningTime(s);
 }
 
-/** A follow cue's wait (`postWait`, milliseconds) in the same notation, to the millisecond: 1500 → "1.5", 250 → "0.25"; 0 → "". */
-export const formatWait = (ms) => formatDuration(Math.max(0, Number(ms) || 0) / 1000);
+/** A follow cue's wait (`postWait`, seconds) in the same notation, to the millisecond: 1.5 → "1.5", 0.25 → "0.25"; 0 → "". */
+export const formatWait = (seconds) => formatDuration(Math.max(0, Number(seconds) || 0));
 
 /**
  * What an operator types for a duration → seconds, as every duration field reads it ("1h2m3", "2m", "90s",

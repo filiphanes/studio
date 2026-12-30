@@ -40,7 +40,7 @@ test('groups: a playlist goes on by itself beside GO, is paused, stepped and tak
   await pic('p2', 3, { parent: 'g', duration: 1.2 });
   await cue('b', 3);
   await bus.kv.put(key('s'), { order: 4, group: 'step', actions: [] });
-  await cue('s1', 1, { parent: 's', continue: 'follow', postWait: 100 });
+  await cue('s1', 1, { parent: 's', continue: 'follow', postWait: 0.1 });
   await cue('s2', 2, { parent: 's' });
   await cue('s3', 3, { parent: 's' });
   await bus.kv.put(key('t'), { order: 5, group: 'together', actions: [] });
@@ -61,12 +61,12 @@ test('groups: a playlist goes on by itself beside GO, is paused, stepped and tak
   // The way in: the group's for its cues, one's own over it, none for what an operator takes by hand.
   const way = async () => (await bus.kv.fetch('media/program/live')).transition;
   assert.equal(await way(), null, 'a cut unless something says otherwise');
-  await bus.kv.put(key('g'), { transition: 'fade', transitionDuration: 300 }, { merge: true });
+  await bus.kv.put(key('g'), { transition: 'fade', transitionDuration: 0.3 }, { merge: true });
   await bus.kv.put(key('p2'), { transition: 'dip' }, { merge: true });
   await until(async () => (await way())?.style === 'fade', { interval: 20, what: 'the fade of the group' });
   assert.equal(now(), 'p1.png');
   await until(async () => (await way())?.style === 'dip', { interval: 20, what: 'its own way in' });
-  assert.deepEqual([now(), (await way()).duration], ['p2.png', 300]);
+  assert.deepEqual([now(), (await way()).duration], ['p2.png', 0.3]);
   await until1('p1.png');
 
   // GO goes on with the show beside it.

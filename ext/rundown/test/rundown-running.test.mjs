@@ -155,7 +155,7 @@ test('rundown: running cues, their progress and stops, and the fields of a graph
     await page.eval(`document.querySelector('.rd-action-b input[type=checkbox]').click()`);
     await until(async () => (await fade()).actions[0].op === 'hold', { what: 'the cue holds it' });
     await until(async () => (await labels()).includes('Fade in') && (await labels()).includes('Fade back'), { what: 'the fades' });
-    await bus.kv.put('rundown/list/show/cues/fade', { fadeIn: 200 }, { merge: true });
+    await bus.kv.put('rundown/list/show/cues/fade', { fadeIn: 0.2 }, { merge: true });
     await bus.kv.put('media/program/volume', 90);
     await bus.kv.put('rundown/cue', 'fade');
     await runs([3], 'the cue that holds');

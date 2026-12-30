@@ -6,7 +6,7 @@
  *   { name, enabled,
  *     in:   { <name>: "<address>" | ["<address>", <value while there is none>] },
  *     when: { all | any: [ { value: "<name>", is: "<operator>", to } | { formula } ] },      optional
- *     once: true,  or  hold: true, fadeIn?, fadeOut? (ms)                                    optional
+ *     once: true,  or  hold: true, fadeIn?, fadeOut? (s)                                     optional
  *     then: [ { to: "<address>", …conversion } ] }
  *
  * An address is `<key>` or `<key>#<field path>` (public/link.js): stored state, a stream (a key with an `@` chunk), or,

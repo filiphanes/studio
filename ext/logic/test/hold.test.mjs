@@ -19,7 +19,7 @@ test('speech takes the music down as long as the microphone is open; a cue goes 
   });
   const { bus, get, nears, reads } = audio;
   for (const ext of ['rundown', 'logic']) await until(async () => (await get(`ext/${ext}/${bus.server.name}`))?.status === 'running', { ...WAIT, what: ext });
-  const rule = { name: 'Duck', enabled: true, hold: true, fadeIn: 200, in: { off: MIC }, when: { all: [{ value: 'off', is: '=', to: false }] }, then: [{ to: MUSIC, formula: 'under - 12' }] };
+  const rule = { name: 'Duck', enabled: true, hold: true, fadeIn: 0.2, in: { off: MIC }, when: { all: [{ value: 'off', is: '=', to: false }] }, then: [{ to: MUSIC, formula: 'under - 12' }] };
   const held = async () => (await get(`held/${MUSIC}`))?.by ?? [];
   await bus.kv.put('logic/rule/duck', rule);
   await wait(200);

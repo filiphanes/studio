@@ -42,7 +42,7 @@
   "schemas.transition.style.dip": "Dip to black",
   "schemas.transition.style.slide": "Slide",
   "schemas.transition.style.zoom": "Zoom",
-  "schemas.transition.duration": "Length (ms)",
+  "schemas.transition.duration": "Length (s)",
   "channel.menu": "Channel menu",
   "channel.add": "New channel",
   "channel.rename": "Rename channel",

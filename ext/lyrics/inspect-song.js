@@ -153,7 +153,7 @@ export function mount(el, ctx) {
     const names = verses().map((s) => s.name).filter(Boolean);
     const name = names.find((n, i) => names.indexOf(n) < i) ?? names[0] ?? t('editor.chorus'); // one sung again is the best example
     help.replaceChildren(
-      ...[onAir() && t('editor.onAir'), t(song.format === 'markdown' ? 'editor.helpMarkdown' : 'editor.helpText', { name })]
+      ...[onAir() && t('editor.onAir'), t(song.format === 'markdown' ? 'editor.helpMarkdown' : song.format === 'chordpro' ? 'editor.helpChordpro' : 'editor.helpText', { name })]
         .filter(Boolean)
         .map((line) => h('p', {}, line)),
     );

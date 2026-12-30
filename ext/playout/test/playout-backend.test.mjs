@@ -313,7 +313,7 @@ test('backend: layer and master gains reach the volume elements as linear values
     await b.write('playout/main/layer/10/volume', -6);
     assert.equal(b.kv.stored.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio.values.volume, 0);
     // A timed take crossfades the incoming audio up with the transition.
-    await b.write('playout/main/layer/10/transition', { style: 'mix', duration: 500, easing: 'linear' });
+    await b.write('playout/main/layer/10/transition', { style: 'mix', duration: 0.5, easing: 'linear' });
     await b.write('gst/main/producer/ly=main=10=a/status', { state: 'paused', since: Date.now(), duration: 10 });
     await b.run('play', { channel: 'main', layer: 10 });
     const run = b.kv.stored.get('gst/main/channel/main/layer/10').elements.vol_10_a.audio;
@@ -425,8 +425,8 @@ test('backend: a stinger plays on layer 2000 and the program takes beneath it at
     const result = await started;
     assert.equal(result.channel, 'main');
     assert.equal(result.state, 'started');
-    assert.equal(result.cutPoint, 1000, 'without a cut point the middle of the clip is used');
-    assert.equal(result.durationMs, 2000);
+    assert.equal(result.cutPoint, 1, 'without a cut point the middle of the clip is used');
+    assert.equal(result.duration, 2);
     assert.ok(Number.isFinite(result.startedAt));
     assert.deepEqual(b.kv.stored.get('playout/main/layer/2000/producer'), {
       type: 'media',

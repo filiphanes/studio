@@ -98,8 +98,8 @@ test(
     for (const id of ['uri', 'mode', 'latency', 'passphrase', 'streamid', 'stream']) assert.ok(srtFields.includes(id), `an SRT stream shows ${id}: ${srtFields}`);
     for (const id of ['device', 'pageUrl', 'pipeline', 'transport', 'bandwidth', 'decklinkMode', 'color', 'text']) assert.ok(!srtFields.includes(id), `an SRT stream hides ${id}: ${srtFields}`);
     await page.shot('stream-srt');
-    // Times are in seconds, though the record has milliseconds; the sound's own (its delay) are in ms, as on a desk.
-    await bus.kv.put(inputKey, { ...(await bus.kv.fetch(inputKey)), latency: 200, audio: { gain: 0, delay: 20 } });
+    // Times are in seconds; the sound's own (its delay) are in ms, as on a desk.
+    await bus.kv.put(inputKey, { ...(await bus.kv.fetch(inputKey)), latency: 0.2, audio: { gain: 0, delay: 20 } });
     const bar = (id) => page.eval(`document.querySelector('.px [data-inspector-record^="playout/input/"] .sf-slider:has(input[id$="-${id}"]) .sf-slider-val')?.textContent`);
     await until(async () => (await bar('latency')) === '0.2', { what: 'the latency in seconds' });
     assert.equal(await bar('delay'), '20 ms');
@@ -166,7 +166,7 @@ test(
     assert.equal(aesInput.rec.channels, 2);
     assert.equal(aesInput.rec.sampleRate, 48000);
     assert.equal(aesInput.rec.payload, 96);
-    assert.equal(aesInput.rec.latency, 10);
+    assert.equal(aesInput.rec.latency, 0.01);
     const aesFields = await shown();
     for (const id of ['address', 'port', 'encoding', 'channels', 'sampleRate', 'payload', 'latency']) assert.ok(aesFields.includes(id), `an AES67 input shows ${id}: ${aesFields}`);
     for (const id of ['uri', 'pipeline', 'device', 'color', 'text', 'passphrase']) assert.ok(!aesFields.includes(id), `an AES67 input hides ${id}: ${aesFields}`);

@@ -37,7 +37,7 @@ export const MEDIA_DEFAULTS = Object.freeze({
   volume: 100,
   speed: 1,
   duration: 0,
-  transition: null, // the way into the file: { style, duration } (rundown-format.js TRANSITIONS, ms), null for a cut
+  transition: null, // the way into the file: { style, duration } (rundown-format.js TRANSITIONS, seconds), null for a cut
 });
 
 /** The folder of the media store that recordings go to, each in a folder of its own. */

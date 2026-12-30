@@ -42,7 +42,7 @@ test('a slideshow fades on the output page; its pictures and clips have thumbnai
           id: 'show',
           name: 'Show',
           items: [
-            { id: 'g', title: 'Slides', group: 'playlist', loop: true, hold: 30, transition: 'fade', transitionDuration: 1500, actions: [] },
+            { id: 'g', title: 'Slides', group: 'playlist', loop: true, hold: 30, transition: 'fade', transitionDuration: 1.5, actions: [] },
             file('a', 'a.svg', { parent: 'g' }),
             file('b', 'b.svg', { parent: 'g' }),
             file('clip', 'clip.webm', { parent: 'g', duration: 30 }),

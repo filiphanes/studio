@@ -63,7 +63,7 @@ test('dmx: levels and cues that are held go back', { timeout: 90_000, skip: SKIP
 
   await t.test('a fade moves every frame, down and back; the key was not there and is not there after', async () => {
     slots.length = 0;
-    await start('dim', { fadeIn: 500, fadeOut: 500, then: [{ to: LEVEL, value: 0.2 }] });
+    await start('dim', { fadeIn: 0.5, fadeOut: 0.5, then: [{ to: LEVEL, value: 0.2 }] });
     await wire(51);
     await reads(LEVEL, 0.2);
     const down = slots.map((s) => s.value).filter((v, i, all) => i && v !== all[i - 1]);
@@ -77,7 +77,7 @@ test('dmx: levels and cues that are held go back', { timeout: 90_000, skip: SKIP
 
   await t.test('a hand counts at once, also during a fade, and goes with what holds the key', async () => {
     await bus.kv.put(LEVEL, 0.8);
-    await start('dim', { fadeIn: 3000, then: [{ to: LEVEL, value: 0 }] });
+    await start('dim', { fadeIn: 3, then: [{ to: LEVEL, value: 0 }] });
     await until(() => slot() < 195, { what: 'it moves' });
     await bus.kv.put(LEVEL, 0.5);
     await wait(200);
@@ -91,7 +91,7 @@ test('dmx: levels and cues that are held go back', { timeout: 90_000, skip: SKIP
   });
 
   await t.test('the current cue switches, GO moves on inside it, and the list returns to where it was', async () => {
-    await start('song', { fadeIn: 400, then: [{ to: CURRENT, value: 2 }] });
+    await start('song', { fadeIn: 0.4, then: [{ to: CURRENT, value: 2 }] });
     await wire(102);
     await reads(CURRENT, 2);
     await bus.request('dmx/@command/go', null);
@@ -110,7 +110,7 @@ test('dmx: levels and cues that are held go back', { timeout: 90_000, skip: SKIP
     await until(async () => (await get(`held/${LEVEL}`)).by.join() === 'test/rule,test/cue', { what: 'the rule beneath' });
     await wire(153);
     slots.length = 0;
-    await start('cue', { fadeIn: 400, then: [{ to: LEVEL, value: 0.6 }] });
+    await start('cue', { fadeIn: 0.4, then: [{ to: LEVEL, value: 0.6 }] });
     await wait(500);
     assert.ok(slots.every((s) => Math.abs(s.value - 153) <= 1), `it stays: ${new Set(slots.map((s) => s.value)).size}`);
     await release('cue');
@@ -173,7 +173,7 @@ test('dmx: levels and cues that are held go back', { timeout: 90_000, skip: SKIP
     assert.equal((await get(`held/${LEVEL}`)).under, 0.8);
     bus.publish('test/@voice', 0.5);
     await wire(51, 'the stream');
-    await start('cue', { fadeIn: 300, then: [{ to: LEVEL, formula: 'under + 0.4' }] });
+    await start('cue', { fadeIn: 0.3, then: [{ to: LEVEL, formula: 'under + 0.4' }] });
     await wire(153, 'a formula over a formula');
     await bus.kv.store('config/test/talk', { on: false });
     await wire(255, 'its result stays in the range');

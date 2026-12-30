@@ -7,8 +7,8 @@
  *   playout/<c>/stinger = { file, cutPoint?, mix?, layer?, beneath? }
  *
  * - `file` is a path under `STUDIO_FILES_DIR` (a `/files/…` hub URL is accepted and normalized). It is required.
- * - `cutPoint` is an integer of ms into the clip. Without it the program changes at the middle of the clip.
- * - `mix` is the length of the take beneath the clip in ms; 0 (the default) is a cut. It is clamped so the mix
+ * - `cutPoint` is in seconds into the clip. Without it the program changes at the middle of the clip.
+ * - `mix` is the length of the take beneath the clip in seconds; 0 (the default) is a cut. It is clamped so the mix
  *   ends with the clip.
  * - `layer` is the program layer the take beneath happens on; the bus layer 10 by default, never the reserved
  *   stinger layer.
@@ -69,11 +69,11 @@ export function stingerRecordProblem(record) {
   } catch (err) {
     return err.message;
   }
-  if (record.cutPoint !== undefined && (!Number.isInteger(record.cutPoint) || record.cutPoint < 0)) {
-    return '"cutPoint" must be a whole number of milliseconds, 0 or more';
+  if (record.cutPoint !== undefined && (!Number.isFinite(record.cutPoint) || record.cutPoint < 0)) {
+    return '"cutPoint" must be a number of seconds, 0 or more';
   }
   if (record.mix !== undefined && (!Number.isFinite(record.mix) || record.mix < 0)) {
-    return '"mix" must be a number of milliseconds, 0 or more';
+    return '"mix" must be a number of seconds, 0 or more';
   }
   if (record.layer !== undefined) {
     if (!Number.isInteger(record.layer) || record.layer < 1) return '"layer" must be an integer, 1 or more';
@@ -98,7 +98,7 @@ export function stingerProducer(file, transition = STINGER_TRANSITION) {
  * `durationMs` its length, both from the layer's LayerLive record (the engine reports the media duration).
  * Throws a `StingerError` (422) for a clip whose length is not known. Returns:
  *   { file, durationMs, cutPoint, mix, transition, layer, beneath, producer, startedAt, cutAt, endAt }
- * `transition` is the take beneath the clip (`cut` or `mix` at `mix` ms); `producer` is the clip on the stinger
+ * `transition` is the take beneath the clip (`cut` or `mix`, a record: in seconds; the plan's own times are ms); `producer` is the clip on the stinger
  * layer.
  */
 export function planStinger(record, { durationMs, startedAt } = {}) {
@@ -108,9 +108,9 @@ export function planStinger(record, { durationMs, startedAt } = {}) {
   if (duration <= 0) throw new StingerError('invalid', 'the stinger clip has no readable length');
   if (!Number.isFinite(startedAt)) throw new StingerError('invalid', 'the stinger clip has no start time');
   const last = Math.max(0, duration - 1);
-  const cutPoint = Number.isInteger(record.cutPoint) ? Math.min(record.cutPoint, last) : Math.floor(duration / 2);
+  const cutPoint = Number.isFinite(record.cutPoint) ? Math.min(Math.round(record.cutPoint * 1000), last) : Math.floor(duration / 2);
   const mix = Math.min(
-    Math.max(0, Number.isFinite(record.mix) ? Math.floor(record.mix) : 0),
+    Math.max(0, Number.isFinite(record.mix) ? Math.round(record.mix * 1000) : 0),
     Math.max(0, duration - cutPoint),
   );
   return {
@@ -119,7 +119,7 @@ export function planStinger(record, { durationMs, startedAt } = {}) {
     cutPoint,
     mix,
     transition:
-      mix > 0 ? { style: 'mix', duration: mix, easing: 'linear' } : { ...STINGER_TRANSITION },
+      mix > 0 ? { style: 'mix', duration: mix / 1000, easing: 'linear' } : { ...STINGER_TRANSITION },
     layer: Number.isInteger(record.layer) ? record.layer : STINGER_BUS_LAYER,
     beneath: record.beneath ?? null,
     producer: stingerProducer(record.file),

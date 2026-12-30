@@ -629,7 +629,7 @@ export function ruleBuilder(ctx, { get, edit }) {
         put(v === 'follow' ? rest : { ...rest, [v]: true }, { rebuild: true });
       },
     });
-    const fade = (name) => ({ type: 'integer', minimum: 0, title: t(`schemas.rule.${name}`), description: t(`schemas.rule.${name}.description`), 'x-ui': { widget: 'duration' } });
+    const fade = (name) => ({ type: 'number', minimum: 0, title: t(`schemas.rule.${name}`), description: t(`schemas.rule.${name}.description`), 'x-ui': { widget: 'duration', unit: 's', step: 0.01 } });
     const fades = rule.hold
       ? recordForm({ type: 'object', properties: { fadeIn: fade('fadeIn'), fadeOut: fade('fadeOut') } }, { fadeIn: rule.fadeIn, fadeOut: rule.fadeOut }, { t, idPrefix: `${uid}-fades`, onChange: (segments, value) => put(applyAtPath(get(), segments, value)) }).el
       : null;

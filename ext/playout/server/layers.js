@@ -85,12 +85,12 @@ export function audioGroup(db, tween) {
 }
 
 /**
- * A group's tween from a `{ duration, easing }` timing and the hub ms of the write, or undefined: no timing, a
+ * A group's tween (in ms) from a `{ duration, easing }` timing (in seconds, as the records have it; `unit` 1 for a run, which has ms) and the hub ms of the write, or undefined: no timing, a
  * duration that is not > 0, or no finite write time (then the values apply at once).
  */
-export function tweenOf(timing, writtenAt) {
+export function tweenOf(timing, writtenAt, unit = 1000) {
   if (!isObj(timing)) return undefined;
-  const duration = num(timing.duration, 0);
+  const duration = num(timing.duration, 0) * unit;
   if (!(duration > 0) || !(typeof writtenAt === 'number' && Number.isFinite(writtenAt))) return undefined;
   return { startedAt: writtenAt, duration, easing: typeof timing.easing === 'string' && timing.easing ? timing.easing : 'linear' };
 }
@@ -171,7 +171,7 @@ export function transitionGroup(transition, writtenAt) {
       'transition-reverse': isMasterFx(style) ? base.reverse : w.reverse === true,
     });
   }
-  return group(values, tweenOf(t, writtenAt));
+  return group(values, tweenOf(t, writtenAt, 1));
 }
 
 /**

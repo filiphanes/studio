@@ -3,10 +3,13 @@
  * KV holds as a key per cue (`rundown/list/<id>`, `rundown/list/<id>/cues/<cue>`: ext/rundown/store.js), its cues in order. The Rundown writes these files; other programs (the Library's
  * playlist lengths) only read them. Import-mapped as `@studio/rundown-format`.
  *
- *   { format: "studio.rundown", version: 1, id, name, loop?, transition?, transitionDuration?,
+ *   { format: "studio.rundown", version: 2, id, name, loop?, transition?, transitionDuration?,
  *     items: [{ id, title?, enabled?, actions: [{ op: "set"|"hold"|"put"|"delete"|"get", key, value }], continue?: "manual"|"follow"|"end",
- *               postWait? (ms), duration? (s), transition?, transitionDuration? (ms), fadeIn? (ms), fadeOut? (ms), notes?, media?,
- *               group?: "step"|"playlist"|"together", loop?, hold? (s), parent? }] }
+ *               postWait?, duration?, transition?, transitionDuration?, fadeIn?, fadeOut?, notes?, media?,
+ *               group?: "step"|"playlist"|"together", loop?, hold?, parent? }] }
+ *
+ * Every time is in seconds. In a file of version 1, `postWait`, `transitionDuration`, `fadeIn` and `fadeOut` are milliseconds: reading
+ * one converts them, since rundown files are user content.
  *
  * A cue with `group` is followed by its subcues, those whose `parent` is its id (ext/rundown/groups.js).
  * `transition` is one of TRANSITIONS; on a cue it is the way into that cue, on a group into its subcues, on the list the
@@ -16,18 +19,18 @@
  * KV; the Rundown computes it on every write.
  */
 export const RUNDOWN_FORMAT = 'studio.rundown';
-export const RUNDOWN_VERSION = 1;
+export const RUNDOWN_VERSION = 2;
 import { pathOf } from './util.js';
 
 export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
-/** How long a transition takes when nothing says (ms). */
-export const DEFAULT_TRANSITION_MS = 800;
+/** How long a transition takes when nothing says (seconds). */
+export const DEFAULT_TRANSITION_SECONDS = 0.8;
 const styleOf = (v) => (TRANSITIONS.includes(v) ? v : null);
-const msOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
+const secondsOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
 /** The way into a cue: its own, else its group's, else the rundown's → `{ transition, transitionDuration }`, null where none of them says. */
 export const wayInto = (...from) => ({
   transition: from.map((x) => styleOf(x?.transition)).find((v) => v != null) ?? null,
-  transitionDuration: from.map((x) => msOf(x?.transitionDuration)).find((v) => v != null) ?? null,
+  transitionDuration: from.map((x) => secondsOf(x?.transitionDuration)).find((v) => v != null) ?? null,
 });
 /** Whether a file name or URL is a rundown file (`<id>.rundown.json`). */
 export const isRundownFile = (name) => /\.rundown\.json$/i.test(pathOf(name));
@@ -37,6 +40,10 @@ export function serializeRundown(record) {
   const { format, version, ...rest } = record ?? {};
   return `${JSON.stringify({ format: RUNDOWN_FORMAT, version: RUNDOWN_VERSION, ...rest }, null, 2)}\n`;
 }
+
+const MS_IN_V1 = ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut'];
+/** A list or a cue of a version 1 file, its times in seconds. */
+const fromV1 = (rec) => (rec && typeof rec === 'object' ? { ...rec, ...Object.fromEntries(MS_IN_V1.filter((k) => Number.isFinite(rec[k])).map((k) => [k, rec[k] / 1000])) } : rec);
 
 /** A rundown file's text → its record (without the header), or null when it is not one. */
 export function parseRundown(text) {
@@ -49,5 +56,5 @@ export function parseRundown(text) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.items)) return null;
   if (data.format != null && data.format !== RUNDOWN_FORMAT) return null;
   const { format, version, ...record } = data;
-  return record;
+  return version >= 2 ? record : { ...fromV1(record), items: record.items.map(fromV1) };
 }

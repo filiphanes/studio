@@ -63,7 +63,7 @@ test('pageUrl keeps absolute URLs and resolves a relative one against the hub', 
 // ── inputs → ProducerSpec ──
 
 test('an srt input is one fallbacksrc producer with the validated connection in its URI', () => {
-  const list = inputProducer('cam1', { kind: 'stream', uri: 'srt://:9000', latency: 120, passphrase: 'pass word+1', streamid: '#!::r=live' }, MAC, [], OPTS);
+  const list = inputProducer('cam1', { kind: 'stream', uri: 'srt://:9000', latency: 0.12, passphrase: 'pass word+1', streamid: '#!::r=live' }, MAC, [], OPTS);
   assert.equal(list[0].key, 'gst/producer/in=cam1');
   const spec = list[0].value;
   assert.equal(spec.owner, 'playout');
@@ -86,7 +86,7 @@ test('the address of a stream chooses the protocol, the mode and the fields that
   assert.equal(srt({ uri: 'srt://0.0.0.0:9000' }), 'srt://0.0.0.0:9000?mode=listener&latency=200');
   assert.equal(srt({ uri: 'srt://10.0.0.5:9000' }), 'srt://10.0.0.5:9000?mode=caller&latency=200');
   assert.match(srt({ uri: 'srt://10.0.0.5:9000?mode=listener&latency=80' }), /mode=listener&latency=80$/);
-  assert.match(srt({ uri: 'srt://10.0.0.5:9000?mode=listener&latency=80', mode: 'rendezvous', latency: 300 }), /mode=rendezvous&latency=300$/);
+  assert.match(srt({ uri: 'srt://10.0.0.5:9000?mode=listener&latency=80', mode: 'rendezvous', latency: 0.3 }), /mode=rendezvous&latency=300$/);
   assert.match(graph({ uri: 'srt://10.0.0.5:9000?latency=80' }).pipeline, /timeout=2080000000/, 'the wait follows the latency in use');
   assert.match(srt({ uri: 'srt://10.0.0.5:9000', mode: 'auto' }), /mode=caller/);
   assert.equal(isListening({ kind: 'stream', uri: 'srt://:9000' }), true);
@@ -133,7 +133,7 @@ test('a media input takes the channel’s live file, freezes a still and keeps a
 });
 
 test('rtsp uses one rtspsrc and a decodebin per stream; page uses the engine browser', () => {
-  const rtsp = inputProducer('cam2', { kind: 'stream', uri: 'rtsp://10.0.0.2/live', latency: 200, transport: 'tcp' }, MAC, [], OPTS)[0].value;
+  const rtsp = inputProducer('cam2', { kind: 'stream', uri: 'rtsp://10.0.0.2/live', latency: 0.2, transport: 'tcp' }, MAC, [], OPTS)[0].value;
   assert.match(rtsp.pipeline, /^rtspsrc location="rtsp:\/\/10\.0\.0\.2\/live" latency=200 protocols="?tcp"? name="?src"?/);
   assert.match(rtsp.pipeline, /src\. ! decodebin name=dv src\. ! decodebin name=da/);
   const page = inputProducer('page', { kind: 'page', pageUrl: '/ograf/r/main/output.html' }, MAC, [], OPTS)[0].value;
@@ -194,7 +194,7 @@ test('a text input record is checked before a graph is built', () => {
 test('an aes67 input is an audio producer receiving RTP PCM through the jitter buffer, with its channel count', () => {
   const RTP = { ...MAC, elements: { ...MAC.elements, udpsrc: true, rtpjitterbuffer: true, rtpL16depay: true, rtpL24depay: true } };
   const spec = inputProducer('stream1', {
-    kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 16, multicastIface: 'en0',
+    kind: 'aes67', address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 0.016, multicastIface: 'en0',
   }, RTP, [], OPTS)[0].value;
   assert.equal(spec.id, 'in=stream1');
   assert.equal(spec.has_video, false);
@@ -204,7 +204,7 @@ test('an aes67 input is an audio producer receiving RTP PCM through the jitter b
     spec.pipeline,
     'udpsrc address="239.69.1.1" port=5004 multicast-iface="en0" caps="application/x-rtp,media=audio,clock-rate=48000,encoding-name=L24,encoding-params=(string)8,channels=8,payload=96" ! rtpjitterbuffer latency=16 mode="slave" drop-on-latency=true ! rtpL24depay',
   );
-  const l16 = inputProducer('l16', { kind: 'aes67', address: '0.0.0.0', port: 5006, encoding: 'L16', channels: 2, sampleRate: 44100, payload: 97, latency: 5 }, RTP, [], OPTS)[0].value;
+  const l16 = inputProducer('l16', { kind: 'aes67', address: '0.0.0.0', port: 5006, encoding: 'L16', channels: 2, sampleRate: 44100, payload: 97, latency: 0.005 }, RTP, [], OPTS)[0].value;
   assert.equal(l16.audio_channels, 2);
   assert.match(l16.pipeline, /^udpsrc address="0\.0\.0\.0" port=5006 caps="application\/x-rtp,media=audio,clock-rate=44100,encoding-name=L16,encoding-params=\(string\)2,channels=2,payload=97" ! rtpjitterbuffer latency=5 mode="slave" drop-on-latency=true ! rtpL16depay$/);
   const defaults = inputProducer('defaults', { kind: 'aes67' }, RTP, [], OPTS)[0].value;

@@ -223,11 +223,13 @@
           }
         },
         "transitionDuration": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
-          "default": 800,
+          "default": 0.8,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "order": 5,
             "visibleWhen": {
               "transition": [
@@ -333,10 +335,12 @@
           }
         },
         "postWait": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "visibleWhen": {
               "continue": "follow"
             },
@@ -373,10 +377,12 @@
           }
         },
         "transitionDuration": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "order": 8,
             "visibleWhen": {
               "transition": [
@@ -389,18 +395,22 @@
           }
         },
         "fadeIn": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "order": 8.1
           }
         },
         "fadeOut": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "order": 8.2
           }
         }

@@ -172,7 +172,7 @@ test('playout SRT/RTMP: an SRT output survives a listener restart, bad URIs are 
   await until(async () => (await bus.kv.fetch(`ext/playout/${bus.server.name}`))?.status === 'running', { timeout: LIMIT.engine, what: 'ext/playout running' }).catch(fail);
   await until(async () => bus.kv.fetch('channel/playout/main'), { timeout: LIMIT.playing, what: 'the seeded main channel' }).catch(fail);
 
-  const output = (over = {}) => ({ name: 'SRT', kind: 'stream', latency: 200, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
+  const output = (over = {}) => ({ name: 'SRT', kind: 'stream', latency: 0.2, video: { bitrate: 1500, keyint: 50 }, audio: { bitrate: 128 }, ...over });
 
   // 1. An invalid URI is refused at the write: the owner's reply is a 400 naming the problem, and no record.
   const refused = await bus.kv.put('playout/main/output/bad', output({ uri: 'srt://127.0.0.1:9000?latency' })).then(() => null, (err) => err);

@@ -54,12 +54,12 @@ song is loaded before its verse is taken. Different extensions' actions run at o
 - The command `go` replies once the cue's actions are done, or after 1 s while some still run, and fails with a reason (no rundown
   selected). Its keys are Space and `G`.
 
-**Timing.** A cue waits for GO, continues automatically after a wait in ms, or goes on at its end (its own duration, else its clip's
+**Timing.** A cue waits for GO, continues automatically after a wait, or goes on at its end (its own duration, else its clip's
 length). A chain keeps time: each wait counts from when the cue was due, not from when its actions finished. A manual GO, a cue fired
 by hand or a reset cancels the pending chain. While a wait runs, `rundown/live` has `followAt`, the show time it fires, and
 `followDuration` (both `0` when none).
 
-**Transitions** (cut, fade, dip, slide, zoom; `transitionDuration` in ms, 800 when none is set) say how a picture or a clip replaces the
+**Transitions** (cut, fade, dip, slide, zoom; `transitionDuration` in seconds, 0.8 when none is set) say how a picture or a clip replaces the
 one before it: on a cue the way into it, on a group into its cues, on the list the default. Where none of them says, GO cuts, and a
 graphic that plays the rundown file uses its own. The owner of what the cue takes carries it out; what takes no transition (a song, a
 level) is fired as it is.
@@ -90,7 +90,7 @@ An action with `op: "hold"` covers a value for as long as the cue runs: the musi
 works for whatever an extension lets be held ([docs/MESH.md](../../docs/MESH.md#held-values)): faders and mutes of a desk, the volume and layers of
 Playout, blackouts, light levels, the current light cue.
 
-- **`fadeIn` and `fadeOut`** of the cue (ms) are for all its held values; without `fadeOut` they go back as they came.
+- **`fadeIn` and `fadeOut`** of the cue (seconds) are for all its held values; without `fadeOut` they go back as they came.
 - **How long:** a cue that holds runs until it is stopped, or until everything it put on air has ended, was stopped or was replaced. A
   cue that only holds runs until STOP. GO on the next cue does not end it, and BLANK does not either: what is hidden may be shown again.
 - **Several at once** lie over each other, the later one on top. When the upper one is over, the value of the lower one is back.

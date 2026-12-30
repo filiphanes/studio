@@ -586,7 +586,7 @@ files?, match?, order? }`:
   - `next` is for content with steps: `{ address, value?, more? }`, what takes it one step on, and a link to whether there is another step.
     The Rundown's NEXT sends it to what came on last. Content whose `more` is `false` is passed over; without `more` it always has one.
 - **`transition`** (`{ address?, value?, styles? }`) says that the item's content can come in by the cue's transition: the action's
-  value gets `transition: { style, duration }` (ms); where the value cannot hold it, `address` and `value` are sent instead, with
+  value gets `transition: { style, duration }` (seconds); where the value cannot hold it, `address` and `value` are sent instead, with
   `{value}` standing for the value (a media channel's file: `media/@command/take`). `styles` maps fade, dip, slide and zoom to the
   owner's names for them (Playout: `mix`, `dip`, `push`, `mix`).
 - **`clip`** (`{ start, end, speed, position? }`, addresses) makes the item's file a clip with a trim and a speed of its own in each cue: the

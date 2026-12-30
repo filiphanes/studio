@@ -190,19 +190,19 @@ test('a restarted engine keeps what still runs, with its start', async () => {
 });
 
 test('the way into a cue: its own, its group\'s, its rundown\'s; each owner is told in its own terms', () => {
-  const fade = { transition: 'fade', transitionDuration: 500 };
+  const fade = { transition: 'fade', transitionDuration: 0.5 };
   assert.deepEqual(wayInto({}, null, {}), { transition: null, transitionDuration: null });
   assert.deepEqual(wayInto({ transition: '' }, { transition: '' }, fade), fade);
-  assert.deepEqual(wayInto({ transition: 'cut' }, fade, { transition: 'dip' }), { transition: 'cut', transitionDuration: 500 });
+  assert.deepEqual(wayInto({ transition: 'cut' }, fade, { transition: 'dip' }), { transition: 'cut', transitionDuration: 0.5 });
 
-  const way = { style: 'fade', duration: 500 };
+  const way = { style: 'fade', duration: 0.5 };
   const set = (key, value) => ({ op: 'set', key, value });
   assert.deepEqual(withTransition(set('media/screen/file', '/files/a.png'), way, items), {
     op: 'get',
     key: 'media/@command/take',
     value: { channel: 'screen', file: '/files/a.png', transition: way },
   });
-  assert.deepEqual(withTransition(set('playout/main/layer/10/producer', { type: 'color', color: '#fff' }), way, items).value, { type: 'color', color: '#fff', transition: { style: 'mix', duration: 500 } });
+  assert.deepEqual(withTransition(set('playout/main/layer/10/producer', { type: 'color', color: '#fff' }), way, items).value, { type: 'color', color: '#fff', transition: { style: 'mix', duration: 0.5 } });
   // As it is: a cut, a value with a transition of its own, an address that shows nothing, one still empty, an owner without any.
   const own = set('playout/main/layer/10/producer', { type: 'color', transition: { style: 'wipe', duration: 1 } });
   assert.equal(withTransition(set('media/screen/file', 'a.png'), null, items).key, 'media/screen/file');

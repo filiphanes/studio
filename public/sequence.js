@@ -9,7 +9,7 @@ import { isRundownFile, parseRundown } from './rundown-format.js';
 /** The length an image gets when neither the playlist nor the player names one (seconds). */
 export const DEFAULT_IMAGE_SECONDS = 5;
 
-const msOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
+const secondsOf = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Math.max(0, Number(v)));
 
 /**
  * The images and videos of a rundown record (as its file has it) → `[{ url, title, duration, hold, follow }]`: the enabled
@@ -34,7 +34,7 @@ export function sequenceOf(record, url = '/') {
       title: typeof cue.title === 'string' ? cue.title : '',
       duration: Number(cue.duration) > 0 ? Number(cue.duration) : plays && kind === 'image' && Number(group.hold) > 0 ? Number(group.hold) : null,
       hold: cont === 'manual',
-      follow: cont === 'follow' ? (msOf(cue.postWait) ?? 0) / 1000 : null,
+      follow: cont === 'follow' ? secondsOf(cue.postWait) ?? 0 : null,
     });
   }
   return items;

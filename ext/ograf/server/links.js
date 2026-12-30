@@ -104,7 +104,8 @@ export function createLinks(ctx, og) {
       // Pause is playback control owned by the channel, not a linkable field: a source fed by its file follows it.
       if (!sameValue(l.data?.paused, fileLive.paused === true)) patch.paused = fileLive.paused === true;
       // So is the way into the file: it comes with the file, null for a cut.
-      const way = fileLive.transition ?? null;
+      // A graphic counts in ms, as everything in OGraf.
+      const way = fileLive.transition ? { ...fileLive.transition, duration: Math.round(Number(fileLive.transition.duration) * 1000) || 0 } : null;
       if (!sameValue(l.data?.fileTransition ?? null, way)) patch.fileTransition = way;
       // And what is played of it: the picture, the sound, or both (null).
       const { video, audio } = mediaCarries(fileLive);

@@ -97,7 +97,7 @@ import fs from 'node:fs/promises';
 import { fail } from '@studio/codes';
 import { renamedUrl } from '@studio/files';
 import { mediaKindOfFile } from '@studio/media-channel';
-import { DEFAULT_TRANSITION_MS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
+import { DEFAULT_TRANSITION_SECONDS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
 import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, onAirOf, withTransition } from './cues.js';
@@ -211,10 +211,10 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   const OWN = `${extension.id}/`; // a cue action on one of these keys is this extension's own write
   /** Whether changing a key is a request its owner answers: state of another extension, not a document or a message. */
   const requested = (key) => isStateKey(key) && !key.startsWith(OWN) && ownerOf(key) != null;
-  /** How a cue comes in: by its own transition, its group's or its rundown's ({ style, duration }), or null: it cuts. */
+  /** How a cue comes in: by its own transition, its group's or its rundown's ({ style, duration } in seconds), or null: it cuts. */
   const wayOf = (list, item) => {
     const { transition, transitionDuration } = wayInto(item, groupOf(list.items ?? [], item), list);
-    const duration = transitionDuration ?? DEFAULT_TRANSITION_MS;
+    const duration = transitionDuration ?? DEFAULT_TRANSITION_SECONDS;
     return transition && transition !== 'cut' && duration > 0 ? { style: transition, duration } : null;
   };
   /**
@@ -348,7 +348,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   };
   /** How long a cue waits before the next one fires (ms): `follow` its postWait, `end` its own length; else null. */
   const waitOf = (list, item) => {
-    if (item?.continue === 'follow') return Math.max(0, Number(item.postWait) || 0);
+    if (item?.continue === 'follow') return Math.round(Math.max(0, Number(item.postWait) || 0) * 1000);
     if (item?.continue !== 'end' || item.group === 'playlist') return null; // a playlist goes on when it is over (stepOn)
     const seconds = isGroup(item) ? Math.max(0, ...subcuesOf(list.items, item).map((x) => (x.enabled === false ? 0 : Number(x.duration) || 0))) : Number(item.duration);
     return seconds > 0 ? Math.round(seconds * 1000) : null;
@@ -850,10 +850,11 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   store.refresh(); // the lists written before the declarations were known get their media now
   // A payload's own cue fields (a playlist item's length and "at its end"), checked like the manifest declares them.
   const TRANSITIONS = new Set(['', 'cut', 'fade', 'dip', 'slide', 'zoom']);
+  const toMs = (seconds) => Math.max(0, Math.round(Number(seconds) * 1000) / 1000); // seconds, to the millisecond
   const extrasOf = (payload) => {
     const out = {};
     if (['manual', 'follow', 'end'].includes(payload?.continue)) out.continue = payload.continue;
-    for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = Math.max(0, Math.round(Number(payload[k])));
+    for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) if (Number.isFinite(Number(payload?.[k])) && payload[k] !== '' && payload[k] != null) out[k] = toMs(payload[k]);
     if (Number(payload?.duration) > 0) out.duration = Math.round(Number(payload.duration) * 1000) / 1000;
     if (typeof payload?.transition === 'string' && TRANSITIONS.has(payload.transition) && payload.transition) out.transition = payload.transition;
     if (isPlannedTime(payload?.plannedTime)) out.plannedTime = payload.plannedTime;
@@ -934,7 +935,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       const rec = { id, name: title, items: list };
       if (typeof loop === 'boolean') rec.loop = loop;
       if (typeof transition === 'string' && TRANSITIONS.has(transition) && transition) rec.transition = transition;
-      if (Number.isFinite(Number(transitionDuration)) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = Math.max(0, Math.round(Number(transitionDuration)));
+      if (Number.isFinite(Number(transitionDuration)) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = toMs(transitionDuration);
       const back = params.get('rundown/active') ?? '';
       await store.save(rec); // the file now, not after the debounce: the caller may play it at once
       const called = typeof undoTitle === 'string' && undoTitle ? undoTitle : title;

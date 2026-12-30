@@ -23,6 +23,20 @@ test('files by their names', () => {
   assert.deepEqual(['a.m3u8', 'b.rundown.json', 'c.txt', null].map(playlistTitle), ['a', 'b', 'c.txt', '']);
 });
 
+test('a rundown file of version 1 had milliseconds: read in seconds, and written so', () => {
+  const old = { format: 'studio.rundown', version: 1, id: 'show', name: 'Show', transitionDuration: 1500, items: [
+    { id: 'a', actions: [], continue: 'follow', postWait: 250, duration: 30, hold: 7 },
+    { id: 'b', actions: [], transitionDuration: 1084, fadeIn: 0, fadeOut: 2000 },
+  ] };
+  const now = { id: 'show', name: 'Show', transitionDuration: 1.5, items: [
+    { id: 'a', actions: [], continue: 'follow', postWait: 0.25, duration: 30, hold: 7 }, // these two were seconds
+    { id: 'b', actions: [], transitionDuration: 1.084, fadeIn: 0, fadeOut: 2 },
+  ] };
+  assert.deepEqual(parseRundown(JSON.stringify(old)), now);
+  assert.equal(JSON.parse(serializeRundown(now)).version, 2);
+  assert.deepEqual(parseRundown(serializeRundown(now)), now, 'converted once');
+});
+
 test('a rundown file: written and read back, and nothing else taken for one', () => {
   const record = { id: 'show', name: 'Show', items: [{ id: 'a', actions: [] }] };
   assert.deepEqual(parseRundown(`\uFEFF${serializeRundown({ ...record, format: 'other', version: 9 })}`), record, 'the header is the format’s own');

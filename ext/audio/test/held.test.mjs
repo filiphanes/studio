@@ -28,7 +28,7 @@ after(async () => {
 
 test('a cue fades a fader down on the desk itself, and brings it back', async () => {
   desk.sets.length = 0;
-  await start('duck', { fadeIn: 600, fadeOut: 300, then: [{ to: FADER, value: -30 }, { to: 'audio/desk/ch/2/mute', value: true }] });
+  await start('duck', { fadeIn: 0.6, fadeOut: 0.3, then: [{ to: FADER, value: -30 }, { to: 'audio/desk/ch/2/mute', value: true }] });
   await audio.reads('audio/desk/ch/2/mute', true);
   await audio.nears(FADER, -30, 0.1);
   near(desk.get('/ch/01/mix/fader'), 0.25, 0.001);
@@ -44,7 +44,7 @@ test('a cue fades a fader down on the desk itself, and brings it back', async ()
 });
 
 test('a fader moved in a panel midway is not taken back, and goes with the cue', async () => {
-  await start('duck', { fadeIn: 2000, then: [{ to: FADER, value: -60 }] });
+  await start('duck', { fadeIn: 2, then: [{ to: FADER, value: -60 }] });
   await until(async () => (await audio.get(FADER)) < -3, { ...WAIT, what: 'it moves' });
   await audio.set(FADER, -10);
   await wait(300);
@@ -55,7 +55,7 @@ test('a fader moved in a panel midway is not taken back, and goes with the cue',
 });
 
 test('a fader moved on the desk itself ends it there, also during a fade; the desk is sent nothing more', async () => {
-  for (const fadeIn of [0, 3000]) {
+  for (const fadeIn of [0, 3]) {
     await start('duck', { fadeIn, then: [{ to: FADER, value: -30 }, { to: 'audio/desk/ch/3/fader', value: -20 }] });
     await until(async () => (await audio.get(FADER)) < -2, { ...WAIT, what: 'it moves' });
     await wait(500);

@@ -643,7 +643,7 @@ export async function activate(ctx) {
   function stingerEvent(token, state, { message, code } = {}) {
     const plan = token.plan ?? null;
     const data = { channel: token.channel, state, file: plan?.file ?? token.file ?? '' };
-    if (Number.isFinite(plan?.cutPoint)) data.cutPoint = plan.cutPoint;
+    if (Number.isFinite(plan?.cutPoint)) data.cutPoint = plan.cutPoint / 1000;
     const fields = { level: state === 'failed' ? 'error' : 'info', data, address: `playout/${token.channel}/stinger` };
     if (message) fields.message = message;
     if (code) fields.code = code;
@@ -888,7 +888,7 @@ export async function activate(ctx) {
     token.endAt = plan.endAt;
     scheduleStingerTimer(token, token.cutAt, () => enqueue(() => runStingerCut(token)));
     scheduleStingerTimer(token, token.endAt, () => enqueue(() => finishStinger(token)));
-    return { channel: c, state: 'started', file: plan.file, cutPoint: plan.cutPoint, durationMs: plan.durationMs, startedAt: live.startedAt };
+    return { channel: c, state: 'started', file: plan.file, cutPoint: plan.cutPoint / 1000, duration: plan.durationMs / 1000, startedAt: live.startedAt };
   }
 
 

@@ -78,6 +78,7 @@ export function lyrics(ctx) {
     folders: () => ctx.bus.request('lyrics/@folders'),
     folder: (folder) => ctx.bus.request('lyrics/@folder', folder),
     upload: (song) => ctx.bus.request('lyrics/@upload', song), // { folder, name, text } → { path, title, folder, verses }
+    importFile: (file) => ctx.bus.request('lyrics/@import', file), // { folder, name, data } (base64) → { path, title, folder, verses, songs? }
     rename: (path, name) => ctx.bus.request('lyrics/@rename', { path, name }), // a song's title (its extension stays) or a folder → { path, from }
     retitle: (path, title) => ctx.bus.request('lyrics/@rename', { path, title, create: true }), // the title in the file too → the song as open() gives it, `was`: its base before
     remove: (path) => ctx.bus.request('lyrics/@delete', { path }), // a song, or a folder and its songs

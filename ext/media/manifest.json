@@ -432,11 +432,13 @@
           "default": "fade"
         },
         "duration": {
-          "type": "integer",
+          "type": "number",
           "minimum": 0,
-          "default": 800,
+          "default": 0.8,
           "x-ui": {
-            "widget": "duration"
+            "widget": "duration",
+            "unit": "s",
+            "step": 0.01
           }
         }
       }

@@ -159,7 +159,7 @@ the panel is unmounted. For a large program picture, open the registered `view` 
 shell's Web panel.
 
 **AUTO and CUT in the Switcher** swap: they send the panel's transition explicitly with `swap: true`, and the panel gives
-the bus layer `{ style: "mix", duration: 500, easing: "linear", swap: true }` when it has none. CUT still cuts, but the
+the bus layer `{ style: "mix", duration: 0.5, easing: "linear", swap: true }` when it has none. CUT still cuts, but the
 explicit `swap` keeps the bus rule even when the staged producer carries an old take's transition. So the picture a take
 replaces goes to preview, and its source keeps the green preview tally.
 
@@ -333,7 +333,7 @@ small and a diff only carries what the operator changed.
 | --- | --- | --- | --- |
 | `uri` | `srtsink.uri` | — | `srt://host:port[?key=value]`; validated before it reaches the element |
 | `mode` | `?mode=` | by the host | `caller`, `listener` or `rendezvous` (the element's enum) |
-| `latency` | `?latency=` | 125 ms (an input 200) | minimum latency in ms |
+| `latency` | `?latency=` | 0.125 (an input 0.2) | minimum latency: in seconds in the record, in ms in the address |
 | `passphrase` | `?passphrase=` | none | SRT AES; libsrt takes 10–79 characters |
 | `pbkeylen` | `?pbkeylen=` | none (`0`) | AES key length: 16, 24 or 32 bytes |
 | `autoReconnect` | `auto-reconnect` | `true` | a calling sink reconnects by itself; off leaves a failure to the graph retry |
@@ -384,7 +384,7 @@ Two `gst-launch-1.0` windows on one machine (any spare UDP port; here 9000):
 # the receiver: an SRT listener that writes what it gets
 gst-launch-1.0 -q srtsrc uri='srt://:9000?mode=listener&latency=200' ! filesink location=/tmp/out.ts
 
-# the hub: a stream output with uri srt://127.0.0.1:9000, latency 200, then .on = true
+# the hub: a stream output with uri srt://127.0.0.1:9000, latency 0.2, then .on = true
 ```
 
 The output status turns `live` and `/tmp/out.ts` grows. Kill the receiver with Ctrl-C and start it again:
@@ -449,7 +449,7 @@ picture as well as sound. The record's fields are those of the sender's SDP:
 | `channels` | `a=rtpmap:<pt> L24/48000/<ch>` | 1 to 32; default 2 |
 | `sampleRate` | `a=rtpmap:<pt> L24/<rate>/<ch>` | `44100`, `48000` or `96000`; default 48000 |
 | `payload` | `a=rtpmap:<pt>` | RTP payload type 96 to 127; default 96 |
-| `latency` | | RTP jitter buffer in ms; default 10 |
+| `latency` | | RTP jitter buffer in seconds; default 0.01 |
 | `multicastIface` | | network interface(s) to join the multicast group on (`en0`, `eth0`, comma-separated); empty lets the OS choose |
 
 The graph is one audio-only Producer: `udpsrc` (address, port, interface and the RTP caps from the fields) →

@@ -98,7 +98,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
           { address: '', value: null }, // an action still being written: skipped
         ],
       },
-      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe/@fire/b' }], continue: 'follow', postWait: 1000 },
+      { id: 'cue-b', title: 'B', actions: [{ address: '$bus.probe/@fire/b' }], continue: 'follow', postWait: 1 },
       { id: 'cue-c', title: 'C', actions: [{ address: '$bus.probe/@fire/c', value: { n: 3 } }] },
       { id: 'cue-d', title: 'D', enabled: false, actions: [{ address: '$bus.probe/@fire/d' }] },
       { id: 'cue-e', title: 'E', actions: [{ address: '$bus.probe/@fire/e' }] },

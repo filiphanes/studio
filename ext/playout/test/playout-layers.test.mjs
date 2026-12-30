@@ -98,8 +98,8 @@ test('look: opacity (from transform) and blend; visibility is its own group from
   }
   assert.deepEqual(visibilityGroup(true), { values: { visibility: 1 } });
   assert.deepEqual(visibilityGroup(false), { values: { visibility: 0 } });
-  assert.deepEqual(visibilityGroup(false, { duration: 300, easing: 'easeOutQuad' }, T), { values: { visibility: 0 }, tween: { startedAt: T, duration: 300, easing: 'easeOutQuad' } });
-  assert.deepEqual(visibilityGroup(true, { duration: 300 }, T).tween, { startedAt: T, duration: 300, easing: 'linear' });
+  assert.deepEqual(visibilityGroup(false, { duration: 0.3, easing: 'easeOutQuad' }, T), { values: { visibility: 0 }, tween: { startedAt: T, duration: 300, easing: 'easeOutQuad' } });
+  assert.deepEqual(visibilityGroup(true, { duration: 0.3 }, T).tween, { startedAt: T, duration: 300, easing: 'linear' });
   const [, , look, vis] = layerGroups('main', 1, { transform: { opacity: 0.6 }, blend: 'add', on: false }, {}, { sides: ['a'] });
   assert.deepEqual(look.value.values, { opacity: 0.6, blend: 'add' });
   assert.deepEqual(vis.value.values, { visibility: 0 });
@@ -129,9 +129,9 @@ test('transition: style, position, color as 0xRRGGBBAA; wipe-* only for wipe, pu
 test('tween origins: startedAt is the write time the caller passes, and nothing else', () => {
   const times = { transform: T, on: T + 2000, transition: T + 3000 };
   const out = Object.fromEntries(layerGroups('main', 10, {
-    transform: { x: 0.5, opacity: 0.5, tween: { duration: 500, easing: 'easeInOutSine' } },
+    transform: { x: 0.5, opacity: 0.5, tween: { duration: 0.5, easing: 'easeInOutSine' } },
     on: true,
-    fade: { duration: 750, easing: 'easeInQuad' },
+    fade: { duration: 0.75, easing: 'easeInQuad' },
     transition: { style: 'mix', position: 1, duration: 1000, easing: 'easeOutInCubic', startedAt: 42 },
   }, times, { sides: ['a'] }).filter(({ key }) => !key.endsWith('.wipe') && !key.endsWith('.identity')).map(({ key, value }) => [key.split('.').pop(), value.tween]));
   assert.deepEqual(out, {

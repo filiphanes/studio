@@ -17,8 +17,8 @@ import { layerPad } from '../server/names.js';
 const T = 1764150000000; // a hub ms
 const media = (file, transition) => ({ type: 'media', file, ...(transition ? { transition } : {}) });
 const color = (value) => ({ type: 'color', color: value });
-const SWAP = { style: 'mix', duration: 500, easing: 'linear', swap: true };
-const MIX = { style: 'mix', duration: 500, easing: 'linear' };
+const SWAP = { style: 'mix', duration: 0.5, easing: 'linear', swap: true };
+const MIX = { style: 'mix', duration: 0.5, easing: 'linear' };
 const other = (side) => (side === 'a' ? 'b' : 'a');
 
 /** A layer driven by events: `step(event, at)` applies one and keeps the state, the mixer and the changes. */
@@ -195,7 +195,7 @@ test('repeated CUTs keep the staged picture: the outgoing take does not carry it
 test('a CUT can be given its transition explicitly, for a stage that carries one', () => {
   const L = layer();
   L.step({ type: 'write', prop: 'producer', value: color('#000000') }, T);
-  L.step({ type: 'write', prop: 'next', value: { ...media('b.mp4'), transition: { style: 'mix', duration: 400, easing: 'linear' } } }, T + 10);
+  L.step({ type: 'write', prop: 'next', value: { ...media('b.mp4'), transition: { style: 'mix', duration: 0.4, easing: 'linear' } } }, T + 10);
   L.ready(T + 20);
   L.step({ type: 'command', name: 'cut', arg: { transition: { ...SWAP, style: 'dip' } } }, T + 100);
   assert.equal(L.state.air.producer.file, 'b.mp4', 'a cut lands at once even with a transition argument');
@@ -228,7 +228,7 @@ test('auto: the end of the picture takes next, and nothing happens without auto'
 test('fade: the visibility fades from where it stands, and the fade record ends with its time', () => {
   const L = layer();
   L.step({ type: 'write', prop: 'producer', value: color('#00ff00') }, T);
-  L.step({ type: 'write', prop: 'fade', value: { duration: 300, easing: 'linear' } }, T + 5);
+  L.step({ type: 'write', prop: 'fade', value: { duration: 0.3, easing: 'linear' } }, T + 5);
   const off = L.step({ type: 'write', prop: 'on', value: false }, T + 100);
   assert.deepEqual(find(off, 'live').value.fade, { from: 1, to: 0, startedAt: T + 100, duration: 300, easing: 'linear' });
   assert.equal(find(off, 'live').value.visible, false);
@@ -244,7 +244,7 @@ test('stop: the picture goes to nothing with its transition, and with swap it go
   L.step({ type: 'write', prop: 'producer', value: media('a.mp4') }, T);
   L.ready(T + 10);
   const front = L.state.front;
-  L.step({ type: 'write', prop: 'transition', value: { style: 'mix', duration: 400, easing: 'linear', swap: true } }, T + 20);
+  L.step({ type: 'write', prop: 'transition', value: { style: 'mix', duration: 0.4, easing: 'linear', swap: true } }, T + 20);
   L.step({ type: 'command', name: 'stop' }, T + 100);
   assert.equal(L.state.take.phase, 'run', 'nothing to preload: the transition runs at once');
   assert.equal(L.state.air.producer.file, 'a.mp4', 'the picture is still on air');
@@ -361,7 +361,7 @@ test('a new take interrupts one that runs: the newest take wins and the transiti
   assert.equal(L.state.take.phase, 'run');
 
   // 200 ms into the 500 ms transition, a producer write takes p.mp4 with a 400 ms mix.
-  L.step({ type: 'write', prop: 'producer', value: media('p.mp4', { style: 'mix', duration: 400, easing: 'linear' }) }, T + 300);
+  L.step({ type: 'write', prop: 'producer', value: media('p.mp4', { style: 'mix', duration: 0.4, easing: 'linear' }) }, T + 300);
   assert.equal(L.state.take.phase, 'wait', 'the new take waits for its preload');
   assert.ok(Math.abs(L.mixer.transition.position - 0.4) < 1e-9, `the position holds at 0.4, is ${L.mixer.transition.position}`);
   assert.equal(L.mixer.at, undefined, 'held: no tween while it waits');
@@ -392,7 +392,7 @@ test('a fader moved during a timed take takes it over', () => {
 test('transform tweens: LayerLive carries the tween until its time has run out', () => {
   const L = layer();
   L.step({ type: 'write', prop: 'producer', value: color('#000000') }, T);
-  const moved = L.step({ type: 'write', prop: 'transform', value: { x: 0.5, tween: { duration: 400, easing: 'linear' } } }, T + 10);
+  const moved = L.step({ type: 'write', prop: 'transform', value: { x: 0.5, tween: { duration: 0.4, easing: 'linear' } } }, T + 10);
   const tw = find(moved, 'live').value.tweens.transform;
   assert.equal(tw.to.x, 0.5);
   assert.equal(tw.startedAt, T + 10);
@@ -604,7 +604,7 @@ test('owner take: the producer key is written, and a scheduled take waits for it
 test('owner take: a scheduled mix starts its tween at the hub instant and completes on its duration', () => {
   const L = layer();
   L.step({ type: 'take', producer: color('#000000') }, T);
-  const changes = L.step({ type: 'take', producer: media('b.mp4'), transition: { style: 'mix', duration: 200, easing: 'linear' }, startAt: T + 500 }, T + 10);
+  const changes = L.step({ type: 'take', producer: media('b.mp4'), transition: { style: 'mix', duration: 0.2, easing: 'linear' }, startAt: T + 500 }, T + 10);
   assert.deepEqual(find(changes, 'producer')?.value, media('b.mp4'));
   L.ready(T + 20, 'paused');
   L.step({ type: 'tick' }, T + 500);

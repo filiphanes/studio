@@ -160,7 +160,7 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
     await bus.kv.put('playout/main/stinger', record);
     const result = await bus.request('playout/@command/stinger', { channel: 'main' }).catch(fail);
     assert.equal(result.state, 'started');
-    const planCut = Number.isInteger(expectedCut) ? expectedCut : result.cutPoint;
+    const planCut = Number.isInteger(expectedCut) ? expectedCut : Math.round(result.cutPoint * 1000);
     const stinger = await until(() => {
       const rec = live.get('stinger');
       return rec && Number.isFinite(rec.startedAt) ? rec : null;
@@ -177,9 +177,9 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
 
   // 3. The clip is on layer 2000, the program takes the record's producer at the middle of the clip, the clip
   //    clears at its duration and the take is reported played.
-  const classic = await take({ file: 'stingers/classic.mov', mix: 100, beneath: { type: 'color', color: '#2a6fdb' } });
-  assert.equal(classic.result.durationMs, 500);
-  assert.ok(Math.abs(classic.result.cutPoint - Math.floor(classic.result.durationMs / 2)) <= 1, 'the default cut is the middle of the clip');
+  const classic = await take({ file: 'stingers/classic.mov', mix: 0.1, beneath: { type: 'color', color: '#2a6fdb' } });
+  assert.equal(classic.result.duration, 0.5);
+  assert.ok(Math.abs(classic.result.cutPoint - classic.result.duration / 2) <= 0.001, 'the default cut is the middle of the clip');
   assert.deepEqual(live.get('stinger').producer, { type: 'media', file: 'stingers/classic.mov', transition: { style: 'cut', duration: 0, easing: 'linear' } });
   await until(async () => (await layerKeys(2000)) === 0, { timeout: LIMIT.take, what: 'the stinger layer cleared' }).catch(fail);
   await until(() => events.slice(classic.before).some((e) => e.data?.state === 'played'), { timeout: LIMIT.take, what: 'event/playout/stinger played' }).catch(fail);
@@ -188,9 +188,9 @@ test('stinger workflow: the clip cuts the program on the clip clock', { timeout:
   // 4. Stop before the cut: the program stays where it was and the clip layer is cleared.
   const before = live.get('program').producer.color;
   live.delete('stinger');
-  await bus.kv.put('playout/main/stinger', { file: 'stingers/classic-long.mov', cutPoint: 800, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
+  await bus.kv.put('playout/main/stinger', { file: 'stingers/classic-long.mov', cutPoint: 0.8, mix: 0, beneath: { type: 'color', color: '#f0a020' } });
   const stopped = await bus.request('playout/@command/stinger', { channel: 'main' }).catch(fail);
-  assert.equal(stopped.cutPoint, 800);
+  assert.equal(stopped.cutPoint, 0.8);
   await until(() => Number.isFinite(live.get('stinger')?.startedAt), { timeout: LIMIT.take, what: 'the stopped clip starts' }).catch(fail);
   const cancelledFrom = events.length;
   await bus.request('playout/@command/stop', { channel: 'main', layer: 2000 }).catch(fail);

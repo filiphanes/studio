@@ -689,8 +689,8 @@ static void set_record(play_t *p, const char *json)
     p->doc = d;
     p->in = read_inputs(yyjson_obj_get(r, "in"), &p->n_in);     /* before the old ones go, so what both read is followed on */
     p->started = yyjson_get_num(started);
-    p->fade_in = fmax(0, jnum(r, "fadeIn", 0));
-    p->fade_out = fmax(0, jnum(r, "fadeOut", 0));
+    p->fade_in = fmax(0, jnum(r, "fadeIn", 0)) * 1000;               /* seconds in the record; ms here, as the clock */
+    p->fade_out = fmax(0, jnum(r, "fadeOut", 0)) * 1000;
     p->released = jnum(r, "releasedAt", INFINITY);
     p->band = strcmp(jstr(r, "band", "cue"), "auto") != 0;
     p->lines = read_lines(p, then, p->text && was == p->started);

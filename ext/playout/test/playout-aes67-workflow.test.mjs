@@ -141,7 +141,7 @@ test('playout: an aes67 input receives RTP PCM into a channel and a WAV output',
   const wav = path.join(hub.home, 'files', 'shared', 'aes67.wav');
   await bus.kv.put('playout/input/aes', {
     name: 'AES67 Test', order: 0, kind: 'aes67', always: true,
-    address: '0.0.0.0', port, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 10,
+    address: '0.0.0.0', port, encoding: 'L24', channels: 8, sampleRate: 48000, payload: 96, latency: 0.01,
     audio: { gain: 0, delay: 0 },
   });
   // The playout input becomes an audio-only Producer with its audio_channels; the channel is widened to 8 so the

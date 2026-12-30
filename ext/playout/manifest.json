@@ -789,8 +789,7 @@
             },
             "duration": {
               "type": "number",
-              "titleKey": "schemas.duration",
-              "x-ui": { "widget": "duration" },
+              "titleKey": "schemas.durationMs",
               "minimum": 0
             },
             "easing": {
@@ -815,8 +814,7 @@
             },
             "duration": {
               "type": "number",
-              "titleKey": "schemas.duration",
-              "x-ui": { "widget": "duration" },
+              "titleKey": "schemas.durationMs",
               "minimum": 0
             },
             "easing": {
@@ -842,8 +840,7 @@
                 },
                 "duration": {
                   "type": "number",
-                  "titleKey": "schemas.duration",
-                  "x-ui": { "widget": "duration" },
+                  "titleKey": "schemas.durationMs",
                   "minimum": 0
                 },
                 "easing": {
@@ -915,13 +912,13 @@
           "minLength": 1
         },
         "cutPoint": {
-          "type": "integer",
-          "x-ui": { "widget": "duration" },
+          "type": "number",
+          "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
           "minimum": 0
         },
         "mix": {
           "type": "number",
-          "x-ui": { "widget": "duration" },
+          "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
           "minimum": 0,
           "default": 0
         },
@@ -1108,11 +1105,13 @@
           "default": "auto"
         },
         "latency": {
-          "type": "integer",
+          "type": "number",
           "titleKey": "schemas.latency",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "visibleWhen": {
               "kind": "stream",
               "uri": {
@@ -1552,11 +1551,13 @@
           "default": "auto"
         },
         "latency": {
-          "type": "integer",
+          "type": "number",
           "titleKey": "schemas.latency",
           "minimum": 0,
           "x-ui": {
             "widget": "duration",
+            "unit": "s",
+            "step": 0.01,
             "visibleWhen": [
               {
                 "kind": "aes67"
@@ -2407,7 +2408,7 @@
         "duration": {
           "type": "number",
           "titleKey": "schemas.duration",
-          "x-ui": { "widget": "duration" },
+          "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
           "minimum": 0,
           "default": 0
         },
@@ -2473,9 +2474,9 @@
         "duration": {
           "type": "number",
           "titleKey": "schemas.duration",
-          "x-ui": { "widget": "duration" },
+          "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
           "minimum": 0,
-          "default": 500
+          "default": 0.5
         },
         "easing": {
           "$ref": "#/$defs/easing"
@@ -2532,7 +2533,7 @@
             },
             "trigger": {
               "type": "number",
-              "x-ui": { "widget": "duration" },
+              "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
               "minimum": 0
             }
           },
@@ -2840,15 +2841,15 @@
             "titleKey": "schemas.producer.file"
           },
           "cutPoint": {
-            "type": "integer",
+            "type": "number",
             "titleKey": "schemas.stinger.cutPoint",
-            "x-ui": { "widget": "duration" },
+            "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
             "minimum": 0
           },
-          "durationMs": {
-            "type": "integer",
+          "duration": {
+            "type": "number",
             "titleKey": "schemas.stinger.duration",
-            "x-ui": { "widget": "duration" },
+            "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
             "minimum": 0
           },
           "startedAt": {
@@ -3015,8 +3016,8 @@
             "titleKey": "schemas.producer.file"
           },
           "cutPoint": {
-            "type": "integer",
-            "x-ui": { "widget": "duration" },
+            "type": "number",
+            "x-ui": { "widget": "duration", "unit": "s", "step": 0.01 },
             "minimum": 0
           }
         },

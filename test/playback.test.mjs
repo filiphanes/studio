@@ -9,14 +9,14 @@ import { createParams } from '../sdk/node/params.js';
 const hold = (value, record = {}, more = {}) => ({ record: { startedAt: 1000, ...record }, value: typeof value === 'function' ? value : () => value, ...more });
 
 test('a held value fades in over what is beneath, holds, and fades back to it', () => {
-  const h = hold(0, { fadeIn: 1000, fadeOut: 2000, releasedAt: 5000 });
+  const h = hold(0, { fadeIn: 1, fadeOut: 2, releasedAt: 5000 });
   const at = (now) => resolve(10, [h], now);
   assert.deepEqual([0, 1000, 1500, 2000, 4999, 5000, 6000, 7000, 9000].map(at), [10, 10, 5, 0, 0, 0, 5, 10, 10]);
   assert.deepEqual([500, 1500, 3000, 6000, 7000].map((now) => isMoving(h.record, now)), [true, true, false, true, false]);
 });
 
 test('one released on its way in turns round where it is', () => {
-  const h = hold(0, { fadeIn: 1000, fadeOut: 1000, releasedAt: 1500 });
+  const h = hold(0, { fadeIn: 1, fadeOut: 1, releasedAt: 1500 });
   assert.deepEqual([1499, 1500, 2000, 2500].map((now) => Math.round(resolve(10, [h], now) * 10) / 10), [5, 5, 7.5, 10]);
 });
 
@@ -30,14 +30,14 @@ test('the later one covers the earlier one, a cue covers a rule, and a formula w
 });
 
 test('what is no number applies from the start until the release begins, and so does a number that has nothing in between', () => {
-  const h = hold(true, { fadeIn: 1000, fadeOut: 1000, releasedAt: 5000 });
+  const h = hold(true, { fadeIn: 1, fadeOut: 1, releasedAt: 5000 });
   assert.deepEqual([999, 1000, 4999, 5000].map((now) => resolve(false, [h], now)), [false, true, true, false]);
-  const cue = hold(3, { fadeIn: 1000, fadeOut: 1000, releasedAt: 5000 });
+  const cue = hold(3, { fadeIn: 1, fadeOut: 1, releasedAt: 5000 });
   assert.deepEqual([999, 1001, 4999, 5000].map((now) => resolve(1, [cue], now, { mix: 'switch' })), [1, 3, 3, 1]);
 });
 
 test('a level in dB fades along the travel of a fader', () => {
-  const h = hold(-144, { fadeIn: 1000 });
+  const h = hold(-144, { fadeIn: 1 });
   assert.equal(resolve(0, [h], 1500, { mix: 'fader' }), -20, 'half of the way from 0.75 to 0');
   assert.equal(resolve(0, [h], 2000, { mix: 'fader' }), -144);
   assert.equal(resolve(-30, [hold(30)], 2000, { mix: 'fader' }), 10, 'the top of the travel');
@@ -45,9 +45,9 @@ test('a level in dB fades along the travel of a fader', () => {
 
 test('its level, a hand on it, and a start while it holds', () => {
   assert.equal(resolve(10, [hold(0, {}, { level: 0.25 })], 2000), 7.5);
-  assert.equal(resolve(10, [hold(0, { fadeIn: 9000 }, { hand: { value: 4 } })], 2000), 4, 'a hand counts at once and in full');
-  assert.equal(resolve(10, [hold(0, { releasedAt: 2000, fadeOut: 1000 }, { hand: { value: 4 } })], 2500), 7, 'and leaves with what it corrected');
-  const again = hold(0, { fadeIn: 1000 }, { entry: { value: 4 } });
+  assert.equal(resolve(10, [hold(0, { fadeIn: 9 }, { hand: { value: 4 } })], 2000), 4, 'a hand counts at once and in full');
+  assert.equal(resolve(10, [hold(0, { releasedAt: 2000, fadeOut: 1 }, { hand: { value: 4 } })], 2500), 7, 'and leaves with what it corrected');
+  const again = hold(0, { fadeIn: 1 }, { entry: { value: 4 } });
   assert.deepEqual([900, 1000, 1500, 2000].map((now) => resolve(10, [again], now)), [4, 4, 2, 0]);
 });
 
@@ -128,7 +128,7 @@ test('an owner fades its key in steps, writes what was beneath, and gives it bac
   s.store.set('desk/level', 10);
   const desk = await owner(t, s);
   const cues = await starter(t, s);
-  await cues.start('a', { fadeIn: 600, fadeOut: 200, then: [{ to: 'desk/level', formula: 'under - 10' }, { to: 'desk/on', value: true }, { to: 'other/key', value: 1 }] });
+  await cues.start('a', { fadeIn: 0.6, fadeOut: 0.2, then: [{ to: 'desk/level', formula: 'under - 10' }, { to: 'desk/on', value: true }, { to: 'other/key', value: 1 }] });
   await desk.reads('desk/on', true);
   assert.deepEqual(s.store.get('held/desk/level'), { under: 10, by: ['rundown/a'] });
   await desk.reads('desk/level', 0);
@@ -188,7 +188,7 @@ test('what the owner reports by itself: an echo of a step is nothing, a hand on 
   } });
   await desk.params.set('desk/remote', 10);
   const cues = await starter(t, s);
-  await cues.start('a', { fadeIn: 150, then: [{ to: 'desk/remote', value: 0.4 }] });
+  await cues.start('a', { fadeIn: 0.15, then: [{ to: 'desk/remote', value: 0.4 }] });
   await until(() => s.store.get('desk/remote') < 8, 'it moves');
   await desk.params.set('desk/remote', 8); // late: where it was just now
   await desk.reads('desk/remote', 0);
@@ -279,7 +279,7 @@ test('the record of a playback goes when it is over, and its level with it', asy
   const params = createParams({ id: 'rundown', kv: s.kv, warn: () => {} });
   await params.start();
   t.after(() => params.stop());
-  await params.playbacks.start('a', { fadeOut: 50, then: [{ to: 'desk/level', value: 0 }] });
+  await params.playbacks.start('a', { fadeOut: 0.05, then: [{ to: 'desk/level', value: 0 }] });
   await params.request('playback/rundown/a/level', 0.5);
   await params.request('playback/rundown/a', { releasedAt: Date.now() }, { merge: true });
   assert.equal(params.playbacks.entries().length, 1);

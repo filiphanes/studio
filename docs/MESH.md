@@ -281,7 +281,7 @@ held/<key>                   { under?, by?: [id], hand?: { <id>: { of, value } }
 **What the value is.** Each key has its own stack. It begins with the value beneath, and every playback on the key is mixed over that in its order: `v + (its value − v) × amount`.
 
 - **The order** is `band` first (`auto`, a rule, lies under `cue`), then `startedAt`, then the id. What came last covers the rest, and when it goes, the one beneath it shows again, not the value from before both.
-- **The amount** follows the fades (`fadeIn` from `startedAt`, `fadeOut` from `releasedAt`, both in ms) and the level. A level in dB goes along the travel of a fader. What is no number has the playback's value from the start until the release.
+- **The amount** follows the fades (`fadeIn` from `startedAt`, `fadeOut` from `releasedAt`, both in seconds) and the level. A level in dB goes along the travel of a fader. What is no number has the playback's value from the start until the release.
 - **A formula** (`"under - 12"`) reads the sources in `in`, as in a Logic rule ([ext/logic/README.md](../ext/logic/README.md)), and also `under`, the value beneath, and `t`, the seconds since the start. A held value can therefore depend on anything in the show, and it is worked out by the owner of the key, not by who started it. Until its sources are read, as after a start of the owner, the key stays as it is.
 - **Started again** while it still holds, a playback goes on from the value the key has then.
 

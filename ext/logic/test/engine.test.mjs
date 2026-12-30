@@ -235,8 +235,8 @@ test('logic engine: a rule that holds is a playback while its conditions are met
   const { engine, rule, send, values, written } = start({ hold: (id, playback) => calls.push([id, playback]) });
   const taken = () => calls.splice(0);
   values.set('mic/on', true);
-  const duck = { hold: true, fadeIn: 300, in: { on: 'mic/on' }, when: { all: [{ value: 'on', is: '=', to: true }] }, then: [{ to: 'desk/fader', formula: 'under - 12' }] };
-  const playback = { name: 'duck', band: 'auto', fadeIn: 300, fadeOut: 300, in: duck.in, then: duck.then };
+  const duck = { hold: true, fadeIn: 0.3, in: { on: 'mic/on' }, when: { all: [{ value: 'on', is: '=', to: true }] }, then: [{ to: 'desk/fader', formula: 'under - 12' }] };
+  const playback = { name: 'duck', band: 'auto', fadeIn: 0.3, fadeOut: 0.3, in: duck.in, then: duck.then };
   await rule('duck', duck);
   assert.deepEqual(taken().at(-1), ['duck', playback], 'met when it starts');
   send('mic/on', false);
@@ -250,8 +250,8 @@ test('logic engine: a rule that holds is a playback while its conditions are met
   assert.deepEqual(taken(), [['duck', null], ['duck', playback]]);
 
   // A new version takes over without letting go in between; one that is off, or no longer holds, lets go.
-  await rule('duck', { ...duck, fadeOut: 1000 });
-  assert.deepEqual(taken(), [['duck', { ...playback, fadeOut: 1000 }]]);
+  await rule('duck', { ...duck, fadeOut: 1 });
+  assert.deepEqual(taken(), [['duck', { ...playback, fadeOut: 1 }]]);
   await rule('duck', { ...duck, enabled: false });
   assert.deepEqual(taken(), [['duck', null]]);
   await rule('duck', duck);

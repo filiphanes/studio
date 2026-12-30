@@ -41,7 +41,7 @@ import { ownText, t as translate } from '@studio/i18n';
 import { mediaElapsed, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { knownDuration, mediaMissing, probeDuration } from '@studio/media-play';
 import { mediaThumb } from '@studio/media-thumb';
-import { DEFAULT_TRANSITION_MS } from '@studio/rundown-format';
+import { DEFAULT_TRANSITION_SECONDS } from '@studio/rundown-format';
 import { formatLength, formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { onAirOf } from '../cues.js';
 import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
@@ -419,7 +419,7 @@ export function mount(el, ctx) {
   // ── groups ──
   const GROUP_ICON = { step: 'list', playlist: 'loop', together: 'tiles' };
   /** A new group; one that plays by itself goes round and round, one picture fading into the next, like a slideshow. */
-  const newGroup = (mode) => ({ group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_MS } : {}), actions: [] });
+  const newGroup = (mode) => ({ group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_SECONDS } : {}), actions: [] });
   const groupMenu = (make) => Object.entries(GROUP_ICON).map(([mode, icon]) => ({ icon, label: t(`group.${mode}`), title: t(`group.${mode}.hint`), onClick: () => make(newGroup(mode)) }));
   const addGroup = (e) =>
     openMenu(

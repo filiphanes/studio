@@ -23,9 +23,9 @@ import { canon } from '../server/canon.js';
 import { isObj, clamp } from '@studio/util';
 
 const PREVIEW_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const DEFAULT_TRANSITION = { style: 'mix', duration: 500, easing: 'linear' };
-/** A transition's length as the header shows it: in seconds (the record has milliseconds). */
-const secondsOf = ({ duration }) => String((Number.isFinite(duration) ? duration : DEFAULT_TRANSITION.duration) / 1000);
+const DEFAULT_TRANSITION = { style: 'mix', duration: 0.5, easing: 'linear' };
+/** A transition's length (seconds) as the header shows it. */
+const secondsOf = ({ duration }) => String(Number.isFinite(duration) ? duration : DEFAULT_TRANSITION.duration);
 const BLACK = '#000000';
 
 const CSS = `
@@ -409,7 +409,7 @@ export function mount(el, ctx) {
   function queueDuration() {
     const raw = durationInput.value.trim();
     if (!raw) return;
-    const value = Math.round(Number(raw) * 1000);
+    const value = Number(raw);
     if (!Number.isFinite(value) || value < 0) return;
     clearTimeout(transitionTimer);
     transitionTimer = setTimeout(() => patchTransition({ duration: value }), 250);

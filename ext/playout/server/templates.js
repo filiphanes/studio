@@ -245,6 +245,8 @@ const SRT_INTEGER_KEYS = new Set([
 const SRT_BOOLEAN_KEYS = new Set(['tsbpdmode', 'tlpktdrop', 'nakreport', 'drifttracer', 'messageapi', 'enforcedencryption']);
 
 /** The connection options the output resolves from the record and the URI; the others stay in the URI. */
+/** The latency of a record (seconds) in ms, as GStreamer and an SRT address have it; what is no number stays, for the checks. */
+const latencyMs = (record) => (typeof record?.latency === 'number' ? Math.round(record.latency * 1000) : record?.latency);
 const SRT_RECORD_KEYS = Object.freeze(['mode', 'latency', 'passphrase', 'pbkeylen']);
 
 const whereAt = (where) => (where ? `${where}: ` : '');
@@ -333,9 +335,9 @@ export function srtSettings(raw, record = {}, where = '') {
   // GStreamer opens a sink with no host as a listener whatever its mode says; refuse the ambiguity instead
   // (a listener uses the empty host on purpose: it binds every interface).
   if (!parsed.host && mode !== 'listener') fail('invalid', `${at}a ${mode} srt URI needs a host; only a listener may bind every interface (srt://:port?mode=listener)`);
-  const latency = r.latency !== undefined && r.latency !== null ? r.latency : parsed.query.has('latency') ? Number(parsed.query.get('latency')) : SRT_DEFAULT_LATENCY;
+  const latency = r.latency !== undefined && r.latency !== null ? latencyMs(r) : parsed.query.has('latency') ? Number(parsed.query.get('latency')) : SRT_DEFAULT_LATENCY;
   if (!Number.isInteger(latency) || latency < 0 || latency > 2147483647) {
-    fail('invalid', `${at}srt latency ${JSON.stringify(latency)} is not a whole number of milliseconds from 0 to 2147483647`);
+    fail('invalid', `${at}srt latency ${JSON.stringify(r.latency ?? latency)} is not a time from 0 to 2147483 seconds`);
   }
   if (r.passphrase !== undefined && r.passphrase !== null && typeof r.passphrase !== 'string') {
     fail('invalid', `${at}an srt passphrase is a string`);
@@ -812,13 +814,13 @@ export function streamSettings(input, where = 'stream input') {
     return { protocol: 'ndi', uri: raw, latency: null, stream, source: ndiSource(raw, where), bandwidth };
   }
   if (RTSP_SCHEMES.includes(scheme)) {
-    return { protocol: 'rtsp', uri: raw, latency: Number.isInteger(input.latency) ? input.latency : DEFAULT_LATENCY, stream };
+    return { protocol: 'rtsp', uri: raw, latency: latencyMs(input) ?? DEFAULT_LATENCY, stream };
   }
-  if (scheme !== 'srt') return { protocol: 'other', uri: raw, latency: Number.isInteger(input.latency) ? input.latency : null, stream };
+  if (scheme !== 'srt') return { protocol: 'other', uri: raw, latency: latencyMs(input) ?? null, stream };
   const named = parseSrtUri(raw, where).query.has('latency');
   const srt = srtSettings(
     raw,
-    { mode: srtModeOf(input), latency: input.latency ?? (named ? undefined : DEFAULT_LATENCY), passphrase: input.passphrase, pbkeylen: input.pbkeylen },
+    { mode: srtModeOf(input), latency: input.latency ?? (named ? undefined : DEFAULT_LATENCY / 1000), passphrase: input.passphrase, pbkeylen: input.pbkeylen },
     where,
   );
   const uri = withQuery(raw, { mode: srt.mode, latency: srt.latency, passphrase: srt.passphrase, pbkeylen: srt.pbkeylen || undefined, streamid: input.streamid });
@@ -853,8 +855,8 @@ function aes67Settings(input, where = 'aes67 input') {
   if (!AES67_SAMPLE_RATES.includes(sampleRate)) fail('invalid', `${at}aes67 sample rate ${JSON.stringify(sampleRate)} is not 44100, 48000 or 96000`);
   const payload = record.payload ?? AES67_DEFAULT.payload;
   if (!Number.isInteger(payload) || payload < 96 || payload > 127) fail('invalid', `${at}aes67 payload type ${JSON.stringify(payload)} is not a whole number from 96 to 127`);
-  const latency = record.latency ?? AES67_DEFAULT.latency;
-  if (!Number.isInteger(latency) || latency < 0) fail('invalid', `${at}aes67 latency ${JSON.stringify(latency)} is not a whole number of milliseconds from 0 up`);
+  const latency = latencyMs(record) ?? AES67_DEFAULT.latency;
+  if (!Number.isInteger(latency) || latency < 0) fail('invalid', `${at}aes67 latency ${JSON.stringify(record.latency)} is not a number of seconds from 0 up`);
   if (record.multicastIface !== undefined && record.multicastIface !== null && typeof record.multicastIface !== 'string') fail('invalid', `${at}aes67 multicastIface is not a string`);
   const multicastIface = typeof record.multicastIface === 'string' ? record.multicastIface.trim() : '';
   if (multicastIface && !/^[A-Za-z0-9_.:,-]+$/.test(multicastIface)) fail('invalid', `${at}aes67 multicastIface ${JSON.stringify(record.multicastIface)} is not a network interface name or comma-separated list`);
@@ -1360,7 +1362,7 @@ function streamConsumer(c, o, record, status, platform) {
   if (s.protocol === 'srt') return pipeline(muxed(branches, MPEGTS, [s.queue && element('queue', s.queue), element('srtsink', s.sink)].filter(Boolean).join(' ! ')));
   if (s.protocol === 'udp') return pipeline(muxed(branches, MPEGTS, element('udpsink', { host: s.host, port: s.port })));
   if (s.protocol === 'rtmp') return pipeline(muxed(branches, 'flvmux streamable=true name=mux', element('rtmp2sink', { location: s.location, async: false })));
-  if (s.location) return pipeline(joined(branches, element('rtspclientsink', { location: s.location, ...(Number.isInteger(record.latency) ? { latency: record.latency } : {}), name: 'sink' }), 'sink'));
+  if (s.location) return pipeline(joined(branches, element('rtspclientsink', { location: s.location, ...(Number.isFinite(record.latency) ? { latency: latencyMs(record) } : {}), name: 'sink' }), 'sink'));
   // The server looks for payloaders named pay0, pay1, … without a gap.
   const pay = { 'vparse.': 'rtph264pay config-interval=-1 pt=96', 'aparse.': 'rtpmp4gpay pt=97' };
   return pipeline([...branches.map((b) => b.chain), ...branches.map((b, i) => `${b.out} ! ${pay[b.out]} name=pay${i}`)].join(' '), { mount: s.mount ?? `/${c}/${o}` });

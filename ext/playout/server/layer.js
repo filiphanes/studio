@@ -100,15 +100,15 @@ const running = (s) => s.take?.phase === 'run' || s.take?.phase === 'manual';
 const sideOf = (s, role) => (role === 'air' ? s.front : other(s.front));
 
 /**
- * The transition a take runs with, from a `transition` record: `style` (default `mix`), `duration` in ms
- * (default 500), `easing`, `color`, `wipe` and `swap`. No record is a cut, as is `cut: true` (style `cut`, no duration).
+ * The transition a take runs with, from a `transition` record: `style` (default `mix`), `duration` in seconds
+ * (default 0.5; the config has ms, as the clock), `easing`, `color`, `wipe` and `swap`. No record is a cut, as is `cut: true` (style `cut`, no duration).
  */
 export function takeConfig(transition, { cut = false } = {}) {
   const t = isObj(transition) ? transition : null;
   const style = cut || !t ? 'cut' : typeof t.style === 'string' && t.style ? t.style : 'mix';
   return {
     style,
-    duration: cut || !t ? 0 : num(t.duration, 500),
+    duration: cut || !t ? 0 : num(t.duration, 0.5) * 1000,
     easing: t && typeof t.easing === 'string' && t.easing ? t.easing : 'linear',
     color: t?.color,
     wipe: t?.wipe,
@@ -392,7 +392,7 @@ function write(s, prop, value, at, changes) {
       const from = visibilityAt(s, at);
       s.keys.on = value;
       const timing = s.keys.fade;
-      const duration = isObj(timing) && Number.isFinite(timing.duration) ? timing.duration : 0;
+      const duration = isObj(timing) && Number.isFinite(timing.duration) ? timing.duration * 1000 : 0;
       s.fade = duration > 0 ? { from, to: value === false ? 0 : 1, startedAt: at, duration, easing: typeof timing.easing === 'string' && timing.easing ? timing.easing : 'linear' } : null;
       return;
     }
@@ -403,7 +403,7 @@ function write(s, prop, value, at, changes) {
       const prev = s.keys[prop];
       s.keys[prop] = value;
       const timing = isObj(value) ? value.tween : undefined;
-      const duration = isObj(timing) && Number.isFinite(timing.duration) ? timing.duration : 0;
+      const duration = isObj(timing) && Number.isFinite(timing.duration) ? timing.duration * 1000 : 0;
       if (duration > 0) {
         s.tweens[prop] = { from: prev ?? null, to: value, startedAt: at, duration, easing: typeof timing.easing === 'string' && timing.easing ? timing.easing : 'linear' };
       } else {

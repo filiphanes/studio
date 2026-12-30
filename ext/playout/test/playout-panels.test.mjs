@@ -228,7 +228,7 @@ test(
       return t?.style === 'dip' && t.swap === true;
     }, { what: 'the transition style write' });
     await page.eval(`(() => { const i = document.querySelector('.pane-toolbar input[title="Duration (s)"]'); i.value = '0.9'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(async () => (await bus.kv.fetch('playout/main/layer/10/transition'))?.duration === 900, { timeout: 5000, what: 'the transition duration write' });
+    await until(async () => (await bus.kv.fetch('playout/main/layer/10/transition'))?.duration === 0.9, { timeout: 5000, what: 'the transition duration write' });
 
     // The T-bar writes mix latest-wins; dragged to 1 it completes a manual take.
     await page.eval(`document.querySelector('.sw-srcs .sw-src[data-source="input:cam1"]').click()`);

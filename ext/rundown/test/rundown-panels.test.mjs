@@ -650,7 +650,7 @@ test(
     // A follow cue publishes its schedule on the hub clock: the next row carries the countdown sweep, offset
     // for a station that joins mid-wait (negative delay). Back cancels it everywhere; one click on
     // Reset only asks, a second one resets the playhead.
-    await bus.kv.put('rundown/list/show/cues/cue-n', { continue: 'follow', postWait: 10000 }, { merge: true });
+    await bus.kv.put('rundown/list/show/cues/cue-n', { continue: 'follow', postWait: 10 }, { merge: true });
     await bus.kv.put('rundown/cue', 'cue-n');
     await until(
       async () => {

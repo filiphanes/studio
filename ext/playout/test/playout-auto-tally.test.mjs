@@ -104,7 +104,7 @@ test(
         'playout/main/layer/10/producer': cam1,
         'playout/main/layer/10/next': cam2,
         'playout/main/layer/10/on': true,
-        'playout/main/layer/10/transition': { style: 'mix', duration: 150, easing: 'linear', swap: true },
+        'playout/main/layer/10/transition': { style: 'mix', duration: 0.15, easing: 'linear', swap: true },
         'playout/main/layer/10/live': { producer: cam1, next: cam2, visible: true, inputs: ['cam1'], transition: null, fade: null, tweens: {} },
       },
     });

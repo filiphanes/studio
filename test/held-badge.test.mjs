@@ -29,7 +29,7 @@ test('a mark comes and goes with what holds the fader, and its menu ends it', { 
       'dmx/cuelist/1': { name: 'Main', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 },
       'rundown/list/show': { name: 'Show' },
       'rundown/active': 'show',
-      'rundown/list/show/cues/duck': { title: 'Speech', order: 1, fadeIn: 200, actions: [{ op: 'hold', key: VOLUME, value: -20 }, { op: 'hold', key: 'playout/main/masterMute', value: true }] },
+      'rundown/list/show/cues/duck': { title: 'Speech', order: 1, fadeIn: 0.2, actions: [{ op: 'hold', key: VOLUME, value: -20 }, { op: 'hold', key: 'playout/main/masterMute', value: true }] },
     },
     ready: (b) => Promise.all(['playout', 'rundown'].map((ext) => until(async () => (await b.kv.fetch(`ext/${ext}/${b.server.name}`).catch(() => null))?.status === 'running', { timeout: 30_000, what: ext }))),
   });

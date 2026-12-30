@@ -39,12 +39,12 @@ test('stinger paths: a relative path or a /files/ URL, never traversal or an abs
 
 test('stinger records: file is required; cutPoint, mix, layer and beneath are checked', () => {
   assert.equal(stingerRecordProblem(record()), null);
-  assert.equal(stingerRecordProblem(record({ cutPoint: 500, mix: 200, layer: 9, beneath: null })), null);
+  assert.equal(stingerRecordProblem(record({ cutPoint: 0.5, mix: 0.2, layer: 9, beneath: null })), null);
   assert.equal(stingerRecordProblem(record({ beneath: { type: 'color', color: '#102030' } })), null);
   assert.equal(stingerRecordProblem(undefined), 'a stinger is an object with a "file"');
   assert.match(stingerRecordProblem({}), /needs "file"/);
   assert.match(stingerRecordProblem(record({ file: '../clip.mov' })), /files folder/);
-  assert.match(stingerRecordProblem(record({ cutPoint: 1.5 })), /cutPoint/);
+  assert.match(stingerRecordProblem(record({ cutPoint: '1.5' })), /cutPoint/);
   assert.match(stingerRecordProblem(record({ cutPoint: -1 })), /cutPoint/);
   assert.match(stingerRecordProblem(record({ mix: -1 })), /mix/);
   assert.match(stingerRecordProblem(record({ layer: 0 })), /layer/);
@@ -75,13 +75,13 @@ test('plan: the middle of the clip is the default cut, on the bus layer', () => 
 });
 
 test('plan: an explicit cut point and mix are clamped to the clip', () => {
-  const plan = planStinger(record({ cutPoint: 250, mix: 300 }), { durationMs: 1000, startedAt: 500 });
+  const plan = planStinger(record({ cutPoint: 0.25, mix: 0.3 }), { durationMs: 1000, startedAt: 500 });
   assert.equal(plan.cutPoint, 250);
   assert.equal(plan.mix, 300);
-  assert.deepEqual(plan.transition, { style: 'mix', duration: 300, easing: 'linear' });
+  assert.deepEqual(plan.transition, { style: 'mix', duration: 0.3, easing: 'linear' });
   assert.equal(plan.cutAt, 750);
   assert.equal(plan.endAt, 1500);
-  const clamped = planStinger(record({ cutPoint: 5000, mix: 900 }), { durationMs: 1000, startedAt: 0 });
+  const clamped = planStinger(record({ cutPoint: 5, mix: 0.9 }), { durationMs: 1000, startedAt: 0 });
   assert.equal(clamped.cutPoint, 999);
   assert.equal(clamped.mix, 1, 'the mix ends with the clip');
   assert.equal(planStinger(record({ layer: 9, beneath: null }), { durationMs: 1000, startedAt: 0 }).layer, 9);

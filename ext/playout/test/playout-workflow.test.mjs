@@ -153,7 +153,7 @@ test('playout: a color layer reaches the engine, carries its groups and meters',
   assert.equal(statuses.at(-1)?.state, 'playing', 'the transform did not stop the graph');
 
   // 5. A media take: the clip preloads on the free side, `play` mixes to it, and the layer becomes the clip.
-  await bus.kv.put('playout/main/layer/10/transition', { style: 'mix', duration: 500, easing: 'linear' });
+  await bus.kv.put('playout/main/layer/10/transition', { style: 'mix', duration: 0.5, easing: 'linear' });
   await bus.kv.put('playout/main/layer/10/next', { type: 'media', file: 'ograf/media/color-waves.mp4' });
   const sideStatus = await until(async () => {
     const s = await bus.kv.fetch('gst/main/producer/ly=main=10=a/status');
@@ -205,7 +205,7 @@ test('playout: a color layer reaches the engine, carries its groups and meters',
       name: 'SRT',
       kind: 'stream',
       uri: `srt://127.0.0.1:${srtPort}?mode=listener`,
-      latency: 200,
+      latency: 0.2,
       video: { bitrate: 2000, keyint: 50 },
       audio: { bitrate: 128 },
     });

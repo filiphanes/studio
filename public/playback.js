@@ -3,6 +3,7 @@
  * they are released. Pure, for the owners that apply them (sdk/node/holds.js), those that start them and the panels.
  *
  *   playback/<ext>/<id>          { name, band, startedAt, fadeIn?, fadeOut?, releasedAt?, in?, then: [line] }, written by who starts it
+ *                                (`startedAt` and `releasedAt` are show ms, the fades seconds)
  *   playback/<ext>/<id>/level    0…1, how strongly it holds (1 without the key): a fader moves it
  *   held/<key>                   { under?, by?: [id], hand?: { <id>: { of, value } }, released?: { <id>: { of, at } } }, written by the key's owner:
  *                                the value beneath, what holds the key now (the topmost last), and what applies to this key alone. `of`
@@ -86,19 +87,21 @@ export function compilePlayback(record) {
 }
 export { valueIn };
 
-/** How far something of `duration` ms that began at `at` has come, 0…1. */
-const progress = (at, duration, now) => (now < at ? 0 : duration > 0 ? Math.min(1, (now - at) / duration) : 1);
+/** The length of a fade in ms, as the clock counts (the record has seconds). */
+const msOf = (seconds) => (seconds ?? 0) * 1000;
+/** How far a fade of `seconds` that began at `at` has come, 0…1. */
+const progress = (at, seconds, now) => (now < at ? 0 : seconds > 0 ? Math.min(1, (now - at) / msOf(seconds)) : 1);
 
 /** When a playback was released on a key: as a whole, or there alone (`held.released`); Infinity while it holds. */
 export const releaseOf = (record, released) => Math.min(record.releasedAt ?? Infinity, released ?? Infinity);
 /** When it is over on a key: its fade out has ended. */
-export const endOf = (record, released) => releaseOf(record, released) + (record.fadeOut ?? 0);
+export const endOf = (record, released) => releaseOf(record, released) + msOf(record.fadeOut);
 
 /** Whether a playback's part in a key changes by itself at `now`. */
 export const isMoving = (record, now, { released, timed = false, hand = false } = {}) => {
   const end = releaseOf(record, released);
-  if (now >= end) return now < end + (record.fadeOut ?? 0);
-  return !hand && (now < record.startedAt + (record.fadeIn ?? 0) || timed);
+  if (now >= end) return now < end + msOf(record.fadeOut);
+  return !hand && (now < record.startedAt + msOf(record.fadeIn) || timed);
 };
 
 const bandOf = (record) => Math.max(0, BANDS.indexOf(record.band ?? 'cue'));
