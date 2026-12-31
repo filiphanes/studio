@@ -1,6 +1,7 @@
 //! The hub's KV from the engine's side: the hub's storage of the gst domain (gst/**, one storage per domain),
 //! reached through the engine's own Zenoh session (`Bus`). `watch` delivers the current values of a key pattern
-//! and then every change, in order, to one consumer. `put_json` writes the engine's own keys, and `write_all`
+//! and then every change, in order, to one consumer; it reads them again until it has them all (docs/MESH.md "KV": a
+//! failed read is not an empty one). `put_json` writes the engine's own keys, and `write_all`
 //! applies the engine's KV writes and its bus messages. The engine keeps one copy of what it holds: the last value
 //! of each key it wrote (`Bus::written`) and of each key it found at start and has not written since
 //! (`Bus::replayed`, the specs a previous run left). `rewrite_all` puts them back into a new hub's storage (the
@@ -20,7 +21,7 @@
 //!
 //! A revision is the write's Zenoh timestamp (the hub's HLC, NTP64) as a u64: it orders the changes of a key.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -147,6 +148,64 @@ fn revision_of(sample: &Sample) -> u64 {
     sample.timestamp().map(|ts| ts.get_time().as_u64()).unwrap_or(0)
 }
 
+/// What a read asks for: the values that the storages hold, or the liveliness tokens that there are.
+#[derive(Clone, Copy)]
+enum Of {
+    Stored,
+    Tokens,
+}
+
+/// What there is under `wire`, the oldest write first: all of it, or an error. A storage holds its whole domain, so one
+/// error among the replies says that keys are missing. A link that is lost leaves no error, neither this engine's nor
+/// one between two hubs: the answer just ends. The token of the hub that was answering is gone then.
+async fn read(bus: &Bus, of: Of, wire: &str) -> anyhow::Result<Vec<Sample>> {
+    let hubs = hub_tokens(bus).await;
+    anyhow::ensure!(!hubs.is_empty(), "cannot read {wire}: no hub has its storages up");
+    let replies = match of {
+        Of::Stored => {
+            let get = bus.session.get(wire).target(QueryTarget::BestMatching).consolidation(ConsolidationMode::None);
+            get.timeout(Duration::from_secs(10)).await
+        }
+        Of::Tokens => bus.session.liveliness().get(wire).timeout(Duration::from_secs(2)).await,
+    }
+    .map_err(|err| anyhow::anyhow!("cannot read {wire}: {err}"))?;
+    let mut found = Vec::new();
+    while let Ok(reply) = replies.recv_async().await {
+        match reply.into_result() {
+            Ok(sample) if sample.kind() == SampleKind::Put => found.push(sample),
+            Ok(_) => {}
+            Err(err) => anyhow::bail!("cannot read {wire}: {}", String::from_utf8_lossy(&err.payload().to_bytes())),
+        }
+    }
+    anyhow::ensure!(hubs.is_subset(&hub_tokens(bus).await), "cannot read {wire}: a hub was lost meanwhile");
+    found.sort_by_key(revision_of);
+    Ok(found)
+}
+
+/// `read`, made again until it succeeds. The engine must not start on a part: it would take the rest for deleted, or a
+/// name that another engine holds for free.
+async fn read_all(bus: &Bus, of: Of, wire: &str) -> Vec<Sample> {
+    let mut said = String::new();
+    loop {
+        match read(bus, of, wire).await {
+            Ok(found) => return found,
+            Err(err) => {
+                let err = err.to_string();
+                if err != said {
+                    tracing::warn!("{err}; reading it again");
+                }
+                said = err;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// The liveliness tokens under `wire`, once an answer with all of them has come.
+pub async fn tokens(bus: &Bus, wire: &str) -> Vec<String> {
+    read_all(bus, Of::Tokens, wire).await.iter().map(|token| token.key_expr().as_str().to_owned()).collect()
+}
+
 /// Watches `pattern` until the consumer goes away: the stored values first (oldest write first), then
 /// `Replayed`, then every change. A subscriber is declared before the storage is read and the samples it gets
 /// meanwhile follow the stored ones, so nothing falls between; a sample older than what a key already
@@ -162,23 +221,7 @@ pub async fn watch(bus: Bus, pattern: &str, events: mpsc::UnboundedSender<Event>
         })
         .await
         .map_err(|err| anyhow::anyhow!("cannot subscribe to {wire}: {err}"))?;
-    let replies = bus
-        .session
-        .get(wire)
-        .target(QueryTarget::BestMatching)
-        .consolidation(ConsolidationMode::None)
-        .timeout(Duration::from_secs(10))
-        .await
-        .map_err(|err| anyhow::anyhow!("cannot read {wire}: {err}"))?;
-    let mut stored = Vec::new();
-    while let Ok(reply) = replies.recv_async().await {
-        if let Ok(sample) = reply.result()
-            && sample.kind() == SampleKind::Put
-        {
-            stored.push(sample.clone());
-        }
-    }
-    stored.sort_by_key(revision_of);
+    let stored = read_all(&bus, Of::Stored, wire).await;
     if pattern.starts_with("gst/") {
         let mut replayed = bus.replayed.lock().await;
         for sample in &stored {
@@ -251,7 +294,7 @@ async fn put_raw(bus: &Bus, key: &str, value: &serde_json::Value) -> anyhow::Res
 
 /// Puts every key the engine holds again (a new hub's storage starts without them) and deletes the stored keys
 /// of this node it holds in neither map: it is their only writer, so what it holds is the truth. Returns how many
-/// it wrote and how many it deleted. When the storage does not answer, nothing is deleted.
+/// it wrote and how many it deleted. When the read fails, nothing is deleted.
 pub async fn rewrite_all(bus: &Bus) -> (usize, usize) {
     let written = bus.written.lock().await;
     let replayed = bus.replayed.lock().await;
@@ -276,47 +319,42 @@ pub async fn rewrite_all(bus: &Bus) -> (usize, usize) {
     (n, gone)
 }
 
-/// The node-relative keys the storages hold under this node (`gst/<node>/**`); none when no storage answers.
-async fn stored_keys(bus: &Bus) -> Vec<String> {
-    let wire = bus.wire("gst/**");
-    let Ok(replies) = bus.session.get(&wire).consolidation(ConsolidationMode::None).timeout(Duration::from_secs(5)).await else {
-        return Vec::new();
-    };
-    let mut keys = Vec::new();
+/// The node-relative keys the storages hold under this node (`gst/<node>/**`); none when the read fails.
+async fn stored_keys(bus: &Bus) -> BTreeSet<String> {
+    let stored = read(bus, Of::Stored, &bus.wire("gst/**")).await.unwrap_or_default();
+    stored.iter().map(|sample| bus.local(sample.key_expr().as_str())).collect()
+}
+
+/// The service tokens (svc/studio-agent/<zid>) of the show's hubs, which each declares once its storages are up. Empty
+/// when no hub has one yet, and when the link is lost. They come in any order, which changes from one answer to the next.
+pub async fn hub_tokens(bus: &Bus) -> BTreeSet<String> {
+    let mut hubs = BTreeSet::new();
+    let Ok(replies) = bus.session.liveliness().get("svc/studio-agent/*").timeout(Duration::from_millis(900)).await else { return hubs };
     while let Ok(reply) = replies.recv_async().await {
-        if let Ok(sample) = reply.result()
-            && sample.kind() == SampleKind::Put
-        {
-            keys.push(bus.local(sample.key_expr().as_str()));
+        if let Ok(token) = reply.result() {
+            hubs.insert(token.key_expr().as_str().to_owned());
         }
     }
-    keys.sort();
-    keys.dedup();
-    keys
+    hubs
 }
 
-/// The hub's service token (svc/studio-agent/<zid>), which it declares once its storages are up; None when no hub
-/// has one yet or none answers.
-pub async fn hub_token(bus: &Bus) -> Option<String> {
-    let replies = bus.session.liveliness().get("svc/studio-agent/*").timeout(Duration::from_millis(900)).await.ok()?;
-    let reply = replies.recv_async().await.ok()?;
-    Some(reply.result().ok()?.key_expr().as_str().to_owned())
-}
-
-/// Follows the hub's service token (a new zid is a new hub process) and writes the engine's keys again when another
-/// hub appears. `hub` is the token seen before the engine's first write: a hub takes clients before its storages are
-/// up, so what was written with no token yet may be stored nowhere, and the first token counts as a new hub.
+/// Follows the hubs' service tokens (a new zid is a new hub process) and writes the engine's keys again when one
+/// appears that was not there before. `hubs` are those seen before the engine read its keys: one that came up since may
+/// lack them, and so may one that had no token yet, as a hub takes clients before its storages are up.
 /// Polled: a client sees the token of the router it reconnected to only by asking.
-pub async fn follow_hub(bus: Bus, mut hub: Option<String>) {
+pub async fn follow_hub(bus: Bus, mut hubs: BTreeSet<String>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tick.tick().await;
-        let Some(key) = hub_token(&bus).await else { continue };
-        if hub.as_ref() != Some(&key) {
-            let (n, gone) = rewrite_all(&bus).await;
-            tracing::info!(hub = %key, keys = n, removed = gone, "a new hub is up: wrote the engine's keys again and removed those it no longer holds");
+        let now = hub_tokens(&bus).await;
+        if now.is_empty() {
+            continue;
         }
-        hub = Some(key);
+        if let Some(hub) = now.difference(&hubs).next() {
+            let (n, gone) = rewrite_all(&bus).await;
+            tracing::info!(%hub, keys = n, removed = gone, "a new hub is up: wrote the engine's keys again and removed those it no longer holds");
+        }
+        hubs = now;
     }
 }
 
@@ -453,26 +491,24 @@ pub fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
-/// The desired-state roots a set request may change; everything else under gst/ is the engine's output.
-const SET_ROOTS: [&str; 5] = ["producer", "channel", "consumer", "capture", "sampler"];
-
-/// Whether a set request may change `key`: `Ok`, or the refusal's code and message.
+/// Whether a set request may change `key`: `Ok`, or the refusal's code and message. These are the keys of the manifest (its
+/// `properties`, without the node), the read-only ones apart. Any other is refused, as every owner does (docs/MESH.md "Rule 1"):
+/// a misspelt one would be stored, answered with "ok" and never read.
 pub fn settable(key: &str) -> Result<(), Refusal> {
     let chunks: Vec<&str> = key.split('/').collect();
-    let valid = chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#')));
-    if !valid || chunks.len() < 2 || chunks[0] != "gst" {
-        return Err(("invalid", format!("{key:?} is not a gst key")));
+    if !chunks.iter().all(|c| !c.is_empty() && !c.contains('*') && !c.chars().any(|ch| ch.is_whitespace() || matches!(ch, '$' | '?' | '#'))) {
+        return Err(("invalid", format!("{key:?} is not a key")));
     }
-    if !SET_ROOTS.contains(&chunks[1]) {
-        return Err(("read-only", format!("{key} is read-only")));
+    match chunks[..] {
+        ["gst", "producer" | "channel" | "consumer" | "capture" | "sampler", _]
+        | ["gst", "producer", _, "transport" | "volume"]
+        | ["gst", "channel", _, "master"]
+        | ["gst", "channel", _, "layer", _] => Ok(()),
+        ["gst", "status" | "devices"] | ["gst", "producer" | "channel" | "consumer" | "capture" | "sampler", _, "status"] => {
+            Err(("read-only", format!("{key} is read-only")))
+        }
+        _ => Err(("invalid", format!("{key} is not a key of gst: its manifest declares no such property"))),
     }
-    if chunks.len() < 3 {
-        return Err(("invalid", format!("{key:?} names no {}", chunks[1])));
-    }
-    if chunks.len() == 4 && chunks[3] == "status" {
-        return Err(("read-only", format!("{key} is read-only")));
-    }
-    Ok(())
 }
 
 /// The controller a write of `key` belongs to: the value's `owner`, else the owner of the spec it is below (a

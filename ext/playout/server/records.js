@@ -13,24 +13,17 @@ import { idFrom } from '@studio/keyexpr';
 import { defaultsFor } from '@studio/schema-registry';
 import { isObj } from '@studio/util';
 import { CONSUMER_DRAFT, CONSUMER_TEMPLATES, PRODUCER_DRAFT, PRODUCER_TEMPLATES } from '../pipelines.js';
+import { numberedName } from '../names.js';
+import { AES67_DEFAULT, INPUT_KINDS, KIND_LABELS, OUTPUT_KINDS } from './defaults.js';
 
 /** The UI labels a generated name uses when a caller did not pass one (the panels pass their translated label). */
-const INPUT_KINDS = Object.freeze({ color: 'Color', text: 'Text', stream: 'Stream', aes67: 'AES67', device: 'Device', screen: 'Screen', decklink: 'DeckLink', page: 'Page', media: 'Media channel', custom: 'Custom' });
-const OUTPUT_KINDS = Object.freeze({ stream: 'Stream', record: 'Recording', decklink: 'DeckLink', screen: 'Screen', custom: 'Custom' });
+const kindLabel = (kind) => KIND_LABELS[kind] ?? kind;
 
 /** An id made from `name` that none of `taken` has. */
 export function freeId(name, taken, fallback) {
   const ids = new Set(taken);
   const id = idFrom(name, ids, { max: 40, fallback });
   return ids.has(id) ? null : id;
-}
-
-/** The first of `nameOf(1)`, `nameOf(2)`, … that no record is called. */
-export function numberedName(records, nameOf) {
-  const names = new Set([...records].map((rec) => rec?.name));
-  let n = 1;
-  while (names.has(nameOf(n))) n++;
-  return nameOf(n);
 }
 
 /** A name based on `base` that none of `names` uses: the name itself, else "base 2", "base 3"… */
@@ -91,7 +84,7 @@ const viewportOf = (channel) => {
  * record, and `invalid` for an unknown kind.
  */
 export function createInput({ kind, name, channel = null, mediaChannelRecord = null, output = null, pageChannel = null, devices = [], existing = [], schema = null } = {}) {
-  if (!Object.hasOwn(INPUT_KINDS, kind)) throw fail('invalid', `unknown input kind ${JSON.stringify(kind)}`);
+  if (!INPUT_KINDS.includes(kind)) throw fail('invalid', `unknown input kind ${JSON.stringify(kind)}`);
   const entries = entriesOf(existing);
   const base = schemaDefaults(schema);
   const order = nextOrder(recordsOf(entries));
@@ -99,24 +92,23 @@ export function createInput({ kind, name, channel = null, mediaChannelRecord = n
   let label = name;
   if (kind === 'color') fields = { color: '#ff0000' };
   else if (kind === 'text') {
-    if (!label) label = numberedName(recordsOf(entries), (n) => `${INPUT_KINDS.text} ${n}`);
-    fields = { text: label, font: 'Sans Bold 72', align: 'center', color: '#ffffff' };
+    if (!label) label = numberedName(recordsOf(entries), (n) => `${kindLabel('text')} ${n}`);
+    fields = { text: label, color: '#ffffff' };
   } else if (kind === 'stream') fields = { uri: `srt://0.0.0.0:${freeSrtPort(recordsOf(entries).map((rec) => rec?.uri), 9000)}` };
-  else if (kind === 'aes67') fields = { latency: 0.01 };
+  else if (kind === 'aes67') fields = { latency: AES67_DEFAULT.latency / 1000 };
   else if (kind === 'custom') {
     const { pipeline, has_video: hasVideo, has_audio: hasAudio } = PRODUCER_TEMPLATES.custom(PRODUCER_DRAFT);
     fields = { pipeline, hasVideo, hasAudio };
   } else if (kind === 'device') fields = pickDevice(devices);
-  else if (kind === 'screen') fields = { display: 0, cursor: true };
   else if (kind === 'media') {
     if (typeof channel !== 'string' || !channel) throw fail('not-found', 'a media input needs a media channel');
     fields = { channel };
-    if (!label) label = uniqueName(String(mediaChannelRecord?.name || channel), namesOf(entries), INPUT_KINDS.media);
+    if (!label) label = uniqueName(String(mediaChannelRecord?.name || channel), namesOf(entries), kindLabel('media'));
   } else if (kind === 'page') {
     if (!isObj(output) || typeof output.url !== 'string' || !output.url) throw fail('invalid', 'a page input needs an output URL');
     fields = { pageUrl: output.url, ...viewportOf(pageChannel) };
-  } else if (kind === 'decklink') fields = {};
-  if (!label) label = numberedName(recordsOf(entries), (n) => `${INPUT_KINDS[kind]} ${n}`);
+  }
+  if (!label) label = numberedName(recordsOf(entries), (n) => `${kindLabel(kind)} ${n}`);
   const id = freeId(label, idsOf(entries), 'input');
   if (!id) throw fail('invalid', `no free input id for ${JSON.stringify(label)}`);
   const record = { ...base, name: label, order, kind, ...fields };
@@ -128,17 +120,16 @@ export function createInput({ kind, name, channel = null, mediaChannelRecord = n
  */
 export function createOutput({ channel, kind, name, existing = [], schema = null } = {}) {
   if (typeof channel !== 'string' || !channel) throw fail('invalid', 'an output needs a channel');
-  if (!Object.hasOwn(OUTPUT_KINDS, kind)) throw fail('invalid', `unknown output kind ${JSON.stringify(kind)}`);
+  if (!OUTPUT_KINDS.includes(kind)) throw fail('invalid', `unknown output kind ${JSON.stringify(kind)}`);
   const entries = entriesOf(existing);
   const base = schemaDefaults(schema);
   let label = name;
-  if (!label) label = numberedName(recordsOf(entries), (n) => `${OUTPUT_KINDS[kind]} ${n}`);
+  if (!label) label = numberedName(recordsOf(entries), (n) => `${kindLabel(kind)} ${n}`);
   const id = freeId(label, idsOf(entries), 'output');
   if (!id) throw fail('invalid', `no free output id for ${JSON.stringify(label)}`);
   let fields = {};
   if (kind === 'stream') fields = { uri: `srt://0.0.0.0:${freeSrtPort(recordsOf(entries).map((rec) => rec?.uri), 9100)}` };
   else if (kind === 'record') fields = { file: `shared/recordings/${id}.ts` };
-  else if (kind === 'screen') fields = { screenMode: 'fullscreen' };
   else if (kind === 'custom') fields = { stream: 'video', pipeline: CONSUMER_TEMPLATES.custom({ pipeline: CONSUMER_DRAFT }).pipeline };
   const record = { ...base, name: label, kind, ...fields };
   return { id, key: `playout/${channel}/output/${id}`, record };

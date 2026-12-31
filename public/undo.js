@@ -326,7 +326,7 @@ export function createUndo({ kv, about, parts = () => [], restorable = () => tru
   /** Writes `value` over what the key holds, as little of it as it can; `undefined` deletes. */
   function write(key, now, value, what) {
     if (value === undefined) return kv.delete(key, { undo: false });
-    if (now === undefined) return kv.put(key, what.stamp?.(value) ?? value, { undo: false, create: true });
+    if (now === undefined) return kv.put(key, what.stamp?.(value) ?? value, { undo: false, create: ownerOf(key) != null });
     if (ownerOf(key) != null && isObj(now) && isObj(value)) {
       const patch = patchOf(now, value);
       if (patch && same(mergePatch(now, patch), value)) return kv.put(key, patch, { undo: false, merge: true });

@@ -124,8 +124,8 @@ other examples, and [MESH.md](MESH.md) "What is built" has the reasons.
   backend is started detached and outlives its agent; this token is how the agent's next run finds you and adopts you instead
   of starting a second copy.
 - **Ready:** declare the liveliness token `svc/<id>/<session zid>` (your service name) once you are up; the Node SDK does it
-  after `activate` returns. Until then the hub shows the extension as starting and its HTTP mounts answer 503; a backend that has
-  not declared it within 20 s is replaced. The token is the backend's online state everywhere.
+  after `activate` returns. Until then the hub shows the extension as starting and its HTTP mounts answer 503; an adopted backend
+  that has not declared it within 20 s is replaced. The token is the backend's online state everywhere.
 - **Leadership:** one instance of an extension leads in a show. Each holds `lead/<id>/<rank>/<zid>`; the lowest rank, then the
   lowest zid, leads. The others stand by: connected and describing themselves, writing nothing and serving no `set/<id>/**`. The
   leader's set requests carry `lead=<zid>`, on which an engine refuses anyone else.
@@ -170,11 +170,13 @@ export async function activate({ params, commands, createPresenter }) {
   - `lanes((key) => <device>)`, before `start()`: requests then wait only for others of their lane, so a device that does not
     answer holds up no other (audio's desks).
 - **What the host does with a request** on `set/<id>/**`, once `activate()` is done ([MESH.md](MESH.md) "Rule 1"): it holds one
-  with `startAt` until then, checks the value against the manifest schema (coerced and clamped, or `invalid`), refuses a
-  `readOnly` key (`read-only`) and a `create` of a key that holds a value (`exists`), runs the handlers (one that throws refuses
-  it with its message, and its `code` when it is one of [public/codes.js](../public/codes.js), else `failed`), and only then
-  writes and answers `{ ok, value, revision }`. Every accepted request is a write, the same value again too. Nothing refused
-  reaches the KV.
+  with `startAt` until then, refuses a key that the manifest does not declare (`invalid`), checks the value against its schema
+  (coerced and clamped, or `invalid`), refuses a `readOnly` key (`read-only`) and a `create` of a key that holds a value
+  (`exists`), runs the handlers (one that throws refuses it with its message, and its `code` when it is one of
+  [public/codes.js](../public/codes.js), else `failed`), and only then writes and answers `{ ok, value, revision }`. Every accepted
+  request is a write, the same value again too. Nothing refused reaches the KV. The requests of a lane run one at a time: the log
+  names a key whose handlers take longer than 2 s, with how many changes wait for it, and a request whose sender has stopped
+  waiting by its turn is refused (`timeout`), not applied.
 - **Channels are parameters too:** the records `channel/<id>/<name>`. `params.on('channel/<id>/*', async (record, { key }) => …)`
   brings one up or down (`undefined`: it is removed), one change at a time and the stored ones first; it refuses a change by throwing (OGraf
   refuses to remove a renderer that still has sources). `params.seedChannels({ <name>: record })`, before `start()`, is what to begin
@@ -188,13 +190,14 @@ export async function activate({ params, commands, createPresenter }) {
 - **`events.emit(name, fields)`**, `events.warn(name, message | Error, fields)` and `events.error(…)`.
 - **`kv`** asks other owners and reads any key. `put(key, value, { merge, create, latest })` and `delete(key)` are `set/<key>` requests
   (`latest`: while one is in flight only the newest value follows). A key of the backend's own is refused (`invalid`): it writes
-  those with `params`, so there is one way to write each key. `fetch(key)`, `keys(pattern)` and `fetchAll(pattern)` (a Map of every value,
-  in one query) read the storage; `watch(pattern, fn)` follows it, and `map(pattern, fn)` keeps what is there as a Map
-  ([The bus](#the-bus)).
+  those with `params`, so there is one way to write each key. A document (`config/…`, `layout/…`) has no owner: `put` replaces it
+  whole and takes no `merge` or `create`, and `edit(key, change)` changes a part of it. `fetch(key)`, `keys(pattern)` and
+  `fetchAll(pattern)` (a Map of every value, in one query) read the storage, `fetchEntry` and `fetchEntries` with the revisions;
+  `watch(pattern, fn)` follows it, and `map(pattern, fn)` keeps what is there as a Map ([The bus](#the-bus)).
 - **`bus`**: `publish`, `subscribe`, `serve`, `request`, `requestAll`, `now`, `alive`.
-- **The rest:** `extension`, `config`, `env`, `instance` (the agent's name with `"instances": "agent"`, else null), `files` (see
-  [Files](#files)), `log`, `warn`, `createPresenter`, and `session()` / `onSession(fn)`, the Zenoh session itself for a hot path
-  that skips the KV layer (ext/logic).
+- **The rest:** `extension`, `manifest` (the extension's own manifest as written), `config`, `env`, `instance` (the agent's name with
+  `"instances": "agent"`, else null), `files` (see [Files](#files)), `log`, `warn`, `createPresenter`, and `session()` /
+  `onSession(fn)`, the Zenoh session itself for a hot path that skips the KV layer (ext/logic).
 
 **Presenter kit** (anything that puts a "live" record on screen, like lyrics or the Bible). Shared texts use `common.*` catalog
 keys, and an extension can override one by defining the same key.
@@ -255,7 +258,9 @@ renders forms from it instead of raw JSON:
 
 - **Properties** are KV keys by key expression (`*`, `**`): a parameter clients change (with a request the backend answers), or
   with `readOnly: true` a read-only property the backend derives. An extension describes only its own keys: under `<id>/`,
-  `config/<id>/`, `channel/<id>/` and `playback/<id>/`. The hub ignores others, with a warning.
+  `config/<id>/`, `channel/<id>/` and `playback/<id>/`. The hub ignores others, with a warning. Declare every key the extension
+  stores: a value for any other is refused (`invalid`), from a client and from the backend itself. One that is stored already
+  (another version declared it) is left as it is: the Node host names it in the log when it starts, and a request may delete it.
 - **Commands** are what the backend serves on `<ext>/@command/<id>`. `input` is the argument's schema: it is coerced, and an
   invalid argument fails with `invalid` before the handler runs. `output` is the reply's schema, `keys`/`scope` the default
   shortcut, `safe`/`idempotent` say what running it twice does. Any command can be scheduled with `startAt=<show ms>` or only
@@ -656,7 +661,7 @@ Panels keep no module-level state: two instances of the same panel can be mounte
 - `bus` / `kv`: a scoped view of the shared bus. Every subscription is released on unmount, and an exception in a callback shows an
   error strip instead of breaking the shell. `kv.write(key, value, { latest, merge, create, message })` is the way a panel changes a
   parameter: it toasts a failed write and resolves with the owner's reply, or null when the write failed (`latest` coalesces a fast
-  control, and `undefined` deletes the key).
+  control, and `undefined` deletes the key). `kv.edit(key, change)` changes a part of a document, and rejects when it fails.
 - `backend`: `online`, `status`, `machines` (the names of those where an instance runs) and `onChange(fn)`; `onExtensionsChange(fn)`: an
   extension was installed, turned on or off, or has other channels. Both are released with the panel, like its watches.
 - `suspended` / `onSuspend(fn)`: a hidden tab (or a pane hidden by Solo) is suspended. Its bus subscriptions and KV watches go quiet
@@ -759,10 +764,13 @@ requests are its "Rule 1". What a client and a backend add to it:
   liveliness token while the client is connected, and `bus.alive(pattern, fn)` reports tokens appearing and vanishing. A panel whose
   backend works only while somebody looks (meters, waveforms) holds one while it is visible: `ctx.ui.holdToken(ctx, () => key)`, with
   `ctx.ui.viewId(ctx)` in the key, so that two views have two. `kv.put(key, value, { merge, create, latest, startAt })` and
-  `kv.delete` send set requests (`undo` and `along` in their options: [Undo](#undo)); `kv.watch(pattern)` replays and follows a domain, one call for each record, so a list renders
+  `kv.delete` send set requests (`undo` and `along` in their options: [Undo](#undo)); `kv.edit(key, change)` changes a part of a
+  document, with a merge patch or a function from its value to the new one; `kv.watch(pattern)` replays and follows a domain, one call for each record, so a list renders
   through `ctx.ui.rafThrottle(render)`, or it is built once per record. A rejection carries the reply's `message` and `code`.
-- **Reading KV has one set of names**, in a panel and in a backend: `fetch(key)`, `fetchEntry`, `fetchAll(pattern)`, `fetchEntries` and `keys` ask
-  the storage and return a promise; in a panel `get(key)`, `entry` and `entries(pattern)` answer at once from what its watches hold.
+- **Reading KV has one set of names**, in a panel and in a backend: `fetch(key)`, `fetchAll(pattern)` and `keys(pattern)`, and
+  `fetchEntry` and `fetchEntries` for `{ value, revision }`, ask the storage and return a promise, which rejects when the hub does not
+  answer ([MESH.md](MESH.md) "Node contract": a failed read is not an empty one); in a panel `get(key)`, `entry` and
+  `entries(pattern)` answer at once from what its watches hold.
   `kv.map(pattern, fn)` is a watch that keeps a Map: `const channels = ctx.kv.map('channel/media/*', () => render())` holds the records by
   what the wildcards stand for (`main`; `a/b` for `channel/**`), up to date when `fn(id, value, meta)` runs. `.ready` and `.stop()` are the
   watch's.

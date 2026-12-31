@@ -185,8 +185,8 @@ test('a key is state unless it is a command, has a verbatim chunk or is under a 
   }
   // The KV client refuses what is not state, and a watch or read that is not one domain's.
   const kv = new Kv({ whenOnline: async () => {}, request: async () => ({}) });
-  await assert.rejects(kv.store('playout/main/@meter', 1), TypeError);
-  await assert.rejects(kv.store('set/lyrics/index', 1), TypeError);
+  await assert.rejects(kv.store('playout/main/@meter', 1), { code: 'invalid' });
+  await assert.rejects(kv.store('set/lyrics/index', 1), { code: 'invalid' });
   assert.throws(() => kv.watch('**', () => {}), TypeError);
   assert.throws(() => kv.watch('*/live', () => {}), TypeError);
   assert.throws(() => kv.watch('event/**', () => {}), TypeError);
@@ -364,7 +364,7 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   await until(() => a.status === 'online' && b.status === 'online', { what: 'both online' });
 
   const heard = [];
-  b.subscribe('n/**', (data, key) => heard.push([key, data]));
+  b.subscribe('n/@say/**', (data, key) => heard.push([key, data]));
   // (subscribe() has no ready signal: publish until the declaration has reached the router)
   const publishUntilHeard = (key, data) =>
     until(
@@ -375,13 +375,19 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
       },
       { what: `${key} heard` },
     );
-  assert.deepEqual(await publishUntilHeard('n/x', { n: 1 }), ['n/x', { n: 1 }]);
+  assert.deepEqual(await publishUntilHeard('n/@say/x', { n: 1 }), ['n/@say/x', { n: 1 }]);
 
   const stop = b.serve('n/add', ({ x, y }) => x + y);
   await stop.ready;
   assert.equal(await a.request('n/add', { x: 2, y: 3 }), 5);
   assert.equal(await a.request('clock/time', null).then((v) => typeof v.t), 'number');
   await assert.rejects(a.request('n/none', null, { timeout: 1000 }), (err) => err.code === 'offline');
+  for (const [asks, answers] of [[a, b], [b, a]]) {
+    const off = answers.serve('n/patience', (_data, _key, { timeout }) => timeout);
+    await off.ready;
+    assert.equal(await asks.request('n/patience', null, { timeout: 4321 }), 4321, 'a handler is told how long the asker waits');
+    off();
+  }
 
   const events = [];
   const watch = a.alive('presence/native/**', (key, alive) => events.push(`${key}:${alive}`));
@@ -412,5 +418,5 @@ test('the full bus on native sessions: publish, request, serve, tokens and KV be
   // A dropped session reconnects and declares everything again.
   b.session.close();
   await until(() => b.status === 'online' && b.session && !b.session.isClosed, { what: 'reconnect' });
-  assert.deepEqual(await publishUntilHeard('n/after', 1), ['n/after', 1]);
+  assert.deepEqual(await publishUntilHeard('n/@say/after', 1), ['n/@say/after', 1]);
 });

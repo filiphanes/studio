@@ -15,7 +15,7 @@ domain and answers with what actually exists on this hub.
 | --- | --- |
 | `studio_catalog` | The index of extensions (id, name, version, enabled, command ids, key addresses, panels, outputs), or one extension's full declaration with `ext`: every command and the key that runs it, every property address and schema, events, outputs, panels, contributions. `q` filters, `limit` caps. |
 | `studio_get` | A KV key's value, or every value under a key expression (`lyrics/**`). |
-| `studio_put` | A KV write: `kv.put`, so the owner validates, coerces and may refuse it; `merge` for a partial record, `delete` to remove the key. |
+| `studio_put` | A KV write: `kv.put`, so the owner validates, coerces and may refuse it; `merge` for a part of a record or a document, `delete` to remove the key. |
 | `studio_watch` | A KV pattern for `ms` (default 1 s): the replay and everything that changed in the window, with revisions. |
 | `studio_request` | One request to a bus endpoint (`lyrics/@search`, `playout/whep/...`), with its reply. |
 | `studio_call` | One command by its `<extension>.<id>`, sent to `<extension>/@command/<id>`. |

@@ -107,13 +107,7 @@
           ],
           "default": "auto",
           "titleKey": "schemas.device.numbers",
-          "descriptionKey": "schemas.device.numbers.description",
-          "x-ui": {
-            "labels": {
-              "auto": "schemas.device.numbers.auto",
-              "float": "schemas.device.numbers.float"
-            }
-          }
+          "descriptionKey": "schemas.device.numbers.description"
         }
       },
       "required": [

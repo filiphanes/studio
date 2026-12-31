@@ -44,9 +44,6 @@
 import { MAX_DB, OFF_DB, along, dbToPosition, positionToDb } from '@studio/levels';
 import { fail } from '@studio/codes';
 
-/** The makes of desk there is a driver for (drivers/index.js), as `channel/audio/<desk>` names them. */
-export const MAKES = { wing: 'Behringer WING', x32: 'Behringer X32 / Midas M32', xair: 'Behringer X-Air / Midas M-Air', sq: 'Allen & Heath SQ', playout: 'Playout' };
-
 /** The kinds of strip a desk may have, in the order they are shown, with their prefix. */
 export const LABELS = { ch: 'CH', aux: 'AUX', fx: 'FX', grp: 'GRP', bus: 'BUS', fxs: 'FXS', main: 'MAIN', mtx: 'MTX', dca: 'DCA', mgrp: 'MG', vca: 'VCA' };
 /** The DCAs every desk gets from here (lib/vca.js): strips the backend adds to what the driver says. */

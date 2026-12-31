@@ -3,10 +3,10 @@
  *
  * A media channel is an instance (`channel/media/<channel>`) whose transport is state: clients write
  * its parameters (`media.<channel>.file|paused|blank|position|loop|stream|volume|speed|in|out|duration`) and
- * the media backend derives the read-only live record `media.<channel>.live` (MEDIA_DEFAULTS is its
- * shape, plus the derived `visible`); OGraf source links decide which fields take those values. Nothing
- * here touches the bus, the DOM or the filesystem, so both browser panels and Node backends import the
- * same rules, and a live record with the same shape from any extension is a timed transport.
+ * the media backend derives the read-only live record `media.<channel>.live` (the manifest's `media/*\/live`
+ * schema declares its shape and defaults, plus the derived `visible`); OGraf source links decide which fields
+ * take those values. Nothing here touches the bus, the DOM or the filesystem, so both browser panels and Node
+ * backends import the same rules, and a live record with the same shape from any extension is a timed transport.
  *
  * A source field link is the string `media.<channel>.live#file` (or `#loop`, `#volume`, …): OGraf watches
  * the channel's live record and applies the values; a `#file` link also follows the channel's visibility
@@ -16,29 +16,6 @@
  */
 
 import { clamp, pathOf } from './util.js';
-
-export const MEDIA_CHANNEL_KINDS = ['any', 'image', 'video', 'audio'];
-
-/** What a channel plays of a file with a picture and a sound. A file with only one of them plays as it is. */
-export const MEDIA_STREAMS = ['audio_video', 'video', 'audio'];
-
-export const MEDIA_DEFAULTS = Object.freeze({
-  file: null,
-  title: '',
-  itemKind: null,
-  blank: false,
-  paused: false,
-  position: 0,
-  startedAt: 0,
-  start: 0,
-  end: 0,
-  loop: false,
-  stream: 'audio_video', // MEDIA_STREAMS
-  volume: 100,
-  speed: 1,
-  duration: 0,
-  transition: null, // the way into the file: { style, duration } (rundown-format.js TRANSITIONS, seconds), null for a cut
-});
 
 /** The folder of the media store that recordings go to, each in a folder of its own. */
 export const RECORDINGS = 'recordings';
@@ -109,6 +86,18 @@ export function mediaLimit(live, fallbackDuration = 0) {
 }
 
 /**
+ * The speeds a timed transport plays at: the engine (ext/gst/engine/src/transport.rs) has the same rule, and the `speed`
+ * schemas of the extensions the same bounds (their tests check it), for this module reads no extension's manifest.
+ */
+export const MEDIA_SPEED = Object.freeze({ min: 0.25, max: 4 });
+
+/** The speed a live record plays at: its `speed` within MEDIA_SPEED, 1 when it has none. */
+export function mediaRate(live) {
+  const speed = Number(live?.speed);
+  return Number.isFinite(speed) ? clamp(speed, MEDIA_SPEED.min, MEDIA_SPEED.max) : 1;
+}
+
+/**
  * Where a channel is now, derived from its origin instead of feedback reports. `position` is the
  * committed media second at `startedAt`; while playing, hub time advances it at `speed`. Paused or
  * blank records stay at their committed position. Every renderer and the progress bar call this
@@ -125,9 +114,7 @@ function elapsedIn(l, now, fallbackDuration, window = null) {
   if (l.blank || l.paused) return Math.max(0, base);
   const origin = Number(l.startedAt);
   if (!Number.isFinite(origin) || origin <= 0) return Math.max(0, base);
-  const speed = Number(l.speed);
-  const rate = Number.isFinite(speed) ? Math.min(4, Math.max(0.25, speed)) : 1;
-  let elapsed = base + (Math.max(0, Number(now) - origin) / 1000) * rate;
+  let elapsed = base + (Math.max(0, Number(now) - origin) / 1000) * mediaRate(l);
   if (start > 0 && elapsed < start) elapsed = start;
   if (limit > start && elapsed >= limit) elapsed = l.loop ? start + ((elapsed - start) % (limit - start)) : limit;
   return Math.max(0, elapsed);
@@ -167,7 +154,7 @@ export function mediaSync(live, now, currentTime, frameRate = 60, duration = 0) 
   const l = live || {};
   const declaredFps = Number(frameRate);
   const frame = 1 / (declaredFps > 0 ? declaredFps : 60);
-  const rate = clamp(Number(l.speed) || 1, 0.25, 4);
+  const rate = mediaRate(l);
   const window = mediaWindow(l, duration);
   const { start, limit } = window;
   const target = elapsedIn(l, now, duration, window);

@@ -9,7 +9,7 @@
  */
 import net from 'node:net';
 import { fail } from '@studio/codes';
-import { LEVEL, MAKES, OFF_DB, along } from '../lib/model.js';
+import { LEVEL, OFF_DB, along } from '../lib/model.js';
 import { createQueries, createTable, flag } from './table.js';
 
 const CONNECT_MS = 3000;
@@ -155,7 +155,6 @@ export function createParser(onControl, onProgram) {
 
 export default {
   type: 'sq',
-  label: MAKES.sq,
   port: 51325,
 
   async connect({ host, port, onReport, onEvent, onClose }) {

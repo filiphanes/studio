@@ -9,7 +9,8 @@
 export const icon = 'record'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { clamp, formatDuration, formatRunningTime } from '@studio/util';
-import { CONFIG, DEFAULT_FORMAT, DEVICES, FORMATS, STATE, TRACK, WATCH, WAVEFORM, sizeOf, tracksOf } from '../tracks.js';
+import { CONFIG, DEVICES, FORMATS, STATE, TRACK, WATCH, WAVEFORM, sizeOf, tracksOf } from '../tracks.js';
+import { schemaFor } from '@studio/schemas';
 import { createTrackPicture, createWave, historyQuery, parseFrame, COLUMNS_PER_SECOND } from '../waveform.js';
 
 const CSS = `
@@ -91,10 +92,15 @@ export function mount(container, ctx) {
     const chosen = config.device ? keyOf(config) : '';
     const known = devices.some((found) => keyOf(found) === chosen);
     const channels = tracks.filter(({ on }) => on).flatMap((track) => track.channels).length;
-    const format = FORMATS[config.format] ? config.format : DEFAULT_FORMAT;
+    const formatSchema = schemaFor('config/playout/recording')?.schema?.properties?.format ?? {};
+    const formatLabel = (id) => formatSchema.gddOptions?.labels?.[id] ?? id;
+    const format = FORMATS[config.format] ? config.format : formatSchema.default;
     const options = [
       [...(known ? [] : [{ value: chosen, label: chosen ? t('tracks.gone', { device: config.name || config.device }) : t('tracks.choose') }]), ...devices.map((found) => ({ value: keyOf(found), label: deviceLabel(found) }))],
-      Object.entries(FORMATS).map(([value, one]) => ({ value, label: channels ? `${one.label} · ${t('tracks.perHour', { size: sizeOf(one, channels, state.rate ?? undefined) })}` : one.label })),
+      Object.entries(FORMATS).map(([value, one]) => {
+        const label = formatLabel(value);
+        return { value, label: channels ? `${label} · ${t('tracks.perHour', { size: sizeOf(one, channels, state.rate ?? undefined) })}` : label };
+      }),
     ];
     const now = JSON.stringify(options);
     if (now !== offered) {

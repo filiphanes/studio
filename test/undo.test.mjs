@@ -4,7 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchKey } from '../public/keyexpr.js';
+import { fail } from '../public/codes.js';
+import { matchKey, ownerOf } from '../public/keyexpr.js';
 import { createUndo, turned } from '../public/undo.js';
 import { clone, mergePatch, patchOf, same } from '../public/util.js';
 
@@ -26,6 +27,7 @@ function fakeKv({ watch = true, delay = 1, refuse = () => null, cascade = () => 
     fetchEntry: async (key) => clone(store.get(key)),
     fetchEntries: async (p) => new Map([...store].filter(([k]) => matchKey(p, k)).map(([k, e]) => [k, clone(e)])),
     async send(key, value, opts) {
+      if (ownerOf(key) == null && (opts?.create || opts?.merge)) throw fail('unsupported', `"${key}" is a document`); // as kv.js
       kv.sent.push({ key, value: clone(value), ...opts });
       await tick(delay);
       const err = refuse(key, value);
@@ -124,6 +126,18 @@ test('an edit, a new record and a deleted one: undo and redo', async () => {
   click();
   await kv.put('cue/3', { name: 'Three' });
   assert.equal(undo.next(false), null, 'a new edit ends the redo');
+});
+
+test('a deleted document comes back, too: it has no owner that could refuse one that is there', async () => {
+  const { kv, undo, click } = setup();
+  kv.direct('layout/a', { name: 'A', tree: { tabs: [] } });
+  click();
+  await kv.delete('layout/a');
+  const { changes, clash, error } = await undo.undo();
+  assert.deepEqual([changes.map((c) => c.key), clash, error], [['layout/a'], false, null]);
+  assert.deepEqual(kv.get('layout/a'), { name: 'A', tree: { tabs: [] } });
+  await undo.redo();
+  assert.equal(kv.get('layout/a'), undefined);
 });
 
 test('pressed several times at once, the steps are taken back one after another', async () => {
@@ -314,16 +328,16 @@ test('a record that has been in use since is not deleted: not by undoing its cre
   const { kv, undo, click } = setup({ cascade }, { restorable: (key) => !key.endsWith('/live') });
   const make = async (key, value, opts) => (click(), await kv.put(key, value, { create: true, ...opts }));
   await make('cue/0', { n: 0 });
-  await make('channel/a', { name: 'A' });
-  kv.direct('channel/a/live', { on: false }); // its owner's own, not writable
+  await make('channel/demo/a', { name: 'A' });
+  kv.direct('channel/demo/a/live', { on: false }); // its owner's own, not writable
   await undo.undo();
-  assert.equal(kv.get('channel/a'), undefined, 'nobody has used it');
+  assert.equal(kv.get('channel/demo/a'), undefined, 'nobody has used it');
   await undo.redo();
-  kv.direct('channel/a/live', { on: true });
-  kv.direct('channel/a/file', 'x.mp4');
+  kv.direct('channel/demo/a/live', { on: true });
+  kv.direct('channel/demo/a/file', 'x.mp4');
   const res = await undo.undo();
-  assert.deepEqual([res.clash, res.error, res.changes[0].key], [true, null, 'channel/a']);
-  assert.deepEqual([kv.get('channel/a'), kv.get('channel/a/file')], [{ name: 'A' }, 'x.mp4']);
+  assert.deepEqual([res.clash, res.error, res.changes[0].key], [true, null, 'channel/demo/a']);
+  assert.deepEqual([kv.get('channel/demo/a'), kv.get('channel/demo/a/file')], [{ name: 'A' }, 'x.mp4']);
   await undo.undo();
   assert.equal(kv.get('cue/0'), undefined, 'the next press goes on with the step before');
 

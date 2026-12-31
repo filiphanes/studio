@@ -189,11 +189,8 @@ export function panelOrigin(panelId) {
   };
 }
 
-/** Turn an extension on or off: a parameter write the hub follows (config/ext/<id>; other fields are kept). */
-export async function setExtensionEnabled(id, enabled) {
-  const cur = await bus.kv.fetch(`config/ext/${id}`).catch(() => null);
-  return bus.kv.put(`config/ext/${id}`, { ...(isObj(cur) ? cur : {}), enabled: !!enabled });
-}
+/** Turn an extension on or off: a document the hub follows (config/ext/<id>; its other fields are kept). */
+export const setExtensionEnabled = (id, enabled) => bus.kv.edit(`config/ext/${id}`, { enabled: !!enabled });
 
 // Channel outputs follow channel/<ext>/* records: watched once something asks for outputs.
 let channelWatch = null;

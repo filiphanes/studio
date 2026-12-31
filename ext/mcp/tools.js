@@ -17,7 +17,7 @@
  * Keys are checked with `public/keyexpr.js`, the one JavaScript implementation of the key rules.
  */
 import { fail } from '@studio/codes';
-import { isValidKey } from '@studio/keyexpr';
+import { isValidKey, ownerOf } from '@studio/keyexpr';
 import { createCatalog } from './catalog.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -147,7 +147,8 @@ export function createTools(ctx) {
       checkKey(key);
       if (remove === true) return { key, reply: await ctx.kv.delete(key) };
       if (value === undefined) throw fail('invalid', 'value is required unless delete is true');
-      return { key, reply: await ctx.kv.put(key, value, merge === true ? { merge: true } : undefined) };
+      if (merge !== true) return { key, reply: await ctx.kv.put(key, value) };
+      return { key, reply: await (ownerOf(key) == null ? ctx.kv.edit(key, value) : ctx.kv.put(key, value, { merge: true })) }; // a document has no owner to merge it
     },
 
     async studio_watch({ pattern, ms, limit } = {}) {

@@ -52,6 +52,8 @@ function fakeKv() {
   };
 }
 
+/** Declares every key of the extension, for a test that is not about the declaration. */
+const ANY = { 'demo/**': {}, 'channel/demo/*': {} };
 const settle = () => new Promise((r) => setTimeout(r, 10));
 const collect = () => {
   const events = [];
@@ -82,7 +84,7 @@ test('params: replay is initial, requests are applied in order, own writes are m
   const kv = fakeKv();
   kv.seed('demo/level', 0.5);
   const seen = [];
-  const params = createParams({ id: 'demo', kv, properties: {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   params.on('demo/level', async (value, meta) => {
     await settle(); // a slow handler: the next request waits for it
     seen.push([value, meta.initial, meta.own]);
@@ -168,7 +170,7 @@ test('params: a $ref of the manifest is checked, at the top of a schema and insi
 
 test('params: keys outside the id are refused, keys without a handler are written and held', async () => {
   const kv = fakeKv();
-  const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object' } } });
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/index': {}, 'demo/list': { type: 'object' } } });
   params.on('demo/index', () => {});
   await params.start();
   await assert.rejects(params.request('other/x', 1), (err) => err.code === 'invalid');
@@ -184,7 +186,7 @@ test('params: a throwing handler refuses the request and keeps the previous valu
   const kv = fakeKv();
   kv.seed('demo/level', 0.5);
   const { events, sink } = collect();
-  const params = createParams({ id: 'demo', kv, events: sink, properties: {}, warn: () => {} });
+  const params = createParams({ id: 'demo', kv, events: sink, properties: ANY, warn: () => {} });
   params.on('demo/level', (value) => {
     if (value === 0.7) throw Object.assign(new Error('nope'), { code: 'busy' });
   });
@@ -196,7 +198,7 @@ test('params: a throwing handler refuses the request and keeps the previous valu
 });
 
 test("params: a handler's error keeps a code of the bus; any other is `failed`, as from a command", async () => {
-  const params = createParams({ id: 'demo', kv: fakeKv(), properties: {}, warn: () => {} });
+  const params = createParams({ id: 'demo', kv: fakeKv(), properties: ANY, warn: () => {} });
   const errors = {
     invalid: fail('invalid', 'not this one'),
     plain: new Error('it broke'),
@@ -221,7 +223,7 @@ test('params: a throwing handler of an own write puts the previous value back an
   const kv = fakeKv();
   kv.seed('demo/level', 0.5);
   const { events, sink } = collect();
-  const params = createParams({ id: 'demo', kv, events: sink, properties: {}, warn: () => {} });
+  const params = createParams({ id: 'demo', kv, events: sink, properties: ANY, warn: () => {} });
   params.on('demo/level', (value) => {
     if (value === 0.7) throw new Error('bad');
   });
@@ -237,7 +239,7 @@ test('params: a throwing handler of an own write puts the previous value back an
 test('params: an own write superseded before its turn never runs its handlers or overwrites', async () => {
   const kv = fakeKv();
   const seen = [];
-  const params = createParams({ id: 'demo', kv, properties: {}, warn: () => {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY, warn: () => {} });
   params.on('demo/level', async (value) => {
     seen.push(value);
     await settle();
@@ -264,9 +266,17 @@ test('params: read-only keys refuse requests; the owner writes them', async () =
   assert.equal(kv.stored.get('demo/live').text, 'owner');
 });
 
+test('a presenter does not start when what is on air cannot be read: its idle record would go over it', async () => {
+  const kv = fakeKv();
+  kv.seed('demo/live', { text: 'on air' });
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/live': { type: 'object', readOnly: true } } });
+  await assert.rejects(createPresenter({ bus: { now: () => 0 }, kv: { fetch: async () => Promise.reject(fail('timeout', 'timed out')) }, params, id: 'demo', blank: false }), { code: 'timeout' });
+  assert.deepEqual(kv.stored.get('demo/live'), { text: 'on air' });
+});
+
 test('params: create refuses a key that holds a value, merge patches the current value, every set is a write', async () => {
   const kv = fakeKv();
-  const params = createParams({ id: 'demo', kv, properties: {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   await params.start();
   await params.request('demo/rec', { a: 1, b: { c: 1 } }, { create: true });
   await assert.rejects(params.request('demo/rec', { a: 2 }, { create: true }), (err) => err.code === 'exists');
@@ -289,7 +299,7 @@ test('params: the set queryables are declared after the replay, and parse their 
     stop.ready = Promise.resolve();
     return stop;
   };
-  const params = createParams({ id: 'demo', kv, properties: {}, serve });
+  const params = createParams({ id: 'demo', kv, properties: ANY, serve });
   assert.equal(served.size, 0);
   await params.start();
   assert.deepEqual([...served.keys()], ['set/demo/**', 'set/channel/demo/*']);
@@ -304,7 +314,7 @@ test('params: the set queryables are declared after the replay, and parse their 
 test('params: reconcile puts back what a storage lacks, deletions too, each with its own time', async () => {
   const kv = fakeKv();
   kv.seed('demo/a', 1);
-  const params = createParams({ id: 'demo', kv, properties: {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   await params.start();
   await params.set('demo/b', 2);
   await params.set('demo/gone', 3);
@@ -324,7 +334,7 @@ test('params: reconcile puts back what a storage lacks, deletions too, each with
 test('params: reconcile leaves what somebody else wrote or deleted later, and says so', async () => {
   const kv = fakeKv();
   for (const key of ['demo/a', 'demo/b', 'demo/c']) kv.seed(key, 1);
-  const params = createParams({ id: 'demo', kv, properties: {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   await params.start();
   await params.set('demo/c', 2);
   await kv.store('demo/a', 'later');
@@ -334,7 +344,7 @@ test('params: reconcile leaves what somebody else wrote or deleted later, and sa
   assert.deepEqual(Object.fromEntries(kv.stored), before);
 
   // Deleted later: the storage only does not have it, so it is put again, twice, before that counts.
-  const other = createParams({ id: 'demo', kv, properties: {} });
+  const other = createParams({ id: 'demo', kv, properties: ANY });
   await other.start();
   await kv.store('demo/b', undefined);
   assert.deepEqual([await other.reconcile({ all: true }), await other.reconcile()].map((r) => [r.newer, r.missing]), [[[], 1], [[], 1]]);
@@ -347,7 +357,7 @@ const channelsOf = (params) => params.entries('channel/demo/').map(([key, record
 
 test('channels: seeded only when there are none; the handlers get them at start and follow', async () => {
   const kv = fakeKv();
-  const params = createParams({ id: 'demo', kv });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   const seen = [];
   params.on('channel/demo/*', (record, { key, initial }) => seen.push([key.split('/')[2], record?.name ?? null, initial]));
   params.seedChannels({ main: { name: 'Main' } });
@@ -364,7 +374,7 @@ test('channels: seeded only when there are none; the handlers get them at start 
   assert.deepEqual(channelsOf(params), [['b', { name: 'B' }]]);
   await assert.rejects(params.set('channel/demo/no spaces', {}), (err) => err.code === 'invalid');
 
-  const again = createParams({ id: 'demo', kv });
+  const again = createParams({ id: 'demo', kv, properties: ANY });
   again.seedChannels({ other: { name: 'Other' } });
   await again.start();
   assert.deepEqual(channelsOf(again), [['b', { name: 'B' }]]);
@@ -374,7 +384,7 @@ test('channels: they come up before the parameters are replayed', async () => {
   const kv = fakeKv();
   kv.seed('demo/a/file', 'x.mp4');
   kv.seed('channel/demo/a', { name: 'A' });
-  const params = createParams({ id: 'demo', kv });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   const seen = [];
   params.on('demo/**', (_value, { key }) => seen.push(key));
   params.on('channel/demo/*', async (_record, { key }) => {
@@ -387,7 +397,7 @@ test('channels: they come up before the parameters are replayed', async () => {
 
 test('channels: async handlers run one change at a time, in order, and hold up no parameter', async () => {
   const kv = fakeKv();
-  const params = createParams({ id: 'demo', kv });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   const log = [];
   params.on('channel/demo/*', async (record, { key }) => {
     const id = key.split('/')[2];
@@ -410,7 +420,7 @@ test('channels: a removed channel takes its parameters with it; a handler can re
   kv.seed('demo/keep/file', 'y.mp4');
   kv.seed('demo/ab/file', 'z.mp4'); // another channel whose id starts the same
   for (const id of ['a', 'ab', 'keep']) kv.seed(`channel/demo/${id}`, { name: id });
-  const params = createParams({ id: 'demo', kv, properties: {} });
+  const params = createParams({ id: 'demo', kv, properties: ANY });
   params.on('channel/demo/*', (record, { key }) => {
     if (key === 'channel/demo/keep' && record === undefined) throw Object.assign(new Error('still in use'), { code: 'busy' });
   });
@@ -464,7 +474,7 @@ test('channels: an invalid stored record is reported and removed at start', asyn
 
 test('params: a check runs the schema and the handlers\' checks, applies nothing and waits for no other request', async () => {
   const kv = fakeKv();
-  const params = createParams({ id: 'demo', kv, properties: { 'demo/level': { type: 'number', minimum: 0, maximum: 1 } } });
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/level': { type: 'number', minimum: 0, maximum: 1 }, 'demo/song': {} } });
   const applied = [];
   let release;
   const busy = new Promise((resolve) => (release = resolve));
@@ -488,7 +498,7 @@ test('params: a check runs the schema and the handlers\' checks, applies nothing
   // A stored value was accepted when it was written: the replay at start does not check it again.
   const later = fakeKv();
   later.seed('demo/song', 'gone');
-  const again = createParams({ id: 'demo', kv: later });
+  const again = createParams({ id: 'demo', kv: later, properties: ANY });
   const replayed = [];
   again.on('demo/song', (value, { initial }) => replayed.push([value, initial]), { check: () => { throw new Error('checked'); } });
   await again.start();
@@ -503,7 +513,7 @@ test('params: a set request with startAt is applied at that instant and stamped 
     return Object.assign(() => {}, { ready: Promise.resolve() });
   };
   const now = () => 1_000_000 + performance.now(); // the show clock, not this machine's
-  const params = createParams({ id: 'demo', kv, properties: {}, serve, now });
+  const params = createParams({ id: 'demo', kv, properties: ANY, serve, now });
   const applied = [];
   params.on('demo/*', (value, { updated }) => void applied.push({ value, updated, at: now() }));
   await params.start();
@@ -524,7 +534,7 @@ test('params: a set request with startAt is applied at that instant and stamped 
 });
 
 test('params: requests of different lanes do not wait for each other, those of one lane do', async () => {
-  const params = createParams({ id: 'audio', kv: fakeKv(), warn: () => {} });
+  const params = createParams({ id: 'audio', kv: fakeKv(), properties: { 'audio/**': {} }, warn: () => {} });
   params.lanes((key) => key.split('/')[1]);
   const slow = Promise.withResolvers();
   const done = [];
@@ -542,4 +552,91 @@ test('params: requests of different lanes do not wait for each other, those of o
   slow.resolve();
   await Promise.all([first, behind, params.idle()]);
   assert.deepEqual(done, ['audio/mix/a', 'audio/wing/a', 'audio/wing/b']);
+});
+
+test('params: a key that the manifest does not declare is refused, for a client and for the backend; a deletion passes', async () => {
+  const kv = fakeKv();
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/level': {}, 'demo/rec/*/name': {} }, warn: () => {} });
+  const applied = [];
+  params.on('demo/**', (value, { key }) => applied.push(key));
+  await params.start();
+  const undeclared = (key) => (err) => err.code === 'invalid' && err.message.startsWith(`${key} is not a key of demo`);
+  for (const key of ['demo/levle', 'demo/level/x', 'demo/rec/a', 'demo/rec/a/nmae', 'channel/demo/main', 'demo/rec/a b/name', 'demo/rec/a%b/name']) {
+    await assert.rejects(params.request(key, 1), key.includes(' ') ? { code: 'invalid' } : undeclared(key), key);
+    await assert.rejects(params.request(key, 1, { check: true }), { code: 'invalid' }, `${key}, checked only`);
+    await assert.rejects(params.request(key, { a: 1 }, { merge: true }), { code: 'invalid' }, `${key}, merged`);
+    await assert.rejects(params.set(key, 1), { code: 'invalid' }, `${key}, written by the backend`);
+  }
+  assert.deepEqual([...kv.stored], [], 'nothing is stored');
+  assert.deepEqual(applied, [], 'and no handler ran');
+
+  await params.set('demo/rec/a/name', 'A');
+  kv.seed('demo/rec/a/nmae', 'left by an older version');
+  await params.request('demo/rec/a/nmae', undefined);
+  assert.deepEqual([...kv.stored], [['demo/rec/a/name', 'A']], 'what should not be there can go');
+});
+
+test('params: a stored key that the manifest does not declare is reported once, not applied and not deleted', async () => {
+  const kv = fakeKv();
+  for (const key of ['demo/a', 'demo/old/1', 'demo/old/2', 'channel/demo/main']) kv.seed(key, 1);
+  const { events, sink } = collect();
+  const warnings = [];
+  const params = createParams({ id: 'demo', kv, properties: { 'demo/a': {} }, events: sink, warn: (text) => warnings.push(text) });
+  const applied = [];
+  params.on('demo/**', (_value, { key }) => applied.push(key));
+  params.on('channel/demo/*', (_value, { key }) => applied.push(key));
+  await params.start();
+  assert.deepEqual(applied, ['demo/a']);
+  assert.deepEqual(warnings, ['3 stored key(s) that the manifest does not declare are left as they are: channel/demo/main, demo/old/1, demo/old/2']);
+  assert.deepEqual(events, []);
+  assert.equal(params.get('demo/old/1'), undefined);
+  const before = Object.fromEntries(kv.stored);
+  assert.deepEqual(await params.reconcile(), { newer: [], wrote: 0, removed: 0, missing: 0 }, 'nobody wrote them since: no reason to start over');
+  assert.deepEqual(Object.fromEntries(kv.stored), before);
+});
+
+/** The function that answers `set/demo/**`, once the backend has started. */
+async function served(options) {
+  const fns = new Map();
+  const serve = (key, fn) => (fns.set(key, fn), Object.assign(() => {}, { ready: Promise.resolve() }));
+  const params = createParams({ id: 'demo', kv: fakeKv(), properties: ANY, serve, ...options });
+  await params.start();
+  return { params, set: fns.get('set/demo/**') };
+}
+
+test('params: a request whose turn comes after its sender has stopped waiting is refused, not applied late', async () => {
+  const { params, set } = await served();
+  const applied = [];
+  const busy = Promise.withResolvers();
+  params.on('demo/*', async (value) => {
+    applied.push(value);
+    if (value === 'slow') await busy.promise;
+  });
+  const slow = set('slow', 'set/demo/x', { parameters: '', timeout: 5000 });
+  const late = set('late', 'set/demo/x', { parameters: '', timeout: 20 });
+  const patient = set('patient', 'set/demo/x', { parameters: '', timeout: 5000 });
+  const unsaid = set('unsaid', 'set/demo/x', { parameters: '', timeout: null });
+  const refused = assert.rejects(late, { code: 'timeout' });
+  await new Promise((r) => setTimeout(r, 40));
+  busy.resolve();
+  await Promise.all([slow, refused, patient, unsaid]);
+  assert.deepEqual(applied, ['slow', 'patient', 'unsaid']);
+});
+
+test('params: a handler that takes long is reported while it runs, with the key and how many changes wait', async (t) => {
+  const warnings = [];
+  const { params } = await served({ warn: (text) => warnings.push(text) });
+  const busy = Promise.withResolvers();
+  params.on('demo/device', () => busy.promise);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const all = [params.request('demo/device', 1), params.request('demo/a', 1), params.request('demo/b', 1)];
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(1999);
+  assert.deepEqual(warnings, []);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(warnings, ['demo/device: its handler has been running for 2 s, and 2 more change(s) wait for it'], 'said once');
+  busy.resolve();
+  await Promise.all(all);
+  t.mock.timers.tick(60_000);
+  assert.equal(warnings.length, 1, 'what is done in time says nothing');
 });

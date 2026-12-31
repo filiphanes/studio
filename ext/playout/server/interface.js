@@ -5,9 +5,12 @@
  * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
  */
 import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries, withManifestKeys } from '@studio/schema-registry';
+import { DEFAULT_CHANNEL } from './defaults.js';
 import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
 import { isObj, clone, isId } from '@studio/util';
+
+export { DEFAULT_CHANNEL };
 
 export { inputRecordProblem, outputRecordProblem };
 
@@ -31,9 +34,6 @@ export const PRODUCER_FIELDS = Object.freeze({
   route: Object.freeze({ required: ['channel'], optional: ['layer', 'background'] }),
 });
 export const PRODUCER_TYPES = Object.freeze(Object.keys(PRODUCER_FIELDS));
-
-/** The first channel (`main`, 1920×1080 at 60 fps, 48 kHz stereo, feeding tally) and the record defaults. */
-export const DEFAULT_CHANNEL = Object.freeze({ name: 'Program', width: 1920, height: 1080, frameRate: 60, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true });
 
 /**
  * What a `playout/…` key addresses: `{ kind: 'input', input, prop }`,

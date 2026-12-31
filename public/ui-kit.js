@@ -1095,7 +1095,7 @@ export function autocomplete(input, options, { onPick, limit = 12, none = '', op
  *   const picker = ctx.ui.channelPicker(ctx, {
  *     ext: 'media', value: channelId, onChange: applyChannel,
  *     title: t('channel.title'), menu: true,
- *     addItems: (p) => MEDIA_CHANNEL_KINDS.map((kind) => ({ icon: 'plus', label: kindLabel(kind), onClick: () => addChannel(kind) })),
+ *     addItems: (p) => kinds.map((kind) => ({ icon: 'plus', label: kindLabel(kind), onClick: () => addChannel(kind) })),
  *     menuAfter: (p) => [{ group: t('channel.kind') }, ...],
  *     rename: renameChannel, remove: removeChannel,
  *   });

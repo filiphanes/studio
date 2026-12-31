@@ -15,9 +15,10 @@ import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { engineBanner, kindLabel, numberedName, removeAction, requestRecord, stateLabel, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
+import { schemaFor } from '@studio/schemas';
+import { OUTPUT_KIND_UI, addableKinds } from '../kinds.js';
 
 const OUTPUT_KEY = /^playout\/([^\/]+)\/output\/([^\/]+)(?:\/(on|status))?$/;
-const OUTPUT_KINDS = ['stream', 'record', 'decklink', 'screen', 'custom'];
 
 const CSS = `
 .po { position:relative; }
@@ -34,6 +35,7 @@ export function mount(container, ctx) {
   const { clearSelection, isSelected, selectOutput, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
+  const addKinds = addableKinds(schemaFor('playout/main/output/x')?.schema?.properties?.kind?.enum, OUTPUT_KIND_UI);
   const saved = ctx.state.get() ?? {};
   let channel = typeof saved.channel === 'string' && saved.channel ? saved.channel : null;
   const outputs = new Map(); // output id → { record, on, status }
@@ -204,7 +206,7 @@ export function mount(container, ctx) {
     title: t('outputs.add'),
     items: () => [
       { group: t('outputs.add') },
-      ...OUTPUT_KINDS.map((kind) => ({ icon: 'plus', label: t(`kind.${kind}`), ...engine.runtimeMark('output', kind), onClick: () => addOutput(kind) })),
+      ...addKinds.map(({ kind, icon }) => ({ icon, label: t(`kind.${kind}`), ...engine.runtimeMark('output', kind), onClick: () => addOutput(kind) })),
     ],
   });
   addButton.setDisabled(!channel);

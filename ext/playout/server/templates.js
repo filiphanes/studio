@@ -29,8 +29,55 @@ import {
 import { parseDeviceMode } from '../source-aspect.js';
 import { isOwnAddress, srtModeOf, streamScheme } from '../stream-address.js';
 import { isObj } from '@studio/util';
+import {
+  AES67_DEFAULT,
+  AES67_ENCODINGS,
+  AES67_SAMPLE_RATES,
+  DECKLINK_AUDIO_CHANNELS,
+  DECKLINK_CONNECTIONS,
+  DECKLINK_DEFAULT_INPUT_MODE,
+  DECKLINK_DEFAULT_OUTPUT_MODE,
+  DECKLINK_KEYERS,
+  DEFAULT_CHANNEL,
+  SCREEN_OUTPUT_MODES,
+  STREAM_DEFAULT,
+  DECKLINK_MODES,
+  DECKLINK_VIDEO_FORMATS,
+  INPUT_DEFAULTS,
+  INPUT_FIELDS,
+  NDI_BANDWIDTH_MAX,
+  NDI_BANDWIDTH_MIN,
+  NDI_DEFAULT_BANDWIDTH,
+  OUTPUT_DEFAULTS,
+  OUTPUT_FIELDS,
+  OUTPUT_KINDS,
+  SRT_MODES,
+  SRT_PASSPHRASE_MAX,
+  SRT_PASSPHRASE_MIN,
+  SRT_PBKKEYLENS,
+  STREAM_MODES,
+  TEXT_ALIGNS,
+} from './defaults.js';
 
 export { SRT_DEFAULT_LATENCY, srtQueueTime, parseDeviceMode };
+export {
+  AES67_DEFAULT,
+  DECKLINK_AUDIO_CHANNELS,
+  DECKLINK_CONNECTIONS,
+  DECKLINK_DEFAULT_INPUT_MODE,
+  DECKLINK_DEFAULT_OUTPUT_MODE,
+  DECKLINK_KEYERS,
+  DECKLINK_MODES,
+  DECKLINK_VIDEO_FORMATS,
+  NDI_BANDWIDTH_MAX,
+  NDI_BANDWIDTH_MIN,
+  NDI_DEFAULT_BANDWIDTH,
+  SRT_MODES,
+  SRT_PASSPHRASE_MAX,
+  SRT_PASSPHRASE_MIN,
+  SRT_PBKKEYLENS,
+  STREAM_MODES,
+};
 
 export const OWNER = 'playout';
 const el = (factory, props) => (props && Object.keys(props).length ? { factory, props } : { factory });
@@ -52,6 +99,14 @@ export class GraphError extends Error {
 const fail = (code, message, runtime) => {
   throw new GraphError(code, message, runtime);
 };
+
+/** Refuses a number outside the bounds of its field's `schema`, or one that is not whole where the field is an integer. */
+function checkNumber(value, schema, what) {
+  const whole = schema.type === 'integer';
+  const ok = whole ? Number.isInteger(value) : Number.isFinite(value);
+  if (ok && value >= schema.minimum && value <= schema.maximum) return;
+  fail('invalid', `${what} ${JSON.stringify(value)} is not a ${whole ? 'whole ' : ''}number from ${schema.minimum} to ${schema.maximum}`);
+}
 
 // ── time and color helpers ──
 
@@ -181,11 +236,6 @@ function withoutQuery(uri, names) {
  * handler resets each option the URI does not name, and the engine sets an element's properties
  * alphabetically (`uri` last), so a property would be wiped by the URI that follows it.
  */
-export const SRT_MODES = Object.freeze(['caller', 'listener', 'rendezvous']);
-export const SRT_PBKKEYLENS = Object.freeze([16, 24, 32]);
-export const SRT_PASSPHRASE_MIN = 10;
-export const SRT_PASSPHRASE_MAX = 79;
-
 /** The query keys `gst_srt_object_set_uri` reads (GStreamer 1.28.9): its own and libsrt's socket options. */
 export const SRT_URI_KEYS = Object.freeze([
   'mode',
@@ -315,7 +365,7 @@ export function parseSrtUri(raw, where = '') {
     if (key === 'mode' && !SRT_MODES.includes(value)) bad(`is not ${SRT_MODES.join(', ')}`);
     if (key === 'latency' && !/^\d{1,10}$/.test(value)) bad('is not a number of milliseconds');
     if (key === 'latency' && Number(value) > 2147483647) bad('is above 2147483647 ms');
-    if (key === 'pbkeylen' && !['0', '16', '24', '32'].includes(value)) bad('is not 16, 24 or 32');
+    if (key === 'pbkeylen' && ![0, ...SRT_PBKKEYLENS].map(String).includes(value)) bad(`is not ${SRT_PBKKEYLENS.join(', ')}`);
     if (key === 'passphrase' && value && (value.length < SRT_PASSPHRASE_MIN || value.length > SRT_PASSPHRASE_MAX)) {
       bad(`is ${value.length} characters; libsrt takes ${SRT_PASSPHRASE_MIN} to ${SRT_PASSPHRASE_MAX}`);
     }
@@ -356,7 +406,7 @@ export function srtSettings(raw, record = {}, where = '') {
     fail('invalid', `${at}an srt passphrase is ${passphrase.length} characters; libsrt takes ${SRT_PASSPHRASE_MIN} to ${SRT_PASSPHRASE_MAX}`);
   }
   const pbkeylen = r.pbkeylen !== undefined && r.pbkeylen !== null ? r.pbkeylen : parsed.query.has('pbkeylen') ? Number(parsed.query.get('pbkeylen')) : 0;
-  if (![0, ...SRT_PBKKEYLENS].includes(pbkeylen)) fail('invalid', `${at}srt pbkeylen ${JSON.stringify(pbkeylen)} is not 16, 24 or 32`);
+  if (![0, ...SRT_PBKKEYLENS].includes(pbkeylen)) fail('invalid', `${at}srt pbkeylen ${JSON.stringify(pbkeylen)} is not ${SRT_PBKKEYLENS.join(', ')}`);
   for (const field of ['autoReconnect', 'waitForConnection']) {
     if (r[field] !== undefined && typeof r[field] !== 'boolean') fail('invalid', `${at}the srt option ${field} is not a boolean`);
   }
@@ -403,11 +453,6 @@ function srtOutput(raw, record, where = '') {
  */
 export const NDI_TIMEOUT_MS = 5000;
 export const NDI_CONNECT_TIMEOUT_MS = 10000;
-export const NDI_DEFAULT_BANDWIDTH = 100;
-export const NDI_BANDWIDTH_MIN = -10;
-export const NDI_BANDWIDTH_MAX = 100;
-/** The media a graph carries: both, or one branch only. Both NDI and DeckLink use it, never the SRT `mode`. */
-export const STREAM_MODES = Object.freeze(['audio_video', 'video', 'audio']);
 
 /** `record.stream` (`audio_video` by default), or a GraphError naming the record. */
 /**
@@ -420,22 +465,20 @@ export const STREAM_MODES = Object.freeze(['audio_video', 'video', 'audio']);
 export function screenSettings(record, where = '') {
   const at = whereAt(where);
   const r = isObj(record) ? record : {};
-  const display = r.display ?? 0;
+  const display = r.display ?? OUTPUT_DEFAULTS.display;
   if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
-  const mode = r.screenMode ?? 'fullscreen';
-  if (mode !== 'fullscreen' && mode !== 'window') fail('invalid', `${at}screenMode ${JSON.stringify(mode)} is not fullscreen or window`);
-  const width = r.width ?? 1280;
-  const height = r.height ?? 720;
-  for (const [field, value] of [['width', width], ['height', height]]) {
-    if (!Number.isInteger(value) || value < 16 || value > 7680) fail('invalid', `${at}${field} ${JSON.stringify(value)} is not a whole number from 16 to 7680`);
-  }
-  const sound = r.sound ?? false;
+  const mode = r.screenMode ?? OUTPUT_DEFAULTS.screenMode;
+  if (!SCREEN_OUTPUT_MODES.includes(mode)) fail('invalid', `${at}screenMode ${JSON.stringify(mode)} is not ${SCREEN_OUTPUT_MODES.join(' or ')}`);
+  const width = r.width ?? OUTPUT_DEFAULTS.width;
+  const height = r.height ?? OUTPUT_DEFAULTS.height;
+  for (const [field, value] of [['width', width], ['height', height]]) checkNumber(value, OUTPUT_FIELDS[field], `${at}${field}`);
+  const sound = r.sound ?? OUTPUT_DEFAULTS.sound;
   if (typeof sound !== 'boolean') fail('invalid', `${at}sound ${JSON.stringify(sound)} is not true or false`);
   return { display, mode, width, height, sound };
 }
 
 function streamMode(record, where) {
-  const stream = record?.stream ?? 'audio_video';
+  const stream = record?.stream ?? STREAM_DEFAULT;
   if (!STREAM_MODES.includes(stream)) fail('invalid', `${whereAt(where)}stream ${JSON.stringify(stream)} is not ${STREAM_MODES.join(', ')}`);
   return stream;
 }
@@ -468,98 +511,7 @@ function ndiSource(uri, where) {
  * `blocks/builtin/decklink.rs` (commit b06d0a9): the video source/sink is always created, because the audio
  * element needs it on the same device; audio-only drains the source or feeds the sink black frames.
  */
-export const DECKLINK_MODES = Object.freeze([
-  'auto',
-  'ntsc',
-  'ntsc2398',
-  'pal',
-  'ntsc-p',
-  'pal-p',
-  '1080p2398',
-  '1080p24',
-  '1080p25',
-  '1080p2997',
-  '1080p30',
-  '1080i50',
-  '1080i5994',
-  '1080i60',
-  '1080p50',
-  '1080p5994',
-  '1080p60',
-  '720p50',
-  '720p5994',
-  '720p60',
-  '1556p2398',
-  '1556p24',
-  '1556p25',
-  '2kdcip2398',
-  '2kdcip24',
-  '2kdcip25',
-  '2kdcip2997',
-  '2kdcip30',
-  '2kdcip50',
-  '2kdcip5994',
-  '2kdcip60',
-  '2160p2398',
-  '2160p24',
-  '2160p25',
-  '2160p2997',
-  '2160p30',
-  '2160p50',
-  '2160p5994',
-  '2160p60',
-  'ntsc-widescreen',
-  'ntsc2398-widescreen',
-  'pal-widescreen',
-  'ntsc-p-widescreen',
-  'pal-p-widescreen',
-  '4kdcip2398',
-  '4kdcip24',
-  '4kdcip25',
-  '4kdcip2997',
-  '4kdcip30',
-  '4kdcip50',
-  '4kdcip5994',
-  '4kdcip60',
-  '8kp2398',
-  '8kp24',
-  '8kp25',
-  '8kp2997',
-  '8kp30',
-  '8kp50',
-  '8kp5994',
-  '8kp60',
-  '8kdcip2398',
-  '8kdcip24',
-  '8kdcip25',
-  '8kdcip2997',
-  '8kdcip30',
-  '8kdcip50',
-  '8kdcip5994',
-  '8kdcip60',
-  '640x480p60',
-  '800x600p60',
-  '1440x900p50',
-  '1440x900p60',
-  '1440x1080p50',
-  '1440x1080p60',
-  '1600x1200p50',
-  '1600x1200p60',
-  '1920x1200p50',
-  '1920x1200p60',
-  '1920x1440p50',
-  '1920x1440p60',
-  '2560x1440p50',
-  '2560x1440p60',
-  '2560x1600p50',
-  '2560x1600p60',
-]);
-export const DECKLINK_VIDEO_FORMATS = Object.freeze(['auto', '8bit-yuv', '10bit-yuv', '8bit-argb', '8bit-bgra', '10bit-rgb']);
-export const DECKLINK_CONNECTIONS = Object.freeze(['auto', 'sdi', 'hdmi', 'optical-sdi', 'component', 'composite', 'svideo']);
-export const DECKLINK_AUDIO_CHANNELS = Object.freeze([2, 8, 16]);
-export const DECKLINK_KEYERS = Object.freeze(['off', 'internal', 'external']);
-/** The default mode of an output (and the mode of an audio-only output's black filler) and its pixel format. */
-export const DECKLINK_DEFAULT_OUTPUT_MODE = '1080p30';
+/** The mode of an audio-only output's black filler (the output's own default mode). */
 export const DECKLINK_AUDIO_ONLY_MODE = DECKLINK_DEFAULT_OUTPUT_MODE;
 
 /** `videoFormat` nick → the raw format a capsfilter pins for the sink (none for `auto`: the card negotiates). */
@@ -643,19 +595,20 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
   const at = whereAt(where);
   const r = isObj(record) ? record : {};
   const stream = streamMode(r, where);
-  const deviceNumber = r.deviceNumber ?? 0;
+  const deviceNumber = r.deviceNumber ?? (output ? OUTPUT_DEFAULTS.deviceNumber : INPUT_DEFAULTS.deviceNumber);
   if (!Number.isInteger(deviceNumber) || deviceNumber < 0) {
     fail('invalid', `${at}decklink deviceNumber ${JSON.stringify(deviceNumber)} is not a whole number from 0`);
   }
-  const mode = r.decklinkMode ?? (output ? DECKLINK_DEFAULT_OUTPUT_MODE : 'auto');
+  const defaults = output ? OUTPUT_DEFAULTS : INPUT_DEFAULTS;
+  const mode = r.decklinkMode ?? defaults.decklinkMode;
   if (!DECKLINK_MODES.includes(mode)) fail('invalid', `${at}decklink mode ${JSON.stringify(mode)} is not a GstDecklinkModes nick`);
-  const videoFormat = r.videoFormat ?? 'auto';
+  const videoFormat = r.videoFormat ?? defaults.videoFormat;
   if (!DECKLINK_VIDEO_FORMATS.includes(videoFormat)) fail('invalid', `${at}decklink videoFormat ${JSON.stringify(videoFormat)} is not ${DECKLINK_VIDEO_FORMATS.join(', ')}`);
-  const connection = r.connection ?? 'auto';
+  const connection = r.connection ?? defaults.connection;
   if (!DECKLINK_CONNECTIONS.includes(connection)) fail('invalid', `${at}decklink connection ${JSON.stringify(connection)} is not ${DECKLINK_CONNECTIONS.join(', ')}`);
-  const audioChannels = r.audioChannels ?? 2;
-  if (!DECKLINK_AUDIO_CHANNELS.includes(audioChannels)) fail('invalid', `${at}decklink audioChannels ${JSON.stringify(audioChannels)} is not 2, 8 or 16`);
-  const keyer = r.keyer ?? 'off';
+  const audioChannels = r.audioChannels ?? defaults.audioChannels;
+  if (!DECKLINK_AUDIO_CHANNELS.includes(audioChannels)) fail('invalid', `${at}decklink audioChannels ${JSON.stringify(audioChannels)} is not ${DECKLINK_AUDIO_CHANNELS.join(', ')}`);
+  const keyer = r.keyer ?? defaults.keyer ?? DECKLINK_KEYERS[0];
   if (!DECKLINK_KEYERS.includes(keyer)) fail('invalid', `${at}decklink keyer ${JSON.stringify(keyer)} is not ${DECKLINK_KEYERS.join(', ')}`);
   return { stream, deviceNumber, mode, videoFormat, connection, audioChannels, keyer: output ? keyer : 'off' };
 }
@@ -835,10 +788,7 @@ export function streamSettings(input, where = 'stream input') {
 
 // ── AES67 ──
 
-/** What AES67 allows and the engine's Producer/channel paths carry (`audio_channels` 1..=32). */
-const AES67_ENCODINGS = ['L16', 'L24'];
-const AES67_SAMPLE_RATES = [44100, 48000, 96000];
-const AES67_DEFAULT = Object.freeze({ address: '239.69.1.1', port: 5004, encoding: 'L24', channels: 2, sampleRate: 48000, payload: 96, latency: 10 });
+/** An IPv4 address, as the AES67 SDP `c=` line writes it. */
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
 /**
@@ -852,15 +802,15 @@ function aes67Settings(input, where = 'aes67 input') {
   const address = String(record.address ?? AES67_DEFAULT.address).trim();
   if (!IPV4_RE.test(address)) fail('invalid', `${at}aes67 address ${JSON.stringify(record.address ?? address)} is not an IPv4 address (a multicast group, or 0.0.0.0 for unicast)`);
   const port = record.port ?? AES67_DEFAULT.port;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) fail('invalid', `${at}aes67 port ${JSON.stringify(port)} is not a whole number from 1 to 65535`);
+  checkNumber(port, INPUT_FIELDS.port, `${at}aes67 port`);
   const encoding = record.encoding ?? AES67_DEFAULT.encoding;
-  if (!AES67_ENCODINGS.includes(encoding)) fail('invalid', `${at}aes67 encoding ${JSON.stringify(encoding)} is not L16 or L24`);
+  if (!AES67_ENCODINGS.includes(encoding)) fail('invalid', `${at}aes67 encoding ${JSON.stringify(encoding)} is not ${AES67_ENCODINGS.join(' or ')}`);
   const channels = record.channels ?? AES67_DEFAULT.channels;
-  if (!Number.isInteger(channels) || channels < 1 || channels > 32) fail('invalid', `${at}aes67 channels ${JSON.stringify(channels)} is not a whole number from 1 to 32`);
+  checkNumber(channels, INPUT_FIELDS.channels, `${at}aes67 channels`);
   const sampleRate = record.sampleRate ?? AES67_DEFAULT.sampleRate;
-  if (!AES67_SAMPLE_RATES.includes(sampleRate)) fail('invalid', `${at}aes67 sample rate ${JSON.stringify(sampleRate)} is not 44100, 48000 or 96000`);
+  if (!AES67_SAMPLE_RATES.includes(sampleRate)) fail('invalid', `${at}aes67 sample rate ${JSON.stringify(sampleRate)} is not ${AES67_SAMPLE_RATES.join(', ')}`);
   const payload = record.payload ?? AES67_DEFAULT.payload;
-  if (!Number.isInteger(payload) || payload < 96 || payload > 127) fail('invalid', `${at}aes67 payload type ${JSON.stringify(payload)} is not a whole number from 96 to 127`);
+  checkNumber(payload, INPUT_FIELDS.payload, `${at}aes67 payload type`);
   const latency = latencyMs(record) ?? AES67_DEFAULT.latency;
   if (!Number.isInteger(latency) || latency < 0) fail('invalid', `${at}aes67 latency ${JSON.stringify(record.latency)} is not a number of seconds from 0 up`);
   if (record.multicastIface !== undefined && record.multicastIface !== null && typeof record.multicastIface !== 'string') fail('invalid', `${at}aes67 multicastIface is not a string`);
@@ -966,24 +916,23 @@ function windowId(text, where, what) {
 export function screenInputSettings(record, where = '') {
   const at = whereAt(where);
   const r = isObj(record) ? record : {};
-  const display = r.display ?? 0;
+  const display = r.display ?? INPUT_DEFAULTS.display;
   if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
-  const cursor = r.cursor ?? true;
+  const cursor = r.cursor ?? INPUT_DEFAULTS.cursor;
   if (typeof cursor !== 'boolean') fail('invalid', `${at}cursor ${JSON.stringify(cursor)} is not true or false`);
   let window = '';
   if (r.window !== undefined && r.window !== null) {
     if (typeof r.window !== 'string') fail('invalid', `${at}a screen input "window" is a string (a handle, id or title)`);
     window = r.window.trim();
-    if (window.length > 200) fail('invalid', `${at}a screen input "window" is longer than 200 characters`);
+    const { maxLength } = INPUT_FIELDS.window;
+    if (window.length > maxLength) fail('invalid', `${at}a screen input "window" is longer than ${maxLength} characters`);
   }
-  const frameRate = r.frameRate ?? 60;
-  if (typeof frameRate !== 'number' || !Number.isFinite(frameRate) || frameRate < 1 || frameRate > 240) {
-    fail('invalid', `${at}frameRate ${JSON.stringify(frameRate)} is not a number from 1 to 240`);
-  }
+  const frameRate = r.frameRate ?? INPUT_DEFAULTS.frameRate;
+  checkNumber(frameRate, INPUT_FIELDS.frameRate, `${at}frameRate`);
   const region = {};
   for (const [name, field] of [['x', 'regionX'], ['y', 'regionY'], ['width', 'regionWidth'], ['height', 'regionHeight']]) {
-    const value = r[field] ?? 0;
-    if (!Number.isInteger(value) || value < 0 || value > 16384) fail('invalid', `${at}${field} ${JSON.stringify(value)} is not a whole number from 0 to 16384`);
+    const value = r[field] ?? INPUT_DEFAULTS[field];
+    checkNumber(value, INPUT_FIELDS[field], `${at}${field}`);
     region[name] = value;
   }
   const hasRegion = region.x > 0 || region.y > 0 || region.width > 0 || region.height > 0;
@@ -1076,7 +1025,7 @@ export function inputRecordProblem(record) {
       // transparent frame, not an invalid record: the operator is still typing.
       if (record.text !== undefined && typeof record.text !== 'string') fail('invalid', 'a text input needs "text" as a string');
       if (record.font !== undefined && typeof record.font !== 'string') fail('invalid', 'a text input "font" is not a Pango font description');
-      if (record.align !== undefined && !['left', 'center', 'right'].includes(record.align)) fail('invalid', `a text input alignment ${JSON.stringify(record.align)} is not left, center or right`);
+      if (record.align !== undefined && !TEXT_ALIGNS.includes(record.align)) fail('invalid', `a text input alignment ${JSON.stringify(record.align)} is not ${TEXT_ALIGNS.join(', ')}`);
       if (record.color !== undefined) rgba(record.color);
     }
   } catch (err) {
@@ -1178,7 +1127,6 @@ export function outputRecordProblem(record) {
 
 /** What a layer side can carry (a Producer's own pipeline, an input, a channel route or a color). */
 export const OWN_GRAPH_TYPES = Object.freeze(['media', 'page']);
-export const OUTPUT_KINDS = Object.freeze(['stream', 'record', 'decklink', 'screen', 'custom']);
 /** The producer types whose layer side carries audio into the channel. */
 export const AUDIO_TYPES = Object.freeze(['media', 'input', 'page']);
 
@@ -1284,9 +1232,9 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   if (input.kind === 'screen') return screenCapturePipeline(input, status, opts.platform, `input "${opts.id ?? ''}"`);
   if (input.kind === 'page') {
     const url = pageUrl(input.pageUrl, status?.httpUrl || opts.httpUrl);
-    const width = Number.isInteger(input.width) ? input.width : 1920;
-    const height = Number.isInteger(input.height) ? input.height : 1080;
-    const fps = fraction(input.frameRate ?? 60);
+    const width = Number.isInteger(input.width) ? input.width : INPUT_DEFAULTS.width;
+    const height = Number.isInteger(input.height) ? input.height : INPUT_DEFAULTS.height;
+    const fps = fraction(input.frameRate ?? INPUT_DEFAULTS.frameRate);
     return { pipeline: pagePipeline(status, url, { width, height, fps }), has_video: true, has_audio: true };
   }
   if (input.kind === 'media') {
@@ -1315,7 +1263,7 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   }
   if (input.kind === 'color') {
     return {
-      pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb(input.color) })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=${fraction(input.frameRate ?? 60)} ! queue name=out`,
+      pipeline: `${element('videotestsrc', { 'is-live': true, pattern: 'solid-color', 'foreground-color': colorArgb(input.color) })} ! video/x-raw,format=RGBA,width=320,height=180,framerate=${fraction(input.frameRate ?? INPUT_DEFAULTS.frameRate)} ! queue name=out`,
       has_video: true,
       has_audio: false,
     };
@@ -1326,12 +1274,12 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
     // the text over the layers below; textrender draws its own dark outline. A change to any field replaces the
     // producer (the engine rebuilds it), so a text edit is a take, not a live property.
     requireFactories(status, RUNTIME_FACTORIES.input.text, 'text-runtime', `input "${opts.id ?? ''}"`, 'GStreamer’s Pango text plugin (gst-plugins-base)');
-    const width = Number.isInteger(input.width) ? input.width : 1920;
-    const height = Number.isInteger(input.height) ? input.height : 1080;
-    const fps = fraction(input.frameRate ?? 60);
-    const font = String(input.font ?? '').trim() || 'Sans Bold 72';
-    const align = input.align ?? 'center';
-    if (!['left', 'center', 'right'].includes(align)) fail('invalid', `text input alignment ${JSON.stringify(align)} is not left, center or right`);
+    const width = Number.isInteger(input.width) ? input.width : INPUT_DEFAULTS.width;
+    const height = Number.isInteger(input.height) ? input.height : INPUT_DEFAULTS.height;
+    const fps = fraction(input.frameRate ?? INPUT_DEFAULTS.frameRate);
+    const font = String(input.font ?? '').trim() || INPUT_DEFAULTS.font;
+    const align = input.align ?? INPUT_DEFAULTS.align;
+    if (!TEXT_ALIGNS.includes(align)) fail('invalid', `text input alignment ${JSON.stringify(align)} is not ${TEXT_ALIGNS.join(', ')}`);
     const { hex, alpha } = pangoColor(input.color ?? '#ffffff');
     const markup = `<span foreground="${hex}"${alpha}>${escapeMarkup(typeof input.text === 'string' && input.text ? input.text : ' ')}</span>`;
     const uri = `data:text/plain;charset=utf-8,${encodeURIComponent(markup)}`;
@@ -1374,9 +1322,9 @@ export function layerProducer(c, n, side, value, status, opts = {}) {
   // page
   const url = pageUrl(value.url, status?.httpUrl || opts.httpUrl);
   const ch = isObj(opts.channel) ? opts.channel : {};
-  const width = value.width ?? ch.width ?? 1920;
-  const height = value.height ?? ch.height ?? 1080;
-  const fps = fraction(value.frameRate ?? ch.frameRate ?? 60);
+  const width = value.width ?? ch.width ?? DEFAULT_CHANNEL.width;
+  const height = value.height ?? ch.height ?? DEFAULT_CHANNEL.height;
+  const fps = fraction(value.frameRate ?? ch.frameRate ?? DEFAULT_CHANNEL.frameRate);
   return [{ ...producer(id, pagePipeline(status, url, { width, height, fps }), true, true), id }];
 }
 
@@ -1404,11 +1352,11 @@ export function sideSource(c, n, side, value, opts = {}) {
  */
 export function channelSpec(c, channel, layers, opts = {}) {
   if (!isObj(channel)) fail('invalid', `channel "${c}" has no record`);
-  const width = channel.width ?? 1920;
-  const height = channel.height ?? 1080;
-  const rate = fraction(channel.frameRate ?? 60);
-  const sampleRate = channel.sampleRate ?? 48000;
-  const audioChannels = channel.audioChannels ?? 2;
+  const width = channel.width ?? DEFAULT_CHANNEL.width;
+  const height = channel.height ?? DEFAULT_CHANNEL.height;
+  const rate = fraction(channel.frameRate ?? DEFAULT_CHANNEL.frameRate);
+  const sampleRate = channel.sampleRate ?? DEFAULT_CHANNEL.sampleRate;
+  const audioChannels = channel.audioChannels ?? DEFAULT_CHANNEL.audioChannels;
   const out = [];
   for (const layer of Array.isArray(layers) ? layers : []) {
     if (!isObj(layer) || !Number.isInteger(layer.layer) || layer.layer < 1) continue;
@@ -1438,7 +1386,7 @@ export function channelSpec(c, channel, layers, opts = {}) {
       fps: rate,
       sample_rate: sampleRate,
       audio_channels: audioChannels,
-      background: channel.background ?? '#000000',
+      background: channel.background ?? DEFAULT_CHANNEL.background,
       layers: out,
       ...(opts.meter === false ? {} : { meter: `playout/${c}/@meter`, loudness: `playout/${c}/@loudness` }),
     },
@@ -1459,8 +1407,8 @@ function encoded(status, platform, record, stream) {
     return props(e.props) ? `${e.factory} ${props(e.props)}` : e.factory;
   };
   const branches = [];
-  if (stream !== 'audio') branches.push({ out: 'vparse.', chain: `videoconvert n-threads=2 name=in_v ! ${encoder('h264', { bitrate: v.bitrate ?? 6000, keyint: v.keyint ?? 60 })} ! h264parse config-interval=-1 name=vparse` });
-  if (stream !== 'video') branches.push({ out: 'aparse.', chain: `audioconvert name=in_a ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${encoder('aac', { bitrate: a.bitrate ?? 128 })} ! aacparse name=aparse` });
+  if (stream !== 'audio') branches.push({ out: 'vparse.', chain: `videoconvert n-threads=2 name=in_v ! ${encoder('h264', { bitrate: v.bitrate ?? OUTPUT_DEFAULTS.video?.bitrate, keyint: v.keyint ?? OUTPUT_DEFAULTS.video?.keyint })} ! h264parse config-interval=-1 name=vparse` });
+  if (stream !== 'video') branches.push({ out: 'aparse.', chain: `audioconvert name=in_a ! audioresample ! audio/x-raw,rate=48000,channels=2 ! ${encoder('aac', { bitrate: a.bitrate ?? OUTPUT_DEFAULTS.audio?.bitrate })} ! aacparse name=aparse` });
   return branches;
 }
 

@@ -4,7 +4,6 @@
  */
 
 export const JOB_PREFIX = 'media/job/';
-export const FORMATS = Object.freeze(['audio', 'video', 'image']);
 /** Whether a download job is queued or running. */
 export const isJobActive = (job) => job?.status === 'queued' || job?.status === 'running';
 const YOUTUBE_FORMATS = Object.freeze(['audio', 'video']);

@@ -28,6 +28,7 @@ import {
   channelSpec,
   consumerSpec,
   DECKLINK_AUDIO_ONLY_MODE,
+  DECKLINK_DEFAULT_INPUT_MODE,
   DECKLINK_DEFAULT_OUTPUT_MODE,
   GraphError,
   inputProducer,
@@ -41,7 +42,8 @@ import { channelFx, masterFxGroup } from './master-fx.js';
 import { consumerId, inputProducerId, layerPad, layerProducerId, layerRuntimeKey, masterRuntimeKey } from './names.js';
 import { routeCycleProblem, routeSourceName } from './routes.js';
 import { layerTransport, transportKey, inputHold, inputTransport, inputTransportKey, inputVolumeKey } from './transport.js';
-import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps, neutralComp, neutralEq, neutralGate, neutralMasterProcessor } from '../audio.js';
+import { DB_FLOOR, linearToDb, compElementProps, eqElementProps, gateElementProps, masterProcessorElementProps } from '../audio.js';
+import { COMP_DEFAULT, EQ_BANDS, EQ_DEFAULT, EQ_TYPES, GATE_DEFAULT, MASTER_PROCESSOR_DEFAULT } from './defaults.js';
 import { canon } from './canon.js';
 import { isObj, num } from '@studio/util';
 
@@ -63,6 +65,11 @@ function desired(text, fast) {
     },
   };
 }
+
+/** The mixer of a layer that has no machine yet. */
+const NO_MIXER = Object.freeze({});
+const sameItems = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
+
 /** Every key the engine's primitives may hold; `sync` filters it with `derivedKey`. */
 const GRAPH_STORE = 'gst/**';
 const stripOf = (status) =>
@@ -125,8 +132,11 @@ function readState(snapshot) {
  * The desired primitive keys of a snapshot. `entries`: key → `{ value, text, fast }`. `problems`: one per record
  * a builder refuses, `{ kind, address, statusKey?, updated?, code, runtime?, message }`. `opts`: `httpUrl`,
  * `platform`, `mixers`, the active inputs / probed media audio and the `samplers` that run (samplers.js).
+ *
+ * `runtimes` (a Map the caller keeps between calls) holds the layer runtime records, over half of the work: one is used
+ * again while the layer's entries and its mixer are the same objects. The owner replaces both and never changes them.
  */
-export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, samplers = [], now = Date.now } = {}) {
+export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, samplers = [], now = Date.now, runtimes = null } = {}) {
   const st = readState(snapshot);
   const at = now();
   const status = snapshot.get('gst/status')?.value ?? null;
@@ -148,9 +158,10 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
 
   // The plans of every channel, once: what each side holds, the graph side of the picture and the layer keys.
   const plansByChannel = new Map();
+  const plansByLayer = new Map(); // channel → Map(layer → plan)
   const planOf = (c, props, n) => {
     const layer = Number(n);
-    const mixer = mixers?.get(`${c}.${layer}`) ?? {};
+    const mixer = mixers?.get(`${c}.${layer}`) ?? NO_MIXER;
     const front = mixer.front === 'b' ? 'b' : 'a';
     const sides = { a: null, b: null };
     if (mixer.sides) {
@@ -174,10 +185,16 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
   };
   for (const c of st.channels.keys()) {
     const plans = [];
-    for (const [n, props] of [...(st.layers.get(c) ?? new Map())].sort(([a], [b]) => Number(a) - Number(b))) plans.push(planOf(c, props, n));
+    const byLayer = new Map();
+    for (const [n, props] of [...(st.layers.get(c) ?? new Map())].sort(([a], [b]) => Number(a) - Number(b))) {
+      const plan = planOf(c, props, n);
+      plans.push(plan);
+      byLayer.set(plan.layer, plan);
+    }
     plansByChannel.set(c, plans);
+    plansByLayer.set(c, byLayer);
   }
-  const frontOf = (channel, layer) => plansByChannel.get(channel)?.find((p) => p.layer === Number(layer))?.front ?? 'a';
+  const frontOf = (channel, layer) => plansByLayer.get(channel)?.get(Number(layer))?.front ?? 'a';
   const layersOf = new Map([...plansByChannel].map(([c, plans]) => [c, new Set(plans.map((p) => p.layer))]));
   const channels = [...st.channels.keys()];
   for (const c of channels) if (!layersOf.has(c)) layersOf.set(c, new Set());
@@ -240,8 +257,8 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
   // ── producers: layer sides ──
   for (const [c, channel] of st.channels) {
     const plans = plansByChannel.get(c) ?? [];
-    for (const { layer, sides, mixer } of plans) {
-      const value = (name) => plans.find((p) => p.layer === layer)?.props.get(name)?.value;
+    for (const { layer, props, sides, mixer } of plans) {
+      const value = (name) => props.get(name)?.value;
       for (const side of ['a', 'b']) {
         const producer = sides[side];
         if (!producer) continue;
@@ -256,7 +273,7 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
           if (machine.transport) put(transportKey(c, layer, side), machine.transport);
         } else {
           const keys = { paused: value('paused'), position: value('position'), loop: value('loop'), speed: value('speed'), in: value('in'), out: value('out') };
-          const startedAt = Math.max(propsTime(plans, layer, 'paused') ?? 0, propsTime(plans, layer, 'position') ?? 0);
+          const startedAt = Math.max(finite(props.get('paused')?.updated) ?? 0, finite(props.get('position')?.updated) ?? 0);
           for (const t of layerTransport(c, layer, side, producer, keys, { startedAt, duration })) {
             if (t.key.includes('/transport')) put(t.key, t.value);
             else put(t.key, t.value, true);
@@ -292,6 +309,7 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     const stripReady = stripOf(status);
     const masterFxReady = masterFxOf(status);
     const mixerLayers = [];
+    const pads = new Set();
     for (const p of plans) {
       const hasAudio = {};
       const sides = {};
@@ -304,6 +322,7 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
         if (!source) continue;
         sides[side] = producer;
         hasAudio[side] = source.audio;
+        pads.add(layerPad(p.layer, side));
       }
       if (!sides.a && !sides.b) continue;
       mixerLayers.push({ layer: p.layer, sides, front: p.front, hasAudio });
@@ -311,19 +330,18 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     const built = build({ kind: 'channel', address: `channel/playout/${c}` }, () => channelSpec(c, channel.value, mixerLayers, { routeSource, hasAudio: true }));
     if (!built.key) continue;
     put(built.key, built.value);
-    const pads = new Set();
-    for (const layer of mixerLayers) {
-      for (const side of ['a', 'b']) {
-        const producer = layer.sides[side];
-        if (!producer) continue;
-        const source = sideSource(c, layer.layer, side, producer, { routeSource, hasAudio: layer.hasAudio[side] });
-        if (source) pads.add(layerPad(layer.layer, side));
-      }
-    }
 
     for (const { layer, props, mixer, front, sides, state, times } of plans) {
       const value = (name) => props.get(name)?.value;
       const withPicture = ['a', 'b'].filter((side) => pads.has(layerPad(layer, side)));
+      // All that the record below is made from; every key of the layer counts, also one it does not read.
+      const key = layerRuntimeKey(c, layer);
+      const from = [mixer, stripReady, withPicture.join(), sides.a, sides.b, ...props.values()];
+      const known = runtimes?.get(key);
+      if (known && sameItems(known.from, from)) {
+        entries.set(key, known.entry);
+        continue;
+      }
       const muted = value('mute') === true;
       const levelDb = value('on') === false ? DB_FLOOR : num(value('volume'), 0);
       const volumeDb = muted ? DB_FLOOR : levelDb;
@@ -348,22 +366,23 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
           volume[side] = muteFade(linearToDb(gain), muted, times.mute);
         }
         if (stripReady) {
-          const gate = { ...neutralGate(), ...(isObj(value('gate')) ? value('gate') : {}) };
-          const comp = { ...neutralComp(), ...(isObj(value('comp')) ? value('comp') : {}) };
-          const eq = isObj(value('eq')) && Array.isArray(value('eq').bands) && value('eq').bands.length === 4 ? value('eq') : neutralEq();
-          const { 'num-bands': _numBands, ...eqRuntime } = eqElementProps(eq);
+          const gate = { ...GATE_DEFAULT, ...(isObj(value('gate')) ? value('gate') : {}) };
+          const comp = { ...COMP_DEFAULT, ...(isObj(value('comp')) ? value('comp') : {}) };
+          const eq = isObj(value('eq')) && Array.isArray(value('eq').bands) && value('eq').bands.length === EQ_BANDS ? value('eq') : EQ_DEFAULT;
+          const { 'num-bands': _numBands, ...eqRuntime } = eqElementProps(eq, { types: EQ_TYPES, bands: EQ_BANDS });
           strip[side] = { gate: gateElementProps(gate), comp: compElementProps(comp), eq: eqRuntime };
         }
       }
       // One write per layer: the pads and the wipe, volume and strip elements are one runtime record, so a take
       // cannot show a half-applied state (the old per-group keys arrived one at a time).
-      put(layerRuntimeKey(c, layer), layerRuntime(c, layer, state, times, { sides: withPicture, front, volume, strip }), true);
+      put(key, layerRuntime(c, layer, state, times, { sides: withPicture, front, volume, strip }), true);
+      runtimes?.set(key, { from, entry: entries.get(key) });
     }
 
     let processor;
     if (masterFxReady) {
       const record = snapshot.get(`playout/${c}/masterProcessor`)?.value;
-      const master = { ...neutralMasterProcessor(), ...(isObj(record) ? record : {}) };
+      const master = { ...MASTER_PROCESSOR_DEFAULT, ...(isObj(record) ? record : {}) };
       const { 'latency-mode': _latency, 'num-bands': _bands, ...runtime } = masterProcessorElementProps(master);
       processor = runtime;
     }
@@ -390,10 +409,6 @@ function dbGain(db) {
   return db <= DB_FLOOR ? 0 : 10 ** (db / 20);
 }
 
-function propsTime(plans, layer, name) {
-  return finite(plans.find((p) => p.layer === layer)?.props.get(name)?.updated);
-}
-
 /** One write as `{ op, key, ok, error? }`; `done` runs only when the write succeeded. */
 function attempt(op, key, run, done) {
   let call;
@@ -418,6 +433,7 @@ function attempt(op, key, run, done) {
  */
 export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } = {}) {
   const written = new Map();
+  const runtimes = new Map(); // see desiredKeys
   let started = false;
   let queue = Promise.resolve();
   const inOrder = (fn) => {
@@ -438,9 +454,22 @@ export function createDerive(kv, { now = () => Date.now(), httpUrl, platform } =
   }
 
   async function syncNow(snapshot, inputs) {
-    const { entries, problems } = desiredKeys(snapshot, { ...inputs, httpUrl, platform, now });
+    const { entries, problems } = desiredKeys(snapshot, { ...inputs, httpUrl, platform, now, runtimes });
+    for (const key of runtimes.keys()) if (!entries.has(key)) runtimes.delete(key);
 
-    const changed = [...entries].some(([key, e]) => !e.fast && written.get(key) !== e.text) || [...written.keys()].some((key) => !entries.has(key));
+    let changed = false;
+    for (const [key, e] of entries) {
+      if (!e.fast && written.get(key) !== e.text) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) for (const key of written.keys()) {
+      if (!entries.has(key)) {
+        changed = true;
+        break;
+      }
+    }
     const stored = !started || changed ? new Set(await kv.keys(GRAPH_STORE)) : null;
     const owners = new Map();
     if (stored) {
@@ -555,7 +584,7 @@ export function outputStatus(gs, { since = 0 } = {}) {
 export function statusInfo(record, kind) {
   if (!isObj(record) || record.kind !== 'decklink') return {};
   const device = Number.isInteger(record.deviceNumber) && record.deviceNumber >= 0 ? record.deviceNumber : 0;
-  const fallback = kind === 'output' ? DECKLINK_DEFAULT_OUTPUT_MODE : 'auto';
+  const fallback = kind === 'output' ? DECKLINK_DEFAULT_OUTPUT_MODE : DECKLINK_DEFAULT_INPUT_MODE;
   const mode = record.stream === 'audio' ? DECKLINK_AUDIO_ONLY_MODE : typeof record.decklinkMode === 'string' ? record.decklinkMode : fallback;
   return { device, mode };
 }

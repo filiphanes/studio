@@ -288,18 +288,7 @@
             "firefox",
             "safari"
           ],
-          "default": "auto",
-          "x-ui": {
-            "labels": {
-              "auto": "schemas.browser.auto",
-              "chrome": "schemas.browser.chrome",
-              "edge": "schemas.browser.edge",
-              "chromium": "schemas.browser.chromium",
-              "brave": "schemas.browser.brave",
-              "firefox": "schemas.browser.firefox",
-              "safari": "schemas.browser.safari"
-            }
-          }
+          "default": "auto"
         },
         "auto": {
           "type": "boolean",

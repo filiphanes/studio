@@ -57,6 +57,7 @@
 import { canon } from './canon.js';
 import { ease } from '../easing.js';
 import { OWN_GRAPH_TYPES } from './templates.js';
+import { TAKE_TRANSITION_DEFAULTS } from './defaults.js';
 import { MASTER_FX } from './master-fx.js';
 import { transportRecord } from './transport.js';
 import { mediaElapsed } from '@studio/media-channel';
@@ -64,6 +65,9 @@ import { isObj, clamp, num, clone } from '@studio/util';
 
 /** How long a take waits for its preload before it takes anyway (3 s). */
 export const PRELOAD_TIMEOUT = 3000;
+
+/** The manifest's default take transition: style, duration (s) and easing. */
+const TAKE_DEFAULTS = TAKE_TRANSITION_DEFAULTS;
 
 /** The transition styles a fader can drive; any other style is mixed. */
 const MIXER_STYLES = new Set(['mix', 'dip', 'wipe', 'push', 'slide']);
@@ -105,11 +109,11 @@ const sideOf = (s, role) => (role === 'air' ? s.front : other(s.front));
  */
 export function takeConfig(transition, { cut = false } = {}) {
   const t = isObj(transition) ? transition : null;
-  const style = cut || !t ? 'cut' : typeof t.style === 'string' && t.style ? t.style : 'mix';
+  const style = cut || !t ? 'cut' : typeof t.style === 'string' && t.style ? t.style : TAKE_DEFAULTS.style;
   return {
     style,
-    duration: cut || !t ? 0 : num(t.duration, 0.5) * 1000,
-    easing: t && typeof t.easing === 'string' && t.easing ? t.easing : 'linear',
+    duration: cut || !t ? 0 : num(t.duration, TAKE_DEFAULTS.duration) * 1000,
+    easing: t && typeof t.easing === 'string' && t.easing ? t.easing : TAKE_DEFAULTS.easing,
     color: t?.color,
     wipe: t?.wipe,
     swap: t?.swap === true,
@@ -590,7 +594,7 @@ export function startLayer(stored = {}, at, { front = 'a' } = {}) {
       const incoming = live.next ?? null;
       const fromNext = !producerWrite && sameValue(incoming, stripAuto(s.keys.next));
       const source = producerWrite ? s.keys.producer?.transition : fromNext ? (s.keys.next?.transition ?? s.keys.transition) : s.keys.transition;
-      const config = { ...takeConfig(source), style: typeof tr.style === 'string' && tr.style ? tr.style : 'mix', duration: tr.duration, easing: typeof tr.easing === 'string' && tr.easing ? tr.easing : 'linear' };
+      const config = { ...takeConfig(source), style: typeof tr.style === 'string' && tr.style ? tr.style : TAKE_DEFAULTS.style, duration: tr.duration, easing: typeof tr.easing === 'string' && tr.easing ? tr.easing : TAKE_DEFAULTS.easing };
       s.back.producer = stripAuto(incoming);
       s.take = { phase: 'run', incoming: stripAuto(incoming), fromNext, config, shape: shapeOf(config), from: 0, start: tr.startedAt, deadline: 0, nextRef: canon(s.keys.next ?? null) };
       startIncoming(s, tr.startedAt);

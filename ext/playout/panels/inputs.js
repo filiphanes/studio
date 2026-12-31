@@ -16,9 +16,10 @@ import { playoutSelection } from '../selection.js';
 import { fieldEdit } from '../fields.js';
 import { byOrder, engineBanner, kindLabel, inputStateLabel, numberedName, removeAction, requestRecord, statusCell } from '../common.js';
 import { isObj } from '@studio/util';
+import { schemaFor } from '@studio/schemas';
+import { INPUT_KIND_UI, addableKinds } from '../kinds.js';
 
 const INPUT_KEY = /^playout\/input\/([^\/]+)(?:\/(status|tally))?$/;
-const INPUT_KINDS = ['color', 'text', 'stream', 'aes67', 'device', 'screen', 'decklink', 'custom'];
 
 const CSS = `
 .pi { position:relative; }
@@ -37,6 +38,7 @@ export function mount(container, ctx) {
   const { clearSelection, isSelected, selectInput, selection } = playoutSelection(ctx); // the layout's selection
   const { h } = ctx.ui;
   const { t } = ctx;
+  const addKinds = addableKinds(schemaFor('playout/input/x')?.schema?.properties?.kind?.enum, INPUT_KIND_UI);
   const records = new Map(); // input id → { value } (the record; status and tally are separate maps)
   const statuses = new Map(); // input id → `playout/input/<i>/status`
   const tallies = new Map(); // input id → `playout/input/<i>/tally`
@@ -235,7 +237,7 @@ export function mount(container, ctx) {
     title: t('inputs.add'),
     items: () => [
       { group: t('inputs.add') },
-      ...INPUT_KINDS.map((kind) => ({ icon: kind === 'color' ? 'square' : kind === 'text' ? 'labels' : 'plus', label: t(`kind.${kind}`), ...engine.runtimeMark('input', kind), onClick: () => addInput(kind) })),
+      ...addKinds.map(({ kind, icon }) => ({ icon, label: t(`kind.${kind}`), ...engine.runtimeMark('input', kind), onClick: () => addInput(kind) })),
       ...mediaItems(),
       ...outputItems(),
     ],

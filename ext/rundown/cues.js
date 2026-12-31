@@ -7,6 +7,7 @@
  * actions? }`, ui-kit's cue drag/add payload) into a cue's `{ title?, actions }`.
  */
 import { isValidKey, matchKey } from '@studio/keyexpr';
+import { mediaRate } from '@studio/media-channel';
 import { isValidAddress, normalizeAction, normalizeAddress, opOf } from './address.js';
 
 export { newCueId } from './store.js';
@@ -350,7 +351,7 @@ export function clipLength(cue, length, items) {
   const clip = (cue?.actions ?? []).map((action) => clipOf(action, cue.actions, items)).find(Boolean);
   if (!clip || !(length > 0)) return length || 0;
   const end = clip.end > clip.start ? Math.min(clip.end, length) : length;
-  return Math.max(0, end - clip.start) / Math.min(4, Math.max(0.25, clip.speed));
+  return Math.max(0, end - clip.start) / mediaRate(clip);
 }
 
 /** The value of a cue's first action a contributor marks `duration: "media"` (the file the cue plays), or null. */

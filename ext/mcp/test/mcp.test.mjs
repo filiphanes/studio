@@ -45,6 +45,11 @@ function harness({ state = new Map(), requests = {} } = {}) {
         state.set(key, value);
         return { ok: true, value, revision: '1' };
       },
+      edit: async (key, change) => {
+        const value = { ...state.get(key), ...change };
+        state.set(key, value);
+        return { ok: true, value, revision: '2' };
+      },
       delete: async (key) => {
         state.delete(key);
         return { ok: true };
@@ -137,6 +142,20 @@ test('put writes, merges and deletes through the owner', async () => {
   assert.deepEqual(await handlers.studio_put({ key: 'lyrics/index', delete: true }), { key: 'lyrics/index', reply: { ok: true } });
   assert.equal(state.has('lyrics/index'), false);
   await assert.rejects(handlers.studio_put({ key: 'lyrics/index' }), (err) => err.code === 'invalid');
+
+  // A document has no owner to merge it.
+  state.set('config/ext/lyrics', { enabled: false, folder: 'songs' });
+  puts.length = 0;
+  assert.deepEqual((await handlers.studio_put({ key: 'config/ext/lyrics', value: { enabled: true }, merge: true })).reply.value, { enabled: true, folder: 'songs' });
+  assert.deepEqual(puts, []);
+});
+
+test('an extension that could not be read is not one that is missing', async () => {
+  const { ctx } = harness({ state: new Map([['catalog/lyrics', LYRICS]]) });
+  const { handlers } = createTools(ctx);
+  await assert.rejects(handlers.studio_catalog({ ext: 'nobody' }), { code: 'not-found' });
+  ctx.kv.fetch = async () => Promise.reject(Object.assign(new Error('timed out'), { code: 'timeout' }));
+  await assert.rejects(handlers.studio_catalog({ ext: 'lyrics' }), { code: 'timeout' });
 });
 
 test('request and call send to the bus key they name', async () => {

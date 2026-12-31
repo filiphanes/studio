@@ -4,7 +4,7 @@
  * extension's CSS. Every function takes the panel's ctx; nothing here keeps state of its own.
  */
 import { contributions } from '@studio/extensions';
-import { deref, isReadOnly } from '@studio/schema-registry';
+import { defaultsFor, deref, isReadOnly } from '@studio/schema-registry';
 import * as schemas from '@studio/schemas';
 import { RULE_PREFIX } from '@studio/link-rule';
 import { executeCommand, suggest } from './command.js';
@@ -564,6 +564,12 @@ export function formSchema(key, model) {
 
 // ───────────────────────── records ─────────────────────────
 
+/** The schema defaults of a record key: the manifest's declaration of what a new record starts as. */
+function defaultsOf(key) {
+  const form = schemas.formOf(key);
+  return form ? defaultsFor(form.schema, form.root) ?? {} : {};
+}
+
 /** Default record of a kind for "add" (the manifest's defaults plus what the kind needs to be valid). */
 export function newRecord(model, kind, id, t) {
   let name = `${kindTitle(t, kind)} ${id}`;
@@ -571,29 +577,29 @@ export function newRecord(model, kind, id, t) {
     const taken = new Set([...model.rec[kind].values()].map((r) => r.name));
     for (name = kindTitle(t, kind); taken.has(name); ) name = incrementName(name);
   }
+  const base = defaultsOf(recordKey(kind, id));
   switch (kind) {
-    case 'family':
-      return { name, blend: 'htp', reactGm: true };
     case 'channel-type':
-      return { name, family: list(model, 'family')[0]?.id ?? 1, blend: 'htp', reactGm: true, defaultValue: 0 };
+      return { ...base, name, family: list(model, 'family')[0]?.id ?? 1 };
     case 'fixture-type':
-      return { name, image: '', gobos: [], channels: [] };
+      return { ...base, name, gobos: [], channels: [] };
     case 'group':
-      return { name, lines: [] };
+      return { ...base, name, lines: [] };
     case 'preset':
-      return { name, values: [] };
-    case 'cuelist':
-      return { name, mode: 'normal', tracking: 'none', fadeSec: 1, offFadeSec: 1, tcEnabled: false, tcOffset: 0 };
+      return { ...base, name, values: [] };
     case 'effect':
-      return { name, tempo: false, speedHz: 0.5, rows: [] };
+      return { ...base, name, rows: [] };
     case 'interface':
-      return { name, enabled: false, protocol: 'artnet', host: '2.255.255.255', port: 6454, net: 0, subnet: 0, artUniverse: Math.max(0, id - 1) % 16, universe: id };
+      return { ...base, name, artUniverse: Math.max(0, id - 1) % 16, universe: id };
   }
-  return { name };
+  return { ...base, name };
 }
 
 /** A cue record from a cuelist's defaults and what it stores (model.js cueContent). */
-export const newCue = (model, cl, { values, effects }, name = '') => ({ name, fadeSec: get(model, 'cuelist', cl)?.fadeSec ?? 1, delaySec: 0, autoFollowSec: 0, timeSec: 0, values, effects });
+export function newCue(model, cl, { values, effects }, name = '') {
+  const base = defaultsOf(`dmx/cue/${cl}/1`);
+  return { ...base, name, fadeSec: get(model, 'cuelist', cl)?.fadeSec ?? base.fadeSec, values, effects };
+}
 
 export { nextCueId, prevCueId };
 

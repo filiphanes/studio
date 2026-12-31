@@ -450,15 +450,7 @@
             "screen",
             "person"
           ],
-          "default": "box",
-          "x-ui": {
-            "labels": {
-              "box": "schemas.scenery.shape.box",
-              "truss": "schemas.scenery.shape.truss",
-              "screen": "schemas.scenery.shape.screen",
-              "person": "schemas.scenery.shape.person"
-            }
-          }
+          "default": "box"
         },
         "color": {
           "type": "string",

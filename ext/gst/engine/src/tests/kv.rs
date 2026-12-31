@@ -15,11 +15,24 @@ fn a_set_request_may_change_only_the_specs_and_their_runtime_records() {
     for key in ["gst/producer/a", "gst/producer/a/transport", "gst/channel/main", "gst/channel/main/layer/10", "gst/consumer/out"] {
         assert_eq!(settable(key), Ok(()), "{key}");
     }
-    for key in ["gst/producer/a/status", "gst/channel/main/status", "gst/consumer/out/status", "gst/status", "gst/rtsp/x"] {
+    for key in ["gst/producer/a/status", "gst/channel/main/status", "gst/consumer/out/status", "gst/status"] {
         assert_eq!(settable(key).map_err(|e| e.0), Err("read-only"), "{key}");
     }
     for key in ["gst/producer", "lyrics/index/x", "gst/producer/a b", "gst/producer/*", "gst//a"] {
         assert_eq!(settable(key).map_err(|e| e.0), Err("invalid"), "{key}");
+    }
+    for key in ["gst/producr/a", "gst/rtsp/x", "gst/producer/a/pipelin", "gst/consumer/out/volume", "gst/channel/main/layer", "gst/channel/main/layer/10/x"] {
+        assert_eq!(settable(key).map_err(|e| e.0), Err("invalid"), "{key}: not declared");
+    }
+}
+
+#[test]
+fn a_set_request_may_change_what_the_manifest_declares_and_nothing_else() {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../manifest.json")).unwrap();
+    for (pattern, schema) in manifest["properties"].as_object().unwrap() {
+        let key = local_key("main", &pattern.replacen('*', "main", 1)).replace('*', "x");
+        let want = if schema["readOnly"] == serde_json::json!(true) { Err("read-only") } else { Ok(()) };
+        assert_eq!(settable(&key).map_err(|e| e.0), want, "{pattern}");
     }
 }
 

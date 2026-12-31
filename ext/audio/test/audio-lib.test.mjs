@@ -20,10 +20,19 @@ import { createTap, inTempo } from '../lib/tap.js';
 import { MODELS } from '../drivers/osc-effects.js';
 import { LAYOUTS } from '../drivers/osc-layout.js';
 import { createReductions } from '../drivers/osc-reduction.js';
+import { DRIVERS } from '../drivers/index.js';
+import fs from 'node:fs';
 
 const hex = (s) => Buffer.from(s.replace(/\s/g, ''), 'hex');
 const tokensOf = (s) => parseTokens(hex(s)).tokens;
 const viewOf = (b) => new DataView(b.buffer, b.byteOffset, b.length);
+
+test('the manifest declares exactly the makes the drivers speak', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const type = manifest.properties['channel/audio/*'].properties.type;
+  assert.deepEqual(type.enum, DRIVERS.map((driver) => driver.type));
+  assert.deepEqual(Object.keys(type.gddOptions.labels), type.enum);
+});
 
 test('escape bytes, as printed on page 83', () => {
   assert.equal(stuff(0xd0, hex('d702dfaf0e02')).toString('hex'), 'dfd0d702dfaf0e02');

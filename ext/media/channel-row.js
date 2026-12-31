@@ -11,6 +11,8 @@ import { mediaElapsed, mediaEnded, mediaItemKind, mediaTitle } from '@studio/med
 import { knownDuration, probeDuration } from '@studio/media-play';
 import { MIN_TRIM, createTimeline, round1 } from '@studio/media-timeline';
 import { formatLength, formatRunningTime } from '@studio/schema-form';
+import { defaultsFor } from '@studio/schema-registry';
+import { schemaFor } from '@studio/schemas';
 import { clamp } from '@studio/util';
 
 const ECHO_MS = 2000; // how long a seek or a trim is shown before its record is back
@@ -19,13 +21,17 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 export function createChannelRow(ctx, id, { onSelect, menu }) {
   const { t } = ctx;
   const { h, iconEl, Btn, IconBtn, openMenu, inlineEdit } = ctx.ui;
+  const liveHit = schemaFor('media/main/live');
+  const liveProps = liveHit?.schema?.properties ?? {};
+  const liveDefaults = liveHit ? defaultsFor(liveHit.schema, liveHit.root) ?? {} : {};
+  const volumeProp = liveProps.volume ?? {};
   const held = followHeld(ctx);
   let live = {};
   let channel = { id, name: id };
   let seeked = null; // { value, at } until the record has it
   let trimmed = null; // { start, end, at }, the same
   let probed = null; // the file whose length was looked up
-  let lastVolume = 100; // what un-mute goes back to
+  let lastVolume = liveDefaults.volume; // what un-mute goes back to
   let volumeAt = -Infinity; // when the slider was moved last: it does not follow its own echoes
 
   const recent = (x) => !!x && performance.now() - x.at < ECHO_MS;
@@ -42,7 +48,7 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
   const elapsed = () => {
     if (!recent(seeked)) seeked = null;
     if (!seeked) return mediaElapsed(live, now(), duration());
-    return seeked.value + (runs() ? ((performance.now() - seeked.at) / 1000) * (Number(live.speed) || 1) : 0);
+    return seeked.value + (runs() ? ((performance.now() - seeked.at) / 1000) * (Number(live.speed) || liveDefaults.speed) : 0);
   };
   const runs = () => onAir() && !live.paused && !still() && !ended();
   const span = () => Math.max(duration(), Number(live.end) || 0, Number(live.start) || 0);
@@ -70,7 +76,7 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
     'volume',
     t('volume'),
     () => {
-      const volume = Number(live.volume ?? 100);
+      const volume = Number(live.volume ?? liveDefaults.volume);
       write('volume', volume > 0 ? 0 : lastVolume);
     },
     { class: 'md-mute' },
@@ -79,18 +85,18 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
     volumeAt = performance.now();
     write('volume', Number(volume.value), { fast: true });
   };
-  const volume = h('input', { class: 'md-vol', type: 'range', min: '0', max: '100', step: '5', title: t('volume'), 'aria-label': t('volume'), oninput: setVolume, onchange: setVolume });
+  const volume = h('input', { class: 'md-vol', type: 'range', min: String(volumeProp.minimum), max: String(volumeProp.maximum), step: '5', title: t('volume'), 'aria-label': t('volume'), oninput: setVolume, onchange: setVolume });
   const speed = Btn({ size: 'xs', label: '1×', title: t('speed'), class: 'md-speed', onclick: (e) => openMenu(speed, speeds(), { fromKeyboard: e.detail === 0 }) });
   speed.setAttribute('aria-haspopup', 'menu');
   const speeds = () => {
-    const rate = Number(live.speed ?? 1);
+    const rate = Number(live.speed ?? liveDefaults.speed);
     return [...new Set([...SPEEDS, rate])] // a cue may have set one of its own
       .sort((a, b) => a - b)
       .map((v) => ({ label: `${v}×`, active: v === rate, onClick: () => write('speed', v, { fast: true }) }));
   };
   // Picture and sound of a video, each on or off. One of them is always on: switching the last one off switches the other on.
   const plays = () => ({ video: live.stream !== 'audio', audio: live.stream !== 'video' });
-  const toggle = (part, other) => () => write('stream', !plays()[part] ? 'audio_video' : other);
+  const toggle = (part, other) => () => write('stream', !plays()[part] ? liveDefaults.stream : other);
   const picture = button('monitor', t('stream.picture'), toggle('video', 'audio'), { class: 'md-picture' });
   const sound = button('music', t('stream.sound'), toggle('audio', 'video'), { class: 'md-sound' });
   const more = button('more', t('channel.menu'), (e) => openMenu(more, menu(), { fromKeyboard: e.detail === 0 }), { class: 'md-more' });
@@ -195,16 +201,16 @@ export function createChannelRow(ctx, id, { onSelect, menu }) {
       }
       loop.classList.toggle('is-active', !!live.loop);
       loop.setAttribute('aria-pressed', String(!!live.loop));
-      const level = clamp(Number(live.volume ?? 100), 0, 100);
+      const level = clamp(Number(live.volume ?? liveDefaults.volume), volumeProp.minimum, volumeProp.maximum);
       if (level > 0) lastVolume = level;
       setIcon(mute, level > 0 ? 'volume' : 'volumeOff');
       mute.classList.toggle('is-active', level <= 0);
       mute.setAttribute('aria-pressed', String(level <= 0));
       if (performance.now() - volumeAt > 500) volume.value = String(level);
-      const rate = Number(live.speed ?? 1);
+      const rate = Number(live.speed ?? liveDefaults.speed);
       speed.textContent = `${rate}×`;
       setLabel(speed, `${t('speed')}: ${rate}×`);
-      speed.classList.toggle('is-active', rate !== 1);
+      speed.classList.toggle('is-active', rate !== liveDefaults.speed);
       draw();
     },
   };

@@ -23,7 +23,7 @@ export async function activate(ctx) {
   const files = ctx.files.in('dmx');
 
   async function manifest() {
-    const rec = await ctx.kv.fetch('catalog/dmx').catch(() => null);
+    const rec = await ctx.kv.fetch('catalog/dmx');
     if (!rec?.manifest?.properties) throw fail('failed', 'DMX Lighting is not in the catalog');
     return rec.manifest;
   }

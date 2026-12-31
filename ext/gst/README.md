@@ -83,16 +83,18 @@ Two machines run two engines under two names: each machine's launch list names i
 engine when it changes). An engine holds its name with the liveliness token `lead/gst/<node>/<rank>/<zid>` (`STUDIO_RANK`,
 its agent's rank, 100 when unset): one that finds the name held stays inert until it is stopped, also when the
 first one goes (why: docs/MESH.md "Controller leadership"), and of two that start together, the lower rank, then the lower
-zid, runs.
+zid, runs. Every engine waits 0.3 s before it takes a free name, to see one that starts at the same moment (docs/MESH.md
+"Several instances").
 
 `gst/status` says what a node can do: its capabilities, platform, GPU, clock, and `httpUrl`, its agent's address on this
 machine (`STUDIO_HTTP_URL`), which a controller resolves relative page URLs against. `gst/devices` lists its capture
 devices.
-The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all four namespaces is
-in the engine.
+The service token `svc/gst/<session zid>` (its ready signal) is declared once the initial replay of all five namespaces is
+in the engine. A replay that fails is read again until it is complete (docs/MESH.md "KV": a failed read is not an empty one).
 
-The engine writes its keys again when an agent's storage comes back (`kv::follow_hub`): every key it holds, the specs it only
-read at start included, and it deletes the stored keys of its node that it no longer holds.
+The engine writes its keys again when an agent comes up that was not there before (`kv::follow_hub`), as its storage may lack
+them: every key it holds, the specs it only read at start included, and it deletes the stored keys of its node that it no longer
+holds.
 
 ## Writes
 
@@ -103,9 +105,9 @@ too).
 - **Parameters:** `startAt` (show ms, at most 60 s ahead: the request is held until then), `delete`, `merge` (a merge patch
   of the value it holds), `create`, `check` (validated, nothing is written or built), `lead` and `settle`. Any other is
   refused (`unsupported`).
-- **Refused:** `invalid` for a bad key or JSON, or a spec that does not parse or validate (the checks the engine runs before
-  it builds anything: its fields, its id against its key, its `studio-file:` references); `read-only` for a status record or
-  a key outside `producer`, `channel`, `consumer`, `capture` and `sampler`; `exists` for a `create` of a key that holds a
+- **Refused:** `invalid` for bad JSON, a key that the manifest does not declare, or a spec that does not parse or validate
+  (the checks the engine runs before it builds anything: its fields, its id against its key, its `studio-file:` references);
+  `read-only` for a status record and the devices; `exists` for a `create` of a key that holds a
   value; `not-leader` for a controller that does not lead. That is fencing (`fence.rs`): while the spec's `owner` has leader
   tokens `lead/<owner>/<rank>/<zid>`, the request must carry `lead=<zid>` of the elected one, which the Node SDK adds for its
   leader.
@@ -117,7 +119,7 @@ too).
   same spec again gets a status with its revision too.
 - **Below a spec** a client may write `/transport` and `/volume` (producers) and the runtime records
   `gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master`; see [Layer runtime and tweens](#layer-runtime-and-tweens).
-  Everything else below a unit is the engine's own status and is ignored.
+  Nothing else below a unit can be written.
 
 ## Files
 
@@ -170,7 +172,7 @@ the engine's RTSP server instead of running.
 **Idle owners.** A unit whose `owner` does not run is taken to NULL (a mount is unmounted) and reports `idle`; a spec written
 meanwhile is kept and reported `idle` too. An owner is idle when every live agent that runs it says `disabled` or `stopped`
 (its `ext/<id>/<agent>` records) and no instance of it leads. A `remote` or `elsewhere` record and those of departed agents
-count for nothing, and any other status, or no record at all, runs the units. The records are replayed before the four spec
+count for nothing, and any other status, or no record at all, runs the units. The records are replayed before the five spec
 watches, so a unit of an already idle owner never starts.
 
 **Failures.** A failed unit goes to NULL and is retried after 2, 5, then every 10 s while the others run. A spec that cannot

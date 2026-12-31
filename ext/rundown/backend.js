@@ -97,7 +97,7 @@ import fs from 'node:fs/promises';
 import { fail } from '@studio/codes';
 import { renamedUrl } from '@studio/files';
 import { mediaKindOfFile } from '@studio/media-channel';
-import { DEFAULT_TRANSITION_SECONDS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
+import { CONTINUES, DEFAULT_TRANSITION_SECONDS, TRANSITIONS, parseRundown, serializeRundown, wayInto } from '@studio/rundown-format';
 import { actionOwner, addressKind, isUnchosen, isValidAddress, normalizeAction, normalizeAddress, normalizeList, opOf } from './address.js';
 import { checkCues } from './check.js';
 import { addressOfAction, cueFromDrop, cueItemsFrom, firstChannel, mediaOfCue as mediaOf, onAirOf, withTransition } from './cues.js';
@@ -299,6 +299,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     for (const { action, key, address } of actions) {
       const ahead = at - bus.now();
       const startAt = ahead > 0 ? at : undefined;
+      const when = () => (requested(key) ? { startAt } : undefined); // a document has no owner to hold it: `reached` did
       const op = action.op ?? opOf(key);
       const value = Object.hasOwn(action, 'value') ? action.value : undefined;
       try {
@@ -317,11 +318,11 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
           if (!requested(key)) await reached(at);
           if (!isStateKey(key)) await session().delete(key); // a delete sample on a stream key
           else if (key.startsWith(OWN)) await params.delete(key); // a rundown key: this extension's own write
-          else await kv.delete(key, { startAt }); // another owner's key: a request it answers
+          else await kv.delete(key, when()); // another owner's key: a request it answers
         } else if (isStateKey(key)) {
           const next = value === undefined ? null : value; // set (or a put of state)
           if (!requested(key)) await reached(at);
-          await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next, { startAt }));
+          await (key.startsWith(OWN) ? params.set(key, next) : kv.put(key, next, when()));
           // A set is for good: something that holds the key would otherwise take it along when it goes.
           if (heldValues.get(key)?.by) await kv.put(heldKey(key), { under: next }, { merge: true }).catch((err) => err.code !== 'not-found' && Promise.reject(err));
         } else {
@@ -849,18 +850,17 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
   mediaItems = cueItems;
   store.refresh(); // the lists written before the declarations were known get their media now
   // A payload's own cue fields (a playlist item's length and "at its end"), checked like the manifest declares them.
-  const TRANSITIONS = new Set(['', 'cut', 'fade', 'dip', 'slide', 'zoom']);
   const toMs = (seconds) => Math.max(0, Math.round(seconds * 1000) / 1000); // seconds, to the millisecond
   const extrasOf = (payload) => {
     const out = {};
-    if (['manual', 'follow', 'end'].includes(payload?.continue)) out.continue = payload.continue;
+    if (CONTINUES.includes(payload?.continue)) out.continue = payload.continue;
     for (const k of ['postWait', 'transitionDuration', 'fadeIn', 'fadeOut']) {
       const n = Number(payload?.[k]);
       if (Number.isFinite(n) && payload[k] !== '' && payload[k] != null) out[k] = toMs(n);
     }
     const duration = Number(payload?.duration);
     if (duration > 0) out.duration = Math.round(duration * 1000) / 1000;
-    if (typeof payload?.transition === 'string' && TRANSITIONS.has(payload.transition) && payload.transition) out.transition = payload.transition;
+    if (typeof payload?.transition === 'string' && payload.transition && TRANSITIONS.includes(payload.transition)) out.transition = payload.transition;
     if (isPlannedTime(payload?.plannedTime)) out.plannedTime = payload.plannedTime;
     if (payload?.enabled === false) out.enabled = false;
     return out;
@@ -938,7 +938,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
       }
       const rec = { id, name: title, items: list };
       if (typeof loop === 'boolean') rec.loop = loop;
-      if (typeof transition === 'string' && TRANSITIONS.has(transition) && transition) rec.transition = transition;
+      if (typeof transition === 'string' && transition && TRANSITIONS.includes(transition)) rec.transition = transition;
       const transitionSeconds = Number(transitionDuration);
       if (Number.isFinite(transitionSeconds) && transitionDuration !== '' && transitionDuration != null) rec.transitionDuration = toMs(transitionSeconds);
       const back = params.get('rundown/active') ?? '';
@@ -1282,7 +1282,7 @@ export async function activate({ bus, session, kv, config, log, warn, commands, 
     for (const { list: id, group: groupId, cue: cueId } of playing) {
       const list = readList(id);
       const [group, cue] = [groupId, cueId].map((x) => list?.items.find((item) => item.id === x));
-      const shown = group && cue ? await shownBy(list, group, cue, items) : null;
+      const shown = group && cue ? await shownBy(list, group, cue, items).catch((err) => void warn(`what ${id}/${groupId} shows: ${err.message}`)) : null;
       const isIts = (rec) => rec.list === id && rec.cue === cueId;
       if (shown) record = [...record.filter((rec) => !isIts(rec)), { ...shown, ...record.find(isIts), on: shown.on }];
     }

@@ -10,7 +10,7 @@
  *
  * Groups are one level deep. A list's items are flat, each group followed by its subcues (store.js `arrange`).
  */
-export const GROUP_MODES = ['step', 'playlist', 'together'];
+import { GROUP_MODES } from '@studio/rundown-format';
 /** How long a subcue of a playlist lasts when neither it nor its group says (seconds). */
 export const DEFAULT_HOLD = 5;
 

@@ -2,7 +2,7 @@
 // detection, the words and names they give, and writing an edited song back in its format.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detectFormat, isPlain, readSong, toSections, toText } from '../format.js';
+import { SONG_DATABASE_RE, SONG_EXTENSIONS, SONG_FILE_RE, SONG_LIBRARY_EXTENSIONS, SONG_LIBRARY_RE, detectFormat, isPlain, readSong, toSections, toText } from '../format.js';
 import { emptySong, retitleSong, rewriteSong } from '../write.js';
 
 const verses = (raw, filename) => toSections(readSong(raw, { filename }));
@@ -34,6 +34,14 @@ test('formats are detected by content and extension', () => {
   assert.equal(detectFormat('a.md', '# x\n<br>y'), 'markdown');
   assert.equal(detectFormat('a.txt', '<h2>Chorus</h2>\n<p>sing</p>'), 'text');
   assert.equal(detectFormat('a.json', '{"presentation":{"groups":[]}}'), 'propresenter');
+});
+
+test('the song file and song library extension tables drive their regexes', () => {
+  for (const ext of SONG_EXTENSIONS) assert.ok(SONG_FILE_RE.test(`a.${ext.toUpperCase()}`), ext);
+  for (const ext of SONG_LIBRARY_EXTENSIONS) assert.ok(SONG_LIBRARY_RE.test(`a.${ext}`), ext);
+  for (const ext of ['db', 'sps', 'sqlite']) assert.ok(SONG_DATABASE_RE.test(`a.${ext}`), ext);
+  for (const name of ['a.mp4', 'a.txt.bak', 'noext']) assert.equal(SONG_FILE_RE.test(name), false, name);
+  assert.equal(new Set(SONG_LIBRARY_EXTENSIONS).size, SONG_LIBRARY_EXTENSIONS.length);
 });
 
 test('ChordPro: directives name sections, chords stay in the body and are not shown', () => {

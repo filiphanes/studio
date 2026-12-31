@@ -205,42 +205,50 @@
             "string",
             "null"
           ],
+          "default": null,
           "titleKey": "schemas.file",
           "x-ui": {
             "link": true
           }
         },
         "title": {
-          "type": "string"
+          "type": "string",
+          "default": ""
         },
         "itemKind": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "blank": {
           "type": "boolean",
+          "default": false,
           "titleKey": "schemas.blank"
         },
         "paused": {
           "type": "boolean",
+          "default": false,
           "titleKey": "schemas.paused"
         },
         "position": {
           "type": "number",
           "minimum": 0,
+          "default": 0,
           "titleKey": "schemas.position",
           "x-ui": {
             "link": true
           }
         },
         "startedAt": {
-          "type": "number"
+          "type": "number",
+          "default": 0
         },
         "start": {
           "type": "number",
           "minimum": 0,
+          "default": 0,
           "titleKey": "schemas.in",
           "x-ui": {
             "link": true
@@ -249,6 +257,7 @@
         "end": {
           "type": "number",
           "minimum": 0,
+          "default": 0,
           "titleKey": "schemas.out",
           "x-ui": {
             "link": true
@@ -256,6 +265,7 @@
         },
         "loop": {
           "type": "boolean",
+          "default": false,
           "titleKey": "schemas.loop",
           "x-ui": {
             "link": true
@@ -268,6 +278,7 @@
             "video",
             "audio"
           ],
+          "default": "audio_video",
           "titleKey": "schemas.stream",
           "x-ui": {
             "labels": {
@@ -281,6 +292,7 @@
           "type": "number",
           "minimum": 0,
           "maximum": 100,
+          "default": 100,
           "titleKey": "schemas.volume",
           "x-ui": {
             "link": true
@@ -290,6 +302,7 @@
           "type": "number",
           "minimum": 0.25,
           "maximum": 4,
+          "default": 1,
           "titleKey": "schemas.speed",
           "x-ui": {
             "link": true
@@ -298,10 +311,12 @@
         "duration": {
           "type": "number",
           "minimum": 0,
+          "default": 0,
           "titleKey": "schemas.duration"
         },
         "transition": {
-          "$ref": "#/$defs/transition"
+          "$ref": "#/$defs/transition",
+          "default": null
         },
         "visible": {
           "type": "boolean"

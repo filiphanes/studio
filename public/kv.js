@@ -17,9 +17,12 @@
  *   kv.put(key, value, { merge, create, settle, startAt }) → { ok, revision, value }   kv.delete(key, { startAt }) → { ok }
  *   kv.put(key, value, { latest: true })    for a parameter that changes fast (a fader drag): the latest wins, with one write
  *                                           per key in flight, and only the newest waiting value follows
+ *   kv.edit(key, change) → { ok, revision, value }   part of a document: a merge patch, or a function from its value to the new one
  *   kv.fetch(key) → value   kv.fetchEntry(key) → { value, revision }   kv.keys(pattern) → [key]
  *   kv.fetchAll(pattern) → Map key → value   read from the hub (fetchAll: one query for every match)
  *   kv.fetchEntries(pattern) → Map key → { value, revision }
+ *                                           a read that fails (`timeout`: the hub did not answer) rejects: undefined, or an
+ *                                           empty Map, says that there is nothing
  *   kv.get(key) / kv.entry(key) / kv.entries(pattern)   from the watch cache; kv.watched(key): whether it follows that key now
  *   kv.store(key, value | undefined, { at }) → { ok, revision }   the owner's own write (below), undefined deletes;
  *                                           `at`: the show-clock ms to stamp instead of now
@@ -33,8 +36,9 @@
  *   which the owner validates, applies and writes before it answers { ok, value, revision }: the value as applied
  *   (merged, coerced, clamped). A refusal rejects with its code (codes.js: invalid, read-only, exists, …; offline when
  *   no owner is online, timeout). The owner itself (sdk/node/values.js) writes with `store`.
- * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly; the latest write wins, and
- *   `merge` and `create` do not apply.
+ * - A document (layout/, keymap/, config/, timer/, palette/, ext/) is put directly, whole, and the latest write wins. Nobody
+ *   is there to do what `merge`, `create`, `settle` or `startAt` ask for, so a put or a delete with one is refused
+ *   (`unsupported`). `edit` changes part of one: it reads the document, changes it and puts it.
  *
  * kv.observer is the undo history of a page (undo.js): it is given every put and delete, to look at what is there before it
  * is sent. A write with `undo: false` is no edit of the operator's; `along` names the other keys an owner
@@ -47,7 +51,8 @@
  * a write made in response to a value is always newer than that value.
  *
  * A watch is a subscriber on the pattern plus a get from the storage, merged by timestamp: one per pattern per
- * client, shared by every watcher of that pattern. After a reconnect it reads the storage again and reports keys
+ * client, shared by every watcher of that pattern. A get that fails is made again, and until one succeeds nothing is reported
+ * and the watch is not ready. After a reconnect it reads the storage again and reports keys
  * deleted meanwhile. A key missing from a hub it has just met (a restarted one, or another machine's) is not a
  * deleted one: what is not saved (a status, a meter) is back once its owner has written it again. It keeps its value
  * for ABSENT_GRACE, and only then, if it is still missing, is reported deleted.
@@ -55,11 +60,21 @@
 import { ConsolidationMode, SampleKind, Timestamp, ZenohId } from './zenoh.js';
 import { decode, decodeSample, encodeJSON, encodePayload, JSON_ENCODING } from './payload.js';
 import { qos } from './qos.js';
-import { chunks, isStateKey, isValidKey, matchKey, ownerOf, setKey } from './keyexpr.js';
+import { fail } from './codes.js';
+import { chunks, isStateKey, isValidKey, isValidKvKey, matchKey, ownerOf, setKey } from './keyexpr.js';
 import { newerRevision } from './revision.js';
+import { replyError } from './services.js';
+import { isObj, mergePatch } from './util.js';
 
 /** How long after meeting a hub a key it does not have keeps its value (every owner reconnects and rewrites sooner). */
 const ABSENT_GRACE = 10_000;
+/** A read has failed when nothing has come for this long (ms). In all it may take longer: a big domain over a slow link. */
+const READ_SILENCE = 5000;
+const READ_MAX = 60_000;
+/** For this long a storage that is read may not have what this client has just written (ms). */
+const ECHO = 1000;
+/** The options that need an owner to carry them out. */
+const OWNER_OPTIONS = ['merge', 'create', 'settle', 'startAt'];
 
 const revisionOf = (ts) => (ts ? ts.getNtp64().toString() : '');
 const NTP_FRAC = 2 ** 32;
@@ -86,6 +101,19 @@ const updatedOf = (ts) => (ts ? ts.getMsSinceUnixEpoch() : Date.now());
 function checkPattern(pattern) {
   const root = chunks(pattern)[0];
   if (!isValidKey(pattern, true) || root.includes('*') || !isStateKey(pattern)) throw new TypeError(`invalid watch pattern "${pattern}"`);
+}
+
+/** Refuses a key that is no state or that the hub does not keep. A `delete` takes any state key: what should not be there can go. */
+function checkKey(key, deletes = false) {
+  const state = isValidKey(key) && isStateKey(key);
+  if (!state || !(deletes || isValidKvKey(key))) throw fail('invalid', `invalid KV key "${key}"${state ? ': a chunk has only letters, digits and - _ = .' : ''}`);
+}
+
+/** Refuses the options that a change cannot have: a document has no owner to carry them out, and `latest` sends the value alone. */
+function checkOptions(key, opts) {
+  const document = ownerOf(key) == null;
+  const option = (document || opts?.latest) && OWNER_OPTIONS.find((name) => opts?.[name] != null && opts[name] !== false);
+  if (option) throw fail('unsupported', document ? `"${key}" is a document and takes no "${option}": kv.edit changes part of one` : `"${key}": "latest" takes no "${option}"`);
 }
 
 /** The values under `pattern` as a Map that follows the KV (`kv.map` above), over one `watch(pattern, fn)`. */
@@ -132,6 +160,8 @@ export class Kv {
     this._session = null;
     this._hub = null; // the hub process last attached to (its router's zid)
     this._latest = new Map(); // key → { value, dirty, promise }: latest-wins writes in flight
+    this._edits = new Map(); // document → its last edit in flight, which the next one waits for
+    this._documents = new Map(); // document → { data, encoding, revision, at }: this client's last write of it (no data: deleted)
     this._writes = new Set(); // every put and delete in flight (settled() waits for them)
     this.observer = null; // (key, value | undefined, opts, send) → send(), its promise
   }
@@ -180,10 +210,6 @@ export class Kv {
     return this._session;
   }
 
-  _checkKey(key) {
-    if (!isValidKey(key) || !isStateKey(key)) throw new TypeError(`invalid KV key "${key}"`);
-  }
-
   /**
    * Resolves once every write started before the call is stored (or failed). A reply sent after it cannot
    * overtake the writes that produced it: a put waits for its timestamp first, so a request's reply would.
@@ -228,14 +254,45 @@ export class Kv {
   }
 
   /**
-   * Change a key: a set/<key> request to its owner, or a direct put of a document. Owned keys only: `merge` sends
-   * only the fields to change, `create` fails with `exists` when the key is there, `settle`: see `_set`. `latest`: while a
-   * put of this key is in flight, newer values replace each other and only the last is written.
+   * Change a key: a set/<key> request to its owner, or a direct put of a document. Owned keys only (a document is refused with
+   * one of them, not replaced): `merge` sends only the fields to change, `create` fails with `exists` when the key is there,
+   * `settle` and `startAt`: see `_set`. `latest`: while a put of this key is in flight, newer values replace each other and only
+   * the last is written; it goes with none of the others.
    */
-  put(key, value, opts) {
-    if (value === undefined) return Promise.reject(new TypeError(`KV value for "${key}" must not be undefined`));
+  async put(key, value, opts) {
+    if (value === undefined) throw new TypeError(`KV value for "${key}" must not be undefined`);
+    checkKey(key);
+    checkOptions(key, opts);
     if (opts?.latest) return this._putLatest(key, value);
     return this._observed(key, value, opts, () => this._track(ownerOf(key) == null ? this._write(key, value) : this._set(key, value, opts)));
+  }
+
+  /**
+   * Change part of a document: `change` is a merge patch (RFC 7386: a null field goes), or a function that gets the value
+   * (undefined when there is none) and returns the new one. The value is the hub's, not the one a watch has shown, and when it
+   * cannot be read nothing is written. This client's edits of one document follow each other, each on what the last one wrote.
+   * There is no compare-and-set: another client's in the same instant can still cross.
+   */
+  async edit(key, change, opts) {
+    checkKey(key);
+    if (ownerOf(key) != null) throw fail('unsupported', `"${key}" is no document: its owner merges (a put with "merge")`);
+    if (typeof change !== 'function' && !isObj(change)) throw fail('invalid', `"${key}": an edit is an object or a function`);
+    const turn = (this._edits.get(key) ?? Promise.resolve()).then(async () => {
+      const now = await this._documentNow(key);
+      const value = typeof change === 'function' ? await change(now) : mergePatch(now, change);
+      return { ...(await this.put(key, value, opts)), value };
+    });
+    const done = turn.then(() => {}, () => {}).then(() => this._edits.get(key) === done && this._edits.delete(key));
+    this._edits.set(key, done);
+    return this._track(turn);
+  }
+
+  /** What a document has now: the storage's, or this client's own write while the storage does not have that yet. */
+  async _documentNow(key) {
+    const stored = await this.fetchEntry(key);
+    const mine = this._documents.get(key);
+    if (!mine || performance.now() - mine.at > ECHO || !newerRevision(mine.revision, stored?.revision)) return stored?.value;
+    return mine.data && decode(mine.data, mine.encoding);
   }
 
   _observed(key, value, opts, send) {
@@ -267,7 +324,9 @@ export class Kv {
   }
 
   /** Remove a key: a set/<key>?delete request to its owner, or a direct delete of a document. */
-  delete(key, opts) {
+  async delete(key, opts) {
+    checkKey(key, true);
+    checkOptions(key, opts);
     return this._observed(key, undefined, opts, () => this._track(ownerOf(key) == null ? this._remove(key) : this._set(key, undefined, opts)));
   }
 
@@ -280,7 +339,7 @@ export class Kv {
   }
 
   async _write(key, value, opts) {
-    this._checkKey(key);
+    checkKey(key);
     const session = await this._online();
     const timestamp = this._timestamp(opts);
     const q = qos('state');
@@ -293,7 +352,13 @@ export class Kv {
       undo();
       throw err;
     }
-    return { ok: true, revision: revisionOf(timestamp) };
+    return this._written(key, timestamp, { data, encoding });
+  }
+
+  _written(key, timestamp, sent) {
+    const revision = revisionOf(timestamp);
+    if (ownerOf(key) == null) this._documents.set(key, { ...sent, revision, at: performance.now() });
+    return { ok: true, revision };
   }
 
   /**
@@ -315,12 +380,12 @@ export class Kv {
   }
 
   async _remove(key, opts) {
-    this._checkKey(key);
+    checkKey(key, true);
     const session = await this._online();
     const q = qos('state');
     const timestamp = this._timestamp(opts);
     await session.delete(this.wire(key), { timestamp, congestionControl: q.congestionControl, priority: q.priority });
-    return { ok: true, revision: revisionOf(timestamp) };
+    return this._written(key, timestamp);
   }
 
   /**
@@ -330,7 +395,6 @@ export class Kv {
    * that instant, and the reply comes then.
    */
   async _set(key, value, { merge, create, settle, startAt } = {}) {
-    this._checkKey(key);
     await this._whenOnline(); // like a direct write: wait out a reconnect instead of failing "bus offline"
     const params = [];
     if (value === undefined) params.push('delete');
@@ -345,30 +409,50 @@ export class Kv {
     return { ok: true, ...(res && typeof res === 'object' ? res : {}) };
   }
 
-  /** Every stored sample matching a pattern: [{ key, sample }]. */
-  async _read(pattern, timeout = 5000) {
+  /**
+   * Every stored sample matching a pattern: [{ key, sample }]. Rejects unless all of the answer came, also when a part did: what
+   * is left out looks like what is not there, and the caller may write that over it.
+   */
+  async _read(pattern) {
     checkPattern(pattern);
     const session = await this._online();
+    const timedOut = () => fail('timeout', `reading "${pattern}" timed out`);
     const out = [];
-    await new Promise((resolve, reject) => {
-      session
-        .get(this.wire(pattern), {
-          consolidation: ConsolidationMode.NONE,
-          timeout,
-          handler: [
-            (reply) => {
-              const r = reply.result();
-              if (typeof r.keyexpr !== 'function') return;
-              this._observe(r.timestamp());
-              if (r.kind() !== SampleKind.PUT) return;
-              const key = this.keyOf(r.keyexpr().toString());
-              if (key != null) out.push({ key, sample: r });
-            },
-            resolve,
-          ],
-        })
-        .catch(reject);
-    });
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        let heard = performance.now();
+        const listen = () => {
+          const left = heard + READ_SILENCE - performance.now();
+          if (left > 0) timer = setTimeout(listen, left);
+          else reject(timedOut());
+        };
+        listen();
+        session
+          .get(this.wire(pattern), {
+            consolidation: ConsolidationMode.NONE,
+            timeout: READ_MAX,
+            handler: [
+              (reply) => {
+                heard = performance.now();
+                const r = reply.result();
+                if (typeof r.keyexpr !== 'function') {
+                  const err = replyError(r);
+                  return reject(/^timeout$/i.test(err.message) ? timedOut() : err);
+                }
+                this._observe(r.timestamp());
+                if (r.kind() !== SampleKind.PUT) return;
+                const key = this.keyOf(r.keyexpr().toString());
+                if (key != null) out.push({ key, sample: r });
+              },
+              resolve,
+            ],
+          })
+          .catch(reject);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     return out;
   }
 

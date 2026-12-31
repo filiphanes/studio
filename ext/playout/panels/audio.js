@@ -15,7 +15,9 @@
  */
 export const icon = 'volume'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, meteredLayers, parseMeterFrame, neutralMasterProcessor } from '../audio.js';
+import { DB_FLOOR, dbToFader, faderToDb, formatDb, METER_FLOOR_DB, meteredLayers, parseMeterFrame } from '../audio.js';
+import { defaultsFor } from '@studio/schema-registry';
+import { schemaFor } from '@studio/schemas';
 import { playoutSelection } from '../selection.js';
 import { followHeld } from '@studio/held';
 import { isObj, clamp } from '@studio/util';
@@ -122,9 +124,13 @@ export function mount(container, ctx) {
   const writeProcessor = (patch) => {
     // A channel switch subscribes to the record and replays it, but a toggle click can race that replay. When
     // the cache has no record yet, read it from the KV so a merge never drops the channel's preset/gain.
-    const merge = (base) => write(processorKey(), { ...(isObj(base) ? base : neutralMasterProcessor()), ...patch });
+    const defaults = () => {
+      const hit = schemaFor(processorKey());
+      return hit ? defaultsFor(hit.schema, hit.root) ?? {} : {};
+    };
+    const merge = (base) => write(processorKey(), { ...(isObj(base) ? base : defaults()), ...patch });
     const base = ctx.kv.get(processorKey());
-    return isObj(base) ? merge(base) : ctx.kv.fetch(processorKey()).catch(() => null).then(merge);
+    return isObj(base) ? merge(base) : ctx.kv.fetch(processorKey()).then(merge, () => ctx.toast(t('audio.writeError'), 'error'));
   };
 
   /** A mute button: `keyOf()` is the key it shows and turns. It is the sound's alone, so it selects nothing. */

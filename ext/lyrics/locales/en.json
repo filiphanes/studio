@@ -36,7 +36,7 @@
   "songs.load": "Load the song",
   "songs.loadAndGo": "Load and go live",
   "songs.uploadBtn": "Upload songs",
-  "songs.uploadType": "a song is a text, ChordPro, OpenLyrics, OpenSong, ProPresenter, SongBeamer, EasySlides, Quelea, VideoPsalm, VerseVIEW, MediaShout or song library (.db, .sps, .sqlite, .qsp, .vpc) file",
+  "songs.uploadType": "a song is a text, ChordPro, OpenLyrics, OpenSong, ProPresenter, SongBeamer, EasySlides, Quelea, VideoPsalm, VerseVIEW, MediaShout or song library ({extensions}) file",
   "songs.uploadFailed": "{name}: {error}",
   "songs.uploadedOne": "“{title}” uploaded to {folder}",
   "songs.uploaded": "{n} songs uploaded to {folder}",

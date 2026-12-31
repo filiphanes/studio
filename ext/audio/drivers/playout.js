@@ -9,7 +9,9 @@
  */
 import { fail } from '@studio/codes';
 import { newerRevision } from '@studio/revision';
-import { LEVEL, MAKES, OFF_DB } from '../lib/model.js';
+import { LEVEL, OFF_DB } from '../lib/model.js';
+
+const MODEL = 'Playout';
 
 const TOKENS = 'svc/playout/*'; // alive while its backend runs
 const MIXES = 'channel/playout/';
@@ -135,7 +137,6 @@ function followBackend(bus, onGone) {
 
 export default {
   type: 'playout',
-  label: MAKES.playout,
   target: (address) => (/^\s*([A-Za-z0-9][\w-]{0,63})\s*$/.exec(address ?? '') ? { host: address.trim() } : null),
 
   async nearby({ bus, kv }) {
@@ -143,7 +144,7 @@ export default {
     try {
       if (!(await backend.ready)) return [];
       const mixes = [...(await kv.fetchAll(`${MIXES}*`))].map(([key, mix]) => ({ address: key.slice(MIXES.length), ...mix }));
-      return mixes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(({ address, name }) => ({ type: 'playout', name: name ?? address, model: MAKES.playout, firmware: '', serial: '', address }));
+      return mixes.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(({ address, name }) => ({ type: 'playout', name: name ?? address, model: MODEL, firmware: '', serial: '', address }));
     } finally {
       backend.off();
     }
@@ -251,7 +252,7 @@ export default {
       get desk() {
         return desk;
       },
-      identity: { name: held.get(mixKey).value.name ?? host, model: MAKES.playout, firmware: '', serial: '' },
+      identity: { name: held.get(mixKey).value.name ?? host, model: MODEL, firmware: '', serial: '' },
       locked: false,
       close,
       sync: (params) => Promise.all(params.map(read)),

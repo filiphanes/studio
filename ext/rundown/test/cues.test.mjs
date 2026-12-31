@@ -5,6 +5,7 @@ import test from 'node:test';
 import { isUnchosen, isValidAddress } from '../address.js';
 import { checkCues } from '../check.js';
 import { clipLength, clipOf, cueFromDrop, cueItemsFrom, hintFor, isActionIncomplete, withClip } from '../cues.js';
+import { CONTINUES, GROUP_MODES, TRANSITIONS } from '@studio/rundown-format';
 
 const EXT = new URL('../../', import.meta.url);
 const entries = fs.readdirSync(EXT).flatMap((extension) => {
@@ -14,6 +15,16 @@ const entries = fs.readdirSync(EXT).flatMap((extension) => {
 });
 const items = cueItemsFrom(entries, { channelOf: () => 'program' });
 const item = (id) => items.find((x) => x.id === id);
+
+test('the cue vocabularies in the format module are the manifest enums', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const list = manifest.properties['rundown/list/*'].properties;
+  const cue = manifest.properties['rundown/list/*/cues/*'].properties;
+  assert.deepEqual(CONTINUES, cue.continue.enum);
+  assert.deepEqual(GROUP_MODES, cue.group.enum);
+  assert.deepEqual(TRANSITIONS, list.transition.enum.filter(Boolean));
+  assert.deepEqual(cue.transition.enum, list.transition.enum);
+});
 
 test('every contributed cue item becomes one, and declares each target its address names', () => {
   assert.equal(items.length, entries.length);

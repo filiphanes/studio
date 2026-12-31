@@ -156,9 +156,9 @@ test('shell: binary bytes, the hub clock, events and failing commands on a stati
   assert.ok(Math.abs(skew - bus.serverOffset) < 25, `page and node disagree on the hub clock: ${skew} vs ${bus.serverOffset}`);
 
   // Binary payloads: raw bytes cross from this client to the page as a Uint8Array.
-  await page.eval(`(async () => { const { bus } = await import('/bus-client.js'); window.__got = null; bus.subscribe('probe/bytes', (d) => (window.__got = d instanceof Uint8Array ? Array.from(d) : d)); })()`);
+  await page.eval(`(async () => { const { bus } = await import('/bus-client.js'); window.__got = null; bus.subscribe('probe/@bytes', (d) => (window.__got = d instanceof Uint8Array ? Array.from(d) : d)); })()`);
   await wait(300);
-  bus.publish('probe/bytes', new Uint8Array([0, 255, 7]));
+  bus.publish('probe/@bytes', new Uint8Array([0, 255, 7]));
   assert.deepEqual(await until(() => page.eval('window.__got'), { what: 'bytes on the page' }), [0, 255, 7]);
 
   // Events: a warn/error event from anywhere is toasted on the station.

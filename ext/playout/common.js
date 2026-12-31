@@ -91,7 +91,7 @@ export const removeAction = (title, onRemove) => ({
 // ───────────────────────── a new record ─────────────────────────
 
 /** The first of `nameOf(1)`, `nameOf(2)`, … that no record is called; the panel passes the translated label. */
-export { numberedName } from './server/records.js';
+export { numberedName } from './names.js';
 
 /** A backend request with the panel's error toast when it fails; resolves to the reply or null. */
 export const requestRecord = (ctx, key, arg, message) =>

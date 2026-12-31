@@ -10,11 +10,11 @@ import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import fsp from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { BusClient } from '@studio/bus';
 import { startHub, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { cable } from '../../../test/helpers/engines.mjs';
 import { SKIP, copyExtension } from './dmx-host-bin.mjs';
 
 const skip = SKIP ?? (process.platform === 'win32' ? 'no SIGSTOP' : undefined);
@@ -27,30 +27,6 @@ const RIG = {
   'dmx/cuelist/1': { name: 'Main', mode: 'normal', tracking: 'none', fadeSec: 0, offFadeSec: 0, tcEnabled: false, tcOffset: 0 },
   'dmx/cue/1/1': { name: 'full', fadeSec: 0, delaySec: 0, autoFollowSec: 0, timeSec: 0, values: [{ fixtureId: 1, subId: 0, channelType: 1, value: 1 }] },
 };
-
-/** A TCP link to `port` that can be cut and healed. */
-async function cable(t, port) {
-  const open = new Set();
-  let up = true;
-  const server = net.createServer((near) => {
-    if (!up) return near.destroy();
-    const far = net.connect(port, '127.0.0.1');
-    for (const [from, to] of [[near, far], [far, near]]) {
-      open.add(from);
-      from.on('error', () => {});
-      from.on('close', () => (open.delete(from), to.destroy()));
-      from.pipe(to);
-    }
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const cut = () => {
-    up = false;
-    for (const socket of open) socket.destroy();
-  };
-  t.after(() => (cut(), server.close()));
-  return { port: server.address().port, cut, heal: () => (up = true) };
-}
 
 /** Hubs `a` (rank 10, runs) and `b` (rank 20, stands by) of one show, with cue 1 on stage. */
 async function show(t, namespace) {
@@ -71,6 +47,7 @@ async function show(t, namespace) {
 
   const pids = new Set(); // the engines outlive a killed hub
   t.after(() => pids.forEach((pid) => signal(pid, 'SIGKILL')));
+  const last = new Map(); // home folder → the last hub started in it, which removes it
   const start = async (name, rank, connect, more = {}) => {
     const seed = more.home ? {} : { 'config/ext/dmx': { enabled: true } };
     const hub = await startHub({
@@ -79,7 +56,8 @@ async function show(t, namespace) {
       setup: more.home ? undefined : (home) => copyExtension(path.join(home, 'ext')),
       env: (home) => ({ STUDIO_NAMESPACE: namespace, STUDIO_WATCH_MS: '0', STUDIO_NAME: name, STUDIO_RANK: String(rank), STUDIO_EXT_DIR: path.join(home, 'ext'), ...(connect && { ZENOH_CONNECT: `tcp/127.0.0.1:${connect}` }), ...(more.zenohPort && { ZENOH_PORT: String(more.zenohPort) }) }),
     });
-    t.after(() => hub.stop());
+    last.set(hub.home, hub);
+    t.after(() => hub.stop({ keep: last.get(hub.home) !== hub }));
     const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}` }).connect();
     t.after(() => bus.close());
     await until(() => bus.status === 'online', { what: 'bus', timeout: 30_000 });

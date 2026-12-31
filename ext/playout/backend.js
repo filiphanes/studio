@@ -27,7 +27,7 @@ import { matchKey } from '@studio/keyexpr';
 import { isReadOnly } from '@studio/schema-registry';
 import { handle } from '@studio/node/ext-http';
 import { filesUrlPath, resolveWithin } from '@studio/node/files';
-import { mediaCarries, mediaElapsed, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
+import { mediaCarries, mediaElapsed, mediaKindOfFile, mediaLimit, mediaRate } from '@studio/media-channel';
 import { clone, hubNow, isId } from '@studio/util';
 import { liveAgents, liveRecords } from '@studio/agent-records';
 import { ease } from './easing.js';
@@ -55,6 +55,8 @@ const execFileAsync = promisify(execFile);
 const finite = (v) => (Number.isFinite(v) ? v : undefined);
 /** How long the first derive waits for a running engine's `gst/status`. */
 const ENGINE_STATUS_WAIT_MS = 5000;
+/** How long after a sync that could not read the engine's keys the next one comes. */
+const SYNC_AGAIN_MS = 2000;
 const layerPrefix = (c, n) => `playout/${c}/layer/${n}/`;
 const machineKey = (c, n) => `${c}.${n}`;
 const splitMachineKey = (key) => {
@@ -86,7 +88,7 @@ export async function activate(ctx) {
   const { params, bus, config, log, warn } = ctx;
   // The engine node this backend drives (node.js): its keys are `gst/<node>/…`; here they are node-relative `gst/…`,
   // mapped at this edge. Read once: a changed `config/playout/node` takes effect when the backend restarts.
-  const node = nodeOf(await Promise.resolve(ctx.kv.fetch(CONFIG_KEY)).catch(() => null));
+  const node = nodeOf(await ctx.kv.fetch(CONFIG_KEY));
   const kv = nodeKv(ctx.kv, node);
   const events = ctx.events;
   const now = () => hubNow(bus);
@@ -415,8 +417,7 @@ export async function activate(ctx) {
       const limit = mediaLimit(live);
       if (!(limit > 0)) continue;
       const remaining = Math.max(0, limit - mediaElapsed(live, now()));
-      const speed = Math.min(4, Math.max(0.25, Number(live.speed) || 1));
-      const at = now() + (remaining * 1000) / speed + 100; // a small margin so the derive sees the end
+      const at = now() + (remaining * 1000) / mediaRate(live) + 100; // a small margin so the derive sees the end
       soonest = Math.min(soonest, at);
     }
     if (!Number.isFinite(soonest)) return;
@@ -621,7 +622,11 @@ export async function activate(ctx) {
         mixers.set(k, machines.get(k).mixer);
       }
     }
-    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio, samplers: samplers.running() });
+    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio, samplers: samplers.running() }).catch((err) => {
+      // The hub did not say what it holds. Nothing else would ask again before the next change, and the engine waits for this one.
+      if (err.code !== 'offline') setTimeout(scheduleSync, SYNC_AGAIN_MS).unref?.();
+      throw err;
+    });
     reportProblems(res.problems);
     for (const f of res.failed) warn(`playout: ${f.op} ${f.key} failed: ${f.error}`);
     for (const ev of res.events) bus.publish(ev.key, ev.payload);
@@ -1004,14 +1009,14 @@ export async function activate(ctx) {
       let mediaChannelRecord = null;
       if (kind === 'media') {
         if (!channel) throw fail('not-found', 'a media input needs a media channel');
-        mediaChannelRecord = snapshotValue(`channel/media/${channel}`) ?? (await kv.fetch(`channel/media/${channel}`).catch(() => null));
+        mediaChannelRecord = snapshotValue(`channel/media/${channel}`) ?? (await kv.fetch(`channel/media/${channel}`));
         if (!isObj(mediaChannelRecord)) throw fail('not-found', `no media channel "${channel}"`);
       }
       let pageChannel = null;
       if (kind === 'page') {
         if (!isObj(arg.output) || typeof arg.output.url !== 'string' || !arg.output.url) throw fail('invalid', 'a page input needs an output URL');
         if (typeof arg.output.extension === 'string' && typeof arg.output.channel === 'string' && arg.output.channel) {
-          pageChannel = await kv.fetch(`channel/${arg.output.extension}/${arg.output.channel}`).catch(() => null);
+          pageChannel = await kv.fetch(`channel/${arg.output.extension}/${arg.output.channel}`);
         }
       }
       const made = createInput({
@@ -1433,8 +1438,8 @@ export async function activate(ctx) {
         let order = Infinity;
         for (const [id, record] of channels) {
           if (String(record?.name ?? '').toLowerCase() !== wanted) continue;
-          const order = Number(record?.order);
-          const at = Number.isFinite(order) ? order : Infinity;
+          const own = Number(record?.order);
+          const at = Number.isFinite(own) ? own : Infinity;
           if (match === null || at < order) {
             match = id;
             order = at;
@@ -1457,7 +1462,7 @@ export async function activate(ctx) {
     log: (message) => log(message),
   });
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.
-  await whep.sweep(await kv.keys('gst/consumer/**')).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
+  await kv.keys('gst/consumer/**').then((keys) => whep.sweep(keys)).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
 
   const stopHttp =
     typeof bus.serve === 'function'

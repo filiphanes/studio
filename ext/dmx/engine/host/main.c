@@ -225,10 +225,53 @@ static void on_signal(int sig) { (void)sig; H.stop = 1; }
 
 static const char *const OWN[] = { "dmx/", "held/dmx/" };    /* the keys this process alone writes */
 
-/* Adds what the hub's storages hold under `prefix` to *out: "<revision> <key>\n" for each, or with `values`
-   "<revision> <key>\0<value>\0". Read off the output thread. 0: no storage answered, which one that holds nothing there does not either. */
-static int stored_under(const char *prefix, int values, char **out, size_t *len, size_t *cap)
+/* One read of the storages. zenoh-pico's own thread brings the replies, and may still do so when the reader has left:
+   it never waits for the reader, and whoever comes last frees this. */
+typedef struct {
+    const char *prefix;
+    void (*take)(const char *key, uint64_t rev, const z_loaned_bytes_t *value, void *arg);
+    void *arg;
+    int failed, over, left;     /* under g_mu */
+} read_t;
+
+static void on_stored(z_loaned_reply_t *reply, void *arg)
 {
+    read_t *r = arg;
+    z_mutex_lock(z_loan_mut(g_mu));
+    if (!z_reply_is_ok(reply)) {
+        r->failed = 1;
+    } else if (!r->left) {
+        const z_loaned_sample_t *s = z_reply_ok(reply);
+        const z_timestamp_t *ts = z_sample_timestamp(s);
+        char *full = view_str(z_sample_keyexpr(s));
+        const char *key = local_key(full);
+        if (!strncmp(key, r->prefix, strlen(r->prefix))) r->take(key, ts ? z_timestamp_ntp64_time(ts) : 0, z_sample_payload(s), r->arg);
+        free(full);
+    }
+    z_mutex_unlock(z_loan_mut(g_mu));
+}
+
+static void on_read_over(void *arg)
+{
+    read_t *r = arg;
+    z_mutex_lock(z_loan_mut(g_mu));
+    r->over = 1;
+    int left = r->left;
+    z_mutex_unlock(z_loan_mut(g_mu));
+    if (left) free(r);
+}
+
+/* Gives `take` each key that the hub's storages hold under `prefix`. Returns whether those are all: a failed read is
+   not an empty one (docs/MESH.md "KV"). A storage holds its whole domain, so one error among the replies says that keys
+   are missing. A link that is lost leaves no error, neither this engine's nor one between two hubs: the get just ends,
+   when its time is up or before. The token of the hub that was answering goes first, though (lead_t.gone). */
+static int read_stored(const char *prefix, int timeout_ms, void (*take)(const char *key, uint64_t rev, const z_loaned_bytes_t *value, void *arg), void *arg)
+{
+    lead_t v;
+    lead_view(&v);
+    if (!v.hub) return 0;
+    const unsigned gone = v.gone;
+    const int64_t until = mono_us() + (timeout_ms - 10) * 1000LL; /* zenoh-pico may end it a millisecond early */
     char sel[128], all[64];
     snprintf(all, sizeof all, "%s**", prefix);
     ns_key(sel, sizeof sel, all);
@@ -236,61 +279,73 @@ static int stored_under(const char *prefix, int values, char **out, size_t *len,
     z_view_keyexpr_from_str(&ke, sel);
     z_get_options_t opts;
     z_get_options_default(&opts);
-    opts.timeout_ms = 5000;
+    opts.timeout_ms = (uint64_t)timeout_ms;
     opts.consolidation = z_query_consolidation_none();
-    z_owned_closure_reply_t closure;
-    z_owned_fifo_handler_reply_t handler;
-    z_fifo_channel_reply_new(&closure, &handler, 256);
-    if (z_get(z_loan(H.session), z_loan(ke), "", z_move(closure), &opts) < 0) {
-        z_drop(z_move(handler));
-        return 0;
+    read_t *r = calloc(1, sizeof *r);
+    *r = (read_t){ .prefix = prefix, .take = take, .arg = arg };
+    z_owned_closure_reply_t cb;
+    z_closure_reply(&cb, on_stored, on_read_over, r);
+    int lost = z_get(z_loan(H.session), z_loan(ke), "", z_move(cb), &opts) < 0; /* and on_read_over is called */
+    for (int over = 0; !over && !lost;) {
+        z_sleep_ms(5);
+        z_mutex_lock(z_loan_mut(g_mu));
+        over = r->over;
+        z_mutex_unlock(z_loan_mut(g_mu));
+        lead_view(&v);
+        lost = H.stop || v.gone != gone;
     }
-    int answered = 0;
-    z_owned_reply_t reply;
-    while (z_recv(z_loan(handler), &reply) == Z_OK) {
-        if (z_reply_is_ok(z_loan(reply))) {
-            answered = 1;
-            char *full = view_str(z_sample_keyexpr(z_reply_ok(z_loan(reply))));
-            const char *key = local_key(full);
-            const z_timestamp_t *ts = z_sample_timestamp(z_reply_ok(z_loan(reply)));
-            if (ts && !strncmp(key, prefix, strlen(prefix))) {
-                size_t vn = 0;
-                char *value = values ? bytes_str(z_sample_payload(z_reply_ok(z_loan(reply))), &vn) : NULL;
-                while (*len + strlen(key) + vn + 26 > *cap) *out = realloc(*out, *cap *= 2);
-                *len += (size_t)sprintf(*out + *len, values ? "%llu %s" : "%llu %s\n", (unsigned long long)z_timestamp_ntp64_time(ts), key);
-                if (value) *len += (size_t)sprintf(*out + *len + 1, "%s", value) + 2;
-                free(value);
-            }
-            free(full);
-        }
-        z_drop(z_move(reply));
-    }
-    z_drop(z_move(handler));
-    return answered;
+    z_mutex_lock(z_loan_mut(g_mu));
+    int over = r->over, whole = !lost && !r->failed && mono_us() < until;
+    r->left = 1;
+    z_mutex_unlock(z_loan_mut(g_mu));
+    if (over) free(r);
+    return whole;
 }
 
-/* What the storages hold of this process's keys; NULL when none answers. */
+/* What is read off the output thread, for that thread: "<revision> <key>\n" for each key, or with the values
+   "<revision> <key>\0<value>\0". */
+typedef struct { char *text; size_t len, cap; } list_t;
+
+static void list_add(list_t *l, uint64_t rev, const char *key, const char *value, size_t vn)
+{
+    while (l->len + strlen(key) + vn + 26 > l->cap) l->text = realloc(l->text, l->cap *= 2);
+    l->len += (size_t)sprintf(l->text + l->len, value ? "%llu %s" : "%llu %s\n", (unsigned long long)rev, key);
+    if (value) l->len += (size_t)sprintf(l->text + l->len + 1, "%s", value) + 2;
+}
+static void list_key(const char *key, uint64_t rev, const z_loaned_bytes_t *value, void *arg)
+{
+    (void)value;
+    list_add(arg, rev, key, NULL, 0);
+}
+static void list_value(const char *key, uint64_t rev, const z_loaned_bytes_t *value, void *arg)
+{
+    size_t vn;
+    char *v = bytes_str(value, &vn);
+    list_add(arg, rev, key, v, vn);
+    free(v);
+}
+
+/* What the storages hold of this process's keys; NULL when the read fails. */
 static char *stored_keys(size_t *len)
 {
-    size_t cap = 4096;
-    char *out = calloc(1, cap);
-    *len = 0;
-    if (!stored_under(OWN[0], 0, &out, len, &cap)) { free(out); return NULL; } /* an engine that runs always holds some */
-    stored_under(OWN[1], 0, &out, len, &cap);
-    return out;
+    list_t l = { calloc(1, 4096), 0, 4096 };
+    int whole = read_stored(OWN[0], 5000, list_key, &l) && read_stored(OWN[1], 5000, list_key, &l);
+    *len = l.len;
+    if (whole) return l.text;
+    free(l.text);
+    return NULL;
 }
 
 /* The playbacks there are, for the main thread; `only`: there are no others. */
 static void ask_plays(int only)
 {
-    size_t cap = 1024;
+    list_t l = { calloc(1, 1024), 0, 1024 };
     ev_t *e = calloc(1, sizeof *e);
     e->type = EV_PLAYS;
-    e->del = only;
     e->due = mono_us();
-    e->payload = calloc(1, cap);
-    stored_under("playback/", 1, &e->payload, &e->len, &cap);
-    if (mono_us() - e->due > 4000000) e->del = 0; /* it timed out: some may be missing */
+    e->del = read_stored("playback/", 5000, list_value, &l) && only; /* a failed read: some may be missing */
+    e->payload = l.text;
+    e->len = l.len;
     push(e);
 }
 
@@ -313,8 +368,8 @@ static void ask_followed(void)
 
 /* Off the output thread, so a hub that is down never stalls a DMX frame: every
    second, whether to compare the keys with the storage (EV_HUB): when there is news (lead_t.news), while some were
-   missing there, and LOOK_AGAIN_US after a start or news, as storages that meet exchange what they have within Zenoh's
-   10 s interval; and whether a hub is back (after a while without one, what fields follow may have changed); every
+   missing there, and LOOK_AGAIN_US after a start, news or a failed read, as storages that meet exchange what they have
+   within Zenoh's 10 s interval; and whether a hub is back (after a while without one, what fields follow may have changed); every
    15 s, a hub clock sample. Requests time out in 500 ms, so a stop is quick. */
 static volatile int g_rivals;   /* other engines of the show, when it last knew (still_ours) */
 static volatile int g_cut;      /* the hub has closed the link (hub_watch) */
@@ -354,11 +409,17 @@ static void *hub_watch(void *arg)
                 look_at = INT64_MAX;
             }
             g_missing = 0;
-            ev_t *e = calloc(1, sizeof *e);
-            e->type = EV_HUB;
-            e->del = !fresh;
-            e->payload = stored_keys(&e->len);
-            push(e);
+            size_t len;
+            char *keys = stored_keys(&len);
+            if (!keys) look_at = mono_us() + LOOK_AGAIN_US;
+            if (keys || fresh) {
+                ev_t *e = calloc(1, sizeof *e);
+                e->type = EV_HUB;
+                e->del = !fresh;
+                e->payload = keys;
+                e->len = len;
+                push(e);
+            }
         }
         if (!H.stop && mono_us() >= clock_at) {
             hub_clock_sample(1, 500);
@@ -405,7 +466,7 @@ static void put_held(entry_t *e, void *arg)
 }
 
 /* What this process holds against what the storage holds (stored_keys): of each key the newer write stays (docs/MESH.md
-   "Newest wins"). `all`: a new hub is up, whose storage may lack anything. */
+   "Newest wins"). `all`: a new hub is up, whose storage may lack anything, and is given everything when the read failed (NULL). */
 static void compare_stored(char *lines, int all)
 {
     compare_t c = { .all = all, .any = lines && *lines };
@@ -434,36 +495,60 @@ static void compare_stored(char *lines, int all)
 }
 
 /* ── declarations ───────────────────────────────────────────────────── */
-#define MAX_DECL 16
-static z_owned_subscriber_t g_subs[MAX_DECL];
-static int g_nsubs;
-static z_owned_queryable_t g_qables[MAX_DECL];
-static int g_nqables;
 static z_owned_liveliness_token_t g_token, g_engine, g_run;
 static int g_have_token, g_have_run;
 
-static int subscriber(z_owned_subscriber_t *sub, const char *key, void (*fn)(z_loaned_sample_t *, void *))
+/* The hub names a key that this session has declared something on by an id. zenoh-pico (1.10.2) withdraws the id with the
+   subscriber or the token that it was declared for, and takes a message that still comes with it for a broken link: it
+   frees the link, though this process may be sending on it just then, and connects again. So what goes while the session
+   lives, a followed key and the tokens, is declared on a key that was declared here once and keeps its id. Everything
+   else goes with the session, never one by one. Main thread only. */
+typedef struct known { z_owned_keyexpr_t ke; struct known *next; char key[]; } known_t;
+
+static const z_loaned_keyexpr_t *known_key(const char *key)
+{
+    static known_t *all;
+    known_t *k = all;
+    while (k && strcmp(k->key, key)) k = k->next;
+    if (k) return z_loan(k->ke);
+    char nk[300];
+    ns_key(nk, sizeof nk, key);
+    z_view_keyexpr_t ke;
+    if (z_view_keyexpr_from_str(&ke, nk) < 0) return NULL;
+    k = malloc(sizeof *k + strlen(key) + 1);
+    if (z_declare_keyexpr(z_loan(H.session), &k->ke, z_loan(ke)) < 0) { free(k); return NULL; }
+    strcpy(k->key, key);
+    k->next = all;
+    all = k;
+    return z_loan(k->ke);
+}
+
+int declare_token(z_owned_liveliness_token_t *token, const char *key)
+{
+    const z_loaned_keyexpr_t *ke = known_key(key);
+    return ke && z_liveliness_declare_token(z_loan(H.session), token, ke, NULL) == 0 ? 0 : -1;
+}
+
+int source_follow(const char *key, z_owned_subscriber_t *sub)
+{
+    const z_loaned_keyexpr_t *ke = known_key(key);
+    z_owned_closure_sample_t cb;
+    z_closure_sample(&cb, on_source, NULL, NULL);
+    if (ke && z_declare_subscriber(z_loan(H.session), sub, ke, z_move(cb), NULL) == 0) return 0;
+    LOG("cannot subscribe to %s", key);
+    return -1;
+}
+
+static void subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
 {
     char nk[300];
     ns_key(nk, sizeof nk, key);
     z_view_keyexpr_t ke;
-    if (z_view_keyexpr_from_str(&ke, nk) < 0) return -1;
     z_owned_closure_sample_t cb;
     z_closure_sample(&cb, fn, NULL, NULL);
-    if (z_declare_subscriber(z_loan(H.session), sub, z_loan(ke), z_move(cb), NULL) < 0) {
+    if (z_view_keyexpr_from_str(&ke, nk) < 0 || z_declare_background_subscriber(z_loan(H.session), z_loan(ke), z_move(cb), NULL) < 0)
         LOG("cannot subscribe to %s", nk);
-        return -1;
-    }
-    return 0;
 }
-static int subscribe(const char *key, void (*fn)(z_loaned_sample_t *, void *))
-{
-    if (subscriber(&g_subs[g_nsubs], key, fn) < 0) return -1;
-    g_nsubs++;
-    return 0;
-}
-
-int source_follow(const char *key, z_owned_subscriber_t *sub) { return subscriber(sub, key, on_source); }
 
 /* The answers come as events. A stream (a key with an @ chunk) is not stored: it has a value with its next sample. */
 int source_ask(const char *key)
@@ -484,13 +569,15 @@ int source_ask(const char *key)
 }
 
 /* the keys served, for svc/dmx/<zid>/@endpoints (a router lists no queryable on a verbatim chunk) */
-static char g_served[MAX_DECL][96];
+#define MAX_SERVED 16
+static char g_served[MAX_SERVED][96];
+static int g_nserved;
 
 int host_endpoints(char *buf, size_t cap)
 {
     size_t n = 0;
     n += (size_t)snprintf(buf + n, cap - n, "[");
-    for (int i = 0; i < g_nqables && n < cap; i++) {
+    for (int i = 0; i < g_nserved && n < cap; i++) {
         if (strstr(g_served[i], "/@endpoints")) continue;
         n += (size_t)snprintf(buf + n, cap - n, "%s\"%s\"", n > 1 ? "," : "", g_served[i]);
     }
@@ -498,25 +585,24 @@ int host_endpoints(char *buf, size_t cap)
     return n < cap ? 0 : -1;
 }
 
-static int serve(const char *key)
+static void serve(const char *key)
 {
     char nk[256];
     ns_key(nk, sizeof nk, key);
     z_view_keyexpr_t ke;
-    if (g_nqables >= MAX_DECL || z_view_keyexpr_from_str(&ke, nk) < 0) return -1;
     z_owned_closure_query_t cb;
     z_closure_query(&cb, on_query, NULL, NULL);
-    if (z_declare_queryable(z_loan(H.session), &g_qables[g_nqables], z_loan(ke), z_move(cb), NULL) < 0) {
+    if (g_nserved == MAX_SERVED || z_view_keyexpr_from_str(&ke, nk) < 0 ||
+        z_declare_background_queryable(z_loan(H.session), z_loan(ke), z_move(cb), NULL) < 0) {
         LOG("cannot serve %s", nk);
-        return -1;
+        return;
     }
-    snprintf(g_served[g_nqables], sizeof g_served[0], "%s", key);
-    g_nqables++;
-    return 0;
+    snprintf(g_served[g_nserved++], sizeof g_served[0], "%s", key);
 }
 
 /* ── startup replay: get [<ns>/]dmx/(everything) and held/dmx/(everything) from the storages ─────── */
 typedef struct { char *key; char *raw; uint64_t rev; int rank; } rep_t;
+typedef struct { rep_t *at; size_t n, cap; } reps_t;
 
 static int cmp_rep(const void *a, const void *b)
 {
@@ -525,59 +611,32 @@ static int cmp_rep(const void *a, const void *b)
     return strcmp(x->key, y->key);
 }
 
-static int replay(const char *prefix)
+static void rep_add(const char *key, uint64_t rev, const z_loaned_bytes_t *value, void *arg)
 {
-    char sel[128], all[64];
-    snprintf(all, sizeof all, "%s**", prefix);
-    ns_key(sel, sizeof sel, all);
-    z_view_keyexpr_t ke;
-    z_view_keyexpr_from_str(&ke, sel);
-    z_get_options_t opts;
-    z_get_options_default(&opts);
-    opts.timeout_ms = 10000;
-    opts.consolidation = z_query_consolidation_none();
-    z_owned_closure_reply_t closure;
-    z_owned_fifo_handler_reply_t handler;
-    z_fifo_channel_reply_new(&closure, &handler, 256);
-    if (z_get(z_loan(H.session), z_loan(ke), "", z_move(closure), &opts) < 0) {
-        z_drop(z_move(handler));
-        LOG("cannot read the KV storage");
-        return -1;
+    reps_t *r = arg;
+    if (r->n == r->cap) r->at = realloc(r->at, (r->cap = r->cap ? r->cap * 2 : 256) * sizeof *r->at);
+    size_t len;
+    r->at[r->n++] = (rep_t){ .key = strdup(key), .raw = bytes_str(value, &len), .rev = rev, .rank = rec_rank(key) };
+}
+
+static void reps_free(reps_t *r)
+{
+    for (size_t i = 0; i < r->n; i++) { free(r->at[i].key); free(r->at[i].raw); }
+    free(r->at);
+    memset(r, 0, sizeof *r);
+}
+
+/* The stored show goes into the model, dependencies first. */
+static void replay(reps_t *r)
+{
+    qsort(r->at, r->n, sizeof *r->at, cmp_rep);
+    for (rep_t *k = r->at; k < r->at + r->n; k++) {
+        entry_t *e = kv_find(k->key);
+        if (!e || k->rev > e->rev) rec_put(k->key, k->raw, k->rev);
+        if (!kv_find(k->key)) kv_gone(k->key, k->rev); /* not taken: known, so not news later */
     }
-    size_t cap = 256, n = 0;
-    rep_t *reps = malloc(cap * sizeof *reps);
-    z_owned_reply_t reply;
-    while (z_recv(z_loan(handler), &reply) == Z_OK) {
-        if (z_reply_is_ok(z_loan(reply))) {
-            const z_loaned_sample_t *s = z_reply_ok(z_loan(reply));
-            char *full = view_str(z_sample_keyexpr(s));
-            const char *key = local_key(full);
-            if (!strncmp(key, prefix, strlen(prefix))) {
-                if (n == cap) reps = realloc(reps, (cap *= 2) * sizeof *reps);
-                size_t len;
-                reps[n].key = strdup(key);
-                reps[n].raw = bytes_str(z_sample_payload(s), &len);
-                const z_timestamp_t *ts = z_sample_timestamp(s);
-                reps[n].rev = ts ? z_timestamp_ntp64_time(ts) : 0;
-                reps[n].rank = rec_rank(reps[n].key);
-                n++;
-            }
-            free(full);
-        }
-        z_drop(z_move(reply));
-    }
-    z_drop(z_move(handler));
-    qsort(reps, n, sizeof *reps, cmp_rep);
-    for (size_t i = 0; i < n; i++) {
-        entry_t *e = kv_find(reps[i].key);
-        if (!e || reps[i].rev > e->rev) rec_put(reps[i].key, reps[i].raw, reps[i].rev);
-        if (!kv_find(reps[i].key)) kv_gone(reps[i].key, reps[i].rev); /* not taken: known, so not news later */
-        free(reps[i].key);
-        free(reps[i].raw);
-    }
-    free(reps);
-    LOG("restored %zu key(s) of %s", n, prefix);
-    return 0;
+    LOG("restored %zu stored key(s)", r->n);
+    reps_free(r);
 }
 
 /* ── Art-Net / sACN ─────────────────────────────────────────────────── */
@@ -710,6 +769,20 @@ static int stand_by(void)
         }
         ev_t *e = pop_until(mono_us() + 50000);
         if (e) ev_free(e);
+    }
+    return 0;
+}
+
+/* Waits until this engine is the one to run and has read the stored show, all of it: on a part, it would run as if the
+   rest had been deleted. 0: stopped before. */
+static int take_show(lead_t *was, reps_t *show)
+{
+    for (int tries = 0; stand_by(); tries++) {
+        lead_view(was);         /* before the keys are read: a hub that comes up meanwhile gets them again */
+        if (read_stored(OWN[0], 10000, rep_add, show) && read_stored(OWN[1], 10000, rep_add, show)) return 1;
+        reps_free(show);
+        if (!tries) LOG("cannot read the stored show: reading it again until all of it has come");
+        for (int i = 0; i < 10 && !H.stop; i++) z_sleep_ms(100);
     }
     return 0;
 }
@@ -875,33 +948,30 @@ int main(void)
        hand (no STUDIO_NAME), it belongs to no agent. */
     const char *agent = getenv("STUDIO_NAME");
     if (agent && *agent) {
-        char rk[160], nrk[256];
+        char rk[160];
         snprintf(rk, sizeof rk, "run/%s/dmx/%ld", agent, HOST_PID());
-        ns_key(nrk, sizeof nrk, rk);
-        z_view_keyexpr_t rke;
-        if (z_view_keyexpr_from_str(&rke, nrk) == 0 && z_liveliness_declare_token(z_loan(H.session), &g_run, z_loan(rke), NULL) == 0) g_have_run = 1;
+        g_have_run = declare_token(&g_run, rk) == 0;
     }
 
     subscribe("ext/dmx/@shutdown", on_shutdown);
     if (lead_start(&g_engine) < 0) { LOG("cannot take part in the election"); return 1; }
-    if (!stand_by()) {
+    lead_t was;
+    reps_t show = { 0 };
+    if (!take_show(&was, &show)) {
         z_liveliness_undeclare_token(z_move(g_engine));
         if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
-        z_undeclare_subscriber(z_move(g_subs[0]));
         z_drop(z_move(H.session));
         return 0;
     }
-    lead_t was;                 /* before the keys are read: a hub that comes up meanwhile gets them again */
-    lead_view(&was);
 
     H.tree = tree_create();
     tree_set_compile_policy(H.tree, H.compile_ms >= 0 ? H.compile_ms : 50);
     tree_set_callbacks(H.tree, rec_on_current, rec_on_compiled, NULL);
     hub_clock_sample(5, 2000);
 
-    /* the stored keys, read once: nobody else writes them (set requests come
+    /* the stored keys, once: nobody else writes them (set requests come
        through the set/dmx/ queryable, served below) */
-    for (int i = 0; i < 2; i++) if (replay(OWN[i]) < 0) return 1;
+    replay(&show);
     tree_compile(H.tree);
     H.ready = 1;
     holds_restore();
@@ -927,14 +997,11 @@ int main(void)
     /* The service token svc/dmx/<session zid>: a name for this session's queryables (which it lists at
        svc/dmx/<zid>/@endpoints) and the ready signal the hub waits for, so it is declared once everything is
        served. */
-    char tok[64], ntok[128], eps[96];
+    char tok[64], eps[96];
     snprintf(tok, sizeof tok, "svc/dmx/%s", H.svc_id);
     snprintf(eps, sizeof eps, "%s/@endpoints", tok);
     serve(eps);
-    ns_key(ntok, sizeof ntok, tok);
-    z_view_keyexpr_t tke;
-    z_view_keyexpr_from_str(&tke, ntok);
-    if (z_liveliness_declare_token(z_loan(H.session), &g_token, z_loan(tke), NULL) == 0) g_have_token = 1;
+    g_have_token = declare_token(&g_token, tok) == 0;
     LOG("dmx-host %s up (%s, tick %.0f Hz)", H.version, url, H.tick_hz);
 
     int64_t period = (int64_t)(1e6 / H.tick_hz);
@@ -974,11 +1041,8 @@ int main(void)
     /* The next engine waits for these tokens to go: before the join, which may wait for a request that is under way. */
     if (g_have_token) z_liveliness_undeclare_token(z_move(g_token));
     z_liveliness_undeclare_token(z_move(g_engine));
-    z_task_join(z_move(hub_th)); /* its requests use the session dropped below */
+    z_task_join(z_move(hub_th)); /* its requests use the session, which is dropped below with all that was declared on it */
     if (g_have_run) z_liveliness_undeclare_token(z_move(g_run));
-    for (int i = 0; i < g_nqables; i++) z_undeclare_queryable(z_move(g_qables[i]));
-    for (int i = 0; i < g_nsubs; i++) z_undeclare_subscriber(z_move(g_subs[i]));
-    holds_stop();
     if (g_art) artnet_destroy(g_art);
     drain();
     /* The end of an sACN stream tells its receivers to let go of the light: not when another engine carries it on. */

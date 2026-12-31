@@ -19,21 +19,23 @@ import {
   DB_CEIL,
   DB_FLOOR,
   eqElementProps,
-  EQ_BANDS,
-  EQ_TYPES,
   faderToDb,
   formatDb,
   gateElementProps,
   linearToDb,
-  MASTER_PRESETS,
   masterProcessorElementProps,
   METER_FLOOR_DB,
-  neutralComp,
-  neutralEq,
-  neutralGate,
-  neutralMasterProcessor,
   parseMeterFrame,
 } from '../audio.js';
+import {
+  COMP_DEFAULT,
+  EQ_BANDS,
+  EQ_DEFAULT,
+  EQ_TYPES,
+  GATE_DEFAULT,
+  MASTER_PRESETS,
+  MASTER_PROCESSOR_DEFAULT,
+} from '../server/defaults.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const root = { $defs: manifest.$defs };
@@ -134,40 +136,33 @@ test('a silent level is byte 0 and reads back as -Infinity', () => {
 });
 
 test('neutral records are disabled and change no sound even when enabled', () => {
-  const gate = neutralGate();
+  const gate = GATE_DEFAULT;
   assert.equal(gate.enabled, false);
   assert.equal(gate.reduction, 0); // a closed gate attenuates by nothing
   assert.equal(gate.ratio, 1);
-  const comp = neutralComp();
+  const comp = COMP_DEFAULT;
   assert.equal(comp.enabled, false);
   for (let db = -120; db <= 6; db += 3) assert.equal(compCurve(db, comp), db, `${db} dB`); // ratio 1 is the identity
   assert.equal(comp.makeupGain, 0);
-  const eq = neutralEq();
+  const eq = EQ_DEFAULT;
   assert.equal(eq.enabled, false);
   assert.equal(eq.bands.length, EQ_BANDS);
   for (const band of eq.bands) assert.deepEqual([band.type, band.gain], ['off', 0]);
-  const master = neutralMasterProcessor();
+  const master = MASTER_PROCESSOR_DEFAULT;
   assert.equal(master.enabled, false);
   assert.equal(dbToLinear(master.inputGain), 1); // 0 dB is unity
 });
 
-test('neutral records are fresh objects, so an edit never reaches the next default', () => {
-  neutralEq().bands[0].gain = 9;
-  neutralGate().ratio = 9;
-  assert.equal(neutralEq().bands[0].gain, 0);
-  assert.equal(neutralGate().ratio, 1);
-});
-
 test('the neutral records are the manifest defaults, and the manifest schemas accept them', () => {
-  assert.deepEqual(defaultsFor(GATE, root), neutralGate());
-  assert.deepEqual(defaultsFor(COMP, root), neutralComp());
-  assert.deepEqual(defaultsFor(EQ, root), neutralEq());
-  assert.deepEqual(defaultsFor(MASTER, root), neutralMasterProcessor());
+  assert.deepEqual(GATE_DEFAULT, defaultsFor(GATE, root));
+  assert.deepEqual(COMP_DEFAULT, defaultsFor(COMP, root));
+  assert.deepEqual(EQ_DEFAULT, defaultsFor(EQ, root));
+  assert.deepEqual(MASTER_PROCESSOR_DEFAULT, defaultsFor(MASTER, root));
   for (const [value, schema] of [
-    [neutralGate(), GATE],
-    [neutralComp(), COMP],
-    [neutralEq(), EQ],
-    [neutralMasterProcessor(), MASTER],
+    [GATE_DEFAULT, GATE],
+    [COMP_DEFAULT, COMP],
+    [EQ_DEFAULT, EQ],
+    [MASTER_PROCESSOR_DEFAULT, MASTER],
   ]) {
     assert.deepEqual(validate(value, schema, root), []);
   }
@@ -183,13 +178,13 @@ test('the helpers take the manifest enums, and DB_CEIL is the largest gain the s
 });
 
 test('the schemas refuse the values the helpers cannot take', () => {
-  assert.deepEqual(rules({ ...neutralGate(), openThreshold: 5 }, GATE), ['maximum']);
-  assert.deepEqual(rules({ ...neutralGate(), mode: 'duck' }, GATE), ['enum']);
-  assert.deepEqual(rules({ ...neutralGate(), ratio: 0.5 }, GATE), ['minimum']);
+  assert.deepEqual(rules({ ...GATE_DEFAULT, openThreshold: 5 }, GATE), ['maximum']);
+  assert.deepEqual(rules({ ...GATE_DEFAULT, mode: 'duck' }, GATE), ['enum']);
+  assert.deepEqual(rules({ ...GATE_DEFAULT, ratio: 0.5 }, GATE), ['minimum']);
   assert.ok(rules({ enabled: true }, GATE).includes('required'));
-  assert.deepEqual(rules({ ...neutralComp(), threshold: 3 }, COMP), ['maximum']);
-  assert.deepEqual(rules({ ...neutralMasterProcessor(), preset: 'loud' }, MASTER), ['enum']);
-  const eq = neutralEq();
+  assert.deepEqual(rules({ ...COMP_DEFAULT, threshold: 3 }, COMP), ['maximum']);
+  assert.deepEqual(rules({ ...MASTER_PROCESSOR_DEFAULT, preset: 'loud' }, MASTER), ['enum']);
+  const eq = structuredClone(EQ_DEFAULT);
   assert.deepEqual(rules({ ...eq, bands: eq.bands.slice(0, 3) }, EQ), ['minItems']);
   assert.deepEqual(rules({ ...eq, bands: [...eq.bands, eq.bands[0]] }, EQ), ['maxItems']);
   assert.deepEqual(rules({ ...eq, bands: [{ ...eq.bands[0], type: 'bell' }, ...eq.bands.slice(1)] }, EQ), ['enum']);
@@ -219,16 +214,16 @@ test('the loudness stream is a bus key; its data takes the loudness shape, with 
 });
 
 test('the compressor takes its threshold and makeup gain as linear values converted from dB', () => {
-  const props = compElementProps({ ...neutralComp(), enabled: true, threshold: -18, ratio: 4, makeupGain: 6 });
+  const props = compElementProps({ ...COMP_DEFAULT, enabled: true, threshold: -18, ratio: 4, makeupGain: 6 });
   assert.equal(props.enabled, true);
   assert.equal(props.ratio, 4);
   assert.ok(Math.abs(props.threshold - 10 ** (-18 / 20)) < 1e-12);
   assert.ok(Math.abs(props['makeup-gain'] - 10 ** (6 / 20)) < 1e-12);
   assert.notEqual(props.threshold, -18); // never the dB value itself
-  assert.equal(compElementProps(neutralComp()).threshold, 1); // 0 dB is unity
-  assert.equal(compElementProps(neutralComp())['makeup-gain'], 1);
-  assert.equal(compElementProps(neutralComp()).knee, 1); // 0 dB knee = hard knee (linear factor 1)
-  assert.ok(Math.abs(compElementProps({ ...neutralComp(), knee: 12 }).knee - 0.501187) < 1e-5); // 12 dB width
+  assert.equal(compElementProps(COMP_DEFAULT).threshold, 1); // 0 dB is unity
+  assert.equal(compElementProps(COMP_DEFAULT)['makeup-gain'], 1);
+  assert.equal(compElementProps(COMP_DEFAULT).knee, 1); // 0 dB knee = hard knee (linear factor 1)
+  assert.ok(Math.abs(compElementProps({ ...COMP_DEFAULT, knee: 12 }).knee - 0.501187) < 1e-5); // 12 dB width
   // A -12 dBFS tone is 6 dB over a -18 dBFS threshold: at ratio 4 it loses 6 × (1 − 1/4) = 4.5 dB.
   const thresholdDb = linearToDb(props.threshold);
   assert.ok(Math.abs(thresholdDb + 18) < 1e-9);
@@ -236,7 +231,7 @@ test('the compressor takes its threshold and makeup gain as linear values conver
 });
 
 test('the gate, EQ and master processor keep their dB values, and a disabled band is off', () => {
-  assert.deepEqual(gateElementProps({ ...neutralGate(), enabled: true, mode: 'expander', openThreshold: -35, closeThreshold: -45, ratio: 2 }), {
+  assert.deepEqual(gateElementProps({ ...GATE_DEFAULT, enabled: true, mode: 'expander', openThreshold: -35, closeThreshold: -45, ratio: 2 }), {
     enabled: true,
     mode: 'expander',
     'open-threshold': -35,
@@ -247,18 +242,18 @@ test('the gate, EQ and master processor keep their dB values, and a disabled ban
     reduction: 0,
     ratio: 2,
   });
-  const eq = neutralEq();
+  const eq = structuredClone(EQ_DEFAULT);
   eq.enabled = true;
   eq.bands[1] = { enabled: true, type: 'peaking', frequency: 1000, gain: 3, q: 2 };
   eq.bands[2] = { enabled: false, type: 'notch', frequency: 2000, gain: -6, q: 4 };
-  const props = eqElementProps(eq);
+  const props = eqElementProps(eq, { types: EQ_TYPES, bands: EQ_BANDS });
   assert.equal(props['num-bands'], 4);
   assert.equal(props.enabled, true);
   assert.deepEqual([0, 1, 2, 3].map((i) => props[`band${i}-type`]), [0, 7, 0, 0]); // ints; disabled or off reads 0
   assert.equal(props['band1-frequency'], 1000);
   assert.equal(props['band1-gain'], 3); // dB passes through
   assert.equal(props['band1-q'], 2);
-  assert.throws(() => eqElementProps({ ...eq, bands: eq.bands.slice(1) }), RangeError);
+  assert.throws(() => eqElementProps({ ...eq, bands: eq.bands.slice(1) }, { types: EQ_TYPES, bands: EQ_BANDS }), RangeError);
   assert.deepEqual(masterProcessorElementProps({ enabled: true, preset: 'ebu-r128', inputGain: -3 }), {
     enabled: true,
     preset: 'ebu-r128',

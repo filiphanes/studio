@@ -6,7 +6,11 @@
  * view: no fader on the screen can move a strip of a desk that is not the one shown.
  */
 import { idFrom } from '@studio/keyexpr';
-import { MAKES, MAX_DB, METERING, OFF_DB, RACK, deskKey, formatDb, meterReader, stripLabel } from './model.js';
+import { schemaFor } from '@studio/schemas';
+import { MAX_DB, METERING, OFF_DB, RACK, deskKey, formatDb, meterReader, stripLabel } from './model.js';
+
+/** The make of a desk (the manifest's channel/audio type labels), or its type when there is no schema yet. */
+export const makeLabel = (type) => schemaFor('channel/audio/x')?.schema?.properties?.type?.gddOptions?.labels?.[type] ?? type;
 
 export const CSS = `
 .wg { --wg-off:var(--text-faint); }
@@ -136,7 +140,8 @@ function deskSetup(ctx, { desks, onDesk, onChange }) {
     address.focus();
   };
 
-  const type = Select({ options: Object.entries(MAKES).map(([value, label]) => ({ value, label })), title: t('desk.type'), onChange: () => example() });
+  const typeSchema = schemaFor('channel/audio/x')?.schema?.properties?.type ?? {};
+  const type = Select({ options: (typeSchema.enum ?? []).map((value) => ({ value, label: makeLabel(value) })), title: t('desk.type'), onChange: () => example() });
   type.name = 'type';
   const name = field({ name: 'name', maxlength: 40 });
   const address = field({ name: 'address', required: true, enterkeyhint: 'go', 'aria-describedby': error.id });

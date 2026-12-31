@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { followKey, isFollowKey } from '@studio/keyexpr';
 import { createLogicEngine } from '../backend.js';
+import { READ_AGAIN_MS } from '../transport.js';
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-/** An engine and what it wrote: `send(key, value)` delivers one sample, `values` answers a get. */
+/** An engine and what it wrote: `send(key, value)` delivers one sample, `values` answers a get (an Error: it cannot be read). */
 function start(options) {
   const subs = new Map(); // key → Set<fn>
   const values = new Map();
@@ -22,7 +23,7 @@ function start(options) {
       set.add(fn);
       return () => set.delete(fn);
     },
-    get: async (key) => values.get(key),
+    get: async (key) => (values.get(key) instanceof Error ? Promise.reject(values.get(key)) : values.get(key)),
     pub: (key) => Object.assign((value) => void writes.push([key, value]), isFollowKey(key) ? { release: () => writes.push([key, 'released']) } : {}),
     serve: () => () => {},
   };
@@ -122,6 +123,27 @@ test('logic engine: nothing fires for what was there before the rule', async () 
   await turn();
   await rule('off', { once: true, in: { v: 'probe/@served' }, then: [{ to: 'probe/off', from: 'v' }] });
   assert.deepEqual(written(), [go(2), ['probe/late', 2]]);
+});
+
+test('logic engine: a source that cannot be read is not one without a value: the rule waits for it', async (t) => {
+  const { engine, send, written, values } = start();
+  const moment = () => new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const press = async (value) => {
+    send('probe/@pad', value);
+    send('probe/@pad', 0);
+    await moment();
+  };
+  values.set('probe/locked', new Error('no answer'));
+  engine.setRule('go', { name: 'go', enabled: true, once: true, in: { pad: 'probe/@pad', locked: ['probe/locked', false] }, when: { all: [{ formula: 'pad > 0' }, { formula: 'not locked' }] }, then: [{ to: GO, from: 'pad' }] });
+  await moment();
+  await press(1);
+  assert.deepEqual(written(), [], 'it may be locked');
+  values.set('probe/locked', undefined); // read, and there is none: its default counts
+  t.mock.timers.tick(READ_AGAIN_MS);
+  await moment();
+  await press(2);
+  assert.deepEqual(written(), [go(2)]);
 });
 
 test('logic engine: a source is a field of its record, so a change beside it is none', async () => {

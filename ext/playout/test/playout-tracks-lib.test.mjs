@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { folderOf } from '../server/tracks.js';
-import { DEFAULT_FORMAT, FORMATS, channelsOf, fileOf, sizeOf, sourceOf, tracksOf } from '../tracks.js';
+import { FORMATS, channelsOf, fileOf, sizeOf, sourceOf, tracksOf } from '../tracks.js';
+import { DEFAULT_RECORDING_FORMAT, RECORDING_FORMAT_LABELS } from '../server/defaults.js';
 import { BARS, createWave, historyQuery, parseFrame } from '../waveform.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
@@ -28,8 +29,8 @@ test('tracks: every channel, a pair as one, and a file name any disk takes', () 
 
 test('formats: the ones the document takes, each with its chain, and what an hour is', () => {
   const { enum: ids, default: standard, gddOptions } = manifest.properties['config/playout/recording'].properties.format;
-  assert.deepEqual([Object.keys(FORMATS), DEFAULT_FORMAT], [ids, standard]);
-  assert.deepEqual(Object.fromEntries(Object.entries(FORMATS).map(([id, { label }]) => [id, label])), gddOptions.labels);
+  assert.deepEqual([Object.keys(FORMATS), DEFAULT_RECORDING_FORMAT], [ids, standard]);
+  assert.deepEqual(RECORDING_FORMAT_LABELS, gddOptions.labels);
   for (const { encoders = [undefined], chain } of Object.values(FORMATS)) assert.ok(!/undefined|NaN/.test(chain(encoders[0], 2)) && chain(encoders[0], 2).includes(encoders[0] ?? 'wavenc'));
   assert.equal(FORMATS.opus96.chain('opusenc', 2).match(/bitrate=(\d+)/)[1], '192000', 'the rate is for each channel');
   const sizes = (channels, rate) => ['wav24', 'wav16', 'wav32', 'flac24', 'opus96', 'aac256'].map((id) => sizeOf(FORMATS[id], channels, rate));

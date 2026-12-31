@@ -14,7 +14,7 @@
  */
 export const icon = 'arrowLeftRight'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
-import { deref } from '@studio/schema-registry';
+import { defaultsFor, deref } from '@studio/schema-registry';
 import { schemaFor } from '@studio/schemas';
 import { ease } from '../easing.js';
 import { inlineHeaderEditor, kindLabel } from '../common.js';
@@ -23,9 +23,6 @@ import { canon } from '../server/canon.js';
 import { isObj, clamp } from '@studio/util';
 
 const PREVIEW_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const DEFAULT_TRANSITION = { style: 'mix', duration: 0.5, easing: 'linear' };
-/** A transition's length (seconds) as the header shows it. */
-const secondsOf = ({ duration }) => String(Number.isFinite(duration) ? duration : DEFAULT_TRANSITION.duration);
 const BLACK = '#000000';
 
 const CSS = `
@@ -84,6 +81,12 @@ function normalizeKeys(value, fallback) {
 export function mount(el, ctx) {
   const { h, rafThrottle } = ctx.ui;
   const { t } = ctx;
+  const transitionHit = schemaFor('playout/main/layer/10/transition');
+  const transitionSchema = transitionHit ? deref(transitionHit.schema, transitionHit.root) : null;
+  const transitionDefaults = transitionHit ? defaultsFor(transitionHit.schema, transitionHit.root) ?? {} : {};
+  /** The manifest's default take transition: style, duration (s) and easing. */
+  const DEFAULT_TRANSITION = { style: transitionDefaults.style, duration: transitionDefaults.duration, easing: transitionDefaults.easing };
+  const secondsOf = ({ duration }) => String(Number.isFinite(duration) ? duration : DEFAULT_TRANSITION.duration);
   const saved = ctx.state.get() ?? {};
   const model = {
     channel: typeof saved.channel === 'string' && saved.channel ? saved.channel : null,
@@ -157,13 +160,11 @@ export function mount(el, ctx) {
     title: t('switcher.channel'),
   });
 
-  const hit = schemaFor('playout/main/layer/10/transition');
-  const transitionSchema = hit ? deref(hit.schema, hit.root) : null;
   const styleProp = transitionSchema?.properties?.style;
-  const easingProp = transitionSchema?.properties?.easing ? deref(transitionSchema.properties.easing, hit.root) : null;
+  const easingProp = transitionSchema?.properties?.easing ? deref(transitionSchema.properties.easing, transitionHit.root) : null;
   const styleLabels = styleProp?.['x-ui']?.labels ?? {};
-  const styleOptions = (styleProp?.enum ?? ['cut', 'mix', 'dip']).map((v) => ({ value: v, label: styleLabels[v] ? t(styleLabels[v]) : String(v) }));
-  const easingOptions = (easingProp?.enum ?? ['linear']).map((v) => ({ value: v, label: String(v) }));
+  const styleOptions = (styleProp?.enum ?? []).map((v) => ({ value: v, label: styleLabels[v] ? t(styleLabels[v]) : String(v) }));
+  const easingOptions = (easingProp?.enum ?? []).map((v) => ({ value: v, label: String(v) }));
   const styleSel = ctx.header.addSelect({ title: t('switcher.style'), options: styleOptions, value: DEFAULT_TRANSITION.style, onChange: (v) => patchTransition({ style: v }) });
   const durationInput = ctx.header.addInput({ type: 'number', grow: false, title: t('switcher.duration'), value: secondsOf(DEFAULT_TRANSITION), onInput: () => queueDuration() });
   Object.assign(durationInput.el, { min: '0', step: '0.1' });

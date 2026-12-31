@@ -4,14 +4,16 @@
  *
  *  - Using a song loads it into the Song panel, at the empty slide before its first verse; its menu also takes it live at once.
  *  - A song that is selected is the layout's selection, so the Inspector shows its words (inspect-song.js).
- *  - A new song is asked for its title and opens in the editor; the first save makes the file. Song files (.txt, .md, .xml,
- *    .json, .cho, .sng, .vpc, .ssc and .pro) go into the open folder, one of the same name is replaced; the backend checks that each reads as verses.
+ *  - A new song is asked for its title and opens in the editor; the first save makes the file. Song files (the formats in
+ *    format.js SONG_EXTENSIONS, and the song libraries in SONG_LIBRARY_EXTENSIONS) go into the open folder, one of the same name is replaced; the backend checks that each reads as verses.
  *  - A rename is the song's title, the file keeps its format and folder; the cues of a renamed song follow it.
  */
 import { SONG_KIND, lyrics } from './common.js';
+import { SONG_EXTENSIONS, SONG_FILE_RE, SONG_LIBRARY_EXTENSIONS, SONG_LIBRARY_RE } from './format.js';
 
-const SONG_FILE = /\.(txt|md|xml|json|cho|crd|chopro|chordpro|chord|onsong|pro|sng|vpc|ssc)$/i;
-const BINARY_FILE = /\.(db|sps|sqlite|qsp|vpc)$/i;
+const UPLOAD_EXTENSIONS = [...new Set([...SONG_EXTENSIONS, ...SONG_LIBRARY_EXTENSIONS])].map((ext) => `.${ext}`).join(',');
+const ACCEPT = `${UPLOAD_EXTENSIONS},text/plain,text/markdown,application/json,application/xml,text/xml`;
+const LIBRARY_LIST = SONG_LIBRARY_EXTENSIONS.map((ext) => `.${ext}`).join(', ');
 const MOST = 120; // songs in one answer to a search
 
 /** The text of a song file: UTF-8 when its bytes are valid UTF-8, else Windows-1250 (older Slovak and Czech files). */
@@ -88,10 +90,10 @@ export function mount(_el, ctx, library) {
     const done = [];
     for (const file of files) {
       try {
-        if (!SONG_FILE.test(file.name) && !BINARY_FILE.test(file.name)) throw new Error(t('songs.uploadType'));
+        if (!SONG_FILE_RE.test(file.name) && !SONG_LIBRARY_RE.test(file.name)) throw new Error(t('songs.uploadType', { extensions: LIBRARY_LIST }));
         const bytes = new Uint8Array(await file.arrayBuffer());
         const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
-        const binary = /\.(db|sps|sqlite|qsp)$/i.test(file.name) || (file.name.toLowerCase().endsWith('.vpc') && isZip);
+        const binary = SONG_LIBRARY_RE.test(file.name) && (!file.name.toLowerCase().endsWith('.vpc') || isZip);
         const res = binary
           ? await L.importFile({ folder, name: file.name, data: toBase64(bytes) })
           : await L.upload({ folder, name: file.name, text: decodeText(bytes) });
@@ -120,7 +122,7 @@ export function mount(_el, ctx, library) {
       return { entries: () => songs.map((s) => Song(s, { folder: true })), note: reading ? t('noMatchesIndexing', { done: found.indexed, total: found.total }) : '' };
     },
     tools: [{ icon: 'plus', label: t('songs.new'), make: true, run: newSong }],
-    upload: { label: t('songs.uploadBtn'), hint: t('songs.dropHint'), accept: '.txt,.md,.xml,.json,.cho,.crd,.chopro,.chordpro,.chord,.onsong,.pro,.sng,.vpc,.ssc,.db,.sps,.sqlite,.qsp,text/plain,text/markdown,application/json,application/xml,text/xml', run: upload },
+    upload: { label: t('songs.uploadBtn'), hint: t('songs.dropHint'), accept: ACCEPT, run: upload },
   });
 
   // Something was added, renamed or deleted, here or elsewhere; or the backend is there again.

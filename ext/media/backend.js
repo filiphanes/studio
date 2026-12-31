@@ -5,12 +5,11 @@
  * Keys and playback semantics: ext/media/README.md.
  */
 import { fail } from '@studio/codes';
-import { MEDIA_CHANNEL_KINDS, MEDIA_DEFAULTS, MEDIA_STREAMS, RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
+import { RECORDINGS, channelAccepts, mediaElapsed, mediaEnded, mediaKindOfFile, mediaTitle, mediaVisible } from '@studio/media-channel';
+import { defaultsFor } from '@studio/schema-registry';
 import { idFrom } from '@studio/keyexpr';
 import { clamp, fold, hubNow } from '@studio/util';
 import { attachOnline } from './online-backend.js';
-
-const PARAMS = ['file', 'paused', 'blank', 'position', 'loop', 'stream', 'volume', 'speed', 'in', 'out', 'duration'];
 
 /** How long a listing of the media store answers searches (a change of the store drops it sooner). */
 const LIBRARY_MS = 10_000;
@@ -34,25 +33,34 @@ const decodedTitle = (file) => {
 };
 
 /** The manifest's config.channels list → channel records { id: { name, kind, order } }. */
-function channelRecords(list) {
+function channelRecords(list, kinds) {
   const out = {};
   (Array.isArray(list) ? list : []).forEach((c, i) => {
     const name = String(c?.name ?? '').trim().slice(0, 60);
     const id = channelSlug(c?.id || name);
     if (!id || out[id]) return;
-    out[id] = { name: name || id, kind: MEDIA_CHANNEL_KINDS.includes(c?.kind) ? c.kind : 'any', order: i };
+    out[id] = { name: name || id, kind: kinds.includes(c?.kind) ? c.kind : 'any', order: i };
   });
   return out;
 }
 
 export async function activate(ctx) {
-  const { config, createPresenter, log, bus, params, commands } = ctx;
+  const { config, createPresenter, log, bus, params, commands, manifest } = ctx;
+  const properties = manifest?.properties ?? {};
+  const channelKinds = properties['channel/media/*']?.properties?.kind?.enum ?? [];
+  const streamSchema = properties['media/*/stream'] ?? {};
+  const streams = streamSchema.enum ?? [];
+  const streamDefault = streamSchema.default;
+  const live = properties['media/*/live'] ?? {};
+  const liveDefaults = defaultsFor(live, manifest ?? {});
+  const volumeSchema = live.properties?.volume ?? {};
+  const speedSchema = live.properties?.speed ?? {};
   const now = () => hubNow(bus);
 
   const channels = new Map(); // channel id → { p, name, kind }
 
   async function makeChannel(id) {
-    const p = await createPresenter({ id: `media/${id}`, idle: { ...MEDIA_DEFAULTS }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
+    const p = await createPresenter({ id: `media/${id}`, idle: { ...liveDefaults }, blank: false, derive: (live) => ({ visible: mediaVisible(live) }) });
     // Records saved before the origin existed keep their committed position; anchor it now.
     if (p.live?.file && !p.live.blank && !p.live.paused && !(Number(p.live.startedAt) > 0)) p.update({ startedAt: now() });
     return p;
@@ -99,7 +107,7 @@ export async function activate(ctx) {
       if (!itemKind) throw fail('invalid', `unknown media type: ${file}`);
       const way = ways.get(id);
       ways.delete(id);
-      p.update((itemKind === 'image' ? begin : start)({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: 0, blank: false, paused: false, position: 0, start: 0, end: 0, speed: 1, transition: way?.file === file ? way.transition : null }));
+      p.update((itemKind === 'image' ? begin : start)({ file, title: decodedTitle(file).slice(0, 120), itemKind, duration: liveDefaults.duration, blank: liveDefaults.blank, paused: liveDefaults.paused, position: liveDefaults.position, start: liveDefaults.start, end: liveDefaults.end, speed: liveDefaults.speed, transition: way?.file === file ? way.transition : liveDefaults.transition }));
     },
     paused(p, value) {
       if (!value) return play(p);
@@ -119,18 +127,18 @@ export async function activate(ctx) {
       p.update({ loop: !!value });
     },
     stream(p, value) {
-      const stream = value ?? MEDIA_DEFAULTS.stream;
-      if (!MEDIA_STREAMS.includes(stream)) throw fail('invalid', `stream is one of ${MEDIA_STREAMS.join(', ')}`);
+      const stream = value ?? streamDefault;
+      if (!streams.includes(stream)) throw fail('invalid', `stream is one of ${streams.join(', ')}`);
       p.update({ stream });
     },
     volume(p, value) {
-      p.update({ volume: clamp(num(value, 100), 0, 100) });
+      p.update({ volume: clamp(num(value, volumeSchema.default), volumeSchema.minimum, volumeSchema.maximum) });
     },
     // A speed change keeps the committed seek point and shifts the origin instead, so the playhead does
     // not jump when the rate changes. Keep the *visible* position, not the unclamped run time: after a loop
     // wrap or the out point the raw progress is past the window.
     speed(p, value) {
-      const next = clamp(num(value, 1), 0.25, 4);
+      const next = clamp(num(value, speedSchema.default), speedSchema.minimum, speedSchema.maximum);
       const l = p.live ?? {};
       const t = now();
       const origin = Number(l.startedAt);
@@ -158,12 +166,12 @@ export async function activate(ctx) {
       p.update({ duration: d });
     },
   };
-  for (const name of PARAMS) {
+  for (const [name, handler] of Object.entries(handlers)) {
     params.on(
       `media/*/${name}`,
       (value, meta) => {
         if (meta.initial || meta.deleted) return;
-        handlers[name](channelOf(meta.key), value, meta.key.split('/')[1]);
+        handler(channelOf(meta.key), value, meta.key.split('/')[1]);
       },
       { check: (_value, meta) => void (meta.deleted || channelOf(meta.key)) },
     );
@@ -171,7 +179,7 @@ export async function activate(ctx) {
 
   // ── channels: seed, follow ──
   const seed = Array.isArray(config.channels) && config.channels.length ? config.channels : [{ id: 'program', name: 'Program', kind: 'any' }];
-  params.seedChannels(channelRecords(seed));
+  params.seedChannels(channelRecords(seed, channelKinds));
 
   // One change at a time; a removed channel's keys (media/<id>/…) are deleted by the SDK.
   params.on('channel/media/*', async (rec, { key }) => {
@@ -184,7 +192,7 @@ export async function activate(ctx) {
       return;
     }
     const name = String(rec?.name ?? id).slice(0, 60) || id;
-    const kind = MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any';
+    const kind = channelKinds.includes(rec?.kind) ? rec.kind : 'any';
     if (entry) Object.assign(entry, { name, kind });
     else channels.set(id, { p: await makeChannel(id), name, kind });
   });

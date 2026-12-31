@@ -28,7 +28,7 @@ import { wait } from './helpers/browser-harness.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
-const KEY = 'bench/fan';
+const KEY = 'bench/@fan';
 const LINK = process.env.BENCH_LINK || 'ws';
 /** A bus client on the chosen link (BENCH_URL: the router's tcp locator, set by the main process). */
 const busClient = (hub, name) =>

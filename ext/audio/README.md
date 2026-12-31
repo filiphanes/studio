@@ -147,7 +147,7 @@ The sound of a Playout channel is mixed in the GStreamer engine. Added as a desk
 | `lib/parts.js`, `lib/copy.js` | what of a strip can be copied, and the copy view |
 | `lib/share.js`, `lib/qr.js` | the link and code for a musician's device |
 
-**Another desk** is another driver: the interface is in the header of `drivers/index.js`. Add it to `DRIVERS`, its name to `MAKES` in `lib/model.js` and its type to `channel/audio/*` in the manifest. Write it from the maker's document, with a simulated desk beside the tests.
+**Another desk** is another driver: the interface is in the header of `drivers/index.js`. Add it to `DRIVERS` and its type and name to `channel/audio/*` in the manifest (`gddOptions.labels` is the make's name). Write it from the maker's document, with a simulated desk beside the tests.
 
 ## Protocols
 

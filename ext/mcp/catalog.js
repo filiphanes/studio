@@ -50,10 +50,7 @@ export function createCatalog(ctx) {
   /** One extension's record and stored state, read directly: two reads, whatever the size of the show. */
   async function one(ext) {
     if (ext.includes('/') || !isValidKey(`catalog/${ext}`)) return null;
-    const [record, stored] = await Promise.all([
-      ctx.kv.fetch(`catalog/${ext}`).catch(() => undefined),
-      ctx.kv.fetch(`config/ext/${ext}`).catch(() => undefined),
-    ]);
+    const [record, stored] = await Promise.all([ctx.kv.fetch(`catalog/${ext}`), ctx.kv.fetch(`config/ext/${ext}`)]);
     return usable(record) ? { record, stored } : null;
   }
 

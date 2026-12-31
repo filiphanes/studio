@@ -3,14 +3,17 @@
  * value and revision of every key it owns. Only this process writes those keys (docs/MESH.md "Rule 1"): its own
  * changes directly, every other client's through a `set/<key>` request that the pipelines answer.
  *
- *   check(key, value) → the value as it will be applied (coerced, clamped); throws `invalid` for an invalid one
+ *   check(key, value) → the value as it will be applied (coerced, clamped); throws `invalid` for an invalid one, and
+ *                       for a key that the manifest does not declare (undefined, a deletion, passes for any)
  *   write(key, value | undefined, at?) → revision   the owner's write (undefined deletes), stamped by its session
  *                                                (at: the show-clock ms to stamp, when it is not "now")
  *   get / has / revision / entries / commit       what this process holds (the startup replay, then its writes)
+ *   leave(key, revision)                          a stored key that is not applied and stays as it is
  *   reconcile(patterns)                           compare what is held with the storage: the newer write stays
  */
 import { coerce, errorsText, isReadOnly, matchSchema, schemaEntries } from '../../public/schema-registry.js';
 import { fail, isCode } from '../../public/codes.js';
+import { isValidKvKey } from '../../public/keyexpr.js';
 import { newerRevision } from '../../public/revision.js';
 
 export { mergePatch } from '../../public/util.js';
@@ -34,11 +37,11 @@ export function createValues({ id, kv, events, properties = {}, $defs, warn = co
   const missed = new Map(); // key → how many reads in a row did not find it, though it had been put (reconcile)
   const resolved = new Map(); // key → { schema, root (what its $refs resolve in), readOnly }: matchSchema's answer, resolved once (it never changes)
 
-  /** The schema and read-only flag for a key, resolved once (an exact key or the most specific pattern). */
+  /** The schema and read-only flag for a key, resolved once (an exact key or the most specific pattern). No schema: it is not one of ours. */
   const info = (key) => {
     let it = resolved.get(key);
     if (it === undefined) {
-      const { schema, root } = matchSchema(entries, 'kv', key) ?? {};
+      const { schema, root } = (isValidKvKey(key) && matchSchema(entries, 'kv', key)) || {};
       it = { schema, root, readOnly: isReadOnly(schema) };
       if (resolved.size >= RESOLVED_MAX) resolved.clear();
       resolved.set(key, it);
@@ -46,9 +49,13 @@ export function createValues({ id, kv, events, properties = {}, $defs, warn = co
     return it;
   };
 
-  /** The value as it will be applied: coerced and clamped to the key's schema. An invalid one throws `invalid`. */
+  /**
+   * The value as it will be applied: coerced and clamped to the key's schema. An invalid one throws `invalid`, and so does a key
+   * without a schema: a misspelt one would be stored, answered with "ok" and never read.
+   */
   const check = (key, value, it = info(key)) => {
-    if (!it.schema || value === undefined) return value;
+    if (value === undefined) return value;
+    if (!it.schema) throw fail('invalid', `${key} is not a key of ${id}: ${isValidKvKey(key) ? 'its manifest declares no such property' : 'a chunk has only letters, digits and - _ = .'}`);
     const checked = coerce(value, it.schema, it.root);
     if (checked.errors.length) throw fail('invalid', `${key}: invalid value (${errorsText(checked.errors)})`);
     return checked.value;
@@ -89,6 +96,7 @@ export function createValues({ id, kv, events, properties = {}, $defs, warn = co
     check,
     commit,
     write,
+    leave: forgotten,
     get: (key) => last.get(key)?.value,
     has: (key) => last.has(key),
     revision: (key) => last.get(key)?.revision ?? null,

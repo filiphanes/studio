@@ -6,7 +6,7 @@
 import dgram from 'node:dgram';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@studio/codes';
-import { MAKES, spectrumFrame } from '../lib/model.js';
+import { spectrumFrame } from '../lib/model.js';
 import { createQueries, createTable } from './table.js';
 import { GAIN, LAYOUTS, PHANTOM } from './osc-layout.js';
 import { decode, encode } from '@studio/node/osc';
@@ -27,7 +27,6 @@ const typeOf = (model) => (/^[XM]32/i.test(model) ? 'x32' : /^(XR|MR|X)(12|16|18
 
 const driver = (type, port) => ({
   type,
-  label: MAKES[type],
   port,
   probes: [{ port, packet: encode('/xinfo') }],
   parseProbe(msg) {
@@ -129,7 +128,7 @@ const driver = (type, port) => ({
     }, 500);
     const info = await queries.query('/xinfo');
     if (!info || typeOf(info[2] ?? '') !== type) {
-      const why = info ? `this is a ${info[2]}, not a ${MAKES[type]}` : 'no answer';
+      const why = info ? `this is a ${info[2]}, not an ${type} desk` : 'no answer';
       close(why);
       throw new Error(why);
     }

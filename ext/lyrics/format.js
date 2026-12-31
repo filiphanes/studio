@@ -7,6 +7,19 @@
  * as plain text. No Node modules here: the song editor (inspect-song.js) reads what is typed with the same code.
  */
 
+/** A filename regex for `extensions` (`.txt`, `.vpc` …), case-insensitive. */
+export const extensionRe = (extensions) => new RegExp(`\\.(?:${extensions.join('|')})$`, 'i');
+/** The text song formats the Library uploads and the backend reads, in upload order. */
+export const SONG_EXTENSIONS = Object.freeze(['txt', 'md', 'xml', 'json', 'cho', 'crd', 'chopro', 'chordpro', 'chord', 'onsong', 'pro', 'sng', 'vpc', 'ssc']);
+/** The song libraries importers.js turns into text songs: SQLite databases and zipped or XML songbooks. */
+export const SONG_DATABASE_EXTENSIONS = Object.freeze(['db', 'sps', 'sqlite']);
+export const SONG_LIBRARY_EXTENSIONS = Object.freeze([...SONG_DATABASE_EXTENSIONS, 'qsp', 'vpc']);
+/** A song file the backend lists: a text format, or a `.qsp` plain XML songbook. */
+export const SONG_READ_EXTENSIONS = Object.freeze([...SONG_EXTENSIONS, 'qsp']);
+export const SONG_FILE_RE = extensionRe(SONG_READ_EXTENSIONS);
+export const SONG_LIBRARY_RE = extensionRe(SONG_LIBRARY_EXTENSIONS);
+export const SONG_DATABASE_RE = extensionRe(SONG_DATABASE_EXTENSIONS);
+
 function decodeEntities(s) {
   return s
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))

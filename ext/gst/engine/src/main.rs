@@ -186,18 +186,40 @@ fn spawn_watch(
 /// election order: the lowest rank, then the lowest zid.
 async fn node_holders(bus: &kv::Bus) -> Vec<(u64, String)> {
     let mut holders = Vec::new();
-    let Ok(replies) = bus.session.liveliness().get(format!("lead/{}/*/*", bus.wire("gst"))).timeout(std::time::Duration::from_secs(2)).await else {
-        return holders;
-    };
-    while let Ok(reply) = replies.recv_async().await {
-        let Ok(token) = reply.result() else { continue };
-        let mut chunks = token.key_expr().as_str().rsplit('/');
+    for token in kv::tokens(bus, &format!("lead/{}/*/*", bus.wire("gst"))).await {
+        let mut chunks = token.rsplit('/');
         if let (Some(zid), Some(Ok(rank))) = (chunks.next(), chunks.next().map(str::parse::<u64>)) {
             holders.push((rank, zid.to_string()));
         }
     }
     holders.sort();
     holders
+}
+
+/// How long an engine waits before each look at who else has declared a token for its name: until then the token of one
+/// that started with it has come from another hub, and one that gives way has done so.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Takes this node's name for this engine: its token, or the zid of the engine that keeps the name. An engine that finds
+/// the name held never declares a token, so whoever has one runs, or started together with this one. Of those the first in
+/// election order takes the name and the others give way as soon as they see it. One that does not runs already: it was
+/// not seen at first, and keeps the name.
+async fn take_name(bus: &kv::Bus, rank: u64) -> anyhow::Result<Result<zenoh::liveliness::LivelinessToken, String>> {
+    if let Some((_, other)) = node_holders(bus).await.into_iter().next() {
+        return Ok(Err(other));
+    }
+    let me = (rank, bus.session.zid().to_string());
+    let key = format!("lead/{}/{}/{}", bus.wire("gst"), me.0, me.1);
+    let token = bus.session.liveliness().declare_token(&key).await.map_err(|err| anyhow::anyhow!("cannot declare {key}: {err}"))?;
+    let mut looks = 0;
+    loop {
+        tokio::time::sleep(SETTLE).await;
+        let Some(other) = node_holders(bus).await.into_iter().find(|holder| *holder != me) else { return Ok(Ok(token)) };
+        looks += 1;
+        if other < me || looks == 5 {
+            return Ok(Err(other.1));
+        }
+    }
 }
 
 /// Whether a put on `ext/gst/@shutdown` is meant for this process: `{ pid, agent }` names it by its pid and its
@@ -401,32 +423,16 @@ async fn engine_main() -> anyhow::Result<()> {
     };
 
     // One engine per node name (docs/MESH.md "Several instances"). Every agent of a show reads the same
-    // config/ext/gst, so enabling gst starts an engine on each machine that has it. An engine holds the name with the
-    // token `lead/gst/<node>/<rank>/<zid>` (STUDIO_RANK, its agent's rank): one that finds the name held stays inert
-    // until it is stopped, instead of writing the same keys; of two that start together, the lowest rank, then the
-    // lowest zid, runs.
-    let inert = |other: &str| {
-        tracing::error!(node = %config.node, %other, "node {} already runs on another engine; this one stays inert (give it another name: STUDIO_GST_NODE or config.node)", config.node);
-    };
-    if let Some((_, other)) = node_holders(&bus).await.first() {
-        inert(other);
-        return wait_for_shutdown(&bus).await;
-    }
+    // config/ext/gst, so enabling gst starts an engine on each machine that has it. One that finds the name held stays
+    // inert until it is stopped, instead of writing the same keys.
     let rank = std::env::var("STUDIO_RANK").ok().and_then(|r| r.parse::<u64>().ok()).unwrap_or(100);
-    let me = (rank, bus.session.zid().to_string());
-    let engine_token = format!("lead/{}/{}/{}", bus.wire("gst"), me.0, me.1);
-    let engine_token = bus
-        .session
-        .liveliness()
-        .declare_token(&engine_token)
-        .await
-        .map_err(|err| anyhow::anyhow!("cannot declare {engine_token}: {err}"))?;
-    if let Some((_, other)) = node_holders(&bus).await.into_iter().find(|holder| *holder < me) {
-        drop(engine_token);
-        inert(&other);
-        return wait_for_shutdown(&bus).await;
-    }
-    let _engine_token = engine_token;
+    let _engine_token = match take_name(&bus, rank).await? {
+        Ok(token) => token,
+        Err(other) => {
+            tracing::error!(node = %config.node, %other, "node {} already runs on another engine; this one stays inert (give it another name: STUDIO_GST_NODE or config.node)", config.node);
+            return wait_for_shutdown(&bus).await;
+        }
+    };
 
     // The WHEP service: playout's HTTP mount forwards a viewer's SDP offer here, and the
     // engine publishes each running Consumer's tees so a session can attach to it. Starting before the
@@ -464,6 +470,8 @@ async fn engine_main() -> anyhow::Result<()> {
     let leaders = fence::Leaders::follow(&bus, input_tx.clone()).await?;
     // The live agents before their records: a record counts only while its agent is up.
     let _agents = owner::follow_agents(&bus, input_tx.clone()).await?;
+    // The hubs before the keys that their storages hold: one that comes up later may lack them (kv::follow_hub).
+    let hubs = kv::hub_tokens(&bus).await;
     spawn_domain_watch(bus.clone(), "ext/*/*", input_tx.clone(), true)
         .await
         .context("the watch of the owners' status records ended before its replay")?;
@@ -481,8 +489,6 @@ async fn engine_main() -> anyhow::Result<()> {
             .await
             .context("a spec watch ended before its replay")?;
     }
-    // Before the engine's first write: a hub without its token yet may not store it (kv::follow_hub).
-    let hub = kv::hub_token(&bus).await;
     // The desired state is the engine's to write: other clients ask on set/gst/** (kv::serve_set), and the
     // spec watches above apply what it writes. A controller's request counts only from its leader (fence.rs).
     tokio::spawn({
@@ -545,7 +551,7 @@ async fn engine_main() -> anyhow::Result<()> {
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
-    tokio::spawn(kv::follow_hub(bus.clone(), hub));
+    tokio::spawn(kv::follow_hub(bus.clone(), hubs));
 
     let (devices_tx, devices_rx) = mpsc::unbounded_channel();
     devices::spawn(devices_tx);

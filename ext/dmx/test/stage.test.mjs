@@ -40,8 +40,10 @@ test('unplaced fixtures hang on a centred grid by patch order; placing one moves
   const after = posesOf(rig);
   assert.deepEqual(after.get(7), { position: { x: 5, y: 1, z: 2 }, rotation: { x: 0, y: 0, z: 90 }, placed: true });
   for (const [id, p] of before) if (id !== 7) assert.deepEqual(after.get(id), p);
-  assert.deepEqual(posesOf([{ id: 1, universe: 1, address: 1, position: { x: 2 }, rotation: { z: 90 } }]).get(1), { position: { x: 2, y: 0, z: 4 }, rotation: { x: 0, y: 0, z: 90 }, placed: true }, 'an axis left out has its default');
-  assert.deepEqual([snap(1.2345), snap(1.2345, true), snap(-0.04), snap(999)], [1.2, 1.23, 0, 100]);
+  const { position, rotation } = JSON.parse(fs.readFileSync(path.join(DIR, 'manifest.json'), 'utf8')).properties['dmx/fixture/*'].properties;
+  const [{ y, z }, turn] = [position.properties, rotation.properties];
+  assert.deepEqual(posesOf([{ id: 1, universe: 1, address: 1, position: { x: 2 }, rotation: { z: 90 } }]).get(1), { position: { x: 2, y: y.default, z: z.default }, rotation: { x: turn.x.default, y: turn.y.default, z: 90 }, placed: true }, 'an axis left out has the default of the schema');
+  assert.deepEqual([snap(1.2345), snap(1.2345, true), snap(-0.04), snap(999), snap(-999)], [1.2, 1.23, 0, z.maximum, z.minimum]);
 });
 
 test('a large rig still hangs over the floor, well inside the ±100 m a position may have', () => {

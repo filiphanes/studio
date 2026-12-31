@@ -22,7 +22,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { fail } from '@studio/codes';
 import { RECORDINGS } from '@studio/media-channel';
-import { CONFIG, DEFAULT_FORMAT, DEVICES, FORMATS, PREFIX, STATE, TRACK, WANTED, WATCH, WAVEFORM, channelsOf, fileOf, sourceOf, tracksOf, two } from '../tracks.js';
+import { CONFIG, DEVICES, FORMATS, PREFIX, STATE, TRACK, WANTED, WATCH, WAVEFORM, channelsOf, fileOf, sourceOf, tracksOf, two } from '../tracks.js';
+import { DEFAULT_RECORDING_FORMAT, RECORDING_FORMAT_LABELS } from './defaults.js';
 
 const ID = 'tracks';
 /** The device stays open this long after its last view went: another tab and back opens nothing. */
@@ -196,9 +197,10 @@ export function createTracks({ bus, kv, params, log, warn }) {
     if (!engines.has(config.node)) throw fail('offline', 'the GStreamer engine is not running');
     const at = chosen();
     if (!at) throw fail('not-found', `${config.name || config.device} is not connected`);
-    const format = FORMATS[config.format] ?? FORMATS[DEFAULT_FORMAT];
+    const formatId = FORMATS[config.format] ? config.format : DEFAULT_RECORDING_FORMAT;
+    const format = FORMATS[formatId];
     const encoder = format.encoders?.find((name) => statuses.get(at.node)?.encoders?.audio?.includes(name));
-    if (format.encoders && !encoder) throw fail('unsupported', `the engine has no encoder for ${format.label}`);
+    if (format.encoders && !encoder) throw fail('unsupported', `the engine has no encoder for ${RECORDING_FORMAT_LABELS[formatId] ?? formatId}`);
     const tracks = tracksOf((n) => params.get(`${TRACK}${n}`), at.channels)
       .filter(({ on }) => on)
       .map((track) => ({ channels: track.channels, name: track.name, file: fileOf(track, format.ext), encode: format.chain(encoder, track.channels.length) }));

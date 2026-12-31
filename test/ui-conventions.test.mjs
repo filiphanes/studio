@@ -254,6 +254,26 @@ test('a manifest does not repeat the catalog keys that are derived for it', () =
   assert.deepEqual(problems, []);
 });
 
+test('a manifest does not label an enum value with the titleKey.value key it would derive anyway', () => {
+  const problems = [];
+  const walk = (id, node, at) => {
+    if (!node || typeof node !== 'object') return;
+    const titleKey = node.titleKey;
+    for (const [value, key] of Object.entries(node['x-ui']?.labels ?? {})) {
+      if (titleKey && key === `${titleKey}.${value}`) problems.push(`ext/${id}/manifest.json: ${at} labels "${value}" as "${key}"`);
+    }
+    for (const [k, v] of Object.entries(node.properties ?? {})) walk(id, v, `${at}.${k}`);
+    if (node.items) walk(id, node.items, `${at}[]`);
+    if (node.additionalProperties) walk(id, node.additionalProperties, `${at}.*`);
+  };
+  for (const id of extensions) {
+    const manifest = withManifestKeys({ id, ...readJson(path.join(EXT, id, 'manifest.json')) });
+    for (const [k, v] of Object.entries(manifest.$defs ?? {})) walk(id, v, `$defs.${k}`);
+    for (const [k, v] of Object.entries(manifest.properties ?? {})) walk(id, v, k);
+  }
+  assert.deepEqual(problems, []);
+});
+
 test("an extension imports the hub's modules by name (@studio/…), never by their place in the repository", () => {
   const problems = [];
   for (const f of fs.readdirSync(EXT, { recursive: true }).filter((x) => /\.m?js$/.test(x) && !x.includes('node_modules'))) {

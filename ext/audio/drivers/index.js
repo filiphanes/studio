@@ -1,7 +1,7 @@
 /**
  * The desks this extension speaks to, by the `type` of `channel/audio/<desk>`. A driver:
  *
- *   type, label, port                  `port` of its address when none is typed; none for one that is no machine on the network
+ *   type, port                         `port` of its address when none is typed; none for one that is no machine on the network
  *   probes: [{ port, packet }], parseProbe(datagram) → { type, name, model, firmware, serial } | null     optional: can be found
  *   target(address) → { host, port } | null                       optional: an address that is not host[:port]
  *   nearby({ bus, kv }) → Promise<[{ type, name, model, firmware, serial, address }]>       optional: the ones on this hub, found without a network

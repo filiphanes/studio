@@ -3,17 +3,18 @@
  * the hub's router, with the small API panels use. Browsers and Node extension backends (sdk/node/host.js) use this
  * same file.
  *
- *   bus.subscribe('playout/*\/meter', (data, key) => …) → unsubscribe()
- *   bus.publish('meters/main', levels, { qos: 'stream' }) dropped while offline (ephemeral data); JSON, a
+ *   bus.subscribe('playout/*\/@meter', (data, key) => …) → unsubscribe()
+ *   bus.publish('mine/@levels', levels, { qos: 'stream' }) dropped while offline (ephemeral data); JSON, a
  *                                                         Uint8Array goes as raw bytes (payload.js). The QoS
- *                                                         class (qos.js) picks the Zenoh priority; default event
+ *                                                         class (qos.js) picks the Zenoh priority; default event.
+ *                                                         Not for a state key: that is a kv.put
  *   const res = await bus.request('hub/ext/restart', 'lyrics') rejects on timeout, when nobody serves it, or with
  *                                                         the service's error (message + code: codes.js)
  *   await bus.requestAll('dmx/effect/*\/@follow/**')       every answer to a get on a pattern, Map key → value: what the
  *                                                         publishers of streams hold now (stored state: kv.fetchAll)
  *   bus.serve('my/service', async (data, key) => result)  a queryable of this client's service (services.js)
  *   await bus.services()                                  every service in the studio and the keys it serves
- *   bus.kv.watch / put / delete / fetch / get / entries   the hub's KV storage (kv.js)
+ *   bus.kv.watch / put / edit / delete / fetch / get / entries   the hub's KV storage (kv.js)
  *   bus.token('presence/main/c1/~Ann') → undeclare()      a liveliness token: alive while this client is connected
  *   bus.alive('presence/**', (key, alive, { initial }) => …) → off()   tokens appearing and vanishing (off.ready)
  *   bus.now()                  the show clock (ms), sampled from clock/time (the elected hub, docs/MESH.md "Clock") at the
@@ -40,7 +41,7 @@ import { decode, decodeSample, encodePayload } from './payload.js';
 import { qos } from './qos.js';
 import { collect, listServices, replyError, Services, sessionZid } from './services.js';
 import { fail } from './codes.js';
-import { isValidKey } from './keyexpr.js';
+import { isStateKey, isValidKey } from './keyexpr.js';
 
 /** Zenoh's own key space, which a "**" subscription does not receive anyway: the admin space (@/…). */
 export function isInternal(key) {
@@ -387,10 +388,11 @@ export class BusClient {
   /**
    * Fire-and-forget. Samples published while offline are dropped (ephemeral data); so are those a slow link
    * cannot take. `qos` names the traffic class (qos.js): `event` by default, `stream` for meters and telemetry.
+   * A state key is refused: the storage would take the sample for a write, behind the back of the key's owner.
    */
   publish(key, data, { qos: qosName = 'event' } = {}) {
-    if (!isValidKey(key)) {
-      console.warn(`[bus] invalid publish key "${key}"`);
+    if (!isValidKey(key) || isStateKey(key)) {
+      console.warn(`[bus] ${isValidKey(key) ? `"${key}" is state: write it with kv.put (a stream has a chunk that starts with "@")` : `invalid publish key "${key}"`}`);
       return false;
     }
     if (this.status !== 'online' || !this.session) return false;
@@ -619,10 +621,12 @@ export class BusClient {
       entry: (k) => self.kv.entry(k),
       entries: (p) => self.kv.entries(p),
       put: (k, v, o) => self.kv.put(k, v, o),
+      edit: (k, change, o) => self.kv.edit(k, change, o),
       delete: (k, o) => self.kv.delete(k, o),
       fetch: (k) => self.kv.fetch(k),
       fetchEntry: (k) => self.kv.fetchEntry(k),
       fetchAll: (p) => self.kv.fetchAll(p),
+      fetchEntries: (p) => self.kv.fetchEntries(p),
       keys: (p) => self.kv.keys(p),
       map: (p, fn) => followMap(kv.watch, p, fn),
       watch: (p, fn) => {

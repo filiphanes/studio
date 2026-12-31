@@ -18,11 +18,12 @@ import { codeOf, fail } from '@studio/codes';
 import { fold } from '@studio/util';
 import { resolveWithin } from '@studio/node/files';
 import { firstIndex, followVerse, isEmpty } from './follow.js';
-import { detectFormat, isPlain, readSong, readSongs, toSections, toText } from './format.js';
+import { SONG_DATABASE_RE, SONG_FILE_RE, SONG_LIBRARY_RE, SONG_READ_EXTENSIONS, detectFormat, isPlain, readSong, readSongs, toSections, toText } from './format.js';
 import { emptySong, retitleSong, rewriteSong } from './write.js';
-import { BINARY_SONG_FILE, importSongs } from './importers.js';
+import { importSongs } from './importers.js';
 
-const SONG_RE = /\.(txt|md|xml|json|cho|crd|chopro|chordpro|chord|onsong|pro|sng|vpc|ssc|qsp)$/i;
+const SONG_RE = SONG_FILE_RE;
+const SONG_FILE_LIST = SONG_READ_EXTENSIONS.map((ext) => `.${ext}`).join(', ');
 /** The verses of a model without where they start in the file (that is the editor's). */
 const versesOf = (model) => toSections(model).map(({ name, text }) => ({ name, text }));
 
@@ -276,7 +277,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
   };
 
   // ── program state: parameters in, the live record out ──
-  let current = (await kv.fetch('lyrics/current').catch(() => null)) ?? null; // before the replay: read the storage
+  let current = (await kv.fetch('lyrics/current')) ?? null; // before the replay: read the storage
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   // The live verse as HTML in a file another program reads (`config.mirrorFile`; relative to the hub's home).
@@ -467,11 +468,11 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
    */
   async function upload(d) {
     const name = String(d?.name ?? '').trim();
-    if (typeof d?.data === 'string' && BINARY_SONG_FILE.test(name)) return importFile(d);
-    if (/\.(db|sps|sqlite)$/i.test(name) && typeof d?.text === 'string') return importFile({ ...d, data: d.text });
+    if (typeof d?.data === 'string' && SONG_LIBRARY_RE.test(name)) return importFile(d);
+    if (SONG_DATABASE_RE.test(name) && typeof d?.text === 'string') return importFile({ ...d, data: d.text });
     const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
     if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
-    if (!SONG_RE.test(name)) throw fail('invalid', 'not a song file: a song is a .txt, .md, .xml, .json, .cho, .sng, .vpc, .ssc or .pro file');
+    if (!SONG_RE.test(name)) throw fail('invalid', `not a song file: a song is one of ${SONG_FILE_LIST}`);
     if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`); // no '', '.', '..' or hidden
     const text = songText(d?.text);
     // A songbook file (several songs in one XML/JSON) becomes one song file for each, named after its title.
@@ -517,7 +518,7 @@ export async function activate({ bus, kv, log, warn, config, env, files, params,
     const name = String(d?.name ?? '').trim();
     const folder = String(d?.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
     if (!name || /[\\/]/.test(name) || name.startsWith('.') || name.length > 200) throw fail('invalid', `not a file name: ${name || '(empty)'}`);
-    if (!BINARY_SONG_FILE.test(name)) throw fail('invalid', 'not a song library file');
+    if (!SONG_LIBRARY_RE.test(name)) throw fail('invalid', 'not a song library file');
     if (folder && folder.split('/').some((seg) => !seg || seg.startsWith('.'))) throw fail('invalid', `not a folder: ${folder}`);
     if (typeof d?.data !== 'string' || !d.data) throw fail('invalid', 'the file is empty');
     const bytes = Buffer.from(d.data, 'base64');

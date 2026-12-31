@@ -2,6 +2,7 @@
  * What an operator of the LED screen does in the show, in the header of its panel: brightness, black and freeze, presets and
  * the test pictures, behind a button each that says how it is. What is shown is what the cards and the processor say, not what was pressed.
  */
+import { schemaFor } from '@studio/schemas';
 import { CARD_TESTS, PRESETS, PROCESSOR_TESTS } from './models.js';
 
 const CSS = `
@@ -75,11 +76,12 @@ export function liveControls(ctx, processor) {
     slider.remove();
   });
 
+  const displayModes = schemaFor('novastar/x/display')?.schema?.enum ?? [];
   const display = ctx.header.addMenu({
     icon: 'screen',
     label: t('schemas.display.normal'),
     title: t('schemas.display'),
-    items: () => ['normal', 'freeze', 'black'].map((mode) => ({ label: t(`schemas.display.${mode}`), active: processor.get('display') === mode, onClick: () => processor.set('display', mode) })),
+    items: () => displayModes.map((mode) => ({ label: t(`schemas.display.${mode}`), active: processor.get('display') === mode, onClick: () => processor.set('display', mode) })),
   });
 
   const presets = ctx.header.addMenu({

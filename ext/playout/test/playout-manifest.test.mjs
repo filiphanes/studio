@@ -11,9 +11,11 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { deref, matchSchema, resolveRef, schemaEntries, validate, withManifestKeys } from '@studio/schema-registry';
 import { matchKey } from '@studio/keyexpr';
+import { MEDIA_SPEED } from '@studio/media-channel';
 import { createParams, reservedChannelIds } from '@studio/node/params';
 import { EASINGS } from '../easing.js';
-import { createSchemas, keyProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
+import { INPUT_KIND_UI, OUTPUT_KIND_UI, addableKinds } from '../kinds.js';
+import { createSchemas, inputRecordProblem, keyProblem, outputRecordProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
 
 const read = (rel) => JSON.parse(fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'));
 const manifest = read('manifest.json');
@@ -108,6 +110,32 @@ test('manifest: every key pattern is declared, with readOnly and persist as in t
   }
 });
 
+test('manifest: a layer plays at the speeds of a media transport', () => {
+  const speed = manifest.properties['playout/*/layer/*/speed'];
+  assert.deepEqual({ min: speed.minimum, max: speed.maximum }, MEDIA_SPEED);
+});
+
+test('graph: a number field takes exactly the values its schema allows', () => {
+  const inputs = manifest.properties['playout/input/*'].properties;
+  const outputs = manifest.properties['playout/*/output/*'].properties;
+  const region = { regionWidth: 10, regionHeight: 10 };
+  const cases = [
+    ...['port', 'channels', 'payload'].map((field) => [inputRecordProblem, { kind: 'aes67' }, field, inputs[field]]),
+    ...['frameRate'].map((field) => [inputRecordProblem, { kind: 'screen' }, field, inputs[field]]),
+    ...['regionX', 'regionY'].map((field) => [inputRecordProblem, { kind: 'screen', ...region }, field, inputs[field]]),
+    ...['width', 'height'].map((field) => [outputRecordProblem, { kind: 'screen' }, field, outputs[field]]),
+  ];
+  for (const [problemOf, record, field, { type, minimum, maximum }] of cases) {
+    for (const ok of [minimum, maximum]) assert.equal(problemOf({ ...record, [field]: ok }), null, `${record.kind} ${field} ${ok}`);
+    for (const bad of [minimum - 1, maximum + 1, String(minimum), ...(type === 'integer' ? [minimum + 0.5] : [])]) {
+      assert.match(problemOf({ ...record, [field]: bad }) ?? '', new RegExp(`number from ${minimum} to ${maximum}$`), `${record.kind} ${field} ${JSON.stringify(bad)}`);
+    }
+  }
+  const { maxLength } = inputs.window;
+  assert.equal(inputRecordProblem({ kind: 'screen', window: 'x'.repeat(maxLength) }), null);
+  assert.match(inputRecordProblem({ kind: 'screen', window: 'x'.repeat(maxLength + 1) }), new RegExp(`longer than ${maxLength} characters`));
+});
+
 test('manifest: commands, events and streams', () => {
   assert.deepEqual(Object.keys(manifest.commands).sort(), ['clear', 'cut', 'multiview', 'pause', 'play', 'record', 'stinger', 'stop', 'stopOutputs', 'stopRecording']);
   assert.deepEqual(manifest.commands.play.keys, ['a']);
@@ -130,6 +158,21 @@ test('manifest: commands, events and streams', () => {
   assert.deepEqual(manifest.properties['playout/*/stinger'].required, ['file']);
   const kinds = schemaEntries([manifest]).reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] ?? 0) + 1 }), {});
   assert.deepEqual(kinds, { kv: 39, command: 8, event: 4, bus: 2 });
+});
+
+test('the input and output kind menus use the manifest enums and catalogs', () => {
+  const inputs = manifest.properties['playout/input/*'].properties.kind.enum;
+  const outputs = manifest.properties['playout/*/output/*'].properties.kind.enum;
+  const menus = [
+    [addableKinds(inputs, INPUT_KIND_UI).map((item) => item.kind), inputs.filter((kind) => !['page', 'media'].includes(kind))],
+    [addableKinds(outputs, OUTPUT_KIND_UI).map((item) => item.kind), outputs],
+  ];
+  for (const [menu, expected] of menus) assert.deepEqual(menu, expected);
+  for (const kind of new Set([...inputs, ...outputs])) for (const catalog of [en, sk]) assert.ok(catalog[`kind.${kind}`], `kind.${kind}`);
+  for (const [ui, kinds] of [[INPUT_KIND_UI, inputs], [OUTPUT_KIND_UI, outputs]]) {
+    for (const kind of Object.keys(ui.icons)) assert.ok(kinds.includes(kind), kind);
+    for (const kind of ui.skip) assert.ok(kinds.includes(kind), kind);
+  }
 });
 
 test('schemas: no oneOf/anyOf anywhere; a union is one object with a type enum', () => {

@@ -12,7 +12,7 @@
  *   its duration, as in `mediaLimit`); `startedAt` is the hub ms of the write that set the position or the play
  *   state, passed in by the caller (0 when it is unknown: the playhead then stays at `position`, as
  *   `mediaElapsed` treats a record without an origin); `duration` is the media's, when the caller knows it.
- *   Missing keys are the `MEDIA_DEFAULTS` values: playing, at 0, no loop, speed 1, no trim.
+ *   Missing keys are the media live schema defaults: playing, at 0, no loop, speed 1, no trim.
  * - **`media` input:** a `playout/input/<i>` of kind `media` follows its media channel's `live` record
  *   (`inputTransport`, on the input graph's own key): the record supplies `file` and the whole transport, origin
  *   included, and its `blank` is folded into `paused` (`mediaElapsed` holds a blank record like a paused one). A
@@ -21,7 +21,7 @@
  *   transport at all: its graph is an `imagefreeze` stream, so a viewer that connects after the decode still sees it.
  * - **any other producer** (or none) has no transport.
  */
-import { MEDIA_DEFAULTS, mediaCarries, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
+import { mediaCarries, mediaEnded, mediaKindOfFile, mediaLimit } from '@studio/media-channel';
 import { inputProducerId, layerProducerId } from './names.js';
 import { isObj, num } from '@studio/util';
 
@@ -58,12 +58,12 @@ function liveTransport(live) {
   const rec = {
     file: live.file,
     paused: live.paused === true || live.blank === true,
-    position: num(live.position, MEDIA_DEFAULTS.position),
-    startedAt: num(live.startedAt, MEDIA_DEFAULTS.startedAt),
-    speed: num(live.speed, MEDIA_DEFAULTS.speed),
+    position: num(live.position, 0),
+    startedAt: num(live.startedAt, 0),
+    speed: num(live.speed, 1),
     loop: live.loop === true,
-    start: num(live.start, MEDIA_DEFAULTS.start),
-    end: num(live.end, MEDIA_DEFAULTS.end),
+    start: num(live.start, 0),
+    end: num(live.end, 0),
   };
   if (num(live.duration, 0) > 0) rec.duration = live.duration;
   return rec;
@@ -101,14 +101,14 @@ export function transportRecord(producer, layer = {}, { startedAt, duration } = 
   if (producer.type === 'media') {
     const l = isObj(layer) ? layer : {};
     const rec = {
-      file: typeof producer.file === 'string' ? producer.file : MEDIA_DEFAULTS.file,
-      paused: bool(l.paused, MEDIA_DEFAULTS.paused),
-      position: num(l.position, MEDIA_DEFAULTS.position),
-      startedAt: num(startedAt, MEDIA_DEFAULTS.startedAt),
-      speed: num(l.speed, MEDIA_DEFAULTS.speed),
-      loop: bool(l.loop, MEDIA_DEFAULTS.loop),
-      start: num(l.in, MEDIA_DEFAULTS.start),
-      end: num(l.out, MEDIA_DEFAULTS.end),
+      file: typeof producer.file === 'string' ? producer.file : null,
+      paused: bool(l.paused, false),
+      position: num(l.position, 0),
+      startedAt: num(startedAt, 0),
+      speed: num(l.speed, 1),
+      loop: bool(l.loop, false),
+      start: num(l.in, 0),
+      end: num(l.out, 0),
     };
     if (known !== undefined) rec.duration = known;
     return rec;

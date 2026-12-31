@@ -15,18 +15,18 @@ export const WATCH = 'playout/@watchtracks';
 /**
  * What a track can be written as. `kbps`: what a channel takes at 48 kHz, for FLAC a guess (`about`), it depends on the sound; `encoders`: the
  * engine's elements for it, the first it has is used, none: every engine can; `chain(encoder, channels)`: what stands between
- * the sound and the file. A desk sends 24 bits, and 24 or more keep all of them. The engine makes a plain WAV of an RF64 that ends below 4 GB,
+ * the sound and the file. The format ids, default and labels are the manifest's `config/playout/recording.format`. A desk sends 24 bits, and 24 or more keep all of them. The engine makes a plain WAV of an RF64 that ends below 4 GB,
  * where a WAV cannot go on (capture.rs). An m4a is written in fragments, so that a file whose end was never written (a power cut) plays up to there.
  */
 const pcm = (format) => `audioconvert${format === 'S16LE' ? '' : ' dithering=none'} ! audio/x-raw,format=${format}`;
-const wav = (bits, format, label = `WAV ${bits} bit`) => ({ label, ext: 'wav', kbps: 48 * bits, chain: () => `${pcm(format)} ! wavenc ! audio/x-rf64` });
-const flac = (bits, kbps) => ({ label: `FLAC ${bits} bit`, ext: 'flac', kbps, about: true, encoders: ['flacenc'], chain: (encoder) => `${pcm(`S${bits}LE`)} ! ${encoder}` });
-const opus = (kbps) => ({ label: `Opus ${kbps} kb/s`, ext: 'opus', kbps, fixed: true, encoders: ['opusenc'], chain: (encoder, channels) => `audioconvert ! audioresample ! audio/x-raw,rate=48000 ! ${encoder} bitrate=${kbps * 1000 * channels} ! oggmux` });
-const aac = (kbps) => ({ label: `AAC ${kbps} kb/s`, ext: 'm4a', kbps, fixed: true, encoders: ['avenc_aac', 'fdkaacenc', 'voaacenc'], chain: (encoder, channels) => `audioconvert ! audioresample ! ${encoder} bitrate=${kbps * 1000 * channels} ! aacparse ! mp4mux fragment-duration=2000 fragment-mode=first-moov-then-finalise` });
+const wav = (bits, format) => ({ ext: 'wav', kbps: 48 * bits, chain: () => `${pcm(format)} ! wavenc ! audio/x-rf64` });
+const flac = (bits, kbps) => ({ ext: 'flac', kbps, about: true, encoders: ['flacenc'], chain: (encoder) => `${pcm(`S${bits}LE`)} ! ${encoder}` });
+const opus = (kbps) => ({ ext: 'opus', kbps, fixed: true, encoders: ['opusenc'], chain: (encoder, channels) => `audioconvert ! audioresample ! audio/x-raw,rate=48000 ! ${encoder} bitrate=${kbps * 1000 * channels} ! oggmux` });
+const aac = (kbps) => ({ ext: 'm4a', kbps, fixed: true, encoders: ['avenc_aac', 'fdkaacenc', 'voaacenc'], chain: (encoder, channels) => `audioconvert ! audioresample ! ${encoder} bitrate=${kbps * 1000 * channels} ! aacparse ! mp4mux fragment-duration=2000 fragment-mode=first-moov-then-finalise` });
 export const FORMATS = {
   wav24: wav(24, 'S24LE'),
   wav16: wav(16, 'S16LE'),
-  wav32: wav(32, 'F32LE', 'WAV 32 bit float'),
+  wav32: wav(32, 'F32LE'),
   flac24: flac(24, 650),
   flac16: flac(16, 270),
   opus64: opus(64),
@@ -36,7 +36,6 @@ export const FORMATS = {
   aac192: aac(192),
   aac256: aac(256),
 };
-export const DEFAULT_FORMAT = 'flac24';
 
 /** What an hour of `channels` channels at `rate` takes: `7.5 GB`, `~14 GB`, `230 MB`. */
 export function sizeOf({ kbps, about, fixed }, channels, rate = 48_000) {

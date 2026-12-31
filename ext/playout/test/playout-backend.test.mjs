@@ -632,6 +632,33 @@ test('backend: an omitted channel means the first by order; stopOutputs then tar
   }
 });
 
+test('backend: a WHEP viewer names a channel by its display name; of several with that name the lowest order wins', async () => {
+  const b = await startBackend({
+    'gst/main/status': { elements: { x264enc: true, opusenc: true } },
+    // The lowest order is neither the first nor the last record.
+    'channel/playout/channel-1': { ...CHANNEL, name: 'Main', order: 2 },
+    'channel/playout/channel-2': { ...CHANNEL, name: 'Main', order: 1 },
+    'channel/playout/channel-3': { ...CHANNEL, name: 'Main', order: 3 },
+    'channel/playout/channel-4': { ...CHANNEL, name: 'Other', order: 0 },
+  });
+  // The engine: a WHEP graph plays as soon as it is written, and answers an offer.
+  await b.kv.watch('gst/main/consumer/*', (key, value) => value && b.kv.put(`${key}/status`, { state: 'playing' })).ready;
+  b.handlers.set('gst/main/@webrtc/offer', ({ graph }) => ({ session: `s-${graph}`, sdp: 'v=0\r\n' }));
+  b.handlers.set('gst/main/@webrtc/close', () => ({}));
+  const sdp = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n';
+  const view = async (target) => {
+    const reply = await b.served.get('ext/playout/@http')({ method: 'POST', path: `/${target}`, body: sdp });
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    return b.kv.stored.get(`gst/main/consumer/wr=${target}`).source;
+  };
+  try {
+    assert.equal(await view('main'), 'ch=channel-2');
+    assert.equal(await view('channel-3'), 'ch=channel-3', 'an id is taken as it is');
+  } finally {
+    b.stop();
+  }
+});
+
 // ── output lifecycle ──
 
 test('backend: deleting an output record drops its .on and .status and never rebuilds the consumer', async () => {
@@ -879,6 +906,40 @@ test('backend: a command rejects when a layer write fails; the queue keeps servi
     await b.run('multiview', {});
     assert.equal(b.kv.stored.get('playout/multiview/layer/2/producer')?.input, 'green');
     assert.equal(b.kv.stored.get('playout/multiview/layer/2/transform')?.x, 0.5, 'the retried cell is in its place');
+  } finally {
+    b.stop();
+  }
+});
+
+// ── a hub that does not answer ──
+
+const timedOut = () => Object.assign(new Error('timed out'), { code: 'timeout' });
+
+test('backend: a sync that could not read what the engine holds is made again, with no other change to ask for it', async () => {
+  const kv = fakeKv();
+  await kv.put('channel/playout/main', CHANNEL);
+  const { keys } = kv;
+  let answers = false;
+  kv.keys = async (pattern) => (pattern.startsWith('gst/') && !answers ? Promise.reject(timedOut()) : keys(pattern));
+  const b = await startBackend({}, { kv });
+  try {
+    assert.equal(kv.stored.has('gst/main/channel/main'), false, 'nothing is written on a guess');
+    answers = true;
+    await until(() => kv.stored.has('gst/main/channel/main'), { timeout: 5000, what: 'the channel of the next sync' });
+  } finally {
+    b.stop();
+  }
+});
+
+test('backend: an input whose channel could not be read is not made, and the answer says why', async () => {
+  const b = await startBackend({ 'channel/playout/main': CHANNEL });
+  try {
+    const { fetch } = b.kv;
+    b.kv.fetch = async (key) => (/^channel\/(media|lyrics)\//.test(key) ? Promise.reject(timedOut()) : fetch(key));
+    const make = (arg) => b.served.get('playout/@create')({ type: 'input', name: 'Clip', ...arg });
+    await assert.rejects(make({ kind: 'media', channel: 'program' }), { code: 'timeout' });
+    await assert.rejects(make({ kind: 'page', output: { url: '/n/lyrics/output.html', extension: 'lyrics', channel: 'main' } }), { code: 'timeout' });
+    assert.deepEqual([...b.kv.stored.keys()].filter((key) => key.startsWith('playout/input/')), []);
   } finally {
     b.stop();
   }

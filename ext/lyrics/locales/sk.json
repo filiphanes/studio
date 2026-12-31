@@ -37,7 +37,7 @@
   "songs.load": "Načítať pieseň",
   "songs.loadAndGo": "Načítať a poslať naživo",
   "songs.uploadBtn": "Nahrať piesne",
-  "songs.uploadType": "pieseň je textový, ChordPro, OpenLyrics, OpenSong, ProPresenter, SongBeamer, EasySlides, Quelea, VideoPsalm, VerseVIEW, MediaShout alebo knižnica piesní (.db, .sps, .sqlite, .qsp, .vpc)",
+  "songs.uploadType": "pieseň je textový, ChordPro, OpenLyrics, OpenSong, ProPresenter, SongBeamer, EasySlides, Quelea, VideoPsalm, VerseVIEW, MediaShout alebo knižnica piesní ({extensions})",
   "songs.uploadFailed": "{name}: {error}",
   "songs.uploadedOne": "„{title}“ nahraná do {folder}",
   "songs.uploaded": "Nahraté piesne: {n} do {folder}",

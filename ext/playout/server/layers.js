@@ -38,27 +38,12 @@
  */
 import { layerPad, MIXER } from './names.js';
 import { baseTransition, isMasterFx } from './master-fx.js';
+import { TRANSFORM_DEFAULTS, WIPE_DEFAULTS } from './defaults.js';
 import { dbToLinear } from '../audio.js';
 import { isObj, num } from '@studio/util';
 
-/** The full frame (transform default), in the playout record's field names. */
-export const TRANSFORM_DEFAULTS = Object.freeze({
-  x: 0,
-  y: 0,
-  width: 1,
-  height: 1,
-  anchorX: 0,
-  anchorY: 0,
-  rotation: 0,
-  crop: Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 }),
-  opacity: 1,
-});
-
 /** The resting transition of a layer: `a` only, a cut, black dip color (the engine's defaults). */
 export const TRANSITION_DEFAULTS = Object.freeze({ style: 'cut', position: 0, color: '#000000' });
-
-/** The defaults of a wipe (manifest `$defs.transition.wipe`): SMPTE pattern 1, hard edge, no border. */
-export const WIPE_DEFAULTS = Object.freeze({ pattern: 1, softness: 0, border: 0, borderColor: '#000000', reverse: false });
 
 /** The transition styles whose shape the `wipe` record gives (its description: "a wipe, push or slide"). */
 const WIPE_STYLES = new Set(['wipe', 'push', 'slide']);

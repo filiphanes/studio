@@ -34,16 +34,12 @@ export function mount(el, ctx) {
       () => ctx.toast?.(msg, 'ok', 2500),
       (err) => ctx.toast?.(err.message, 'error'),
     );
-  // Enabling is a parameter write: the hub follows config/ext/<id> (the other fields of the record are kept).
+  // Enabling is a document that the hub follows: config/ext/<id> (its other fields are kept).
   const setEnabled = (msg, id, enabled) =>
-    ctx.kv
-      .fetch(`config/ext/${id}`)
-      .catch(() => null)
-      .then((cur) => ctx.kv.put(`config/ext/${id}`, { ...(cur && typeof cur === 'object' ? cur : {}), enabled }))
-      .then(
-        () => ctx.toast?.(msg, 'ok', 2500),
-        (err) => ctx.toast?.(err.message, 'error'),
-      );
+    ctx.kv.edit(`config/ext/${id}`, { enabled }).then(
+      () => ctx.toast?.(msg, 'ok', 2500),
+      (err) => ctx.toast?.(err.message, 'error'),
+    );
 
   // This machine's launch list (config/agent/<agent>, a document; the agent follows it): whether the station's
   // agent runs the extension's backend. Off adds it to `skip`, or takes it out of `launch` when the list names
@@ -53,23 +49,19 @@ export function mount(el, ctx) {
   const runsHere = (x) => !['elsewhere', 'remote'].includes(ownStatus(x));
   const setHere = (x, here) => {
     const name = localized(x, 'name');
-    const key = `config/agent/${agent}`;
-    return ctx.kv
-      .fetch(key)
-      .catch(() => null)
-      .then((cur) => {
-        const rec = cur && typeof cur === 'object' && !Array.isArray(cur) ? { ...cur } : {};
-        const without = (list) => (Array.isArray(list) ? list.filter((id) => id !== x.id) : list);
-        rec.skip = without(rec.skip);
-        if (Array.isArray(rec.launch)) rec.launch = here ? [...without(rec.launch), x.id] : without(rec.launch);
-        else if (!here) rec.skip = [...(rec.skip ?? []), x.id];
-        if (Array.isArray(rec.skip) && !rec.skip.length) delete rec.skip;
-        return ctx.kv.put(key, rec);
-      })
-      .then(
-        () => ctx.toast?.(t(here ? 'toast.launchHere' : 'toast.notHere', { name, agent }), 'ok', 2500),
-        (err) => ctx.toast?.(err.message, 'error'),
-      );
+    const change = (cur) => {
+      const rec = cur && typeof cur === 'object' && !Array.isArray(cur) ? { ...cur } : {};
+      const without = (list) => (Array.isArray(list) ? list.filter((id) => id !== x.id) : list);
+      rec.skip = without(rec.skip);
+      if (Array.isArray(rec.launch)) rec.launch = here ? [...without(rec.launch), x.id] : without(rec.launch);
+      else if (!here) rec.skip = [...(rec.skip ?? []), x.id];
+      if (Array.isArray(rec.skip) && !rec.skip.length) delete rec.skip;
+      return rec;
+    };
+    return ctx.kv.edit(`config/agent/${agent}`, change).then(
+      () => ctx.toast?.(t(here ? 'toast.launchHere' : 'toast.notHere', { name, agent }), 'ok', 2500),
+      (err) => ctx.toast?.(err.message, 'error'),
+    );
   };
 
   // From the user's extensions folder, on any machine: updates of the app leave it as it is.

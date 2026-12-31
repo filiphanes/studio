@@ -52,7 +52,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
         id: 'cue-a',
         title: 'A',
         actions: [
-          { address: 'rundown/probe', value: 'written' }, // a parameter write (KV)
+          { address: 'rundown/list/other', value: { name: 'Written' } }, // a parameter write (KV)
           { address: '$bus.probe/@fire/a', value: 1 }, // a publish
           { address: '$command.lyrics.clear' }, // a command of another extension (a request, awaited)
           { address: '', value: null }, // an action still being written: skipped
@@ -89,7 +89,7 @@ test('rundown: GO fires actions, chains auto-continue, rundown.cue takes a cue, 
   assert.equal(first?.cue, 'cue-a');
   assert.equal(first.followAt, 0, 'a manual cue publishes no follow schedule');
   assert.equal(first.followDuration, 0);
-  assert.equal(await bus.kv.fetch('rundown/probe'), 'written');
+  assert.equal((await bus.kv.fetch('rundown/list/other'))?.name, 'Written');
   assert.equal(await bus.kv.fetch('lyrics/index'), 0, 'the lyrics clear command moved its parameter');
   assert.equal(count('probe/a'), 1);
   await until(() => fired.find((f) => f.key === 'probe/a')?.data === 1, { what: 'probe/a payload' });

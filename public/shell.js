@@ -304,7 +304,7 @@ function seedLayouts() {
     do {
       seedAgain = false;
       try {
-        const seeded = new Set((await bus.kv.fetch(SEEDED_KEY).catch(() => null))?.seeded ?? []);
+        const seeded = new Set((await bus.kv.fetch(SEEDED_KEY))?.seeded ?? []); // not read: nothing is put, a deleted one would come back
         const fresh = [];
         for (const b of builtIns()) {
           if (seeded.has(b.id)) continue;

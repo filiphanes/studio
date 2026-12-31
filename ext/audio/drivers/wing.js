@@ -4,7 +4,7 @@
  */
 import dgram from 'node:dgram';
 import { fail } from '@studio/codes';
-import { MAKES, OFF_DB, spectrumFrame, stripOf } from '../lib/model.js';
+import { OFF_DB, spectrumFrame, stripOf } from '../lib/model.js';
 import { METERS, meterPayload, meterRenewal, meterRequest, parseDiscovery } from './wing-codec.js';
 import { connect } from './wing-link.js';
 import { DESK, EFFECT_SPEC, METER_SPEC, SPECTRUM_SPEC, inDetail, nodeOf, nodeOfStrip, paramOf, readEffectMeters, readMeters, schemaOf, wordsOf } from './wing-tree.js';
@@ -22,7 +22,6 @@ const RESHAPES = /\/(mdl|dlymode|altsrc|conn\/\w+)$/;
 
 export default {
   type: 'wing',
-  label: MAKES.wing,
   port: 2222,
   probes: [{ port: 2222, packet: Buffer.from('WING?') }],
   parseProbe(msg) {

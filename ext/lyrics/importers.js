@@ -10,8 +10,6 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { parseXml, readSongs, xmlChild, xmlFind, xmlFindAll, xmlText } from './format.js';
 
-export const BINARY_SONG_FILE = /\.(db|sps|sqlite|qsp|vpc)$/i;
-
 const lowerRow = (row) => {
   const out = {};
   for (const [k, v] of Object.entries(row ?? {})) out[k.toLowerCase()] = v;

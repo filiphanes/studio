@@ -26,7 +26,6 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fail, isCode } from '@studio/codes';
 import {
-  FORMATS,
   JOB_PREFIX,
   clampInt,
   errorText,
@@ -49,7 +48,8 @@ const REMEMBERED = 1000; // items of the last answers, for their downloads
 const contentTypeFor = (format) => (format === 'video' ? 'video/mp4' : format === 'image' ? 'image/jpeg' : 'audio/mpeg');
 
 export async function attachOnline(ctx) {
-  const { params, commands, events, files, config, env, bus, log, warn } = ctx;
+  const { params, commands, events, files, config, env, bus, log, warn, manifest } = ctx;
+  const formats = manifest?.commands?.download?.input?.properties?.format?.enum ?? [];
   const now = () => {
     const t = Number(bus.now());
     return Number.isFinite(t) && t > 0 ? Math.round(t) : 0;
@@ -595,7 +595,7 @@ export async function attachOnline(ctx) {
 
   async function commandDownload({ url, format, height }) {
     if (stopped) throw fail('busy', 'the extension is shutting down');
-    if (!FORMATS.includes(format)) throw fail('invalid', `unknown format "${format}"`);
+    if (!formats.includes(format)) throw fail('invalid', `unknown format "${format}"`);
     const raw = String(url ?? '').trim();
     let item;
     let direct = null;

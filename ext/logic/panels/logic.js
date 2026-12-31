@@ -162,13 +162,17 @@ export function mount(el, ctx) {
 
   const reloadRule = async () => {
     if (!openId) return;
-    const value = await ctx.kv.fetch(ruleKey(openId)).catch(() => null);
-    if (!value) {
-      setOpen(null);
-      return;
+    try {
+      const value = await ctx.kv.fetch(ruleKey(openId));
+      if (!value) {
+        setOpen(null);
+        return;
+      }
+      adopt(value);
+      ctx.toast?.(t('reloaded'), 'info');
+    } catch (err) {
+      ctx.toast?.(err.message, 'error');
     }
-    adopt(value);
-    ctx.toast?.(t('reloaded'), 'info');
   };
 
   const overwriteRule = async () => {
@@ -194,7 +198,7 @@ export function mount(el, ctx) {
     queue = queue
       .then(async () => {
         const key = ruleKey(id);
-        const cur = await ctx.kv.fetch(key).catch(() => null);
+        const cur = await ctx.kv.fetch(key);
         if (!cur) return;
         const next = fn(structuredClone(cur));
         if (next) await ctx.kv.put(key, next);
@@ -238,11 +242,11 @@ export function mount(el, ctx) {
   };
 
   const duplicate = async (id) => {
-    const cur = await ctx.kv.fetch(ruleKey(id)).catch(() => null);
-    if (!cur) return;
-    const name = `${cur.name ?? id} ${t('copySuffix')}`;
-    const nextId = idFrom(name, [...rules.keys()], { fallback: 'rule' });
     try {
+      const cur = await ctx.kv.fetch(ruleKey(id));
+      if (!cur) return;
+      const name = `${cur.name ?? id} ${t('copySuffix')}`;
+      const nextId = idFrom(name, [...rules.keys()], { fallback: 'rule' });
       const record = { ...structuredClone(cur), name: name.slice(0, 80), enabled: false };
       await ctx.kv.put(ruleKey(nextId), record, { create: true });
       rules.set(nextId, record);

@@ -21,17 +21,22 @@ export const wireKey = (node, key) => (typeof key === 'string' && key.startsWith
 /** A wire key as playout names it: `gst/<node>/<rest>` → `gst/<rest>`. */
 export const localKey = (node, key) => (typeof key === 'string' && key.startsWith(`gst/${node}/`) ? `gst/${key.slice(node.length + 5)}` : key);
 
-/** A backend's KV client (`fetch`, `put`, `delete`, `keys`, `watch`) that speaks node-relative gst keys. */
+/** A backend's KV client that speaks node-relative gst keys. */
 export function nodeKv(kv, node) {
   const wire = (key) => wireKey(node, key);
   const local = (key) => localKey(node, key);
+  const localMap = (found) => new Map([...found].map(([key, value]) => [local(key), value]));
   return {
     ...kv,
     fetch: (key) => kv.fetch(wire(key)),
+    fetchEntry: (key) => kv.fetchEntry(wire(key)),
+    fetchAll: async (pattern) => localMap(await kv.fetchAll(wire(pattern))),
+    fetchEntries: async (pattern) => localMap(await kv.fetchEntries(wire(pattern))),
     put: (key, ...rest) => kv.put(wire(key), ...rest),
     delete: (key, ...rest) => kv.delete(wire(key), ...rest),
     keys: async (pattern) => (await kv.keys(wire(pattern))).map(local),
     watch: (pattern, fn, ...rest) => kv.watch(wire(pattern), (key, ...args) => fn(local(key), ...args), ...rest),
+    map: (pattern, fn) => kv.map(wire(pattern), fn),
   };
 }
 

@@ -181,7 +181,7 @@ A gobo of your own is an image whose light parts are white: black and transparen
   - `test_core.c`: the core and the sACN encoder, without a network (`make test`, under AddressSanitizer)
   - `test_formula.c`: the formula language of `host/`, compared with `public/formula.js` over the cases of `../formula-cases.mjs` (`make test`)
 - `engine/host/` is the zenoh-pico adapter, with yyjson for JSON (the Makefile downloads both, pinned, into `.deps/`):
-  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue; the main thread does the rest; zenoh-pico's mutex, condvar and task), the startup KV replay, the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the tick loop, Art-Net/sACN output
+  - `main.c`: env, session, the event queue (Zenoh callbacks only enqueue, or collect what a read brings; the main thread does the rest; zenoh-pico's mutex, condvar and task), the startup KV replay (read again until all of it has come), the `set/dmx/**` queryable, liveliness (the service token `svc/dmx/<zid>`), the keys that keep their id for the whole session (`known_key`; why: docs/MESH.md "Output nodes", the zenoh-pico profile), the tick loop, Art-Net/sACN output
   - `kv.c`: the KV cache, own timestamped writes (HLC on the hub clock), events, requests
   - `schema.c`: the manifest's property and command schemas, read at runtime (validation, SDK-style scalar coercion)
   - `records.c`: KV keys ↔ the show model (record diffs, list items, cascades), set requests (`rec_set`: validate, apply, write), the `live`/`status`/timecode outputs

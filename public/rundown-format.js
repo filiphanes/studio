@@ -23,6 +23,8 @@ export const RUNDOWN_VERSION = 2;
 import { pathOf } from './util.js';
 
 export const TRANSITIONS = ['cut', 'fade', 'dip', 'slide', 'zoom'];
+export const CONTINUES = ['manual', 'follow', 'end'];
+export const GROUP_MODES = ['step', 'playlist', 'together'];
 /** How long a transition takes when nothing says (seconds). */
 export const DEFAULT_TRANSITION_SECONDS = 0.8;
 const styleOf = (v) => (TRANSITIONS.includes(v) ? v : null);

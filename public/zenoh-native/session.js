@@ -210,6 +210,7 @@ class Query {
     this._payload = msg.payload;
     this._encId = msg.encId;
     this._encSchema = msg.encSchema;
+    this._timeoutMs = msg.timeoutMs;
     this._bytes = null;
     this._done = done;
     this._finalized = false;
@@ -229,6 +230,10 @@ class Query {
   }
   encoding() {
     return this._payload ? encodingOf(this._encId, this._encSchema) : undefined;
+  }
+  /** How long the asker waits for the answer, in ms from when it asked, or null when it does not say. Not in zenoh-ts. */
+  timeout() {
+    return this._timeoutMs ?? null;
   }
   reply(key, payload, opts = EMPTY_OPTS) {
     if (this._finalized) return Promise.reject(new Error('query already finalized'));

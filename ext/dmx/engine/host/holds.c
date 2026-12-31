@@ -756,12 +756,6 @@ void holds_playbacks(const char *list, size_t len, int only, int64_t at)
     for (source_t *s = g_sources; s; s = s->next) if (!s->own) source_ask(s->key);  /* what changed while there was none */
 }
 
-/* Before the session goes. */
-void holds_stop(void)
-{
-    for (play_t *p = g_plays; p; p = p->next) set_record(p, NULL);
-}
-
 /* After the show is read: what was held when the last engine stopped is held on. */
 static void restore_one(entry_t *e, void *arg)
 {

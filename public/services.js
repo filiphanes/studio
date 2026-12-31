@@ -9,8 +9,9 @@
  *
  *   const services = new Services({ name })
  *   services.attach(session, zid) / detach()          (on connect / disconnect; zid = the session's Zenoh ID)
- *   const stop = services.serve(key, fn, { reads })  fn(data, key, { parameters }) → result; throw to fail (err.code =
- *                                                    code). data is null without a payload. A query on a wildcard key
+ *   const stop = services.serve(key, fn, { reads })  fn(data, key, { parameters, timeout }) → result; throw to fail (err.code =
+ *                                                    code). data is null without a payload; timeout is how long the asker
+ *                                                    waits (ms from when it asked, null: not said). A query on a wildcard key
  *                                                    runs fn only with `reads: true` (fn changes nothing); any other
  *                                                    endpoint leaves it unanswered
  *   await stop.ready                                 the queryable is declared at the hub
@@ -210,7 +211,7 @@ export class Services {
     const data = payload ? decode(payload.toBytes(), query.encoding()) : null;
     const replyKey = ep.key.includes('*') ? key : ep.key;
     Promise.resolve()
-      .then(() => ep.fn(data, key, { parameters: query.parameters?.() ?? '' }))
+      .then(() => ep.fn(data, key, { parameters: query.parameters?.() ?? '', timeout: query.timeout?.() ?? null }))
       .then(
         async (out) => {
           const { data: body, encoding } = encodePayload(out ?? null);

@@ -103,6 +103,15 @@ export function isValidKey(s, wildcards = false) {
   return true;
 }
 
+/** Chunks of letters, digits and - _ = . (core/src/keyexpr.rs is_key_chunk). */
+const KV_KEY = /^[\w=.-]{1,255}(?:\/[\w=.-]{1,255})*$/;
+
+/**
+ * A key that a storage keeps: every chunk is in the KV alphabet. A stream or a service may use more (`osc/@in/…`); a
+ * record under a key with another character would be there until the hub restarts, and be gone after it.
+ */
+export const isValidKvKey = (key) => isValidKey(key) && KV_KEY.test(key);
+
 /**
  * The roots of the bus's own keys (docs/MESH.md "Rule 2"): requests, events, presence, the clock, discovery and
  * the hub's services. Nothing under them is stored; everything else outside a verbatim chunk is state.

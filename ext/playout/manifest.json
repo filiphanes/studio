@@ -250,18 +250,14 @@
         },
         "multiview": {
           "type": "string",
-          "enum": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"],
-          "x-ui": {
-            "labels": { "auto": "schemas.channel.multiview.auto" },
-            "visibleWhen": { "multiview": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"] }
-          }
+          "enum": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"]
         },
         "overlay": {
           "type": "boolean",
           "titleKey": "schemas.multiview.overlay",
           "descriptionKey": "schemas.multiview.overlay.description",
           "x-ui": {
-            "visibleWhen": { "multiview": ["auto", "2x2", "3x3", "4x4", "1+4", "1+5", "2+8"] }
+            "visibleWhen": { "multiview": { "pattern": "." } }
           }
         }
       },
@@ -970,15 +966,7 @@
             "streaming",
             "speech"
           ],
-          "default": "ebu-r128",
-          "x-ui": {
-            "labels": {
-              "ebu-r128": "schemas.masterProcessor.preset.ebu-r128",
-              "atsc-a85": "schemas.masterProcessor.preset.atsc-a85",
-              "streaming": "schemas.masterProcessor.preset.streaming",
-              "speech": "schemas.masterProcessor.preset.speech"
-            }
-          }
+          "default": "ebu-r128"
         },
         "inputGain": {
           "type": "number",
@@ -1122,6 +1110,7 @@
         },
         "passphrase": {
           "type": "string",
+          "minLength": 10,
           "maxLength": 79,
           "x-ui": {
             "visibleWhen": {
@@ -1272,6 +1261,7 @@
           "titleKey": "schemas.deviceNumber",
           "descriptionKey": "schemas.deviceNumber.description",
           "minimum": 0,
+          "default": 0,
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1280,6 +1270,7 @@
         },
         "decklinkMode": {
           "$ref": "#/$defs/decklinkMode",
+          "default": "1080p30",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1288,6 +1279,7 @@
         },
         "videoFormat": {
           "$ref": "#/$defs/decklinkVideoFormat",
+          "default": "auto",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1296,6 +1288,7 @@
         },
         "connection": {
           "$ref": "#/$defs/decklinkConnection",
+          "default": "auto",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1310,6 +1303,7 @@
             8,
             16
           ],
+          "default": 2,
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1323,6 +1317,7 @@
             "internal",
             "external"
           ],
+          "default": "off",
           "x-ui": {
             "labels": {
               "off": "keyer.off",
@@ -1337,6 +1332,7 @@
         "display": {
           "type": "integer",
           "minimum": 0,
+          "default": 0,
           "x-ui": {
             "visibleWhen": {
               "kind": "screen"
@@ -1386,6 +1382,7 @@
         },
         "sound": {
           "type": "boolean",
+          "default": false,
           "x-ui": {
             "visibleWhen": {
               "kind": "screen"
@@ -1575,6 +1572,7 @@
         },
         "passphrase": {
           "type": "string",
+          "minLength": 10,
           "maxLength": 79,
           "x-ui": {
             "visibleWhen": {
@@ -1638,6 +1636,7 @@
           "type": "integer",
           "minimum": -10,
           "maximum": 100,
+          "default": 100,
           "x-ui": {
             "visibleWhen": {
               "kind": "stream",
@@ -1970,6 +1969,7 @@
           "titleKey": "schemas.deviceNumber",
           "descriptionKey": "schemas.deviceNumber.description",
           "minimum": 0,
+          "default": 0,
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1978,6 +1978,7 @@
         },
         "decklinkMode": {
           "$ref": "#/$defs/decklinkMode",
+          "default": "auto",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1986,6 +1987,7 @@
         },
         "videoFormat": {
           "$ref": "#/$defs/decklinkVideoFormat",
+          "default": "auto",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -1994,6 +1996,7 @@
         },
         "connection": {
           "$ref": "#/$defs/decklinkConnection",
+          "default": "auto",
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -2008,6 +2011,7 @@
             8,
             16
           ],
+          "default": 2,
           "x-ui": {
             "visibleWhen": {
               "kind": "decklink"
@@ -2577,23 +2581,27 @@
               "type": "number",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "default": 0
             },
             "border": {
               "type": "number",
               "x-ui": { "unit": "%", "factor": 100 },
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "default": 0
             },
             "borderColor": {
               "type": "string",
               "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$",
               "x-ui": {
                 "widget": "color"
-              }
+              },
+              "default": "#000000"
             },
             "reverse": {
-              "type": "boolean"
+              "type": "boolean",
+              "default": false
             }
           }
         },

@@ -1,7 +1,7 @@
 /**
  * Node extension host: runs one `backend.js` as a Zenoh client of the hub, imports the module and calls
  * `activate(ctx)`, which may return a cleanup function. `ctx` services: bus, kv, params, events, files,
- * commands, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
+ * commands, manifest, config/env, log/warn, createPresenter; session/onSession for direct Zenoh access. Lifecycle: the liveliness token `svc/<id>/<zid>` (the service name) once
  * activated, then shutdown on a put to `ext/<id>/@shutdown` naming this process (`{ pid, agent }`) or SIGTERM.
  * The backend owns the keys under its id and its channel records (docs/MESH.md "Rule 1"): ctx.params serves
  * `set/<id>/**` and `set/channel/<id>/*` once activate() is done, and is how it writes them; ctx.playbacks holds values of any
@@ -68,12 +68,13 @@ const handled = (promise, what) => {
   return promise;
 };
 // The manifest's declaration (properties, commands, events): parameter writes and command arguments are checked
-// against it. Without one, parameters are applied and commands run unchecked.
-let declared = {};
+// against it, and a key that it does not declare is refused. The hub starts no extension without one.
+let declared;
 try {
   declared = JSON.parse(fs.readFileSync(path.join(info.dir, 'manifest.json'), 'utf8'));
-} catch {
-  /* no manifest */
+} catch (err) {
+  console.error(`cannot read the manifest: ${err.message}`);
+  process.exit(1);
 }
 // One instance per agent (manifest "instances": "agent") or one per show (the default, elected below).
 const perAgent = declared.instances === 'agent';
@@ -93,11 +94,13 @@ const request = (key, write) => {
 };
 const kv = {
   put: (key, value, opts) => request(key, () => bus.kv.put(key, value, opts)),
+  edit: (key, change, opts) => request(key, () => bus.kv.edit(key, change, opts)), // part of a document
   delete: (key, opts) => request(key, () => bus.kv.delete(key, opts)),
   // Reads are the storage's, of any key (the backend's own keys too: ctx.params.get reads what it holds in memory).
   fetch: (key) => bus.kv.fetch(key),
   fetchEntry: (key) => bus.kv.fetchEntry(key),
   fetchAll: (pattern) => bus.kv.fetchAll(pattern),
+  fetchEntries: (pattern) => bus.kv.fetchEntries(pattern),
   keys: (pattern) => bus.kv.keys(pattern),
   watch: (pattern, fn) => bus.kv.watch(pattern, fn),
   map: (pattern, fn) => bus.kv.map(pattern, fn),
@@ -149,11 +152,14 @@ const look = (all) => {
     }
     if (all) console.log(`a new agent is up: wrote ${wrote} key(s) again, removed ${removed}`);
     if (missing) setTimeout(() => look(false), 1000);
-  }).catch((err) => console.warn(`cannot compare the keys with the storage: ${err.message}`));
+  }).catch((err) => {
+    console.warn(`cannot compare the keys with the storage: ${err.message}`);
+    if (err.code !== 'offline') lookLater(all); // a hub that comes back is looked at anyway
+  });
 };
-const lookLater = () => {
+const lookLater = (all = false) => {
   clearTimeout(lookAgain);
-  lookAgain = setTimeout(() => look(false), LOOK_AGAIN);
+  lookAgain = setTimeout(() => look(all), LOOK_AGAIN);
 };
 {
   let first = true;
@@ -186,6 +192,8 @@ const onSession = (fn) => {
 const commands = createCommands(info, ctxBus, declared, { settled: () => bus.kv.settled(), schedule });
 const ctx = Object.freeze({
   extension: info,
+  /** The extension's manifest as written: its declaration (docs/extensions.md "The manifest"). */
+  manifest: declared,
   config: info.config ?? {},
   env: process.env,
   bus: ctxBus,

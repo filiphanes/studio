@@ -8,7 +8,8 @@
  *
  *   sub(key, fn)   fn(value, key); undefined on a delete. A KV subscription also reads the storage: at once for a
  *                  pattern (the rules), and again after every reconnect, so nothing changed while away is missed
- *   get(key)       a KV key's stored value, or a bus key's queryable answer (another rule's bus output)
+ *   get(key)       a KV key's stored value, or a bus key's queryable answer (another rule's bus output). undefined: there is
+ *                  none. A KV key that could not be read rejects: a rule must not run as if the value were gone
  *   pub(key, { path, onError })   value => write: a request on set/<key> to the owner of a KV key (one in flight, the
  *                  newest value waiting; docs/MESH.md "Rule 1"; with `path`, only that field: `?merge`), a put of a
  *                  document, a publish on the bus (dropped when congested, and not delivered to this session's own
@@ -34,6 +35,8 @@ import { mergePatch } from '@studio/node/values';
 import { atPath } from '@studio/rule';
 
 const GET_TIMEOUT_MS = 2000;
+/** How long after a read of the storage that failed the next one comes. */
+export const READ_AGAIN_MS = 2000;
 const COMMAND_TIMEOUT_MS = 10_000;
 const FOLLOW_RATE = 44; // a second: the frames of DMX
 const FOLLOW_AGAIN_MS = 1000;
@@ -49,6 +52,31 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
   const serves = new Map(); // id → { key, wkey, fn, decl }
 
   const valueOf = (sample) => (sample.kind() === SampleKind.DELETE ? undefined : decode(sample.payload().toBytes(), sample.encoding()));
+  const messageOf = (error) => {
+    const v = decode(error.payload().toBytes(), error.encoding());
+    return typeof v?.message === 'string' ? v.message : String(v);
+  };
+
+  /** Asks for a key or a pattern: every sample of the answer to `each`. Resolves with why some of it did not come, or null. */
+  const read = (sess, key, each) =>
+    new Promise((resolve) => {
+      let failed = null;
+      sess
+        .get(key, {
+          consolidation: ConsolidationMode.NONE,
+          target: QueryTarget.ALL,
+          timeout: GET_TIMEOUT_MS,
+          handler: [
+            (reply) => {
+              const r = reply.result();
+              if (typeof r.keyexpr === 'function') each(r);
+              else failed ??= messageOf(r);
+            },
+            () => resolve(failed),
+          ],
+        })
+        .catch((err) => resolve(String(err?.message ?? err)));
+    });
 
   /** A pattern's newer-only filter: a stored value read after a live write must not overwrite it. */
   const newer = (s, key, sample) => {
@@ -61,24 +89,16 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
     return true;
   };
 
-  /** Every stored value of a KV subscription, read after (re)declaring it. */
-  const replay = (s, sess) => {
-    sess
-      .get(s.key, {
-        consolidation: ConsolidationMode.NONE,
-        target: QueryTarget.ALL,
-        timeout: GET_TIMEOUT_MS,
-        handler: [
-          (reply) => {
-            const r = reply.result();
-            if (typeof r.keyexpr !== 'function' || subs.get(s.id) !== s || session !== sess) return;
-            const key = String(r.keyexpr());
-            if (newer(s, key, r)) s.fn(valueOf(r), key);
-          },
-          () => {},
-        ],
-      })
-      .catch(() => {});
+  /** Every stored value of a KV subscription, read after (re)declaring it; again until all of it has come. */
+  const replay = async (s, sess) => {
+    const wanted = () => subs.get(s.id) === s && session === sess;
+    if (!wanted()) return;
+    const failed = await read(sess, s.key, (r) => {
+      if (!wanted()) return;
+      const key = String(r.keyexpr());
+      if (newer(s, key, r)) s.fn(valueOf(r), key);
+    });
+    if (failed) setTimeout(replay, READ_AGAIN_MS, s, sess);
   };
 
   const declareSub = (s, sess) => {
@@ -137,9 +157,7 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
           (reply) => {
             answered = true;
             const r = reply.result();
-            if (typeof r.keyexpr === 'function') return;
-            const v = decode(r.payload().toBytes(), r.encoding());
-            refused(typeof v?.message === 'string' ? v.message : String(v));
+            if (typeof r.keyexpr !== 'function') refused(messageOf(r));
           },
           () => {
             if (!answered) refused('nobody answers');
@@ -222,31 +240,17 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
     },
 
     async get(key) {
-      const sess = session;
-      if (!sess) return undefined;
-      return new Promise((resolve) => {
-        let best;
-        let bestTs = -1n;
-        sess
-          .get(key, {
-            consolidation: ConsolidationMode.NONE,
-            target: QueryTarget.ALL,
-            timeout: GET_TIMEOUT_MS,
-            handler: [
-              (reply) => {
-                const r = reply.result();
-                if (typeof r.keyexpr !== 'function') return;
-                const t = r.timestamp?.()?.getNtp64?.() ?? 0n;
-                if (t >= bestTs) {
-                  bestTs = t;
-                  best = valueOf(r);
-                }
-              },
-              () => resolve(best),
-            ],
-          })
-          .catch(() => resolve(undefined));
-      });
+      let best;
+      let bestTs = -1n;
+      const each = (r) => {
+        const t = r.timestamp?.()?.getNtp64?.() ?? 0n;
+        if (t < bestTs) return;
+        bestTs = t;
+        best = valueOf(r);
+      };
+      const failed = session ? await read(session, key, each) : 'offline';
+      if (failed && isKv(key)) throw new Error(`${key} could not be read: ${failed}`);
+      return best;
     },
 
     pub(key, { path = '', onError } = {}) {
@@ -258,7 +262,11 @@ export function zenohTransport({ now = () => Date.now() } = {}) {
         return latest((value, done) => ask(setKey(key), path ? atPath(path, value) : value, request, done));
       }
       return latest(async (value, done) => {
-        publish(key, path ? mergePatch(await this.get(key), atPath(path, value)) : value, onError, { congestionControl: CongestionControl.BLOCK });
+        try {
+          publish(key, path ? mergePatch(await this.get(key), atPath(path, value)) : value, onError, { congestionControl: CongestionControl.BLOCK });
+        } catch (err) {
+          onError?.(err); // the other fields are not known: nothing is written over them
+        }
         done();
       });
     },

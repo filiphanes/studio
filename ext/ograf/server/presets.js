@@ -99,7 +99,7 @@ export function createPresets(ctx, og) {
         // The stored links are the truth: a link written just before this request can still be on its way to
         // the watch (a KV write and a request travel separately).
         const prefix = `ograf/${d.renderer}/${l.key}/link/`;
-        for (const key of await kv.keys(`${prefix}*`).catch(() => [])) linked[decodeToken(key.slice(prefix.length))] ??= true;
+        for (const key of await kv.keys(`${prefix}*`)) linked[decodeToken(key.slice(prefix.length))] ??= true;
       }
       data = presetData(g.manifest, l.data, linked);
     } else {

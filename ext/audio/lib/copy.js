@@ -3,9 +3,9 @@
  * parts (parts.js), where to is chosen strip by strip, and one hold does it. Everything goes through the desk's `@apply`, which
  * answers with what the strips held before, and Undo sends just that.
  */
-import { MAKES, RACK, stripLabel, stripsOf } from './model.js';
+import { RACK, stripLabel, stripsOf } from './model.js';
 import { PARTS, PRESETS, SOUND, partOf, pick } from './parts.js';
-import { pickButton, stripName, stripTitle } from './ui.js';
+import { makeLabel, pickButton, stripName, stripTitle } from './ui.js';
 
 export const COPY_CSS = `
 .wy { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--panel); }
@@ -150,7 +150,7 @@ export function copyView(ctx, { desk, source, nameOf, onToggle, targets: targets
     save.disabled = !chosen().length;
     remove.hidden = !from;
     const make = presets.get(from)?.desk;
-    note.textContent = make && make !== desk().about?.type ? t('copy.otherDesk', { desk: MAKES[make] ?? make }) : '';
+    note.textContent = make && make !== desk().about?.type ? t('copy.otherDesk', { desk: makeLabel(make) }) : '';
 
     const now = JSON.stringify([from, source().strip, present(), [...what], [...to], [...presets].map(([id, p]) => [id, p.name]), [source().strip, ...list].map((s) => stripTitle(desk(), ...s))]);
     if (now === drawn) return;

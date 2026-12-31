@@ -17,7 +17,8 @@
  *   1. its parameters are `delete`, `merge`, `create`, `check`, `lead` and `startAt` only (`unsupported`); the key must be one of ours
  *      (`invalid`) and not read-only (`read-only`); with `create` it must not exist (`exists`);
  *   2. with `merge` the payload (an object) is merged into the current value (RFC 7386);
- *   3. the value is checked against the manifest property schema: coerced and clamped, or refused (`invalid`);
+ *   3. the manifest must declare the key, or it is refused (`invalid`; only a deletion passes), and the value is checked against
+ *      that schema: coerced and clamped, or refused (`invalid`);
  *   4. the handlers run (a write is a take, also a repeated value); a throwing one refuses it with its error
  *      (its code when it is one of the bus's, else `invalid`);
  *   5. the value is written, stamped by this process, and the reply is { ok, value, revision }.
@@ -25,7 +26,9 @@
  * as it would be, with a null revision.
  * Nothing refused reaches the KV, so nothing has to be put back. Requests run one at a time, in arrival order. A backend whose
  * keys belong to several devices names a lane for each (`lanes((key) => key.split('/')[1])`, before start()): then only
- * the requests of one lane wait for each other, and a device that does not answer holds up no other.
+ * the requests of one lane wait for each other, and a device that does not answer holds up no other. A handler that takes
+ * longer than SLOW_MS is reported with the key and how many changes wait for it. A request whose turn comes after its
+ * sender has stopped waiting is refused (`timeout`) and not applied: the sender was told that it failed long ago.
  * With `startAt=<show ms>` all of it happens at that instant instead of on arrival (schedule.js). The handlers get that
  * instant as `updated`, and the write is stamped with it (or just after this process's last write, when newer).
  *
@@ -33,7 +36,9 @@
  * turn with `own: true` (a handler may await params.set without waiting for itself). A throwing handler of an
  * own write is reported (`event/<id>/error`) and the previous value written back.
  * start() replays the stored keys (`initial: true`), the channels before everything else, and then serves the requests.
- * Keys without a handler are kept for `get` and written like any other. The contract: docs/MESH.md "Rule 1".
+ * Keys without a handler are kept for `get` and written like any other. A stored key that the manifest does not declare
+ * (another version of the extension wrote it) is neither applied nor deleted: start() reports how many there are.
+ * The contract: docs/MESH.md "Rule 1".
  *
  * A property with `"hold"` can be held (docs/MESH.md "Held values"): while a playback has it, its value comes from there (holds.js),
  * through the handlers as a set request's does, and a set request is a hand on it. The playbacks this extension starts are its
@@ -102,10 +107,11 @@ export function setOptions(parameters = '') {
 
 /**
  * One served set request: `apply(value, opts)` now, or at its `startAt`. `opts.at` is then that instant, the time the
- * change is stamped with.
+ * change is stamped with. `opts.until` is when its sender stops waiting for the answer (performance.now() ms).
  */
-export async function serveSet(schedule, wire, data, parameters, apply) {
+export async function serveSet(schedule, wire, data, { parameters, timeout } = {}, apply) {
   const opts = setOptions(parameters);
+  if (timeout != null) opts.until = performance.now() + timeout;
   if (opts.startAt != null && (await schedule.until(opts.startAt, wire))) opts.at = opts.startAt;
   return apply(opts.delete ? undefined : data, opts);
 }
@@ -117,12 +123,16 @@ export function requested(key, value, current, opts) {
   return mergePatch(current, value);
 }
 
+/** A job that takes longer than this is reported while it runs: everything behind it waits (ms). */
+const SLOW_MS = 2000;
+
 /**
  * The job queue: functions run one at a time, in order, each settling its own promise. A
  * throwing job is reported to its caller only. A job never runs inside run() itself: the caller finishes its
  * synchronous work first (a listener registered right after queueing its replay is there when the replay runs).
+ * `onSlow(name, waiting)`: the job `name` has been running for SLOW_MS, and so many more wait for it.
  */
-export function createQueue() {
+export function createQueue(onSlow = () => {}) {
   const jobs = [];
   let head = 0;
   let running = null;
@@ -133,10 +143,13 @@ export function createQueue() {
       try {
         while (head < jobs.length) {
           const job = jobs[head++];
+          const slow = setTimeout(() => onSlow(job.name, jobs.length - head), SLOW_MS);
           try {
             job.resolve(await job.fn());
           } catch (err) {
             job.reject(err);
+          } finally {
+            clearTimeout(slow);
           }
         }
       } finally {
@@ -147,9 +160,9 @@ export function createQueue() {
     })();
   };
   return {
-    run: (fn) =>
+    run: (name, fn) =>
       new Promise((resolve, reject) => {
-        jobs.push({ fn, resolve, reject });
+        jobs.push({ name, fn, resolve, reject });
         pump();
       }),
     /** Resolves once every job queued so far has run. */
@@ -175,15 +188,24 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
   const handlerCache = new Map(); // key → the handlers matching it (registrations are rare; cleared when they change)
   const queues = new Map(); // lane → its queue; one for all unless the backend says otherwise
   let laneOf = () => '';
-  const queueOf = (key) => {
+  const onSlow = (key, waiting) => warn(`${key}: its handler has been running for ${SLOW_MS / 1000} s${waiting ? `, and ${waiting} more change(s) wait for it` : ''}`);
+  /** Runs `fn` in the turn of a key: after what was asked for before it in the same lane. */
+  const inTurn = (key, fn) => {
     const lane = channelOf(key) != null ? CHANNELS : isOwnPlayback(key) ? PLAYBACKS : laneOf(key);
-    if (!queues.has(lane)) queues.set(lane, createQueue());
-    return queues.get(lane);
+    if (!queues.has(lane)) queues.set(lane, createQueue(onSlow));
+    return queues.get(lane).run(key, fn);
   };
+  /** The same for a request, unless its sender has stopped waiting by then. */
+  const requestInTurn = (key, opts, fn) =>
+    inTurn(key, () => {
+      if (opts?.until < performance.now()) throw fail('timeout', `${key}: not applied, its turn came after the request had timed out`);
+      return fn();
+    });
   const idle = () => Promise.all([...queues.values()].map((queue) => queue.idle())).then(() => {});
   let started = null;
   const serving = new Map(); // pattern → off
   let seeds = {};
+  const undeclared = []; // the stored keys that the manifest does not declare
 
   const channelPrefix = channels ? `channel/${id}/` : null;
   const isOwnPlayback = (key) => !!playbackPrefix && key.startsWith(playbackPrefix);
@@ -275,14 +297,14 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
   /** Answer the set requests for the keys of a pattern. */
   function serveSets(pattern) {
     if (!serve || serving.has(pattern)) return;
-    serving.set(pattern, serve(`set/${pattern}`, (data, wire, { parameters } = {}) => serveSet(schedule, wire, data, parameters, (value, opts) => api.request(keyOfSet(wire), value, opts))));
+    serving.set(pattern, serve(`set/${pattern}`, (data, wire, asked) => serveSet(schedule, wire, data, asked, (value, opts) => api.request(keyOfSet(wire), value, opts))));
   }
 
   /** A set request on `held/<key>`, in the turn of the key itself. */
   async function changeHeld(key, value, opts) {
     const of = key.slice(HELD_PREFIX.length);
     if (opts?.check || opts?.create) throw fail('unsupported', `${key} takes neither check nor create`);
-    const record = await queueOf(of).run(() => holds.change(of, value, opts));
+    const record = await requestInTurn(of, opts, () => holds.change(of, value, opts));
     return { ok: true, value: record ?? null, revision: state.revision(key) };
   }
 
@@ -313,7 +335,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     const revision = await state.write(key, value, updated);
     // Before start() the replay delivers it (initial), as it does every stored key.
     const closes = value === undefined && channelOf(key) != null;
-    if (started && (closes || handlersFor(key).length)) queueOf(key).run(() => applyOwn(key, value, previous, revision, updated));
+    if (started && (closes || handlersFor(key).length)) inTurn(key, () => applyOwn(key, value, previous, revision, updated));
     else if (closes) await purge(key);
     return revision;
   }
@@ -340,12 +362,18 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     const seen = new Set(stored.map((e) => e.key));
     for (const [key, value] of state.entries(under)) if (!seen.has(key)) stored.push({ key, value, meta: { revision: state.revision(key), updated: now() } });
     for (const { key, value: storedValue, meta } of stored) {
-      await queueOf(key).run(async () => {
+      if (!isOwnHeld(key) && !state.schema(key)) {
+        // Of another version of the extension, or a mistake in the manifest: nothing reads it, and it is no reason to lose it.
+        state.leave(key, meta.revision);
+        undeclared.push(key);
+        continue;
+      }
+      await inTurn(key, async () => {
         const mine = state.has(key);
         let value = mine ? state.get(key) : storedValue;
         try {
           owned(key);
-          value = state.check(key, value);
+          if (!isOwnHeld(key)) value = state.check(key, value);
         } catch (err) {
           // Stored by an older version of the extension, or by hand: reported and removed, never applied. An event names
           // what went wrong in the domain's word: a reserved id, else an invalid value.
@@ -369,7 +397,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
         const value = state.check(key, record);
         const updated = now();
         const revision = await state.write(key, value, updated);
-        await queueOf(key).run(() => deliver(key, value, { revision, updated, own: true }));
+        await inTurn(key, () => deliver(key, value, { revision, updated, own: true }));
       } catch (err) {
         warn(`${key}: ${err.message}`);
       }
@@ -382,7 +410,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
         holdOf: (key) => holdOf(state.schema(key)),
         state,
         apply: async (key, value) => give(key, state.check(key, value)),
-        run: (key, fn) => queueOf(key).run(fn),
+        run: inTurn,
         watch: (pattern, fn) => kv.watch(pattern, fn),
         follow,
         now,
@@ -442,7 +470,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
     set: (key, value, opts) => own(key, value, opts),
     delete: (key, opts) => own(key, undefined, opts),
     /** A set request for `key` (undefined deletes), as the `set/<id>/**` queryable runs it. */
-    request: (key, value, opts) => (isOwnHeld(key) ? changeHeld(key, value, opts) : opts?.check ? applySet(key, value, opts) : queueOf(key).run(() => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
+    request: (key, value, opts) => (isOwnHeld(key) ? changeHeld(key, value, opts) : opts?.check ? applySet(key, value, opts) : requestInTurn(key, opts, () => applySet(key, value, opts))), // a check changes nothing, so no take waits for it
     /** `fn(key)` names the lane of a key: requests of different lanes do not wait for each other. Before start(). */
     lanes(fn) {
       laneOf = fn;
@@ -470,6 +498,7 @@ export function createParams({ id, kv, events, properties = {}, $defs, warn = co
           await seed();
         }
         await replay(prefix, '**');
+        if (undeclared.length) warn(`${undeclared.length} stored key(s) that the manifest does not declare are left as they are: ${undeclared.slice(0, 5).join(', ')}${undeclared.length > 5 ? ', …' : ''}`);
         await idle();
         await holds?.start();
         for (const pattern of patterns) if (!isOwnPlayback(pattern) || playbacks.entries().length) serveSets(pattern);

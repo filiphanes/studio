@@ -10,8 +10,8 @@
 export const icon = 'play'; // the panel menu reads this literal (core/src/manifest.rs discover_panels)
 export const role = 'operate';
 import { idFrom } from '@studio/keyexpr';
-import { MEDIA_CHANNEL_KINDS } from '@studio/media-channel';
 import { TIMELINE_CSS } from '@studio/media-timeline';
+import { schemaFor } from '@studio/schemas';
 import { byOrderThenName } from '@studio/util';
 import { createChannelRow } from '../channel-row.js';
 
@@ -45,6 +45,7 @@ const CSS = `
 export function mount(el, ctx) {
   const { t } = ctx;
   const { h } = ctx.ui;
+  const channelKinds = schemaFor('channel/media/player')?.schema?.properties?.kind?.enum ?? [];
   ctx.ui.injectCss('media-timeline', TIMELINE_CSS);
   ctx.ui.injectCss('media-player', CSS);
 
@@ -84,17 +85,17 @@ export function mount(el, ctx) {
   const menuOf = (id) => [
     { icon: 'edit', label: t('channel.rename'), onClick: () => rows.get(id)?.rename() },
     { group: t('channel.kind') },
-    ...MEDIA_CHANNEL_KINDS.map((kind) => ({ icon: 'dot', label: kindLabel(kind), active: channels.find((c) => c.id === id)?.kind === kind, onClick: () => ctx.kv.write(`channel/media/${id}`, { kind }, { merge: true, message }) })),
+    ...channelKinds.map((kind) => ({ icon: 'dot', label: kindLabel(kind), active: channels.find((c) => c.id === id)?.kind === kind, onClick: () => ctx.kv.write(`channel/media/${id}`, { kind }, { merge: true, message }) })),
     '-',
     { icon: 'trash', label: t('channel.remove'), confirm: true, onClick: () => ctx.kv.write(`channel/media/${id}`, undefined, { message }) },
   ];
   ctx.header.addSpacer();
-  ctx.header.addMenu({ icon: 'plus', title: t('channel.add'), items: () => MEDIA_CHANNEL_KINDS.map((kind) => ({ icon: 'plus', label: kindLabel(kind), onClick: () => addChannel(kind) })) });
+  ctx.header.addMenu({ icon: 'plus', title: t('channel.add'), items: () => channelKinds.map((kind) => ({ icon: 'plus', label: kindLabel(kind), onClick: () => addChannel(kind) })) });
 
   function render() {
     if (!ready) return; // they arrive one at a time: a saved channel that is missing yet is no reason to take another
     channels = [...records]
-      .map(([id, rec]) => ({ id, name: rec?.name || id, kind: MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any', order: rec?.order }))
+      .map(([id, rec]) => ({ id, name: rec?.name || id, kind: channelKinds.includes(rec?.kind) ? rec.kind : 'any', order: rec?.order }))
       .sort(byOrderThenName);
     const ids = new Set(channels.map((c) => c.id));
     const keep = ctx.ui.keepMenu();

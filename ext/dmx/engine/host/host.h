@@ -102,6 +102,7 @@ typedef struct {
     char     best[96];         /* the elected engine's token */
     char     running[64];      /* another engine that runs (its service token), "" when there is none */
     unsigned drops;            /* grows when the link to the hub is lost */
+    unsigned gone;             /* grows when a hub goes, and with the link: what its storages were answering then is not whole */
     unsigned ran;              /* grows when another engine is seen running */
     unsigned news;             /* grows when a hub appears or another engine that ran stops: time to write the keys again */
 } lead_t;
@@ -174,7 +175,6 @@ void holds_sourced(const char *key);                                 /* source_a
 void holds_frame(void);                 /* before the engine's frame: what is held moves on */
 void holds_hand(const char *key);       /* the key was changed, but not by what holds it */
 const char *holds_set(const char *key, const char *json, int merge, int check, char **out, uint64_t *rev, char *err, size_t errcap);
-void holds_stop(void);
 /* Follow any key of the show (main.c): its samples go to holds_source, and so does what is stored of it after source_ask, which
    returns 1 when holds_sourced is to come. */
 int  source_follow(const char *key, z_owned_subscriber_t *sub);
@@ -193,6 +193,8 @@ int  host_endpoints(char *buf, size_t cap); /* the served keys as a JSON array (
    setting, so this client applies it to every key it sends, and strips it from what arrives. */
 void ns_key(char *out, size_t cap, const char *key);
 const char *local_key(const char *key);
+/* A liveliness token at `key`, which may be withdrawn at any time (main.c known_key). 0, or -1. */
+int declare_token(z_owned_liveliness_token_t *token, const char *key);
 
 typedef struct {
     z_owned_session_t session;

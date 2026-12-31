@@ -37,7 +37,7 @@ import { isStateKey } from '@studio/keyexpr';
 import { same as sameRecord } from '@studio/util';
 import { linkRule, ruleKey, RULE_PREFIX } from '@studio/link-rule';
 import { cleanupEntries, cleanupTarget, isGone, matchTemplate, watchPatternOf } from './cleanup.js';
-import { zenohTransport } from './transport.js';
+import { READ_AGAIN_MS, zenohTransport } from './transport.js';
 
 const TEXTS = createRequire(import.meta.url)('./locales/en.json');
 /** A rule's problems as one English text, for the status, the events and a refused command. */
@@ -225,9 +225,14 @@ export function createLogicEngine(transport, { debounceMs = 0, maxRunsPerSecond 
     topics.set(key, topic);
     const mine = () => !disposed && topics.get(key) === topic;
     topic.unsub = transport.sub(key, (value) => mine() && take(topic, value));
-    Promise.resolve(transport.get(key))
-      .catch(() => undefined)
-      .then((value) => mine() && !topic.hydrated && take(topic, value, false));
+    const read = () => {
+      if (!mine() || topic.hydrated) return;
+      Promise.resolve(transport.get(key)).then(
+        (value) => mine() && !topic.hydrated && take(topic, value, false),
+        () => setTimeout(read, READ_AGAIN_MS), // not read is not "no value": the rule waits
+      );
+    };
+    read();
     return topic;
   };
 

@@ -1,13 +1,18 @@
 /** Key expressions: the cases of the core (core/src/keyexpr.rs), which has the same rules, and what only JavaScript asks. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commandIdOf, commandKey, followKey, idFrom, intersects, isFollowKey, isStateKey, isValidKey, keyKind, keyOfSet, matchKey, ownerOf, setKey } from '../public/keyexpr.js';
+import { commandIdOf, commandKey, followKey, idFrom, intersects, isFollowKey, isStateKey, isValidKey, isValidKvKey, keyKind, keyOfSet, matchKey, ownerOf, setKey } from '../public/keyexpr.js';
 
 test('what is a key, and what a pattern', () => {
   for (const key of ['a', 'a/b', 'lyrics/index', 'media/main/live', 'a-b_c/d.e', 'a/@s', 'x'.repeat(1024)]) assert.equal(isValidKey(key), true, key);
   for (const key of ['', 'a//b', '/a', 'a/', 'a b', 'a\tb', 'a/*', 'a/**', 'a$b', 'a?b', 'a#b', 'x'.repeat(1025), null, undefined, 7]) assert.equal(isValidKey(key), false, String(key));
   for (const pattern of ['*', '**', 'a/*', 'a/**', 'a/*/c', '**/c', 'a/**/c', '**/a/**']) assert.equal(isValidKey(pattern, true), true, pattern);
   for (const pattern of ['a*', 'a/b*', '***', '**/**', 'a/**/**']) assert.equal(isValidKey(pattern, true), false, pattern);
+});
+
+test('what the hub keeps under a key: the alphabet of core/src/keyexpr.rs is_valid_kv_key', () => {
+  for (const key of ['layout/worship', 'ograf/main/lower-third/data/name', 'gst/main/producer/ly=main=10=a', 'a.b/C_d-e', `a/${'x'.repeat(255)}`]) assert.equal(isValidKvKey(key), true, key);
+  for (const key of ['layout/wor ship', 'layout/*', 'a/b%c', 'a/@s', 'layout/žalm', 'a/b\n', 'a/b:c', 'a//b', '/a', 'a/', '', `a/${'x'.repeat(256)}`, null, 7]) assert.equal(isValidKvKey(key), false, String(key));
 });
 
 test('a pattern matches as in the core, and never a verbatim chunk by a wildcard', () => {

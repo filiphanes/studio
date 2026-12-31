@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   channelAccepts,
   isMediaTransport,
+  MEDIA_SPEED,
   mediaElapsed,
   mediaEnded,
   mediaKindOfFile,
   mediaLimit,
+  mediaRate,
   mediaSync,
   mediaTitle,
   mediaVisible,
@@ -50,6 +53,20 @@ test('elapsed comes from the playback origin, not from reports', () => {
   const looped = { ...live, position: 0, startedAt: 1000, speed: 1, start: 2, end: 6, loop: true };
   assert.equal(mediaElapsed(looped, 5000), 4); // wrapped inside the trim range
   assert.equal(mediaElapsed({ ...looped, loop: false }, 9000), 6); // held at the out point
+});
+
+test('a transport plays at the speeds the schemas allow, and its clock and its player agree', () => {
+  const { properties } = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  for (const schema of [properties['media/*/speed'], properties['media/*/live'].properties.speed]) {
+    assert.deepEqual({ min: schema.minimum, max: schema.maximum }, MEDIA_SPEED);
+    assert.equal(mediaRate({}), schema.default);
+  }
+  for (const [speed, rate] of [[1.5, 1.5], [10, 4], [0, 0.25], [-1, 0.25], ['x', 1], [undefined, 1]]) {
+    const live = { file: 'clip.webm', position: 0, startedAt: 1000, speed, duration: 100 };
+    assert.equal(mediaRate(live), rate);
+    assert.equal(mediaElapsed(live, 2000), rate);
+    assert.equal(mediaSync(live, 2000, 0).rate, rate);
+  }
 });
 
 test('a file is shown by its name', () => {

@@ -167,6 +167,59 @@ test('a single transform change writes exactly one group, the latest value winni
   assert.equal(writes[0].value.pads.mix.sink_20.transform.values.x, 0.25);
 });
 
+test('a layer runtime record is made again exactly when something it is made from changes', () => {
+  const dsp = { ...STATUS, elements: { ...STATUS.elements, 'stromdsp-gate': true, 'stromdsp-compressor': true, 'stromdsp-equalizer': true } };
+  const layer = (n, prop) => `playout/main/layer/${n}/${prop}`;
+  const snapshot = base({ [layer(20, 'producer')]: at(clip('b.mp4')), [layer(30, 'producer')]: at({ type: 'route', channel: 'main', layer: 20 }) });
+  const mixers = new Map();
+  const runtimes = new Map();
+  const texts = (entries) => [...entries].map(([key, e]) => [key, e.text, e.fast]);
+  const run = () => {
+    const { entries } = desiredKeys(snapshot, { ...OPTS, mixers, runtimes });
+    assert.deepEqual(texts(entries), texts(desiredKeys(snapshot, { ...OPTS, mixers }).entries), 'the same as without the records kept');
+    return entries;
+  };
+  const put = (key, value, updated) => () => snapshot.set(key, at(value, updated));
+  const mix = (value) => () => mixers.set('main.10', value);
+  const ten = 'gst/channel/main/layer/10';
+  const twenty = 'gst/channel/main/layer/20';
+  let before = run();
+  assert.equal(run().get(ten), before.get(ten), 'nothing changed: the record is used again');
+  const changes = {
+    transform: put(layer(10, 'transform'), { x: 0.5 }, 2000),
+    'the time of a write alone': put(layer(10, 'transform'), { x: 0.5, tween: { duration: 1 } }, 2100),
+    volume: put(layer(10, 'volume'), -6, 2200),
+    mute: put(layer(10, 'mute'), true, 2300),
+    on: put(layer(10, 'on'), false, 2400),
+    fade: put(layer(10, 'fade'), { duration: 1 }, 2500),
+    blend: put(layer(10, 'blend'), 'add', 2600),
+    next: put(layer(10, 'next'), clip('c.mp4'), 2700),
+    'a take': mix({ front: 'a', transition: { style: 'mix', position: 1, duration: 500, easing: 'linear' }, at: 3000, phase: 'run' }),
+    'the end of the take': mix({ front: 'b', transition: { style: 'cut', position: 0 }, phase: null }),
+    'a key that is gone': () => snapshot.delete(layer(10, 'transform')),
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    change();
+    const after = run();
+    assert.notEqual(after.get(ten).text, before.get(ten).text, what);
+    assert.equal(after.get(twenty), before.get(twenty), `${what}: the other layer's record is used again`);
+    before = after;
+  }
+  // What is not a key of the layer: the strip the engine can build, and a route cut out of a cycle.
+  snapshot.set('gst/status', at(dsp));
+  const strips = run();
+  assert.notEqual(strips.get(twenty).text, before.get(twenty).text);
+  for (const prop of ['gate', 'comp', 'eq']) {
+    snapshot.set(layer(10, prop), at({}, 4000));
+    run();
+  }
+  assert.deepEqual(Object.keys(run().get('gst/channel/main/layer/30').value.pads.mix), ['sink_60']);
+  snapshot.set(layer(20, 'producer'), at({ type: 'route', channel: 'main', layer: 30 }));
+  assert.deepEqual(run().get('gst/channel/main/layer/30').value.pads.mix, {}, 'a cycle has no picture');
+  snapshot.delete('channel/playout/main');
+  assert.equal(run().has(ten), false);
+});
+
 test('a mute takes the sound and leaves the picture and the volume, over a few ms so that it does not click', () => {
   const volumeOf = (extra) => {
     const { entries } = desiredKeys(base({ 'playout/main/layer/10/volume': at(-6), ...extra }), OPTS);

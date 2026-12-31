@@ -330,7 +330,7 @@ export function rundown(ctx) {
     edit: (list, id, fn) =>
       queued(async () => {
         const key = cueKey(list, id);
-        const before = (await ctx.kv.fetchEntry(key).catch(() => null))?.value;
+        const before = (await ctx.kv.fetchEntry(key))?.value;
         if (!before) return; // the cue was removed elsewhere
         const cue = structuredClone(before);
         if (Array.isArray(cue.actions)) cue.actions = cue.actions.map(normalizeAction); // an older action shape is written in the current one

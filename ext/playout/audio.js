@@ -1,10 +1,9 @@
 /**
  * The audio contract of playout: dB and linear conversion with the −200
- * floor, the meter byte scale and frame, the neutral strip records and master processor, and the mapping from
- * those records to the element properties the graph builder sets. Pure ES module: no DOM, no Zenoh, no I/O.
+ * floor, the meter byte scale and frame, and the mapping from audio records to the element properties the graph
+ * builder sets. Pure ES module: no DOM, no Zenoh, no I/O.
  *
- * The neutral records repeat the schema defaults in ext/playout/manifest.json. ext/playout/test/playout-audio.test.mjs checks
- * that the two agree, so a default changes in both places or the test fails.
+ * Defaults and enums come from the manifest (server/defaults.js for the server, schemas for a panel).
  */
 
 /** The floor of every dB value in the audio contract. JSON has no −Infinity, so silence is written as this. */
@@ -15,18 +14,6 @@ export const DB_CEIL = 24;
 
 /** The meter scale: byte 0 is at or below this level, and byte 255 is 0 dBFS. */
 export const METER_FLOOR_DB = -60;
-
-/** The EQ bands of v1. The element's `num-bands` is fixed at this. */
-export const EQ_BANDS = 4;
-
-/** The EQ band types (the manifest's enum). `off` passes the signal through unchanged. */
-export const EQ_TYPES = Object.freeze(['off', 'lowPass', 'highPass', 'bandPass', 'bandPassPeak', 'notch', 'allPass', 'peaking', 'lowShelf', 'highShelf']);
-
-/** The default frequency of each band, in Hz. */
-export const EQ_FREQUENCIES = Object.freeze([100, 500, 2000, 8000]);
-
-/** The master processor presets (the manifest's enum). */
-export const MASTER_PRESETS = Object.freeze(['ebu-r128', 'atsc-a85', 'streaming', 'speech']);
 
 // ---- dB and linear ----
 
@@ -121,28 +108,6 @@ export function parseMeterFrame(frame, count = null) {
  */
 export const meteredLayers = (lives) => lives.filter(([, live]) => live?.producer || live?.next).map(([n]) => n).sort((a, b) => a - b);
 
-// ---- neutral records ----
-
-/** A gate that changes no sound: disabled, 0 dB reduction (none) and ratio 1. */
-export function neutralGate() {
-  return { enabled: false, mode: 'gate', openThreshold: -40, closeThreshold: -50, attack: 5, hold: 50, release: 150, reduction: 0, ratio: 1 };
-}
-
-/** A compressor that changes no sound: disabled, threshold 0 dB, ratio 1 and no makeup gain. */
-export function neutralComp() {
-  return { enabled: false, threshold: 0, ratio: 1, attack: 10, release: 100, makeupGain: 0, knee: 0 };
-}
-
-/** A flat EQ: disabled, with every band off at 0 dB gain. */
-export function neutralEq() {
-  return { enabled: false, bands: EQ_FREQUENCIES.map((frequency) => ({ enabled: false, type: 'off', frequency, gain: 0, q: 1 })) };
-}
-
-/** A master processor that changes no sound: disabled, with 0 dB input gain. */
-export function neutralMasterProcessor() {
-  return { enabled: false, preset: 'ebu-r128', inputGain: 0 };
-}
-
 // ---- records to element properties (the graph builder sets these) ----
 
 /**
@@ -181,12 +146,12 @@ export function compElementProps(comp) {
  * The EQ's element properties: `num-bands` is 4, and each band has `band<i>-type`, `-frequency`, `-gain` (dB) and
  * `-q`. A band that is not enabled is `off`, so the element needs no per-band switch.
  */
-export function eqElementProps(eq) {
-  if (!Array.isArray(eq.bands) || eq.bands.length !== EQ_BANDS) throw new RangeError(`an EQ has ${EQ_BANDS} bands in v1`);
-  const props = { enabled: eq.enabled, 'num-bands': EQ_BANDS };
+export function eqElementProps(eq, { types, bands }) {
+  if (!Array.isArray(eq.bands) || eq.bands.length !== bands) throw new RangeError(`an EQ has ${bands} bands in v1`);
+  const props = { enabled: eq.enabled, 'num-bands': bands };
   eq.bands.forEach((band, i) => {
     // `bandN-type` is a plain int (0…9), not a GStreamer enum, so the element gets the index of the type.
-    const type = band.enabled ? Math.max(0, EQ_TYPES.indexOf(band.type)) : 0;
+    const type = band.enabled ? Math.max(0, types.indexOf(band.type)) : 0;
     props[`band${i}-type`] = type;
     props[`band${i}-frequency`] = band.frequency;
     props[`band${i}-gain`] = band.gain;

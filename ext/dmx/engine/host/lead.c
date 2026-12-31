@@ -22,7 +22,7 @@ typedef struct tok { char *key; struct tok *next; } tok_t;
 static z_owned_mutex_t g_mu;    /* the tokens: Zenoh's thread writes them, the main thread and hub_watch read them */
 static tok_t *g_toks;
 static int64_t g_changed;
-static unsigned g_news, g_drops, g_ran;
+static unsigned g_news, g_drops, g_gone, g_ran;
 static char g_me[96], g_my_svc[64];
 
 static int is(const char *key, const char *prefix) { return !strncmp(key, prefix, strlen(prefix)); }
@@ -55,6 +55,7 @@ static void on_token(z_loaned_sample_t *s, void *arg)
         }
         g_changed = mono_us();
         if (!up && !strcmp(key, g_me)) g_drops++;
+        if (!up && is(key, "svc/studio-agent/")) g_gone++;
         if (up && is(key, "svc/dmx/") && strcmp(key, g_my_svc)) g_ran++;
         /* a storage that may lack what this engine wrote, or one that another engine wrote to */
         if (up ? is(key, "svc/studio-agent/") : is(key, "svc/dmx/") && strcmp(key, g_my_svc)) g_news++;
@@ -89,11 +90,7 @@ int lead_start(z_owned_liveliness_token_t *token)
     g_changed = mono_us();
     /* the own token last: when it comes back, the router has sent the ones it knew */
     if (follow_tokens("svc/studio-agent/*") < 0 || follow_tokens("svc/dmx/*") < 0 || follow_tokens("lead/dmx/*/*") < 0) return -1;
-    char nk[160];
-    ns_key(nk, sizeof nk, g_me);
-    z_view_keyexpr_t ke;
-    if (z_view_keyexpr_from_str(&ke, nk) < 0) return -1;
-    return z_liveliness_declare_token(z_loan(H.session), token, z_loan(ke), NULL) == 0 ? 0 : -1;
+    return declare_token(token, g_me);
 }
 
 /* A lead token's rank and zid; 0 for another shape. */
@@ -133,6 +130,7 @@ void lead_view(lead_t *v)
     v->settled = mono_us() - g_changed >= SETTLE_US;
     v->news = g_news;
     v->drops = g_drops;
+    v->gone = g_gone;
     v->ran = g_ran;
     z_mutex_unlock(z_loan_mut(g_mu));
 }

@@ -12,7 +12,8 @@
  */
 import { contributions } from '@studio/extensions';
 import { fold } from '@studio/util';
-import { MEDIA_CHANNEL_KINDS, channelAccepts, isMediaFile, mediaKindOfFile, mediaTitle } from '@studio/media-channel';
+import { channelAccepts, isMediaFile, mediaKindOfFile, mediaTitle } from '@studio/media-channel';
+import { schemaFor } from '@studio/schemas';
 import { isM3uFile } from '@studio/m3u';
 import { DEFAULT_IMAGE_SECONDS, loadPlaylist, playlistSeconds, playlistTitle } from '@studio/sequence';
 import { knownDuration, probeDuration } from '@studio/media-play';
@@ -48,6 +49,7 @@ export function urlName(url) {
  * channel)` puts a file on one; `cue(url, title)` the cue it makes. `onChange` runs when they change, or another is selected in the Player.
  */
 export function mediaChannels(ctx, onChange) {
+  const channelKinds = schemaFor('channel/media/media')?.schema?.properties?.kind?.enum ?? [];
   const cache = new Map(); // kind → the channels that play it, until a channel record or the selection changes
   const changed = () => {
     cache.clear();
@@ -60,7 +62,7 @@ export function mediaChannels(ctx, onChange) {
     if (cache.has(kind)) return cache.get(kind);
     const shown = ctx.selection.get('media.player').channel;
     const channels = [...records]
-      .map(([id, rec]) => ({ id, name: rec?.name || id, order: rec?.order, kind: MEDIA_CHANNEL_KINDS.includes(rec?.kind) ? rec.kind : 'any' }))
+      .map(([id, rec]) => ({ id, name: rec?.name || id, order: rec?.order, kind: channelKinds.includes(rec?.kind) ? rec.kind : 'any' }))
       .sort((a, b) => (a.id === shown ? 0 : 1) - (b.id === shown ? 0 : 1) || order(a) - order(b) || a.name.localeCompare(b.name))
       .filter((c) => channelAccepts(c.kind, kind));
     cache.set(kind, channels);
