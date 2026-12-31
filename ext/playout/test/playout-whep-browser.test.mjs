@@ -1,7 +1,8 @@
 /**
  * WHEP end to end: a scratch hub with `gst` and `playout` enabled, headless
  * Chromium on `ext/playout/view.html?channel=main`, the channel's H.264 over WebRTC through
- * `/playout/whep`, DELETE closing the session, and the `wr` graph gone 10 s after the last viewer.
+ * `/playout/whep`, DELETE closing the session, and the `wr` graph gone 10 s after the last viewer; also when the
+ * viewer crashed and sent no DELETE.
  *
  *   node test/run.mjs ext/playout/test/playout-whep-browser.test.mjs
  *
@@ -17,7 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BusClient } from '@studio/bus';
-import { startHub as startHarnessHub, cdp, freePort, until, wait } from '../../../test/helpers/browser-harness.mjs';
+import { startHub as startHarnessHub, cdp, freePort, killBrowser, until, wait } from '../../../test/helpers/browser-harness.mjs';
 import { stillPng } from '../../../test/helpers/png.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -318,6 +319,63 @@ test('WHEP: view.html?channel=main finds the channel named Main (its id is chann
     assert.deepEqual(page.errors(), [], `no console errors: ${page.errors().join(' | ')}`);
   } catch (err) {
     err.message += `\n--- hub log (tail) ---\n${hub.logs().slice(-5000)}`;
+    throw err;
+  }
+});
+
+test('WHEP: the engine stops encoding for a browser that crashed, and for a viewer that never connected', { timeout: 180_000, skip: SKIP }, async (t) => {
+  const hub = await startHub();
+  const bus = new BusClient(null, { hub: `http://127.0.0.1:${hub.port}`, name: 'whep-crash-test' }).connect();
+  const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'studio-chrome-'));
+  const DEBUG_PORT = await freePort();
+  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DEBUG_PORT, '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+  let page = null;
+  t.after(async () => {
+    page?.close();
+    await killBrowser(chrome);
+    bus.close();
+    await fsp.rm(profile, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+    await hub.stop();
+  });
+  const running = (id) => until(async () => (await bus.kv.fetch(`ext/${id}/${bus.server.name}`))?.status === 'running', { timeout: 30_000, what: `ext/${id} running` });
+  const graphs = async () => (await bus.kv.keys('gst/main/consumer/*')).filter((key) => key.includes('/wr=')).sort();
+  const input = () => bus.kv.fetch('gst/main/producer/in=red');
+
+  await until(() => bus.status === 'online', { timeout: 20_000, what: 'bus online' });
+  await bus.kv.put('config/ext/gst', { enabled: true });
+  await running('gst');
+  await until(async () => (await bus.kv.fetch('gst/main/status'))?.elements, { timeout: 30_000, what: 'gst/main/status' });
+  await bus.kv.put('config/ext/playout', { enabled: true });
+  await running('playout');
+  await until(async () => (await bus.kv.fetch('gst/main/channel/main/status'))?.state === 'playing', { timeout: 30_000, what: 'the channel graph playing' });
+  await bus.kv.put('playout/input/red', { name: 'Red', order: 0, kind: 'color', color: '#ff0000', audio: { gain: 0, delay: 0 } });
+
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json`)).json()).find((x) => x.type === 'page'), { timeout: 15_000, what: 'CDP page target' });
+  page = await cdp(target.webSocketDebuggerUrl).init();
+  await page.navigate(`http://127.0.0.1:${hub.port}/n/playout/view.html?target=input/red`);
+  try {
+    await until(() => page.eval(`document.querySelector('video')?.currentTime > 0.5`), { timeout: 20_000, what: 'the first video frames' });
+    assert.ok(await input(), 'the watched input runs');
+
+    // An offer with no address in it, from a peer that is gone: ICE alone would wait for it for ever.
+    const offer = await page.eval(`(async () => {
+      const pc = new RTCPeerConnection();
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      const { sdp } = await pc.createOffer();
+      pc.close();
+      return sdp;
+    })()`);
+    assert.doesNotMatch(offer, /a=candidate/);
+    const response = await fetch(`http://127.0.0.1:${hub.port}/playout/whep/main`, { method: 'POST', headers: { 'content-type': 'application/sdp' }, body: offer });
+    assert.equal(response.status, 201);
+    assert.deepEqual(await graphs(), ['gst/main/consumer/wr=input_red', 'gst/main/consumer/wr=main']);
+
+    chrome.kill('SIGKILL');
+    // 30 s until the engine gives a silent viewer up, and the 10 s that a graph waits for a viewer to come back.
+    await until(async () => !(await graphs()).length, { timeout: 70_000, interval: 500, what: 'the graphs of the lost viewers removed' });
+    await until(async () => !(await input()), { timeout: 10_000, what: 'the input let go' });
+  } catch (err) {
+    err.message += `\n--- wr keys ---\n${(await graphs().catch(() => [])).join(', ')}\n--- hub log (tail) ---\n${hub.logs().slice(-6000)}`;
     throw err;
   }
 });

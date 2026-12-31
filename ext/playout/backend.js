@@ -33,7 +33,7 @@ import { liveAgents, liveRecords } from '@studio/agent-records';
 import { ease } from './easing.js';
 import { usedBy } from './in-use.js';
 import { createDerive } from './server/derive.js';
-import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, writeProblem } from './server/interface.js';
+import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, sourceChoices, writeProblem } from './server/interface.js';
 import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, layoutCells, layoutNames, OVERLAY_LAYER, resolveLayout } from './multiview.js';
 import { containRect, sourceAspect } from './source-aspect.js';
 import { startLayer, stepLayer } from './server/layer.js';
@@ -44,7 +44,7 @@ import { createSamplers } from './server/samplers.js';
 import { deviceModes } from './server/templates.js';
 import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
-import { createWhep, WhepError, whepRoutes } from './server/whep.js';
+import { createWhep, SESSION_TOKENS, WhepError, whepRoutes } from './server/whep.js';
 import { isObj } from '@studio/util';
 import { CONFIG_KEY, nodeKv, nodeOf, wireKey } from './node.js';
 import { isListening } from './stream-address.js';
@@ -1402,7 +1402,8 @@ export async function activate(ctx) {
     return { inputs, channels: [...channels], devices, layers: byLayer, media };
   };
   const stopSchema = bus.serve('playout/@schema', (req) => schemaReply(manifest, req, schemaState()));
-  await stopSchema.ready;
+  const stopSources = bus.serve('playout/@sources', (req) => sourceChoices(req ?? {}, schemaState()));
+  await Promise.all([stopSchema.ready, stopSources.ready]);
 
   // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst/@webrtc/offer ──
   // The primitive status is in the snapshot (the `gst/*/status` watch above); a request waits for it,
@@ -1461,6 +1462,7 @@ export async function activate(ctx) {
     onInputsChange: () => scheduleSync(),
     log: (message) => log(message),
   });
+  offs.push(bus.alive(wireKey(node, SESSION_TOKENS), (token, alive) => whep.sessionAlive(token.split('/').at(-1), alive)));
   // A previous backend run's `wr` graphs have no viewers: their sessions died with it.
   await kv.keys('gst/consumer/**').then((keys) => whep.sweep(keys)).catch((err) => warn(`playout: WHEP sweep: ${err.message}`));
 
@@ -1553,6 +1555,7 @@ export async function activate(ctx) {
     stingers.clear();
     for (const off of offs) off?.();
     stopSchema?.();
+    stopSources?.();
     for (const stop of lifecycle) stop?.();
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.

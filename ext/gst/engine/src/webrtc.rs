@@ -31,6 +31,10 @@
 //! reconnect. A session that ICE fails or disconnects on is closed from the service task, never from the
 //! GStreamer signal thread.
 //!
+//! An answered session holds a liveliness token (`SESSION_TOKENS`), which goes with it however it ends: closed on
+//! request, its viewer crashed, its graph rebuilt, the engine gone. Playout follows the tokens, so it knows when a
+//! graph has no viewer left.
+//!
 //! One negotiation is bounded as a whole (`NEGOTIATION_TIMEOUT`): the promises webrtcbin fires for the
 //! descriptions cannot hold the graph lock forever, and every failure path releases the elements and tee
 //! pads the handshake added.
@@ -52,6 +56,7 @@ use gstreamer_video as gst_video;
 use gstreamer_webrtc as gst_webrtc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
+use zenoh::liveliness::LivelinessToken;
 
 /// A service rejection: its code (public/codes.js) and message, the `{ message, code }` of the error reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +77,8 @@ impl std::error::Error for ServiceFailure {}
 pub const OFFER_SUBJECT: &str = "gst/@webrtc/offer";
 /// The close request: `{ session }`.
 pub const CLOSE_SUBJECT: &str = "gst/@webrtc/close";
+/// Where each session's liveliness token is: `gst/@webrtc/session/<id>`.
+const SESSION_TOKENS: &str = "gst/@webrtc/session";
 
 /// ICE gathering before the answer is sent (host candidates only, at most 2 s).
 const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -80,6 +87,10 @@ const ICE_GATHERING_TIMEOUT: Duration = Duration::from_secs(2);
 /// within this. A webrtcbin promise that never fires would otherwise hold the graph lock — and every
 /// viewer behind it — forever.
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long an answered viewer may take to connect. ICE never fails for one that crashed first and whose offer named no
+/// address that can be reached (a browser may hide them).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// RTP buffers a viewer's queue may hold before it drops: about 250 ms at 720p50.
 const VIEWER_QUEUE_BUFFERS: u32 = 200;
@@ -100,6 +111,8 @@ struct Session {
     video: (gst::Element, gst::Pad),
     /// The audio tee and pad, when the graph has an audio branch and the offer offered audio.
     audio: Option<(gst::Element, gst::Pad)>,
+    /// Says on the bus that this session exists, from its answer on. Dropping it withdraws it.
+    token: Option<LivelinessToken>,
 }
 
 impl Session {
@@ -116,6 +129,7 @@ impl Session {
 struct State {
     graphs: HashMap<String, GraphTees>,
     sessions: HashMap<String, Session>,
+    /// The last session's number. It starts at the wall clock, so an id is never one of an earlier engine run.
     counter: u64,
 }
 
@@ -138,7 +152,10 @@ impl Registry {
 
     fn with_negotiation_timeout(negotiation_timeout: Duration) -> Self {
         Self {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                counter: crate::domain::wall_ms() as u64,
+                ..State::default()
+            }),
             locks: Mutex::new(HashMap::new()),
             negotiation_timeout,
         }
@@ -216,6 +233,25 @@ impl Registry {
             }
             None => false,
         }
+    }
+
+    /// Gives a session its token. Fails when the session has ended meanwhile: the token is withdrawn then.
+    fn hold(&self, id: &str, token: LivelinessToken) -> Result<(), ServiceFailure> {
+        let mut state = self.state();
+        let session = state.sessions.get_mut(id).ok_or_else(viewer_left)?;
+        session.token = Some(token);
+        Ok(())
+    }
+
+    /// Whether a session is still waiting for its viewer to connect.
+    fn connecting(&self, id: &str) -> bool {
+        let webrtc = self.state().sessions.get(id).map(|session| session.webrtc.clone());
+        webrtc.is_some_and(|webrtc| {
+            matches!(
+                webrtc.property("connection-state"),
+                gst_webrtc::WebRTCPeerConnectionState::New | gst_webrtc::WebRTCPeerConnectionState::Connecting
+            )
+        })
     }
 
     fn graph(&self, name: &str) -> Option<(gst::Pipeline, BTreeMap<String, gst::Element>)> {
@@ -452,6 +488,7 @@ impl Registry {
                     queues: pending.queues.clone(),
                     video,
                     audio,
+                    token: None,
                 },
             );
         }
@@ -487,10 +524,7 @@ impl Registry {
         }
         // A viewer that disconnected before the answer needs no reply.
         if !self.state().sessions.contains_key(&id) {
-            return Err(failure(
-                "busy",
-                "the viewer disconnected before the answer".to_string(),
-            ));
+            return Err(viewer_left());
         }
 
         let text = with_candidates(&answer, &candidates);
@@ -643,6 +677,10 @@ fn failure(code: &'static str, message: impl Into<String>) -> ServiceFailure {
         code,
         message: message.into(),
     }
+}
+
+fn viewer_left() -> ServiceFailure {
+    failure("busy", "the viewer disconnected before the answer")
 }
 
 fn timed_out(step: &str) -> ServiceFailure {
@@ -957,6 +995,7 @@ pub struct WebRtcService {
     offer: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,
     close: zenoh::query::Queryable<zenoh::handlers::FifoChannelHandler<zenoh::query::Query>>,
     registry: Arc<Registry>,
+    bus: crate::kv::Bus,
 }
 
 /// Declares the queryables, so a request after the engine is ready finds them.
@@ -974,7 +1013,20 @@ pub async fn start(bus: crate::kv::Bus, registry: Arc<Registry>) -> anyhow::Resu
     let offer = declare(offer_key.clone()).await?;
     let close = declare(close_key.clone()).await?;
     tracing::info!(offer = %offer_key, close = %close_key, "WebRTC service ready");
-    Ok(WebRtcService { offer, close, registry })
+    Ok(WebRtcService { offer, close, registry, bus })
+}
+
+/// Declares the token of a negotiated session. A session that cannot have one, or that has ended meanwhile, is not
+/// answered: nobody would hear of its end.
+async fn announce(bus: &crate::kv::Bus, registry: &Registry, id: &str) -> Result<(), ServiceFailure> {
+    let key = bus.wire(&format!("{SESSION_TOKENS}/{id}"));
+    match bus.session.liveliness().declare_token(&key).await {
+        Ok(token) => registry.hold(id, token),
+        Err(err) => {
+            registry.close(id);
+            Err(failure("failed", format!("cannot declare {key}: {err}")))
+        }
+    }
 }
 
 /// Answers a query with JSON, or with the studio's error reply `{ message, code }`.
@@ -1001,7 +1053,7 @@ fn payload_of(query: &zenoh::query::Query) -> Vec<u8> {
 impl WebRtcService {
     /// Serves both endpoints and the session-expiry events for the life of the engine.
     pub async fn run(self) -> anyhow::Result<()> {
-        let WebRtcService { offer, close, registry } = self;
+        let WebRtcService { offer, close, registry, bus } = self;
         let (expired_tx, mut expired_rx) = mpsc::unbounded_channel::<String>();
         let offer_registry = registry.clone();
         let offer_expired = expired_tx.clone();
@@ -1009,9 +1061,15 @@ impl WebRtcService {
             while let Ok(query) = offer.recv_async().await {
                 let registry = offer_registry.clone();
                 let expired = offer_expired.clone();
+                let bus = bus.clone();
                 tokio::spawn(async move {
+                    let negotiate = async |parsed: OfferRequest| {
+                        let negotiated = registry.negotiate(&parsed, &expired).await?;
+                        announce(&bus, &registry, &negotiated.reply.session).await?;
+                        Ok::<_, ServiceFailure>(negotiated)
+                    };
                     match serde_json::from_slice::<OfferRequest>(&payload_of(&query)) {
-                        Ok(parsed) => match registry.negotiate(&parsed, &expired).await {
+                        Ok(parsed) => match negotiate(parsed).await {
                             Ok(negotiated) => {
                                 let body = serde_json::to_vec(&negotiated.reply).expect("an OfferReply always serializes");
                                 answer(&query, Ok(body)).await;
@@ -1019,6 +1077,11 @@ impl WebRtcService {
                                 // so the viewer has a picture from its first decoded frame.
                                 if let Some(tee) = negotiated.keyframe {
                                     force_key_unit(&tee);
+                                }
+                                tokio::time::sleep(CONNECT_TIMEOUT).await;
+                                let id = negotiated.reply.session;
+                                if registry.connecting(&id) {
+                                    let _ = expired.send(id);
                                 }
                             }
                             Err(failure) => {
@@ -1059,7 +1122,7 @@ impl WebRtcService {
                 id = expired_rx.recv() => {
                     let Some(id) = id else { break };
                     if registry.close(&id) {
-                        tracing::info!(session = %id, "WHEP session ended: ICE failed or the viewer left");
+                        tracing::info!(session = %id, "WHEP session ended: ICE failed, or the viewer left or never connected");
                     }
                 }
                 joined = &mut offer_task => {

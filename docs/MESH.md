@@ -223,7 +223,7 @@ files       queryable   @files/<agent>                     every agent: its file
 
 Every node validates every `set`, never writes another node's keys, and writes its records again when a new agent appears.
 
-**Tokens.** Liveliness tokens say what runs, so nothing heartbeats: `run/…` above, `svc/<name>/<zid>` (a session that serves endpoints), `clock/<rank>/<zid>` (an agent), `presence/<layout>/<client>/~<name>` (a station), and `lead/<address>/<rank>/<zid>`. Under `lead/` and `clock/` the lowest rank, then the lowest zid, is elected; the rank is the agent's (`--rank`, `STUDIO_RANK` to what it launches). A controller's other instances stand by ("Controller leadership"). An engine that finds its address held stays inert until it is stopped: gst holds `lead/gst/<node>/<rank>/<zid>`, dmx `lead/dmx/<rank>/<zid>`.
+**Tokens.** Liveliness tokens say what runs, so nothing heartbeats: `run/…` above, `svc/<name>/<zid>` (a session that serves endpoints), `clock/<rank>/<zid>` (an agent), `presence/<layout>/<client>/~<name>` (a station), `gst/<node>/@webrtc/session/<id>` (a WHEP viewer), and `lead/<address>/<rank>/<zid>`. Under `lead/` and `clock/` the lowest rank, then the lowest zid, is elected; the rank is the agent's (`--rank`, `STUDIO_RANK` to what it launches). A controller's other instances stand by ("Controller leadership"). An engine that finds its address held stays inert until it is stopped: gst holds `lead/gst/<node>/<rank>/<zid>`, dmx `lead/dmx/<rank>/<zid>`.
 
 **Error codes.** An error reply is `{ message, code }`, and `code` is one of these strings ([public/codes.js](../public/codes.js), the same table in [core/src/services.rs](../core/src/services.rs)). Only the HTTP gateway speaks numbers: it answers a code with its status.
 

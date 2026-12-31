@@ -14,8 +14,9 @@
  * channel target shows it mixed.
  *
  * The `wr` Consumer is a KV `gst/consumer/*` key like any other: it is written here, read by the engine, and its
- * status is read-only. Sessions live only in this backend's memory. The Consumer is removed 10 s after its
- * last session closes, so a reconnecting viewer finds it again; its key is `persist:false` by the `gst`
+ * status is read-only. Sessions live only in this backend's memory. A session ends with its viewer's DELETE, or with
+ * the engine's token of it (`sessionAlive`) when the viewer crashed and sent none. The Consumer is removed 10 s after its
+ * last session ends, so a reconnecting viewer finds it again; its key is `persist:false` by the `gst`
  * extension's rule (the hub never persists `gst/consumer/*`).
  *
  * Pure graph building: `parseTarget`, `resolveTarget`, `wrGraph` take no I/O; `createWhep` takes a small
@@ -31,6 +32,8 @@ import { chooseEncoder, encoderElement, ENCODERS, GraphError, hasElement, OWNER 
 export const WHEP_PREFIX = '/playout/whep';
 /** How long a `wr` graph stays after its last viewer leaves (a reconnect window). */
 export const WHEP_GRAPH_GRACE_MS = 10_000;
+/** The liveliness token that the engine holds for each session it has answered: `gst/@webrtc/session/<id>`. */
+export const SESSION_TOKENS = 'gst/@webrtc/session/*';
 /** The KV prefix of the graphs this module owns. */
 export const WR_GRAPH_PREFIX = 'gst/consumer/wr=';
 
@@ -240,7 +243,7 @@ export function createWhep({
   log = () => {},
 } = {}) {
   const sessions = new Map(); // engine session id → { graph, location }
-  const graphs = new Map(); // graph id → { id, key, target, plan, sessions: Set, timer }
+  const graphs = new Map(); // graph id → { id, key, target, plan, sessions: Set, gone: Set (their token went), timer }
   const creating = new Map(); // graph id → the in-flight creation
   const pendingInputs = new Map(); // `input/<i>` → the number of viewers whose graph is still being opened
   let generation = 0; // bumped by closeAll: an open that resumes after an await must not create anything
@@ -267,13 +270,20 @@ export function createWhep({
   }
 
   async function removeGraph(graph) {
+    const gen = generation;
     graphs.delete(graph.id);
     onInputsChange();
     try {
       await deleteKey(graph.key);
+      for (const session of graph.gone) sessions.delete(session);
       log(`whep: removed ${graph.key} after its last viewer left`);
     } catch (err) {
       log(`whep: could not remove ${graph.key}: ${err.message}`);
+      // The engine is out of reach, and may still encode for nobody when it is back: try again after another grace period.
+      if (!current(gen) || graphs.has(graph.id) || creating.has(graph.id)) return;
+      graphs.set(graph.id, graph);
+      onInputsChange();
+      armRemoval(graph);
     }
   }
 
@@ -335,7 +345,7 @@ export function createWhep({
         await deleteKey(plan.key).catch(() => {});
         throw closing();
       }
-      const graph = { id, key: plan.key, target, plan, sessions: new Set(), timer: null };
+      const graph = { id, key: plan.key, target, plan, sessions: new Set(), gone: new Set(), timer: null };
       graphs.set(id, graph);
       onInputsChange();
       log(`whep: ${plan.key} runs for ${target.path}`);
@@ -419,6 +429,7 @@ export function createWhep({
     const graph = graphs.get(entry.graph);
     if (graph) {
       graph.sessions.delete(session);
+      graph.gone.delete(session);
       if (!graph.sessions.size) armRemoval(graph);
     }
     try {
@@ -427,6 +438,25 @@ export function createWhep({
       log(`whep: close ${session}: ${err.message}`);
     }
     return true;
+  }
+
+  /**
+   * The engine's token of a session came or went. A session without one has ended and nobody sent a DELETE: its viewer
+   * crashed, its graph was rebuilt or the engine is gone. The tokens also go while a hub restarts and come back with the
+   * engine's link, so such a session is only counted out: its graph's grace period decides.
+   */
+  function sessionAlive(session, alive) {
+    const graph = graphs.get(sessions.get(session)?.graph);
+    if (!graph) return;
+    if (alive) {
+      graph.gone.delete(session);
+      graph.sessions.add(session);
+      disarmRemoval(graph);
+    } else if (graph.sessions.delete(session)) {
+      graph.gone.add(session);
+      log(`whep: session ${session} ended without a DELETE`);
+      if (!graph.sessions.size) armRemoval(graph);
+    }
   }
 
   /**
@@ -486,7 +516,7 @@ export function createWhep({
     return removed;
   }
 
-  return { open, close, closeAll, sweep, invalidateSources, sessions, graphs, activeInputs };
+  return { open, close, closeAll, sweep, invalidateSources, sessionAlive, sessions, graphs, activeInputs };
 }
 
 /** The route table for `sdk/node/ext-http.js`'s `handle()` behind the `/playout/whep` mount. */

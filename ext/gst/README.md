@@ -524,7 +524,8 @@ It downloads Chromium once (about 150 MB, kept in `engine/page/.cef/`) and insta
 **Limits:**
 
 - **No H.264, HEVC or AAC in pages**: the public CEF builds leave them out for their licences. WebM (VP8, VP9, AV1, Opus)
-  plays. Play an MP4 as a media layer, not inside a page.
+  plays. Play an MP4 as a media layer, not inside a page. The OGraf graphic Live video (H.264 over WebRTC)
+  does play in a page on macOS; Linux and Windows are not tried.
 - **Chromium's sandbox is off**, as in OBS: a page has the rights of the engine's user. Show pages you trust.
 - Each page is a browser of its own, with several processes. Put graphics that share a screen on one page (an OGraf
   renderer has layers) instead of one page each.
@@ -766,7 +767,12 @@ named tees in that map; a graph that does not run yet is `not-found`, so playout
 Sessions belong to one build: a rebuilt pipeline (or a rebuilt tee)
 closes them, and the viewers reconnect; an unrelated element change in the same graph keeps them. The registry also drops
 sessions when ICE fails or the peer connection closes; the signal runs
-on a GStreamer thread, so it only sends the session id to the service task, which does the teardown.
+on a GStreamer thread, so it only sends the session id to the service task, which does the teardown. A viewer that
+crashed is given up after 30 s of silence, and one that never connects 30 s after the engine answered its offer.
+
+**Tokens.** From its answer on, a session holds the liveliness token `gst/@webrtc/session/<id>`, which goes with it however
+it ends. Playout follows these tokens, so the Consumer of a viewer that crashed, and sent no close, is removed as well.
+A session id is never used again, also not by the next engine run.
 
 **Handshake** (the order that works):
 

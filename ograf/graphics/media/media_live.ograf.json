@@ -1,0 +1,84 @@
+{
+    "$schema": "https://ograf.ebu.io/v1/specification/json-schemas/graphics/schema.json",
+    "id": "media-live",
+    "version": "1",
+    "name": "Live video",
+    "description": "A channel or an input of Playout, live from the video engine.",
+    "v_category": "media",
+    "supportsRealTime": true,
+    "supportsNonRealTime": false,
+    "actionDurations": [
+        {
+            "type": "playAction",
+            "duration": 1000
+        },
+        {
+            "type": "updateAction",
+            "duration": 0
+        },
+        {
+            "type": "stopAction",
+            "duration": 1000
+        }
+    ],
+    "main": "media_live.mjs",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "source": {
+                "type": "string",
+                "title": "Source",
+                "description": "A channel (main) or an input (input/cam1) of Playout.",
+                "default": "",
+                "x-ui": {
+                    "pick": "playout/@sources"
+                }
+            },
+            "fit": {
+                "type": "string",
+                "title": "Fit",
+                "default": "contain",
+                "v_procue": {
+                    "ftype": "dropdown",
+                    "role": "fit",
+                    "items": [
+                        {
+                            "value": "contain",
+                            "text": "Contain (the whole picture)"
+                        },
+                        {
+                            "value": "cover",
+                            "text": "Cover (fill, crop the rest)"
+                        },
+                        {
+                            "value": "fill",
+                            "text": "Stretch"
+                        }
+                    ]
+                }
+            },
+            "volume": {
+                "v_procue": {
+                    "ftype": "number",
+                    "role": "volume"
+                },
+                "type": "number",
+                "title": "Volume (%)",
+                "description": "0–100.",
+                "default": 100,
+                "minimum": 0,
+                "maximum": 100
+            }
+        }
+    },
+    "customActions": [],
+    "thumbnails": [
+        {
+            "file": "thumbnails/media-live.webp",
+            "resolution": {
+                "width": 640,
+                "height": 360
+            }
+        }
+    ]
+}

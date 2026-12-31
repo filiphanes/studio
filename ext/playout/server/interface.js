@@ -1,14 +1,14 @@
 /**
  * The playout interface as pure functions over the manifest and plain values: key
  * classification and the id rules, the full-root schema check of a write, the per-type producer check (a
- * producer is one object with a `type`, never a oneOf), the default channels, the `playout/@schema` replies
- * for `x-ui.remote`. No bus, no KV, no filesystem: backend.js wires it.
+ * producer is one object with a `type`, never a oneOf), the default channels, the replies of `playout/@schema`
+ * (`x-ui.remote`) and `playout/@sources` (`x-ui.pick`). No bus, no KV, no filesystem: backend.js wires it.
  */
 import { coerce, deref, errorsText, isReadOnly, matchSchema, schemaEntries, withManifestKeys } from '@studio/schema-registry';
 import { DEFAULT_CHANNEL } from './defaults.js';
 import { deviceModes, outputRecordProblem, inputRecordProblem } from './templates.js';
 import { routeCycleProblem } from './routes.js';
-import { isObj, clone, isId } from '@studio/util';
+import { clamp, clone, fold, isId, isObj, num } from '@studio/util';
 
 export { DEFAULT_CHANNEL };
 
@@ -229,5 +229,16 @@ export function catalog({ inputs = [], channels = [], devices = [], layers = new
     media: [...media].sort(byOrder).map(([id, rec]) => ({ id, name: String(rec?.name || id) })),
     producers: PRODUCER_FIELDS,
   };
+}
+
+/** `playout/@sources`: what a viewer can watch over WHEP, by name or id: the channels, then the inputs. The values are WHEP targets. */
+export function sourceChoices({ q = '', limit = 12 } = {}, state = {}) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const { channels, inputs } = catalog(state);
+  const items = [
+    ...channels.map(({ id, name }) => ({ value: id, label: name, hint: id, icon: 'frame' })),
+    ...inputs.map(({ id, name }) => ({ value: `input/${id}`, label: name, hint: `input/${id}`, icon: 'sources' })),
+  ];
+  return { items: items.filter((it) => words.every((w) => fold(`${it.label} ${it.value}`).includes(w))).slice(0, clamp(num(limit, 12), 1, 50)) };
 }
 

@@ -57,7 +57,7 @@ function manualTimers() {
 }
 
 /** The dependencies `createWhep` takes, recorded, over a fake graph key set. */
-function harness({ engine = null, inputs = {}, requestInput = null, waitForGraph = async () => true, put = null } = {}) {
+function harness({ engine = null, inputs = {}, requestInput = null, waitForGraph = async () => true, put = null, deleteKey = null } = {}) {
   const timers = manualTimers();
   const puts = [];
   const deletes = [];
@@ -73,6 +73,7 @@ function harness({ engine = null, inputs = {}, requestInput = null, waitForGraph
     },
     deleteKey: async (key) => {
       deletes.push(key);
+      if (deleteKey) await deleteKey(key);
       store.delete(key);
     },
     request: async (key, payload) => {
@@ -380,6 +381,61 @@ test('a viewer reconnecting inside the grace period cancels the removal', async 
   assert.equal(h.timers.pending(), 0, 'the reconnect cancelled the removal');
   assert.equal(h.puts.length, 1, 'and reused the running graph');
   assert.match(again.location, /^\/playout\/whep\/session\//);
+});
+
+test('a viewer that crashed sends no DELETE: without its token the graph and the input behind it go', async () => {
+  const h = harness({ inputs: { cam1: { name: 'Cam', kind: 'stream' } } });
+  const first = await h.whep.open('input/cam1', SDP);
+  const second = await h.whep.open('input/cam1', SDP);
+  for (const { session } of [first, second]) h.whep.sessionAlive(session, true);
+
+  h.whep.sessionAlive(first.session, false);
+  assert.equal(h.timers.pending(), 0, 'the other viewer still watches');
+  h.whep.sessionAlive(second.session, false);
+  assert.deepEqual(h.timers.delays(), [10_000]);
+  h.timers.run();
+  await tick();
+  assert.deepEqual(h.deletes, ['gst/consumer/wr=input_cam1']);
+  assert.equal(h.whep.sessions.size, 0, 'nothing is left of them');
+  assert.deepEqual([...h.whep.activeInputs()], [], 'the camera is let go');
+  h.whep.sessionAlive('another', false); // a session of somebody else's
+});
+
+test('tokens that come back with the engine’s link keep the graph', async () => {
+  const h = harness();
+  const { session } = await h.whep.open('main', SDP);
+  h.whep.sessionAlive(session, false);
+  assert.equal(h.timers.pending(), 1);
+  h.whep.sessionAlive(session, true);
+  assert.equal(h.timers.pending(), 0, 'the viewer was there all the time');
+  assert.equal(await h.whep.close(session), true);
+  assert.equal(h.timers.pending(), 1, 'and it counts once');
+});
+
+test('a graph that cannot be removed while the engine is away is removed when it is back', async () => {
+  let away = true;
+  const h = harness({
+    deleteKey: async () => {
+      if (away) throw Object.assign(new Error('no responders'), { code: 'offline' });
+    },
+  });
+  const { session } = await h.whep.open('main', SDP);
+  h.whep.sessionAlive(session, false);
+  h.timers.run();
+  await tick();
+  assert.equal(h.whep.graphs.has('wr=main'), true, 'the graph is not forgotten');
+  assert.deepEqual(h.timers.delays(), [10_000], 'it is tried again');
+
+  // The engine was only out of reach: its viewer is still there.
+  h.whep.sessionAlive(session, true);
+  assert.equal(h.timers.pending(), 0);
+
+  h.whep.sessionAlive(session, false);
+  away = false;
+  h.timers.run();
+  await tick();
+  assert.equal(h.store.has('gst/consumer/wr=main'), false);
+  assert.equal(h.whep.graphs.size + h.whep.sessions.size + h.timers.pending(), 0);
 });
 
 test('unknown targets are 404 and an engine rejection keeps its code', async () => {
@@ -715,4 +771,18 @@ test('WhepClient: a 404 stays fatal instead of retrying', async () => {
   assert.equal(client.closed, true);
   assert.equal(client.retryTimer, null);
   assert.equal(client.attempt, 0);
+});
+
+test('WhepClient: a target that is not there fails, and a start asks again', async () => {
+  const states = [];
+  const answers = [reply(404, 'no such target'), reply(201, 'v=0 answer', '/playout/whep/session/s1'), reply(200)];
+  const calls = [];
+  const { client } = clientHarness({ fetchImpl: async (url, init) => (calls.push(init), answers.shift()), onState: (state) => states.push(state) });
+  await client.start();
+  assert.equal(states.at(-1), 'failed');
+  await client.start();
+  assert.equal(client.location, '/playout/whep/session/s1');
+  await client.stop();
+  assert.equal(calls.at(-1).method, 'DELETE');
+  assert.equal(calls.at(-1).keepalive, true, 'a page that closes still ends its session');
 });

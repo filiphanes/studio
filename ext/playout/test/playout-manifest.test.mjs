@@ -15,7 +15,7 @@ import { MEDIA_SPEED } from '@studio/media-channel';
 import { createParams, reservedChannelIds } from '@studio/node/params';
 import { EASINGS } from '../easing.js';
 import { INPUT_KIND_UI, OUTPUT_KIND_UI, addableKinds } from '../kinds.js';
-import { createSchemas, inputRecordProblem, keyProblem, outputRecordProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, writeProblem } from '../server/interface.js';
+import { createSchemas, inputRecordProblem, keyProblem, outputRecordProblem, producerProblem, PRODUCER_TYPES, schemaReply, seedChannels, sourceChoices, writeProblem } from '../server/interface.js';
 
 const read = (rel) => JSON.parse(fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'));
 const manifest = read('manifest.json');
@@ -355,6 +355,16 @@ test('playout/@schema: producer fields per type, the pickers and the catalog', (
   assert.deepEqual(cat.devices, [{ id: 'dev0', name: 'FaceTime', class: 'Video/Source', modes: ['1920x1080@30', '1280x720@60', '1080x1920@30'] }]);
   assert.deepEqual(cat.media, [{ id: 'main', name: 'Playback' }]);
   assert.deepEqual(Object.keys(cat.producers), PRODUCER_TYPES);
+});
+
+test('playout/@sources: the channels and then the inputs as WHEP targets, by name or id', () => {
+  const state = { channels: [['multi', { name: 'Multiview', order: 1 }], ['main', { name: 'Program', order: 0 }]], inputs: [['cam2', { name: 'Kamera vľavo', order: 1 }], ['cam1', { order: 0 }]] };
+  const values = (req) => sourceChoices(req, state).items.map((it) => it.value);
+  assert.deepEqual(values(), ['main', 'multi', 'input/cam1', 'input/cam2']);
+  assert.deepEqual(sourceChoices({ q: 'VLAVO kam' }, state).items, [{ value: 'input/cam2', label: 'Kamera vľavo', hint: 'input/cam2', icon: 'sources' }]);
+  assert.deepEqual(values({ q: 'input/' }), ['input/cam1', 'input/cam2']);
+  assert.deepEqual(values({ limit: 1 }), ['main']);
+  assert.deepEqual(sourceChoices(), { items: [] });
 });
 
 // ── the backend on an in-memory KV (the SDK's params/channels pipeline, no hub) ──

@@ -11,7 +11,8 @@
  *   await client.start();
  *   await client.stop();
  *
- * The state names are what `view.html` shows; the client itself draws nothing.
+ * The state names are what `view.html` shows; the client itself draws nothing. Without a `video`, whoever made the client
+ * shows `client.stream` when the state becomes `live` (the OGraf graphic Live video, ograf/graphics/media/media_live.mjs).
  */
 import { playMedia } from '@studio/media-play';
 
@@ -159,7 +160,8 @@ export class WhepClient {
   async release(location) {
     if (!location) return;
     try {
-      await this.request(String(location), { method: 'DELETE' }, { track: false });
+      // keepalive: a page that closes still ends its session, else the engine goes on encoding for nobody.
+      await this.request(String(location), { method: 'DELETE', keepalive: true }, { track: false });
     } catch {
       /* the backend or the hub may be gone; the grace period removes the graph anyway */
     }

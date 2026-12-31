@@ -78,14 +78,14 @@ The library is every `*.ograf.json` under `files/ograf/graphics/` and `files/ogr
 the Library rescans on demand). The Library shows them under **OGraf**, a folder for each category, with the presets they ship with;
 your own presets stand at the top ([library-ograf.js](library-ograf.js)).
 
-**The graphics pack** is Studio's own 20 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
+**The graphics pack** is Studio's own 21 graphics, a download of its own: unpack `graphics-<version>.zip` into the folder `files/`, and
 they appear in the Library. It adds to `files/ograf/` (in Finder choose **Merge**, not Replace). Without it there is no graphic to
 show a media channel, a verse or a title with, only your own. Its source is [ograf/](../../ograf/) in the repository; in a checkout,
 copy it in with `mkdir -p files && cp -R ograf files/`. In `graphics/`, by category:
 
 - `broadcast/`, `media/`, `scripture/`: 14 copied from SPX-GC, four transparent CSS-effect texts (neon, metallic, morphing, stacked),
-  **Liquid glass** (lyrics on a refracting glass card over an image or video) and **Media** for an image, a video or audio, from a file or a
-  direct address.
+  **Liquid glass** (lyrics on a refracting glass card over an image or video), **Media** for an image, a video or audio, from a file or a
+  direct address, and **Live video** for a channel or an input of Playout.
 
 Any other OGraf graphic works too, such as the [examples of the EBU](https://github.com/ebu/ograf/tree/main/v1/examples): copy its folder
 into `files/ograf/graphics/`.
@@ -101,6 +101,7 @@ schema, and Studio reads a few fields of its own:
 | `mediaKind` | `image`, `video`, `audio`, `any` (default) or `external`: what a media graphic plays |
 | `v_step` on a custom action | an integer other than 0 makes the action a step (`-1` back, `1` forward) |
 | `v_icon` on a custom action | its button's icon; without one the button shows its name |
+| `x-ui` on a field | how its form shows it, as in a manifest ([docs/extensions.md](../../docs/extensions.md)): `pick` offers what an extension has |
 
 A graphic of Studio's own extends the class in `ograf/graphics/_base.mjs` (the actions, the fade in and out, the fields, the moment
 of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_surface.mjs`.
@@ -114,6 +115,18 @@ of a command) or one of the families on it: `_broadcast.mjs`, `_media.mjs`, `_su
   out when a preset is saved, and get their live values back when one is applied.
 - **Media** also shows a direct address without uploading anything. **Auto** takes the type from the address's extension; **Type**
   overrides it for addresses without one. The Lower clip graphic accepts a pasted address too.
+
+**Live video** shows a [Playout](../playout/README.md) channel (`main`) or input (`input/cam1`) in a renderer page, live from the
+GStreamer engine over WebRTC. It needs Playout and the engine running; the **Source** field offers what there is.
+
+- **It is connected only while it is on air,** so a camera is not kept open, nor encoded, for a source that waits. The picture
+  therefore comes a moment after GO.
+- **There is no hole in the picture:** another source comes on with its first picture, and when the connection is lost the last
+  picture stays until it is back.
+- **It has no transparency** (it is H.264): a channel without a background is black here.
+- **In a renderer that is itself a Playout page input,** put the camera on a Playout layer under the graphics instead: the engine
+  would encode and decode it once more, which adds delay. And a renderer that shows the channel it is on shows itself in itself.
+- **A browser without H.264** says so in place of the picture.
 
 ## Server API
 

@@ -11,7 +11,7 @@
  * _broadcast.mjs, _media.mjs and _surface.mjs extend it for their families.
  */
 
-const FADE_MS = 1000;
+export const FADE_MS = 1000;
 /** An update waits for its moment, but no longer than this (ms): a wrong clock must not freeze the graphic. */
 const LONGEST_WAIT = 5000;
 

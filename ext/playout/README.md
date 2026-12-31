@@ -82,6 +82,8 @@ Every key with its fields, ranges and defaults, every command and every event is
   editor for a layer's `producer` or `next` (only the fields of the type in the cue's value, the input and channel
   pickers filled) or the input record with the devices of `gst/devices`. With no address it returns the catalog
   `{ inputs, channels: [{ id, name, layers }], devices, media, producers }`.
+- **`playout/@sources`** (a request, for a field with `x-ui.pick`): `{ q, limit }` → the channels and inputs by name or id,
+  each with its [WHEP](#whep) target as the value.
 - **Records** (`playout/@create` and `playout/@remove`): a channel, input or output is made and removed by the backend; panels pass
   only the operator's choice (a translated label, a kind, a channel preset, or an output page) and select the reply.
   `@create { type: "input", kind, name?, channel? (media), output? ({ extension, channel, url }) }`, `{ type: "output", channel,
@@ -256,12 +258,16 @@ A target ensures `gst/consumer/wr=<target>` (with `_` for `/`): intersrc → con
 (constrained-baseline but for VideoToolbox) → rtph264pay → `tee t`, plus Opus → rtpopuspay → `tee ta`. The encoder is
 VideoToolbox on macOS (`vtenc_h264_hw`, fed NV12 converted on the GPU), elsewhere x264enc when it is installed, the
 platform table's encoder otherwise, after `videoconvert`. It then waits for the engine's consumer status and calls
-`gst/@webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last session closes, and
-a stale `wr` graph of a previous run is swept at startup. The derive step does not adopt or delete `wr` keys.
+`gst/@webrtc/offer`. The session table lives in the backend; the graph is removed 10 s after its last session ends, and
+a stale `wr` graph of a previous run is swept at startup. A viewer that crashed sends no `DELETE`: its session ends when the
+engine gives it up and its token goes ([ext/gst](../gst/README.md#webrtc-whep)), so the encoding, and an input that only it
+watched, stop about 40 s after the crash. The derive step does not adopt or delete `wr` keys.
 
 `view.html?channel=<c>` plays the channel with `whep-client.js`, which waits for ICE gathering so that the offer carries its
 host candidates; `?target=` takes any target instead. `&audio=1` plays its sound (the page is muted otherwise), and
 `&latency=low` (or `=<ms>`) sets the receivers' jitter buffer target instead of the browser's adaptive one.
+
+The OGraf graphic **Live video** shows a channel or an input among other graphics ([ext/ograf](../ograf/README.md#graphics)).
 
 ## Routing
 
@@ -681,7 +687,7 @@ In `test/`, each named `playout-<name>.test.mjs`:
   listener's restart, bad URIs, passphrases, the RTMP retry), `survive` (a take 200 ms before a hub crash stays on air),
   `tracks` (a recording with the panel, on a device made of tones). Build the engine first; they are skipped without it.
 - **With a browser:** `whep-browser`, which needs the engine too (`view.html` plays, a still has a picture at `input/<i>`,
-  DELETE closes the session, the graph goes after 10 s). Without an engine: `preview`, `colors`, `multiview-panel`,
+  DELETE closes the session, the graph goes after 10 s, and also when the viewer crashed). Without an engine: `preview`, `colors`, `multiview-panel`,
   `io-panels` (also an OGraf renderer added as a page input), `audio-panel`, `panels` and `auto-tally`.
 - **With hardware:** `io-hardware` runs real NDI and DeckLink pipelines (NDI: a sender and a receiver in one
   `gst-launch-1.0`; DeckLink: video and audio out, capture in) only with `PLAYOUT_IO_HARDWARE=1`, and otherwise skips,

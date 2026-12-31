@@ -291,6 +291,7 @@ fn publishing_the_same_build_is_a_no_op_and_a_new_build_closes_its_sessions() {
             queues: Vec::new(),
             video: (tee.clone(), pad),
             audio: None,
+            token: None,
         },
     );
 
@@ -389,6 +390,7 @@ fn a_recorded_pending_viewer_closes_its_session_when_dropped() {
             queues: Vec::new(),
             video: (tee.clone(), pad),
             audio: None,
+            token: None,
         },
     );
 
@@ -401,6 +403,67 @@ fn a_recorded_pending_viewer_closes_its_session_when_dropped() {
         !registry.state().sessions.contains_key("viewer"),
         "a failed handshake left its recorded session behind"
     );
+}
+
+/// Playout learns from the tokens that a viewer is gone, so one must go with its session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_has_its_token_for_as_long_as_it_lives() {
+    gst::init().unwrap();
+    let config = zenoh::Config::from_json5(
+        r#"{ mode: "peer", listen: { endpoints: [] }, scouting: { multicast: { enabled: false }, gossip: { enabled: false } } }"#,
+    )
+    .unwrap();
+    let session = zenoh::open(config).await.expect("a session on its own");
+    let declare = async || session.liveliness().declare_token("gst/main/@webrtc/session/viewer").await.unwrap();
+    let live = async || {
+        let replies = session.liveliness().get("gst/main/@webrtc/session/*").await.unwrap();
+        let mut count = 0;
+        while replies.recv_async().await.is_ok() {
+            count += 1;
+        }
+        count
+    };
+    let registry = Registry::new();
+    let pipeline = gst::Pipeline::new();
+    let tee = gst::ElementFactory::make("tee").name("t").build().unwrap();
+    let elements = BTreeMap::from([("t".to_string(), tee.clone())]);
+
+    for end in ["close", "rebuild", "forget"] {
+        registry.publish("playout=wr=main", &pipeline, &elements);
+        let pad = tee.request_pad_simple("src_%u").expect("a tee request pad");
+        registry.state().sessions.insert(
+            "viewer".to_string(),
+            Session {
+                graph: "playout=wr=main".into(),
+                pipeline: pipeline.clone(),
+                webrtc: gst::ElementFactory::make("identity").build().unwrap(),
+                queues: Vec::new(),
+                video: (tee.clone(), pad),
+                audio: None,
+                token: None,
+            },
+        );
+        registry.hold("viewer", declare().await).expect("the session is there");
+        assert_eq!(live().await, 1, "before {end}");
+        match end {
+            "close" => assert!(registry.close("viewer")),
+            "rebuild" => registry.publish("playout=wr=main", &gst::Pipeline::new(), &elements),
+            _ => registry.forget("playout=wr=main"),
+        }
+        assert_eq!(live().await, 0, "after {end}");
+    }
+
+    assert_eq!(registry.hold("viewer", declare().await).unwrap_err().code, "busy");
+    assert_eq!(live().await, 0, "a session that has ended keeps no token");
+}
+
+/// An id of an earlier run may still be in playout's table, and in the page of a viewer that will close it.
+#[test]
+fn session_numbers_go_on_from_one_engine_run_to_the_next() {
+    let earlier = Registry::new();
+    earlier.state().counter += 3;
+    std::thread::sleep(Duration::from_millis(10));
+    assert!(Registry::new().state().counter > earlier.state().counter);
 }
 
 #[tokio::test]
@@ -447,6 +510,7 @@ async fn an_offer_gets_an_answer_and_rtp_and_close_releases_it() {
         .await
         .expect("the offer is answered");
     assert!(negotiated.reply.session.starts_with('s'));
+    assert!(registry.connecting(&negotiated.reply.session), "the viewer has not even the answer yet");
     assert!(
         negotiated
             .reply
@@ -497,6 +561,7 @@ async fn an_offer_gets_an_answer_and_rtp_and_close_releases_it() {
         );
     }
     assert_eq!(registry.state().sessions.len(), 1);
+    assert!(!registry.connecting(&negotiated.reply.session), "a viewer that gets RTP is connected");
     assert!(registry.close(&negotiated.reply.session));
     assert_eq!(registry.state().sessions.len(), 0);
     let _ = _peer_pipeline.set_state(gst::State::Null);
