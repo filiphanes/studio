@@ -36,8 +36,8 @@ the panels. Several nodes for one channel (1+1) are [not built](../../docs/MESH.
 
 - **Input** `playout/input/<i>`: a live source opened once and shared by every channel. Its `kind` is a network
   `stream` ([Streams](#streams)), `aes67` ([AES67](#aes67)), `decklink` ([DeckLink](#decklink)), a capture `device`,
-  a `screen` capture of a display or window, or a `page`, `media`, `color`, `text` or `custom` one
-  ([Other inputs](#other-inputs)). `audio` is its gain (dB, at most +24) and its delay (ms).
+  a `screen` capture of a display or window, a `shader` ([Shaders](#shaders)), or a `page`, `media`, `color`, `text` or
+  `custom` one ([Other inputs](#other-inputs)). `audio` is its gain (dB, at most +24) and its delay (ms).
   - It runs while a layer references it, while a WHEP viewer watches `input/<i>`, while lights take their colors from it
     ([Colors for lights](#colors-for-lights)), while its record says `always`, and all the time when it waits for a
     sender (an SRT listener).
@@ -52,7 +52,7 @@ the panels. Several nodes for one channel (1+1) are [not built](../../docs/MESH.
 - **Status** `playout/input/<i>/status`, `playout/<c>/output/<o>/status`: derived from the record and its graph's
   `gst/*/status`. It is `connecting` or `starting` until the engine reports, then `live`, `idle` (a media input with
   nothing to play), `retry` or `error`, or `unavailable` with the `code` of the missing runtime (`ndi-runtime`,
-  `decklink-runtime`, `text-runtime`, `screen-runtime`, `screen-capture-runtime`, `window-server`). A change to a
+  `decklink-runtime`, `text-runtime`, `screen-runtime`, `screen-capture-runtime`, `window-server`, `gl-runtime`, `monitor`). A change to a
   failure or back is the event `event/playout/input` (`lost`, `back`) or `event/playout/output` (`retrying`, `failed`,
   `connected`). An input that is
   not in use and an output that is off have no status. The panels read the engine itself from the agents'
@@ -113,6 +113,8 @@ Every key with its fields, ranges and defaults, every command and every event is
 | `server/stinger.js` | pure: the stinger record, its cut point and the take plan |
 | `server/tally.js` | pure: `playout/<c>/live` and `playout/input/<i>/tally` |
 | `server/samplers.js` | the records of other extensions that ask for colors of a picture (`playout.sampler`), as sampler specs |
+| `isf.js`, `server/shaders.js`, `shaders/` | pure: an ISF shader as GLSL for the engine, its parameters as uniforms and as a form; the shader files and who changed them; the included shaders |
+| `monitors.js` | pure: the monitors of the engine's machine, by number and by id |
 | `server/whep.js` | pure/session: WHEP targets, the `wr=…` Consumer, the session table and the `/playout/whep` routes |
 | `tracks.js`, `server/tracks.js`, `waveform.js` | recording by track: formats, file names and channels; its keys, the engine's spec and the commands; the waveform's frames, bars and picture |
 | `stream-address.js`, `source-aspect.js` | pure: what a stream's address means; the shape of a source |
@@ -408,9 +410,9 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
 
 - **Screen** (`kind: "screen"`): captures a display of the engine's machine or, where the platform's GStreamer source
   supports it, one window. It is video only (a layer gets silence).
-  - `display` picks the monitor by the engine's `gst/status#display.screens` order (0 is the first). On macOS the
-    engine maps it to the NSScreen index `avfvideosrc` takes (`captureIndex`); on Windows it is
-    `d3d11screencapturesrc`'s `monitor-index`. Linux/X11 captures the whole X display, so leave `display` 0 and crop
+  - `display` names the monitor as it does for a [screen output](#screen-outputs). While that monitor is not connected
+    the input is `unavailable` with `code: "monitor"`: it never captures another one. Only macOS lists its monitors; on
+    Windows `display` is `d3d11screencapturesrc`'s `monitor-index`. Linux/X11 captures the whole X display, so leave `display` 0 and crop
     it with the region.
   - `window` captures one window instead of a display: a window handle (HWND, decimal or `0x` hex) on Windows
     (`d3d11screencapturesrc capture-api=wgc window-handle=…`), or an X11 window id or title on Linux (`ximagesrc
@@ -457,9 +459,38 @@ above. To test it, run a local server (MediaMTX or nginx with `nginx-rtmp`) and 
 - **Custom** (`kind: "custom"`, `pipeline`): a `gst-launch` bin description, see
   [Recording and custom pipelines](#recording-and-custom-pipelines).
 
+- **Shader** (`kind: "shader"`): a moving picture computed on the GPU, see [Shaders](#shaders).
+
 **Invalid options** are refused at the write (`invalid`, with the problem named; `writeProblem` in `server/interface.js`)
 and nothing is written. A record that is already stored (from an older build, or written by a foreign client) fails only
 its own graph: its status carries the message and state `error`.
+
+## Shaders
+
+An input of the kind `shader` draws its picture on the GPU of the engine's machine from an
+[ISF](https://isf.video) file: backgrounds, patterns and light effects that never end and need no video file. Three are
+included (`flow.fs`, `beams.fs` and `stripes.fs`). Put your own in `files/playout/shaders/` or upload them in the Inspector; the
+extensions are `.fs`, `.frag` and `.isf`.
+
+- **Parameters.** The Inspector shows the parameters that the file declares, and the record keeps their values in `params`.
+  A new value shows in the next frame and the motion goes on. A value that the file does not declare, or that does not
+  fit, is ignored and the file's own default is used.
+- **What works:** shaders that only compute, in one pass, with parameters of the types `float`, `bool`, `long`, `color`
+  and `point2D`, and `TIME`, `TIMEDELTA`, `FRAMEINDEX`, `DATE`, `RENDERSIZE`, `isf_FragNormCoord` and `gl_FragCoord`.
+- **What does not:** filters and transitions (an `image` parameter), shaders that react to sound (`audio`, `audioFFT`),
+  several or persistent passes, and imported pictures. Such an input is an error that names the reason. An `event`
+  parameter stays off and has no control.
+- **The motion starts again** when the file, `width`, `height` or `frameRate` changes, because the graph is built anew. Saving
+  over a file that is on air does this too, so edit a copy during a show.
+- **The cost** grows with `width` × `height` × `frameRate`, and some shaders from the internet are too heavy for a small GPU. Every
+  channel waits for the same GPU, so try a new shader before the show, and lower its size first: a layer scales the picture.
+- **Transparency** in the shader's alpha is kept, so the layers below show through. There is no sound.
+- **Linux on OpenGL ES** (a Raspberry Pi, some Intel drivers) has a stricter compiler: a file that works on a desktop can
+  fail there, for example on `1` where `1.0` is meant. The input's error then has the line of the file.
+- Without GStreamer's OpenGL plugin the input is `unavailable` with `code: "gl-runtime"`.
+
+`isf.js` turns the file into GLSL and `server/shaders.js` reads it. Derive writes the graph without the values, and the values into
+`gst/producer/in=<i>/uniforms` ([ext/gst](../gst/README.md#shaders)), so a slider never rebuilds the graph.
 
 ## AES67
 
@@ -660,9 +691,15 @@ which the engine draws with `glimagesink` into a window it places itself ([ext/g
 No browser and no encoder are involved. The record is
 `{ name, kind: 'screen', display?, screenMode?, width?, height?, sound? }`:
 
-- `display`: the monitor, an index into the engine's `gst/status` field `display.screens` (left to right, then top to
-  bottom; 0 by default). One that is not connected opens on the primary monitor. The Inspector shows the
-  monitors as a picker.
+- `display`: the monitor, by the `id` the engine's `gst/status` field `display.screens` gives it. The id stays with the
+  monitor when others are added, unplugged or arranged anew. A number (0 is the leftmost) is accepted too, and playout
+  replaces it with the id of the monitor that has that place at the time. Three things to know at a venue:
+  - **A monitor that is unplugged takes its output with it.** The output is `retry` ("the monitor … is not connected") and
+    opens again when the monitor is back; the picture never jumps to the operator's screen.
+  - **Another projector is another monitor**, also on the same cable, and so is every monitor of another machine: after
+    moving a show, pick the monitors again.
+  - macOS tells two monitors of one model apart by their serial numbers. Some report none; those may trade places when
+    their cables do.
 - `screenMode`: `fullscreen` (the default: a borderless window over the whole monitor, above the menu bar) or
   `window` (a titled `width`×`height` window, 1280×720 by default, centred on the monitor).
 - `sound`: also play the channel's mix on the machine's default audio device (`stream: audio_video`). Without
@@ -679,16 +716,16 @@ engine is not in a desktop session) the output is `unavailable` with `code: "win
 In `test/`, each named `playout-<name>.test.mjs`:
 
 - **Pure:** `layer`, `layers`, `derive`, `tally`, `templates` (graphs, settings and the unavailable paths of every kind),
-  `master-fx`, `multiview`, `stinger`, `screens`, `whep`, `audio`, `canon`, `source-aspect`, `tracks-lib`, `manifest`; and
+  `master-fx`, `multiview`, `stinger`, `screens`, `shader`, `whep`, `audio`, `canon`, `source-aspect`, `tracks-lib`, `manifest`; and
   `easing.test.mjs`. `backend` runs the backend on a fake KV.
 - **With a scratch hub and the engine:** `workflow` (color, groups, loudness, meters, a media input following a clip, a
-  PNG still, an MP3), `aes67-workflow` (an 8-channel AES67 input through a channel into a WAV),
+  PNG still, an MP3), `shader-workflow` (a shader input follows its parameters and its file), `aes67-workflow` (an 8-channel AES67 input through a channel into a WAV),
   `stinger-workflow` (the cut on the clip's clock, a cancellation), `srt-workflow` (a caller survives a
   listener's restart, bad URIs, passphrases, the RTMP retry), `survive` (a take 200 ms before a hub crash stays on air),
   `tracks` (a recording with the panel, on a device made of tones). Build the engine first; they are skipped without it.
 - **With a browser:** `whep-browser`, which needs the engine too (`view.html` plays, a still has a picture at `input/<i>`,
   DELETE closes the session, the graph goes after 10 s, and also when the viewer crashed). Without an engine: `preview`, `colors`, `multiview-panel`,
-  `io-panels` (also an OGraf renderer added as a page input), `audio-panel`, `panels` and `auto-tally`.
+  `io-panels` (also an OGraf renderer added as a page input), `shader-panel`, `audio-panel`, `panels` and `auto-tally`.
 - **With hardware:** `io-hardware` runs real NDI and DeckLink pipelines (NDI: a sender and a receiver in one
   `gst-launch-1.0`; DeckLink: video and audio out, capture in) only with `PLAYOUT_IO_HARDWARE=1`, and otherwise skips,
   naming what is missing.

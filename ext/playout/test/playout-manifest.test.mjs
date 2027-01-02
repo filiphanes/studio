@@ -427,6 +427,7 @@ async function startBackend(seed = {}, kv = fakeKv()) {
   const params = createParams({ id: 'playout', kv, events: ev, properties: manifest.properties, $defs: manifest.$defs, warn: () => {} });
   const served = new Map();
   const bus = {
+    subscribe: () => () => {},
     now: () => Date.now(),
     publish() {},
     // One agent, `za`, is up: the ext/gst/<agent> records it wrote count (public/agent-records.js).

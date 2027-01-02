@@ -185,6 +185,11 @@ impl Consumer {
         self.pipeline.as_ref()
     }
 
+    /// A screen output's window.
+    pub fn window(&self) -> Option<&screen::Window> {
+        self.window.as_ref()
+    }
+
     pub fn elements(&self) -> &BTreeMap<String, gst::Element> {
         &self.elements
     }

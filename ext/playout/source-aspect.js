@@ -47,7 +47,7 @@ export function sourceAspect(producer, { channel = () => null, input = () => nul
     return record.regionWidth / record.regionHeight;
   }
   if (record.kind === 'color') return 16 / 9;
-  if (record.kind === 'page' || record.kind === 'text') return dimensions(record);
+  if (['page', 'text', 'shader'].includes(record.kind)) return dimensions(record);
   if (record.kind === 'device') {
     const device = (Array.isArray(devices) ? devices : []).find((d) => isObj(d) && d.id === record.device);
     const size = capsSize(device?.caps);

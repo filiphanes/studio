@@ -333,11 +333,22 @@ struct Branch {
     side: LayerSideSpec,
 }
 
+/// How much sound an `audiomixer` mixes at a time, and how late a buffer may come.
+///
+/// A source's buffer is due here at its time plus the latency the source announced, but the thread that brings it wakes up a
+/// little later. A mixer waits for a block until its last sample is due, and not longer: a buffer that begins just before the
+/// end of the block then came too late, and the rest of the block was silent, a few milliseconds several times a second. So a
+/// mixer waits `SOUND_MARGIN` longer, and its blocks are half of GStreamer's 10 ms, so that it delays the sound no more.
+const SOUND_BLOCK: gst::ClockTime = gst::ClockTime::from_mseconds(5);
+const SOUND_MARGIN: gst::ClockTime = gst::ClockTime::from_mseconds(5);
+
 /// A live `audiomixer` for `pipeline` that starts at the present (`start_now`).
 fn audio_mixer(name: &str, pipeline: &gst::Pipeline) -> anyhow::Result<gst::Element> {
     let mixer = gst::ElementFactory::make("audiomixer")
         .name(name)
         .property("force-live", true)
+        .property("output-buffer-duration", SOUND_BLOCK)
+        .property("latency", SOUND_MARGIN)
         .build()
         .map_err(|_| anyhow!("the channel needs audiomixer"))?;
     start_now(mixer.downcast_ref().ok_or_else(|| anyhow!("audiomixer is no aggregator"))?, pipeline);

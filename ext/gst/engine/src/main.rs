@@ -296,6 +296,11 @@ objc2::define_class!(
             policy == objc2_app_kit::NSApplicationActivationPolicy::Accessory
                 && unsafe { objc2::msg_send![super(self), setActivationPolicy: policy] }
         }
+
+        #[unsafe(method(studioScreensChanged:))]
+        fn screens_changed(&self, _notification: &objc2_foundation::NSNotification) {
+            screen::changed();
+        }
     }
 );
 
@@ -365,6 +370,15 @@ fn run_macos(
             std::process::exit(code);
         })
         .context("cannot start the engine thread")?;
+    // SAFETY: the application is a HostApplication, which has the method; it lives as long as the process.
+    unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            application,
+            objc2::sel!(studioScreensChanged:),
+            Some(objc2_app_kit::NSApplicationDidChangeScreenParametersNotification),
+            None,
+        );
+    }
     screen::set_event_loop(true);
     application.run();
     Ok(())
@@ -550,6 +564,10 @@ async fn engine_main() -> anyhow::Result<()> {
     let _waveforms = capture::serve(&bus, engine.captures()).await?;
     tokio::spawn(domain::run(input_rx, engine, ready_tx));
 
+    tokio::spawn({
+        let (mut changes, inputs) = (screen::changes(), input_tx.clone());
+        async move { while changes.changed().await.is_ok() && inputs.send(domain::Input::Displays).is_ok() {} }
+    });
     tokio::spawn(probe::run(bus.clone(), statics, clock_rx));
     tokio::spawn(kv::follow_hub(bus.clone(), hubs));
 

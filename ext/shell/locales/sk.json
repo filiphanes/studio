@@ -87,5 +87,22 @@
   "library.rows": "Zobraziť ako riadky",
   "library.cards": "Zobraziť ako karty",
   "commands.searchLibrary": "Hľadať v knižnici",
-  "commands.searchLibrary.description": "Presunie kurzor do hľadania v paneli Knižnica"
+  "commands.searchLibrary.description": "Presunie kurzor do hľadania v paneli Knižnica",
+  "settings.title": "Nastavenia",
+  "settings.station": "Táto stanica",
+  "settings.language": "Jazyk",
+  "settings.view": "Zobrazenie",
+  "settings.dock": "Karty",
+  "settings.tile": "Dlaždice",
+  "settings.hub": "Hub",
+  "settings.dev": "Vývojársky režim",
+  "settings.network": "Adresy a porty, na ktorých hub počúva",
+  "settings.http": "Web",
+  "settings.zenoh": "Port Zenoh TCP",
+  "settings.websocket": "Port Zenoh WebSocket",
+  "settings.rest": "Port Zenoh REST",
+  "settings.namespace": "Menný priestor relácie",
+  "settings.off": "Vypnuté",
+  "settings.on": "Zapnuté",
+  "settings.noHub": "Hub zatiaľ nie je dostupný."
 }

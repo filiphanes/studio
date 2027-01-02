@@ -117,8 +117,9 @@ test('xtouch: bindings drive a surface and a surface drives values and commands'
   // A dial steps its value and its ring follows, as a pan mark for a range through zero.
   controller.send(port, [0xb0, 0x10, 0x01]);
   await until(async () => (await bus.kv.fetch('probe/pan')) === 0.1, { ...FAST, what: 'the dial value' });
+  // The newest one: the refresh of the whole board after the connection may have sent the ring as it was before.
   await until(() => {
-    const ring = find(controller.got, (p) => p[0] === 0xb0 && p[1] === 0x30 && p[3] === 0x38);
+    const ring = find(controller.got.toReversed(), (p) => p[0] === 0xb0 && p[1] === 0x30 && p[3] === 0x38);
     return ring && (ring[2] | (ring[4] << 7)) === 1 << 7;
   }, { ...FAST, what: 'the dial ring' });
   await bus.kv.put('probe/pan', -1);

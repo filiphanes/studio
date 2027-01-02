@@ -1329,14 +1329,15 @@ export function fileExtensions(p) {
  * The file menu behind a schema `file` field: `(anchor, onPick, { extensions })` opens a popover listing the media
  * folder (only the given extensions, when the field names them) with an upload item; a picked or uploaded file
  * calls `onPick(url)`. `files` is a `ctx.files`-style API (public/files.js), scoped to the owner of the folder
- * (`ctx.files.in(extId)` for another extension's schema).
+ * (`ctx.files.in(extId)` for another extension's schema), `folder` where in it the files are, and `included()` the
+ * files that come with the extension, `{ group, items: [{ name, url }] }`.
  */
-export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel = 'Media', onError = null } = {}) {
+export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel = 'Media', folder = 'media', included = null, onError = null } = {}) {
   return async (anchor, onPick, { extensions = null } = {}) => {
     const takes = (name) => !extensions || extensions.includes(String(name).split('.').pop().toLowerCase());
     let items = [];
     try {
-      items = (await files.list('media')).filter((f) => f.type === 'file' && takes(f.name));
+      items = (await files.list(folder)).filter((f) => f.type === 'file' && takes(f.name));
     } catch {
       /* an empty folder and an unreachable backend both leave only the upload item */
     }
@@ -1346,18 +1347,16 @@ export function createFilePicker(files, { uploadLabel = 'Upload…', groupLabel 
       const file = picker.files?.[0];
       if (!file) return;
       try {
-        onPick?.((await files.upload(file, 'media')).url);
+        onPick?.((await files.upload(file, folder)).url);
       } catch (err) {
         onError?.(err);
       }
     };
     // schema-form is imported by Node tests too, where ui-kit's vanjs-core import cannot resolve.
     const { openMenu } = await import('./ui-kit.js');
-    openMenu(anchor, [
-      { icon: 'upload', label: uploadLabel, onClick: () => picker.click() },
-      ...(items.length ? ['-', { group: groupLabel }] : []),
-      ...items.map((f) => ({ icon: 'dot', label: f.name, title: f.url, onClick: () => onPick?.(f.url) })),
-    ]);
+    const group = (title, list) => (list.length ? ['-', { group: title }, ...list.map((f) => ({ icon: 'dot', label: f.name, title: f.url, onClick: () => onPick?.(f.url) }))] : []);
+    const own = included?.();
+    openMenu(anchor, [{ icon: 'upload', label: uploadLabel, onClick: () => picker.click() }, ...group(groupLabel, items), ...group(own?.group, own?.items ?? [])]);
   };
 }
 

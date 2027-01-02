@@ -36,11 +36,15 @@ import { createDerive } from './server/derive.js';
 import { createSchemas, DEFAULT_CHANNEL, LAYER_RE, parseKey, schemaReply, seedChannels, sourceChoices, writeProblem } from './server/interface.js';
 import { AUTO_LAYOUT, FULL_FRAME, isLayout, isMultiview, layoutCells, layoutNames, OVERLAY_LAYER, resolveLayout } from './multiview.js';
 import { containRect, sourceAspect } from './source-aspect.js';
+import { monitorsOf, pinned } from './monitors.js';
+import { OUTPUT_DEFAULTS } from './server/defaults.js';
 import { startLayer, stepLayer } from './server/layer.js';
 import { planStinger, StingerError, stingerProducer, stingerRecordProblem, stingerRelative, STINGER_BUS_LAYER, STINGER_LAYER } from './server/stinger.js';
 import { diffOutputs, tallyOutputs } from './server/tally.js';
 import { createChannel, createInput, createOutput } from './server/records.js';
 import { createSamplers } from './server/samplers.js';
+import { createShaders, includedShaders } from './server/shaders.js';
+import { isfSchema } from './isf.js';
 import { deviceModes } from './server/templates.js';
 import { createTracks } from './server/tracks.js';
 import { inputHold } from './server/transport.js';
@@ -116,6 +120,7 @@ export async function activate(ctx) {
 
   const tracks = createTracks({ bus, kv: ctx.kv, params, log, warn }); // on every node's keys, not only this one's
   const samplers = createSamplers({ kv, onChange: () => scheduleSync() });
+  const shaders = createShaders({ root: filesDir, fileUrl: (rel) => agentFileUrl(rel), onChange: () => scheduleSync() });
   let derive;
   let stopped = false;
   // No derive before the parameter replay is in: a sync on a partial snapshot would tell the engine a channel
@@ -599,6 +604,23 @@ export async function activate(ctx) {
     }
   }
 
+  /**
+   * A screen input or output that names its monitor by a number gets the id of the monitor that has the number now, so
+   * it keeps that one when monitors are moved, added or unplugged.
+   */
+  async function pinMonitors() {
+    const screens = monitorsOf(snapshotValue('gst/status'));
+    if (!screens.length) return;
+    for (const [key, { value }] of [...snapshot]) {
+      if (value?.kind !== 'screen' || !/^playout\/(?:input\/[^\/]+|[^\/]+\/output\/[^\/]+)$/.test(key)) continue;
+      const display = pinned(screens, value.display ?? OUTPUT_DEFAULTS.display);
+      if (typeof display !== 'string' || display === value.display) continue;
+      const record = { ...value, display };
+      await params.set(key, record);
+      setSnapshot(key, record);
+    }
+  }
+
   async function syncNow() {
     if (stopped || !replayed) return;
     // An `on` key whose record is gone (a deletion delivered out of order, or replayed after a restart) has no output.
@@ -606,8 +628,10 @@ export async function activate(ctx) {
       const m = /^(playout\/[^\/]+\/output\/[^\/]+)\/on$/.exec(key);
       if (m && snapshotValue(m[1]) === undefined) await dropOutputOn(key);
     }
+    await pinMonitors();
     await composeMultiviews();
     probeMediaFiles();
+    for (const [key, { value }] of snapshot) if (value?.kind === 'shader' && typeof value.shader === 'string' && /^playout\/input\/[^\/]+$/.test(key)) void shaders.read(value.shader);
     const active = activeInputs();
     scheduleMediaEnd(active);
     const mixers = new Map();
@@ -622,7 +646,7 @@ export async function activate(ctx) {
         mixers.set(k, machines.get(k).mixer);
       }
     }
-    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio, samplers: samplers.running() }).catch((err) => {
+    const res = await derive.sync(snapshot, { mixers, activeInputs: [...active], mediaAudio, shaders: shaders.files, samplers: samplers.running() }).catch((err) => {
       // The hub did not say what it holds. Nothing else would ask again before the next change, and the engine waits for this one.
       if (err.code !== 'offline') setTimeout(scheduleSync, SYNC_AGAIN_MS).unref?.();
       throw err;
@@ -941,6 +965,7 @@ export async function activate(ctx) {
     // A media input follows a Media channel's live record (a key outside playout): keep it in the snapshot.
     kv.watch('media/*/live', mediaLive),
     samplers.watch(),
+    bus.subscribe('event/*/file', (event, key) => shaders.changed(String(key).split('/')[1], event?.data)),
   ];
   await Promise.all(offs.map((off) => off.ready ?? Promise.resolve()));
 
@@ -1029,6 +1054,7 @@ export async function activate(ctx) {
         devices: (Array.isArray(snapshotValue('gst/devices')) ? snapshotValue('gst/devices') : []).map((d) =>
           isObj(d) && typeof d.id === 'string' && d.id ? { id: d.id, modes: Array.isArray(d.modes) ? d.modes : deviceModes(d.caps) } : d,
         ),
+        screens: monitorsOf(snapshotValue('gst/status')),
         existing: inputEntries(),
         schema: schemaForRecord('playout/input/x'),
       });
@@ -1051,6 +1077,7 @@ export async function activate(ctx) {
         channel,
         kind: arg.kind,
         name: typeof arg.name === 'string' && arg.name ? arg.name : undefined,
+        screens: monitorsOf(snapshotValue('gst/status')),
         existing: outputEntries(channel),
         schema: schemaForRecord(`playout/${channel}/output/x`),
       });
@@ -1403,7 +1430,14 @@ export async function activate(ctx) {
   };
   const stopSchema = bus.serve('playout/@schema', (req) => schemaReply(manifest, req, schemaState()));
   const stopSources = bus.serve('playout/@sources', (req) => sourceChoices(req ?? {}, schemaState()));
-  await Promise.all([stopSchema.ready, stopSources.ready]);
+  // `playout/@shader { file? }`: the included shaders, and of a file what it is and the form of its parameters, or its `error`.
+  const stopShader = bus.serve('playout/@shader', async (req) => {
+    const included = includedShaders();
+    if (typeof req?.file !== 'string' || !req.file) return { included };
+    const { isf, error } = await shaders.read(req.file);
+    return error ? { included, error } : { included, schema: isfSchema(isf), description: isf.description, credit: isf.credit };
+  });
+  await Promise.all([stopSchema.ready, stopSources.ready, stopShader.ready]);
 
   // ── WHEP: the hub's /playout/whep mount → a `playout=wr=<target>` graph → gst/@webrtc/offer ──
   // The primitive status is in the snapshot (the `gst/*/status` watch above); a request waits for it,
@@ -1556,6 +1590,7 @@ export async function activate(ctx) {
     for (const off of offs) off?.();
     stopSchema?.();
     stopSources?.();
+    stopShader?.();
     for (const stop of lifecycle) stop?.();
     stopHttp?.();
     // Viewers are told, and the `wr` graphs are removed at once instead of after their grace period.

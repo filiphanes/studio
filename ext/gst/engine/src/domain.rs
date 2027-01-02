@@ -93,6 +93,8 @@ pub enum Input {
         unit: UnitKey,
         generation: u64,
     },
+    /// The machine's monitors have changed (screen.rs).
+    Displays,
     /// A transport drift check of a producer.
     Tick {
         producer: String,
@@ -121,6 +123,7 @@ impl Input {
                 let kind = match message {
                     PipelineMessage::State(_) => "state",
                     PipelineMessage::Delivers => "delivers",
+                    PipelineMessage::SegmentDone { .. } => "segment done",
                     PipelineMessage::Eos => "eos",
                     PipelineMessage::Error { .. } => "error",
                     PipelineMessage::Warning { .. } => "warning",
@@ -130,6 +133,7 @@ impl Input {
             Self::Retry { unit, .. } => format!("{} retry", unit.spec_key()),
             Self::Retired { unit } => format!("{} retired", unit.spec_key()),
             Self::Captured { unit, .. } => format!("{} news", unit.spec_key()),
+            Self::Displays => "displays".into(),
             Self::Tick { producer, .. } => format!("gst/producer/{producer} tick"),
             Self::InitialReplayComplete => "initial replay".into(),
             Self::Shutdown { .. } => "shutdown".into(),
@@ -155,6 +159,11 @@ pub enum PipelineMessage {
     State(gst::State),
     /// A Producer's source has delivered (`Producer::delivers`).
     Delivers,
+    /// The source has read a segment to its end at `position` (s), which plays a little later (`transport::Round`).
+    SegmentDone {
+        seqnum: gst::Seqnum,
+        position: Option<f64>,
+    },
     Eos,
     Error {
         message: String,
@@ -562,6 +571,8 @@ pub struct Engine {
     transports: BTreeMap<String, Follow>,
     /// The typed `gst/producer/<id>/volume` of each producer, kept whether or not it runs.
     volumes: BTreeMap<String, f64>,
+    /// The uniforms of a producer's shader, kept for a later build like its volume.
+    uniforms: BTreeMap<String, crate::producer::Uniforms>,
     /// The targets the last runtime record of each channel layer (or master) expanded to, so a changed record
     /// removes the groups of a side that went away.
     runtime_targets: BTreeMap<String, BTreeSet<PropTarget>>,
@@ -604,6 +615,7 @@ impl Engine {
             units: BTreeMap::new(),
             transports: BTreeMap::new(),
             volumes: BTreeMap::new(),
+            uniforms: BTreeMap::new(),
             runtime_targets: BTreeMap::new(),
             retiring: BTreeMap::new(),
             revisions: BTreeMap::new(),
@@ -644,6 +656,27 @@ impl Engine {
             && let Err(err) = producer.set_volume(volume)
         {
             tracing::warn!(producer = id, %err, "cannot set the producer volume");
+        }
+    }
+
+    /// The uniforms of a producer's shader, `{ name: number }`: a whole set, which its next frame uses.
+    fn producer_uniforms(&mut self, id: &str, value: Option<Json>) {
+        let uniforms: crate::producer::Uniforms = value
+            .as_ref()
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| Some((name.clone(), value.as_f64()? as f32)))
+            .collect();
+        if let Some(Live::Producer(producer)) =
+            self.units.get(&UnitKey::Producer(id.to_string())).and_then(|unit| unit.live.as_ref())
+        {
+            producer.set_uniforms(uniforms.clone());
+        }
+        if uniforms.is_empty() {
+            self.uniforms.remove(id);
+        } else {
+            self.uniforms.insert(id.to_string(), uniforms);
         }
     }
 
@@ -743,6 +776,7 @@ impl Engine {
             Input::Retry { unit, generation } => self.retry(&unit, generation),
             Input::Retired { unit } => self.retired(&unit),
             Input::Captured { unit, generation } => self.captured(&unit, generation),
+            Input::Displays => self.displays_changed(),
             Input::Tick { producer, epoch } => self.tick(&producer, epoch),
             Input::Shutdown { done } => {
                 self.shutdown();
@@ -780,6 +814,11 @@ impl Engine {
             Some("volume") => {
                 if let UnitKey::Producer(id) = &key {
                     self.producer_volume(id, change.value);
+                }
+            }
+            Some("uniforms") => {
+                if let UnitKey::Producer(id) = &key {
+                    self.producer_uniforms(id, change.value);
                 }
             }
             Some(below) => {
@@ -1096,6 +1135,9 @@ impl Engine {
                 if let Some(volume) = self.volumes.get(id) {
                     producer.set_volume(*volume)?;
                 }
+                if let Some(uniforms) = self.uniforms.get(id) {
+                    producer.set_uniforms(uniforms.clone());
+                }
                 let pipeline = producer.pipeline().clone();
                 self.watch(key, &pipeline, generation, unit);
                 let elements: Vec<(String, gst::Element)> = producer
@@ -1113,6 +1155,7 @@ impl Engine {
                 let target = match self.transports.get_mut(id) {
                     Some(follow) => {
                         follow.pending = true;
+                        (follow.playing, follow.plain) = (None, false); // of the clip before
                         gst::State::Paused
                     }
                     None => gst::State::Playing,
@@ -1392,6 +1435,11 @@ impl Engine {
                     self.seek_transport(id);
                 }
             }
+            PipelineMessage::SegmentDone { seqnum, position } => {
+                if let UnitKey::Producer(id) = key {
+                    self.round_read(id, seqnum, position);
+                }
+            }
             PipelineMessage::Eos => self.eos(key),
             PipelineMessage::Warning { message, element } => {
                 tracing::info!(unit = %key.spec_key(), %message, ?element, "unit warning");
@@ -1425,11 +1473,16 @@ impl Engine {
                 .get(id)
                 .is_some_and(|follow| transport::truthy(follow.record.get("loop")))
             {
+                // The end of a round that the next one should have followed: this source has no segments.
+                if let Some(follow) = self.transports.get_mut(id) {
+                    follow.plain |= follow.playing.is_some();
+                }
                 self.seek_transport(id);
                 return;
             }
             if let Some(follow) = self.transports.get_mut(id) {
                 follow.at_end = true;
+                follow.playing = None;
             }
             if let Some(unit) = self.units.get_mut(key)
                 && let Some(pipeline) = unit.pipeline()
@@ -1459,6 +1512,33 @@ impl Engine {
         let since = self.since();
         self.report(key, error_status(message, element, since));
         self.schedule_retry(key, generation, failures);
+    }
+
+    /// Monitors came, went or moved: a screen output whose monitor is not where it was leaves the screen at once and is
+    /// built again, which is an error while the monitor is away, and one that waits is tried now.
+    fn displays_changed(&mut self) {
+        let now = crate::screen::screens();
+        tracing::info!(monitors = now.len(), "the monitors have changed");
+        let screens: Vec<(UnitKey, u64)> = self
+            .units
+            .iter()
+            .filter(|(key, unit)| matches!(key, UnitKey::Consumer(_)) && unit.spec["kind"]["type"] == "screen")
+            .map(|(key, unit)| (key.clone(), unit.generation))
+            .collect();
+        for (key, generation) in screens {
+            let Some(unit) = self.units.get(&key) else { continue };
+            if unit.errored {
+                self.retry(&key, generation);
+            } else if let Some(Live::Consumer(consumer)) = &unit.live
+                && let Some(window) = consumer.window()
+                && !window.stands(&now)
+            {
+                window.hide();
+                let spec = unit.spec.clone();
+                self.halt(&key);
+                self.start(key, spec, 0);
+            }
+        }
     }
 
     fn retry(&mut self, key: &UnitKey, generation: u64) {
@@ -1566,6 +1646,42 @@ impl Engine {
         }
     }
 
+    /// The source has read a round of the loop to its end: the next one follows it, or, when the record does not ask for the
+    /// same again, the end of stream, where `eos` goes on with what it asks for.
+    fn round_read(&mut self, producer: &str, seqnum: gst::Seqnum, position: Option<f64>) {
+        let Some(unit) = self.units.get(&UnitKey::Producer(producer.to_string())) else {
+            return;
+        };
+        let Some(Live::Producer(live)) = &unit.live else {
+            return;
+        };
+        let Some(follow) = self.transports.get_mut(producer) else {
+            return;
+        };
+        let Some(playing) = follow.playing.filter(|playing| seqnum >= playing.seqnum) else {
+            return;
+        };
+        let round = playing.round;
+        let result = if position.is_none_or(|position| (position - round.stop).abs() > 5e-3) {
+            Err(anyhow::anyhow!("the round ended at {position:?} s, not at {} s", round.stop))
+        } else if transport::Round::of(&follow.record, unit.duration().unwrap_or(0.0)).is_some_and(|next| next.same(&round)) {
+            live.play_round(&round).map(|seqnum| {
+                let left = playing.due.saturating_duration_since(tokio::time::Instant::now()).as_secs_f64();
+                Some(transport::Playing::new(round, seqnum, left - transport::ROUND_GRACE))
+            })
+        } else {
+            live.end_rounds(&round).map(|()| None)
+        };
+        match result {
+            Ok(playing) => follow.playing = playing,
+            Err(err) => {
+                tracing::info!(producer, %err, "this clip loops with a pause");
+                follow.plain = true;
+                self.seek_transport(producer);
+            }
+        }
+    }
+
     fn seek_transport(&mut self, producer: &str) {
         let result = self.try_seek(producer);
         let Some(follow) = self.transports.get_mut(producer) else {
@@ -1627,7 +1743,21 @@ impl Engine {
         if state == gst::State::Paused && current == gst::State::Playing {
             pipeline.set_state(gst::State::Paused)?;
         }
-        transport::seek(&pipeline, &seek)?;
+        follow.playing = None;
+        let round = transport::Round::of(&follow.record, duration).filter(|_| !follow.plain && live.plays_rounds());
+        match round.map(|round| (round, live.start_rounds(&seek))) {
+            Some((round, Ok(seqnum))) => {
+                // The first round begins where the seek goes.
+                let first = transport::LEAD_MS / 1000.0 - (seek.position - round.start) / round.rate;
+                follow.playing = Some(transport::Playing::new(round, seqnum, first));
+            }
+            Some((_, Err(err))) => {
+                tracing::info!(producer, %err, "this clip loops with a pause");
+                follow.plain = true;
+                transport::seek(&pipeline, &seek)?;
+            }
+            None => transport::seek(&pipeline, &seek)?,
+        }
         tracing::debug!(
             producer,
             position = seek.position,
@@ -1691,6 +1821,14 @@ impl Engine {
             return;
         }
         if follow.pending {
+            self.seek_transport(producer);
+            return;
+        }
+        if follow.playing.is_some_and(|playing| playing.due <= tokio::time::Instant::now()) {
+            tracing::warn!(producer, "the next round of the loop did not come; this clip loops with a pause");
+            if let Some(follow) = self.transports.get_mut(producer) {
+                follow.plain = true;
+            }
             self.seek_transport(producer);
             return;
         }
@@ -1976,6 +2114,7 @@ fn watch_bus(
             gst::MessageType::Error,
             gst::MessageType::Warning,
             gst::MessageType::Eos,
+            gst::MessageType::SegmentDone,
             gst::MessageType::Application,
             gst::MessageType::StateChanged,
             gst::MessageType::Element,
@@ -2090,6 +2229,13 @@ fn watch_bus(
                 {
                     PipelineMessage::Delivers
                 }
+                gst::MessageView::SegmentDone(done) => PipelineMessage::SegmentDone {
+                    seqnum: msg.seqnum(),
+                    position: match done.get() {
+                        gst::GenericFormattedValue::Time(time) => time.map(|time| time.nseconds() as f64 / 1e9),
+                        _ => None,
+                    },
+                },
                 gst::MessageView::Eos(_) => PipelineMessage::Eos,
                 gst::MessageView::StateChanged(change)
                     if from_pipeline && change.pending() == gst::State::VoidPending =>

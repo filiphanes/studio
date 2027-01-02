@@ -5,7 +5,7 @@
  */
 export const INPUT_KIND_UI = Object.freeze({
   skip: Object.freeze(['page', 'media']),
-  icons: Object.freeze({ color: 'square', text: 'labels' }),
+  icons: Object.freeze({ color: 'square', text: 'labels', shader: 'image' }),
 });
 
 export const OUTPUT_KIND_UI = Object.freeze({

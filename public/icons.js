@@ -44,6 +44,7 @@ const ICONS = {
   rundown: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   cue: '<path d="M5 15s1.5-1 4-1 4.5 2 7 2 4-1 4-1V4s-1.5 1-4 1-4.5-2-7-2-4 1-4 1v18"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  playlist: '<path d="M4 6h16M4 12h7M4 18h7"/><path d="M14 11v9l7-4.5-7-4.5Z" fill="currentColor" stroke="none"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/>',
   zoomIn: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2M11 8v6M8 11h6"/>',
   zoomOut: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2M8 11h6"/>',

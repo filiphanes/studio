@@ -239,6 +239,11 @@ test('screen capture inputs follow the engine platform: display, region, window 
   assert.equal(whole.has_video, true);
   assert.equal(whole.has_audio, false);
   assert.match(screen({ display: 0, cursor: true, regionX: 10, regionY: 20, regionWidth: 400, regionHeight: 300 }).pipeline, /screen-crop-x=10 screen-crop-y=20 screen-crop-width=400 screen-crop-height=300/);
+  const two = { ...mac, display: { available: true, screens: [{ index: 0, id: 'Desk#A', captureIndex: 1 }, { index: 1, id: 'Wall#B', captureIndex: 0 }] } };
+  assert.match(screen({ display: 'Wall#B' }, two).pipeline, /device-index=0 /);
+  for (const display of ['Gone#C', 2]) {
+    assert.throws(() => screen({ display }, two), (err) => err.code === 'unavailable' && err.runtime === 'monitor' && /is not connected/.test(err.message));
+  }
   throwsCode(() => screen({ window: '1' }), 'unsupported');
   assert.throws(
     () => screen({}, { ...mac, elements: { ...MAC.elements, avfvideosrc: false } }),

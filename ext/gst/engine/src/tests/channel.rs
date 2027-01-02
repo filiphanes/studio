@@ -1385,3 +1385,88 @@ fn resetting_a_layer_source_keeps_the_side_in_the_producer_id() {
     );
     channel.set_state(gst::State::Null).unwrap();
 }
+
+/// A tone through a layer and the mix has no holes: each buffer comes a little later than its source announced, as every
+/// thread does, and the mixers wait for it. Without that there are 7 to 20 in these 4 s. A machine that stalls for longer
+/// than the mixers wait makes one of its own, so a few are allowed.
+#[test]
+fn a_tone_goes_through_the_mix_without_holes() {
+    gst::init().unwrap();
+    engine_context::clock_and_base_time();
+    let runs: Vec<_> = [1024, 1152].map(|samples| std::thread::spawn(move || (samples, holes_in_the_mix(samples)))).into();
+    for run in runs {
+        let (samples, (holes, delay)) = run.join().unwrap();
+        assert!(holes.len() <= 3, "with buffers of {samples} samples: {} holes of {holes:?} samples", holes.len());
+        assert_eq!(delay, gst::ClockTime::from_mseconds(10), "a mixer delays the sound no more than GStreamer's own block does");
+    }
+}
+
+/// The silent runs in 4 s of the mix of a tone whose buffers have `samples` samples, and how much later than the layer's mixer
+/// the channel's gets the sound.
+fn holes_in_the_mix(samples: u32) -> (Vec<usize>, gst::ClockTime) {
+    let id = format!("tone-{}-{samples}", std::process::id());
+    let producer = crate::producer::Producer::spawn(
+        &serde_json::from_value(serde_json::json!({
+            "id": id,
+            "pipeline": format!("audiotestsrc is-live=true freq=440 samplesperbuffer={samples}"),
+            "has_video": false,
+            "has_audio": true
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut spec = channel_spec(serde_json::json!([
+        { "layer": 1, "front": "a", "a": { "source": format!("prod={id}"), "audio": true } }
+    ]));
+    spec.id = id.clone();
+    let channel = Channel::new(&spec).unwrap();
+    let reader = gst::parse::launch(&format!(
+        "intersrc producer-name=ch={id}=a ! audioconvert ! audio/x-raw,format=F32LE,channels=1,layout=interleaved \
+         ! appsink name=sink sync=false"
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    engine_context::configure_pipeline(&reader);
+    let sound = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let heard = sound.clone();
+    reader.by_name("sink").unwrap().downcast::<gstreamer_app::AppSink>().unwrap().set_callbacks(
+        gstreamer_app::AppSinkCallbacks::builder()
+            .new_sample(move |sink| {
+                let sample = sink.pull_sample().unwrap();
+                let data = sample.buffer().unwrap().map_readable().unwrap();
+                let values = data.as_chunks().0.iter().map(|bytes| f32::from_le_bytes(*bytes));
+                heard.lock().unwrap().extend(values);
+                Ok(gst::FlowSuccess::Ok)
+            })
+            .build(),
+    );
+    reader.set_state(gst::State::Playing).unwrap();
+    producer.pipeline().set_state(gst::State::Playing).unwrap();
+    channel.start().unwrap();
+    // As the engine's bus watch does: the source announces its latency when it joins.
+    let (bus, end) = (channel.pipeline().bus().unwrap(), Instant::now() + Duration::from_secs(5));
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let message = bus.timed_pop_filtered(gst::ClockTime::try_from(left).unwrap(), &[gst::MessageType::Latency]);
+        if message.is_some() {
+            let _ = channel.pipeline().recalculate_latency();
+        }
+    }
+    let upstream = |mixer: &str| {
+        let mut latency = gst::query::Latency::new();
+        assert!(channel.pipeline().by_name(mixer).unwrap().sink_pads()[0].peer_query(&mut latency));
+        latency.result().1
+    };
+    let delay = upstream("amix") - upstream("amix_1");
+    for pipeline in [&reader, channel.pipeline(), producer.pipeline()] {
+        pipeline.set_state(gst::State::Null).unwrap();
+    }
+
+    let sound = sound.lock().unwrap();
+    // The first second is the start: the latency of the source comes with its first buffer.
+    let start = sound.iter().position(|value| value.abs() > 0.03).expect("the tone is heard") + 48_000;
+    assert!(sound.len() > start + 3 * 48_000, "only {} samples came", sound.len());
+    // A 440 Hz tone is never this quiet for more than a sample or two.
+    let holes = sound[start..].split(|value| value.abs() > 1e-4).map(<[f32]>::len).filter(|silent| *silent > 8).collect();
+    (holes, delay)
+}

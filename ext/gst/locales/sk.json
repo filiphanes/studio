@@ -105,6 +105,8 @@
   "schemas.propGroup.tween.easing": "Priebeh",
   "schemas.propGroup.tween.from": "Z hodnôt",
   "schemas.producer.volume": "Hlasitosť (lineárna)",
+  "schemas.producer.uniforms": "Hodnoty shadera",
+  "schemas.producer.uniforms.description": "Uniformy elementu glshader s menom \"shader\" v pipeline, podľa mena. Nová hodnota sa prejaví v ďalšej snímke, bez novej pipeline.",
   "schemas.engineStatus.display": "Výstup na obrazovku",
   "schemas.engineStatus.display.description": "Či výstup na obrazovku môže otvoriť okno na tomto počítači, a jeho monitory.",
   "schemas.engineStatus.display.available": "Dostupný",

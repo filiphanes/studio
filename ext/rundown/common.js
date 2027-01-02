@@ -415,9 +415,14 @@ export const CSS = `
 .rd-cue.drop-after::after { bottom:-1px; }
 .rd-cue.dragging { opacity:.4; }
 .rd-rows > .rd-cue { view-transition-name: match-element; content-visibility: auto; contain-intrinsic-size: auto var(--rd-h); scroll-margin-block: 6px; }
+/* A group has its chevron and its icon; the icons of the cues beside it stay in line with that one. */
+.rd-cue.grouped { --rd-ci:33px; }
+.rd-cue.grouped .rd-ico { justify-self:end; }
+.rd-lead { display:flex; align-items:center; align-self:stretch; min-width:0; }
 /* A picture or a clip has its thumbnail as its icon; the cues beside it keep its width, so the names stay in line. */
 .rd-cue.pics { --rd-ci:var(--rd-thumb); }
 .rd-cue.pics .rd-ico { width:var(--rd-thumb); height:calc(var(--rd-h) - 2px); }
+.rd-cue.group .rd-lead .rd-ico { flex:1; width:auto; }
 .rd-ico .sc-thumb { background:var(--bg-deep); }
 /* Groups: the subcues are set in under their group, with a line along them. */
 .rd-cue.sub { --rd-cn:28px; padding-left:20px; background:var(--panel-2); }
@@ -426,7 +431,7 @@ export const CSS = `
 .rd-cue.sub.onair { background:color-mix(in srgb, var(--tally) 12%, var(--panel-2)); }
 .rd-cue.sub.onair.sel { background:color-mix(in srgb, var(--tally) 14%, var(--select)); }
 .rd-cue.folded { display:none; }
-.rd-fold { width:21px; height:100%; margin-left:-3px; padding:0; color:var(--text-dim); background:transparent; }
+.rd-fold { flex:none; width:21px; height:100%; margin-left:-3px; padding:0; color:var(--text-dim); background:transparent; }
 .rd-fold:hover { color:var(--text); }
 .rd-fold .sc-ico { width:12px; height:12px; }
 .rd-cue.drop-into { box-shadow:inset 0 0 0 2px var(--accent); }

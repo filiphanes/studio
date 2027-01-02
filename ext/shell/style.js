@@ -426,4 +426,6 @@ export const CSS = String.raw`
 .cards .lib-item.is-loaded::before { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
 /* Files from the computer over the panel: the open folder takes them. */
 .lib-panel.is-dropping::after { content: attr(data-hint); position: absolute; inset: 4px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--text); font: 600 13px var(--sans); text-align: center; pointer-events: none; }
+/* Global settings: each network value on its own line. */
+.set-vals { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 `;

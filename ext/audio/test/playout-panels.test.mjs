@@ -44,10 +44,11 @@ test('press the mix, then mix it: faders, mutes, an equaliser by touch, and a la
   const middle = async (selector) => page.eval(`(() => { const e = ${q(selector)}; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
 
   // No desk is set: the mixes of this hub are there to be pressed, without anything being asked of the network.
-  await shows(`${q('.wg-setup .wg-found')}?.checkVisibility() && [...document.querySelectorAll('.wg-setup .wg-found')][0].querySelectorAll('.sc-btn').length === 2`, 'the mixes of this hub');
-  assert.match(await page.eval(`${q('.wg-found')}.textContent`), /Program · Playout · main.*Aux · Playout · aux/);
+  // Each of the three panels lists them, and fills its list when it is ready: this is the Mixer's.
+  const mixes = '[data-pane="p1"] .wg-setup .wg-found';
+  await shows(`${q(mixes)}?.checkVisibility() && ${q(mixes)}.querySelectorAll('.sc-btn').length === 2 && /Program · Playout · main.*Aux · Playout · aux/.test(${q(mixes)}.textContent)`, 'the mixes of this hub');
   await page.shot('playout-desk-setup');
-  await click('.wg-found .sc-btn');
+  await click(`${mixes} .sc-btn`);
   assert.deepEqual(await until(() => bus.kv.fetch('channel/audio/playout-program'), { what: 'the desk' }), { name: 'Playout Program', order: 0, type: 'playout', address: 'main' });
 
   await shows(`${q(strip('ch/20', 'b'))}?.textContent === 'Music' && ${q(strip('ch/10', 'b'))}?.textContent === 'Host' && ${q(strip('main/1', 'b'))}?.textContent === 'Program'`, 'its strips');

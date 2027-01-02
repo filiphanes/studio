@@ -50,6 +50,7 @@ export const RUNTIME_FACTORIES = Object.freeze({
     ndi: ['ndisrc', 'ndisrcdemux'],
     decklink: ['decklinkvideosrc'],
     text: ['textrender'],
+    shader: ['glshader'],
     aes67: ['udpsrc', 'rtpjitterbuffer', 'rtpL16depay', 'rtpL24depay'],
   }),
   output: Object.freeze({ ndi: ['ndisink'], decklink: ['decklinkvideosink'], screen: ['glimagesink'] }),

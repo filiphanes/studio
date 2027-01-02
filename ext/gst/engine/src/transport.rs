@@ -10,6 +10,11 @@
 //! the limit (a loop wraps to `start`, otherwise the Producer holds its last frame). This module holds the
 //! arithmetic and the few GStreamer calls a seek is made of.
 //!
+//! **A loop has no gap.** A flush at the limit would throw away what is decoded and start over, which shows as a pause.
+//! A playing loop is a chain of [`Round`]s instead: segment seeks, of which the demuxer says when it has read the last
+//! one to its end (`SEGMENT_DONE`, well before it has played), and the next follows it without a flush
+//! (`Producer::play_round`). Running time goes on across the rounds, so each ends exactly when `mediaElapsed` wraps.
+//!
 //! **Hub time on the pipeline.** The pipelines share one base time and run with `start-time = NONE`, so a
 //! flushing seek starts the new segment at running time 0, which is long past. The sinks' sink pads get an
 //! offset instead: the running time of the hub instant the seek target belongs to. A buffer at media second
@@ -40,6 +45,13 @@ pub const LEAD_MS: f64 = 100.0;
 /// A seek to the limit lands this far (s) before it, so an accurate seek decodes the last frame rather than
 /// nothing (a segment that starts at the end is empty).
 const END_MARGIN: f64 = 0.001;
+
+/// A loop shorter than this (s) is not played in rounds: several would be on their way at any time, and a change of the
+/// record would wait behind them. Playout holds the end of a media input by looping its last 40 ms.
+const MIN_ROUND: f64 = 0.5;
+
+/// How much later (s) than due the next `SEGMENT_DONE` may come before the loop is taken for stuck.
+pub const ROUND_GRACE: f64 = 2.0;
 
 /// The fields a change of which seeks.
 const SEEK_FIELDS: [&str; 4] = ["paused", "position", "startedAt", "speed"];
@@ -242,6 +254,54 @@ pub fn plan(live: &Json, now: f64, duration: f64, timeline: &Timeline) -> Seek {
     }
 }
 
+/// One pass of a loop that plays without a gap: from `start` to `stop` (media seconds) at `rate`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub start: f64,
+    pub stop: f64,
+    pub rate: f64,
+}
+
+impl Round {
+    /// The rounds `live` plays, or None when it does not loop, is held, or has no known end.
+    pub fn of(live: &Json, duration: f64) -> Option<Self> {
+        let round = Self {
+            start: number_or_zero(field(live, "start")).max(0.0),
+            stop: media_limit(live, duration),
+            rate: media_rate(live),
+        };
+        (truthy(field(live, "loop")) && !media_held(live) && round.seconds() >= MIN_ROUND).then_some(round)
+    }
+
+    /// How long it plays.
+    pub fn seconds(&self) -> f64 {
+        (self.stop - self.start) / self.rate
+    }
+
+    /// Whether both wrap at the same points: a length measured anew may differ in its last digits.
+    pub fn same(&self, other: &Self) -> bool {
+        [(self.start, other.start), (self.stop, other.stop), (self.rate, other.rate)].iter().all(|(a, b)| (a - b).abs() < 1e-3)
+    }
+}
+
+/// The round a Producer is in.
+#[derive(Debug, Clone, Copy)]
+pub struct Playing {
+    pub round: Round,
+    /// The number of its seek. A `SEGMENT_DONE` with a lower one is of a round that a later seek has thrown away.
+    pub seqnum: gst::Seqnum,
+    /// When its `SEGMENT_DONE` has to have come.
+    pub due: tokio::time::Instant,
+}
+
+impl Playing {
+    /// `round`, whose start plays in `after` seconds (it has when that is negative).
+    pub fn new(round: Round, seqnum: gst::Seqnum, after: f64) -> Self {
+        let wait = (after + round.seconds() + ROUND_GRACE).max(0.0);
+        Self { round, seqnum, due: tokio::time::Instant::now() + std::time::Duration::from_secs_f64(wait) }
+    }
+}
+
 /// One Producer's transport as the domain engine follows it.
 #[derive(Debug, Clone)]
 pub struct Follow {
@@ -264,6 +324,10 @@ pub struct Follow {
     pub written_since_seek: bool,
     /// The duration (s) in the last status written.
     pub duration: Option<f64>,
+    /// The round of the loop that is being read, while it plays without a gap.
+    pub playing: Option<Playing>,
+    /// Its rounds did not fit together: it loops by a flushing seek from the limit, with a short pause.
+    pub plain: bool,
 }
 
 impl Follow {
@@ -279,6 +343,8 @@ impl Follow {
             written: None,
             written_since_seek: false,
             duration: None,
+            playing: None,
+            plain: false,
         }
     }
 
@@ -287,6 +353,20 @@ impl Follow {
     pub fn holds(&self) -> bool {
         media_held(&self.record) || self.at_end
     }
+}
+
+/// A seek event on the time line from `start` to `stop`.
+pub fn seek_event(rate: f64, flags: gst::SeekFlags, start: f64, stop: Option<f64>) -> gst::Event {
+    let (stop_type, stop) = match stop {
+        Some(stop) => (gst::SeekType::Set, Some(clock_time(stop))),
+        None => (gst::SeekType::None, gst::ClockTime::NONE),
+    };
+    gst::event::Seek::new(rate, flags, gst::SeekType::Set, Some(clock_time(start)), stop_type, stop)
+}
+
+/// The start of the last frame before `limit`, as a seek target.
+pub fn last_frame(limit: f64) -> f64 {
+    (limit - END_MARGIN).max(0.0)
 }
 
 /// The GStreamer state a graph runs at: the spec's, except PLAYING becomes PAUSED while the transport holds.
@@ -298,7 +378,7 @@ pub fn effective(target: gst::State, holds: bool) -> gst::State {
     }
 }
 
-fn clock_time(seconds: f64) -> gst::ClockTime {
+pub fn clock_time(seconds: f64) -> gst::ClockTime {
     gst::ClockTime::from_nseconds((seconds.max(0.0) * 1e9).round() as u64)
 }
 

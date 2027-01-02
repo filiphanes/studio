@@ -14,6 +14,7 @@ import { onEvents } from '@studio/events';
 import { idFrom } from '@studio/keyexpr';
 import { commandText, extensionInfo, extensionList, extensionTitle, onExtensionsChange } from './extensions.js';
 import { createPresence } from './presence.js';
+import { selectionFor } from './selection.js';
 import { announce, toast } from './toast.js';
 import { startNotices } from './notices.js';
 import { createProblems, problemsButton } from './problems.js';
@@ -80,6 +81,12 @@ window.addEventListener('unhandledrejection', (e) => {
 const openUrl = (url) => engine.reveal('shell/web', { state: { url } });
 const openExtensionManager = () => engine.reveal('shell/extensions');
 
+/** Global settings in the Inspector: reveal it, adding it to the layout's first pane when the layout lacks it. */
+const openSettings = () => {
+  selectionFor(`layout:${presetId.val ?? ''}`).set({ kind: 'shell.settings' });
+  if (!engine.reveal('shell/inspector', { first: true }) && locked.val) toast(t('engine.lockedHint'), 'info');
+};
+
 // ───────────────────────── layouts ─────────────────────────
 
 const engine = new LayoutEngine(document.getElementById('workspace'), {
@@ -88,7 +95,7 @@ const engine = new LayoutEngine(document.getElementById('workspace'), {
   loadPanelModule,
   describeMissing: describeMissing({ openExtensionManager: () => openExtensionManager() }),
   // Panels share the selection of the layout they are mounted in (a layout switch remounts every panel).
-  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl, layoutId: () => presetId.val }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
+  extendContext: createExtendContext({ shell: { openExtensionManager, openUrl, layoutId: () => presetId.val, mode, setMode }, layoutScope: () => `layout:${presetId.val ?? ''}` }),
   onChange: saveLayout,
   onClosed: offerReopen,
 });
@@ -758,20 +765,6 @@ const LayoutTabs = () =>
     button({ class: 'ltab-add', title: () => t('layouts.add'), onclick: () => saveAs() }, uiKit.iconEl('plus', { size: 13 })),
   );
 
-const ModeToggle = () =>
-  button(
-    {
-      class: 'sb-btn mode-btn',
-      'aria-pressed': () => String(mode.val === 'tabs'),
-      title: () => t(mode.val === 'tabs' ? 'mode.dockingTitle' : 'mode.tilingTitle'),
-      onclick: () => setMode(mode.val === 'tabs' ? 'tiles' : 'tabs'),
-    },
-    () =>
-      mode.val === 'tabs'
-        ? uiKit.icon('tabs', { size: 15 })
-        : uiKit.icon('tiles', { size: 15 }),
-  );
-
 /** Undo and redo of what was edited on this page. The tooltip names what the button acts on. */
 const undoSteps = van.state(0);
 undo.onChange(() => undoSteps.val++);
@@ -799,15 +792,15 @@ const LockToggle = () =>
   );
 
 const langs = Object.keys(i18n.LANGUAGES);
-const LangToggle = () =>
+const SettingsButton = () =>
   button(
     {
-      class: 'sb-btn lang-btn',
-      title: () => t('lang.title', { name: i18n.LANGUAGES[locale.val] }),
-      'aria-label': () => t('lang.title', { name: i18n.LANGUAGES[locale.val] }),
-      onclick: () => i18n.setLocale(langs[(langs.indexOf(locale.val) + 1) % langs.length]),
+      class: 'sb-btn settings-btn',
+      title: () => t('settings.title'),
+      'aria-label': () => t('settings.title'),
+      onclick: openSettings,
     },
-    () => locale.val.toUpperCase(),
+    uiKit.icon('settings', { size: 15 }),
   );
 
 const BusIcon = () =>
@@ -843,7 +836,7 @@ van.add(
   document.getElementById('sysbar'),
   div({ class: 'brand', title: () => t('brand.title') }, span({ class: 'brand-dot' }), 'STUDIO'),
   LayoutTabs(),
-  div({ class: 'sb-right' }, WhoStrip(), UndoButton(true), UndoButton(false), ModeToggle(), LockToggle(), LangToggle(), problemsBtn, BusIcon()),
+  div({ class: 'sb-right' }, WhoStrip(), UndoButton(true), UndoButton(false), LockToggle(), SettingsButton(), problemsBtn, BusIcon()),
 );
 {
   // A mouse wheel has no sideways axis: it scrolls the bar across on a phone, and the layout tabs on a wide screen.

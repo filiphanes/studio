@@ -330,19 +330,6 @@ export function mount(el, ctx) {
       showServices(on);
     },
   });
-  // Dev mode (config/hub/dev): the hub hot-reloads an extension whose files are saved. Off for a show, where a saved
-  // file must never restart a backend that is on air.
-  const devToggle = ctx.header.addToggle({ icon: 'bolt', label: t('ext.devShort'), title: t('ext.devTitle'), value: false,
-    onChange: (on) =>
-      ctx.kv.put('config/hub/dev', { enabled: on }).then(
-        () => ctx.toast?.(t(on ? 'toast.devOn' : 'toast.devOff'), 'ok', 2500),
-        (err) => {
-          devToggle.value = !on;
-          ctx.toast?.(err.message, 'error');
-        },
-      ),
-  });
-  ctx.kv.watch('config/hub/dev', (_k, v) => (devToggle.value = v?.enabled === true));
   ctx.header.addSpacer();
   ctx.header.addButton({ icon: 'refresh', label: t('ext.rescanShort'), title: t('ext.rescanTitle'), onClick: () => act(t('toast.rescanned'), 'reload', null) });
   const updateSummary = () => {

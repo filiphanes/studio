@@ -161,8 +161,16 @@ test('presses: menus, drags and long presses', { timeout: 120_000, skip: !CHROME
   });
 
   await t.test('a panel tab: its menu opens on the press and outlives the release', async () => {
+    // Panels as tabs: the Settings, which open in an Inspector that this layout gets for it. Once that is saved the layout is
+    // put back, or the save would come after it.
+    await page.eval(`document.querySelector('.settings-btn').click()`);
+    const docking = `[...document.querySelectorAll('.sf-seg-btn')].find((b) => b.textContent === 'Docking')`;
+    await until(() => page.eval(`!!${docking}`), { what: 'the Settings' });
+    await page.eval(`${docking}.click()`);
+    await until(() => page.eval(`!!document.querySelector('.workspace.mode-tabs')`), { what: 'panels as tabs' });
+    await until(async () => JSON.stringify(await stored()).includes('shell/inspector'), { what: 'the Inspector in the saved layout' });
     await put('layout/one', layout(tree()));
-    await page.eval(`(document.querySelector('.workspace.mode-tabs') || document.querySelector('.mode-btn').click(), 0)`);
+    await until(() => page.eval(`document.querySelectorAll('.pane[data-pane="p1"] .tab').length === 2`), { what: 'the layout without the Inspector' });
     const [x, y] = await at('.pane[data-pane="p1"] .tab:nth-child(2)');
     await press(x, y);
     await wait(700);

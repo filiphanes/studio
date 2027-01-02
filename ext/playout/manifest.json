@@ -124,6 +124,14 @@
       "url": "view.html?channel={channel}"
     }
   ],
+  "files": {
+    "managed": [
+      "shaders"
+    ],
+    "library": [
+      "shaders"
+    ]
+  },
   "properties": {
     "config/playout/node": {
       "type": "string",
@@ -1330,8 +1338,13 @@
           }
         },
         "display": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "minimum": 0,
+          "minLength": 1,
+          "maxLength": 300,
           "default": 0,
           "x-ui": {
             "visibleWhen": {
@@ -1490,6 +1503,7 @@
           "enum": [
             "color",
             "text",
+            "shader",
             "stream",
             "aes67",
             "device",
@@ -1503,6 +1517,7 @@
             "labels": {
               "color": "kind.color",
               "text": "kind.text",
+              "shader": "kind.shader",
               "stream": "kind.stream",
               "aes67": "kind.aes67",
               "device": "kind.device",
@@ -1780,6 +1795,38 @@
             }
           }
         },
+        "shader": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^/(files|ext)/.+\\.([Ff][Ss]|[Ff][Rr][Aa][Gg]|[Ii][Ss][Ff])$",
+          "x-ui": {
+            "widget": "file",
+            "extensions": [
+              "fs",
+              "frag",
+              "isf"
+            ],
+            "visibleWhen": {
+              "kind": "shader"
+            }
+          }
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "boolean",
+              "string",
+              "object"
+            ]
+          },
+          "x-ui": {
+            "visibleWhen": {
+              "kind": "shader"
+            }
+          }
+        },
         "font": {
           "type": "string",
           "default": "Sans Bold 72",
@@ -1838,8 +1885,13 @@
           }
         },
         "display": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "minimum": 0,
+          "minLength": 1,
+          "maxLength": 300,
           "default": 0,
           "x-ui": {
             "visibleWhen": {
@@ -1928,7 +1980,8 @@
             "visibleWhen": {
               "kind": [
                 "page",
-                "text"
+                "text",
+                "shader"
               ]
             }
           }
@@ -1943,7 +1996,8 @@
             "visibleWhen": {
               "kind": [
                 "page",
-                "text"
+                "text",
+                "shader"
               ]
             }
           }
@@ -1959,6 +2013,7 @@
               "kind": [
                 "page",
                 "text",
+                "shader",
                 "screen"
               ]
             }

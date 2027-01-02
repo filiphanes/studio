@@ -37,6 +37,19 @@ export function lengthIn(group, cue, kind = null, clip = 0) {
   return holdOf(group);
 }
 
+/**
+ * How far a playlist is in its round, `{ at, total }` in seconds: `secs` into the subcue `id`, which lasts `length`, the
+ * others lasting `lengthOf(cue)`. What is off takes no time. Null while the length of any of them is not known.
+ */
+export function roundOf(items, group, { id, secs, length }, lengthOf) {
+  const all = subcuesOf(items, group).filter((x) => x.enabled !== false || x.id === id);
+  const index = all.findIndex((x) => x.id === id);
+  const lengths = all.map((x) => (x.id === id ? length : lengthOf(x)));
+  if (index < 0 || !lengths.every((x) => x > 0)) return null;
+  const sum = (part) => part.reduce((a, b) => a + b, 0);
+  return { at: sum(lengths.slice(0, index)) + Math.min(length, Math.max(0, secs)), total: sum(lengths) };
+}
+
 /** Whether the playhead stops at a cue: not at one that is off, at a subcue its group plays, nor at a `step` group itself. */
 const isStop = (items, cue) => {
   if (!isOn(items, cue)) return false;

@@ -26,9 +26,12 @@ import {
   srtQueueTime,
   statusPlatform,
 } from '../pipelines.js';
+import { monitorAt, monitorName, monitorsOf } from '../monitors.js';
+import { isfFragment, isfUniforms, isfVertex } from '../isf.js';
 import { parseDeviceMode } from '../source-aspect.js';
 import { isOwnAddress, srtModeOf, streamScheme } from '../stream-address.js';
 import { isObj } from '@studio/util';
+import { inputProducerId } from './names.js';
 import {
   AES67_DEFAULT,
   AES67_ENCODINGS,
@@ -456,17 +459,15 @@ export const NDI_CONNECT_TIMEOUT_MS = 10000;
 
 /** `record.stream` (`audio_video` by default), or a GraphError naming the record. */
 /**
- * A screen output's settings: `{ display, mode, width, height, sound }`. `display` is the monitor, an index
- * into the engine's `gst/status` field `display.screens` (left to right, then top to bottom; 0 by default; one that is
- * not connected opens on the primary monitor). `screenMode` is `fullscreen` (the default) or `window`, whose
+ * A screen output's settings: `{ display, mode, width, height, sound }`. `display` is the monitor (../monitors.js): its
+ * id, or its place in the engine's `gst/status` field `display.screens` (0 by default). `screenMode` is `fullscreen` (the default) or `window`, whose
  * size is `width`×`height` (1280×720 by default). `sound` plays the channel's mix on the machine's default
  * audio device too.
  */
 export function screenSettings(record, where = '') {
   const at = whereAt(where);
   const r = isObj(record) ? record : {};
-  const display = r.display ?? OUTPUT_DEFAULTS.display;
-  if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
+  const display = checkedDisplay(r.display ?? OUTPUT_DEFAULTS.display, OUTPUT_FIELDS.display, at);
   const mode = r.screenMode ?? OUTPUT_DEFAULTS.screenMode;
   if (!SCREEN_OUTPUT_MODES.includes(mode)) fail('invalid', `${at}screenMode ${JSON.stringify(mode)} is not ${SCREEN_OUTPUT_MODES.join(' or ')}`);
   const width = r.width ?? OUTPUT_DEFAULTS.width;
@@ -475,6 +476,12 @@ export function screenSettings(record, where = '') {
   const sound = r.sound ?? OUTPUT_DEFAULTS.sound;
   if (typeof sound !== 'boolean') fail('invalid', `${at}sound ${JSON.stringify(sound)} is not true or false`);
   return { display, mode, width, height, sound };
+}
+
+function checkedDisplay(display, { maxLength }, at) {
+  const ok = typeof display === 'string' ? display !== '' && display.length <= maxLength : Number.isInteger(display) && display >= 0 && display <= 0xffffffff;
+  if (!ok) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor's id or number (0 is the first)`);
+  return display;
 }
 
 function streamMode(record, where) {
@@ -621,7 +628,7 @@ export function decklinkSettings(record, { output = false, where = '' } = {}) {
 function requireFactories(status, factories, runtime, where, hint) {
   const missing = factories.filter((factory) => status?.elements?.[factory] !== true);
   if (!missing.length) return;
-  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'text-runtime': 'Pango text', 'screen-runtime': 'local window', 'screen-capture-runtime': 'screen capture' }[runtime] ?? 'optional';
+  const optional = { 'ndi-runtime': 'NDI', 'decklink-runtime': 'DeckLink', 'text-runtime': 'Pango text', 'screen-runtime': 'local window', 'gl-runtime': 'OpenGL', 'screen-capture-runtime': 'screen capture' }[runtime] ?? 'optional';
   fail('unavailable', `${where}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not installed (no ${optional} runtime); install ${hint}, or disable this record`, runtime);
 }
 
@@ -863,6 +870,8 @@ function fileTag(file) {
  *   An audio file (MP3) decodes into `in=<i>=a` with a black picture on `in=<i>=v`.
  * - `color`: a solid color (`color`) from a live `videotestsrc` (a 16:9 frame, so the Multiview shows a full
  *   picture), plus silence at `in=<i>=a` for a layer's audio branch.
+ * - `shader`: an ISF shader (`shader`, read by the backend: `opts.shader`) drawn on the GPU at `width`×`height` and `frameRate`.
+ *   Its parameters (`params`) are uniforms of the running graph (`inputUniforms`), so they change nothing here.
  * - `text`: plain text (`text`, line breaks kept) in a Pango font (`font`), aligned (`align`) and colored
  *   (`color`), through `dataurisrc` → `textrender`; `imagefreeze` repeats the rendered frame as a live ARGB
  *   stream with a transparent background, so a layer shows the text over what is beneath it. No sound.
@@ -908,7 +917,7 @@ function windowId(text, where, what) {
 
 /**
  * The settings of a screen or window capture input (`kind: "screen"`): `{ display, window, cursor, frameRate,
- * region }`. `display` is the engine machine's monitor (0 by default); `window` names a window instead (a handle
+ * region }`. `display` is the engine machine's monitor, as for a screen output; `window` names a window instead (a handle
  * on Windows, an X11 id or title on Linux; macOS captures a display only); `region` is an optional
  * `{ x, y, width, height }` crop of the display (0 width and height mean the whole display). A window and a
  * region cannot be combined.
@@ -916,8 +925,7 @@ function windowId(text, where, what) {
 export function screenInputSettings(record, where = '') {
   const at = whereAt(where);
   const r = isObj(record) ? record : {};
-  const display = r.display ?? INPUT_DEFAULTS.display;
-  if (!Number.isInteger(display) || display < 0 || display > 0xffffffff) fail('invalid', `${at}display ${JSON.stringify(display)} is not a monitor number (0 is the first)`);
+  const display = checkedDisplay(r.display ?? INPUT_DEFAULTS.display, INPUT_FIELDS.display, at);
   const cursor = r.cursor ?? INPUT_DEFAULTS.cursor;
   if (typeof cursor !== 'boolean') fail('invalid', `${at}cursor ${JSON.stringify(cursor)} is not true or false`);
   let window = '';
@@ -957,11 +965,15 @@ function screenCapturePipeline(input, status, fallbackPlatform, where) {
   if (!factory) fail('unsupported', `${at}screen capture is not supported on platform ${JSON.stringify(platform)}`);
   requireFactories(status, [factory], 'screen-capture-runtime', where, SCREEN_CAPTURE_HINTS[platform]);
   const fps = element('capsfilter', { caps: `video/x-raw,framerate=${fraction(s.frameRate)}` });
+  const screens = monitorsOf(status);
+  const monitor = monitorAt(screens, s.display);
+  // Another monitor than the chosen one is never captured: it may show what nobody should see.
+  if (!monitor && !s.window && (screens.length || typeof s.display === 'string')) {
+    fail('unavailable', `${at}the monitor ${JSON.stringify(monitorName(s.display))} is not connected`, 'monitor');
+  }
   if (platform === 'darwin') {
     if (s.window) fail('unsupported', `${at}macOS screen capture captures a display, not one window; leave "window" empty and crop the display with region`);
-    const screens = Array.isArray(status?.display?.screens) ? status.display.screens.filter(isObj) : [];
-    const info = screens.find((screen) => screen.index === s.display) ?? screens[s.display];
-    const captureIndex = Number.isInteger(info?.captureIndex) ? info.captureIndex : s.display;
+    const captureIndex = Number.isInteger(monitor?.captureIndex) ? monitor.captureIndex : (monitor?.index ?? s.display);
     const values = { 'capture-screen': true, 'capture-screen-cursor': s.cursor, 'device-index': captureIndex };
     if (s.region) {
       Object.assign(values, {
@@ -1020,6 +1032,9 @@ export function inputRecordProblem(record) {
       // The solid color the input produces; `rgba` refuses a malformed value before a graph is built.
       if (typeof record.color !== 'string' || !record.color) fail('invalid', 'a color input needs a color in "color"');
       rgba(record.color);
+    } else if (record.kind === 'shader') {
+      if (typeof record.shader !== 'string' || !record.shader) fail('invalid', 'a shader input needs a file in "shader"');
+      if (record.params !== undefined && !isObj(record.params)) fail('invalid', 'the "params" of a shader input are an object of values by name');
     } else if (record.kind === 'text') {
       // The text, its Pango font and alignment, and the color the markup span uses. An empty text is a
       // transparent frame, not an invalid record: the operator is still typing.
@@ -1268,6 +1283,24 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
       has_audio: false,
     };
   }
+  if (input.kind === 'shader') {
+    // The file is read by the backend (shaders.js); its parameters are the graph's uniforms (`inputUniforms`), not part of it.
+    if (!opts.shader) return null;
+    const where = `input "${opts.id ?? ''}"`;
+    if (opts.shader.error) fail('invalid', `${where}: ${opts.shader.error}`);
+    requireFactories(status, RUNTIME_FACTORIES.input.shader, 'gl-runtime', where, 'the GStreamer OpenGL plugin (gst-plugins-base gl)');
+    const width = Number.isInteger(input.width) ? input.width : INPUT_DEFAULTS.width;
+    const height = Number.isInteger(input.height) ? input.height : INPUT_DEFAULTS.height;
+    const es = /OpenGL ES/i.test(status?.gpu?.version ?? '');
+    const code = { fragment: isfFragment(opts.shader.isf, { width, height, es }) };
+    const vertex = isfVertex({ es });
+    if (vertex) code.vertex = vertex;
+    return {
+      pipeline: `gltestsrc is-live=true pattern=black ! video/x-raw(memory:GLMemory),format=RGBA,width=${width},height=${height},framerate=${fraction(input.frameRate ?? INPUT_DEFAULTS.frameRate)} ! ${element('glshader', { name: 'shader', ...code })} ! gldownload ! queue name=out`,
+      has_video: true,
+      has_audio: false,
+    };
+  }
   if (input.kind === 'text') {
     // A static text buffer (`dataurisrc`) through Pango's `textrender`, then `imagefreeze` repeats the one
     // rendered frame as a live stream. The frame is ARGB with a transparent background, so a layer composites
@@ -1295,6 +1328,10 @@ export function inputPipeline(input, status, devices = [], opts = {}) {
   }
   fail('unsupported', `input "${opts.id ?? ''}": kind "${input.kind}" is not supported yet`);
 }
+
+/** The uniforms of a shader input's graph, `{ key, value }`, or null for another input and a shader that cannot run. */
+export const inputUniforms = (id, input, shader) =>
+  isObj(input) && input.kind === 'shader' && shader?.isf ? { key: `gst/producer/${inputProducerId(id)}/uniforms`, value: isfUniforms(shader.isf, input.params) } : null;
 
 /** The `gst/producer/in=<i>` of an input, or null when it plays nothing (a media input with no file). */
 export function inputProducer(id, input, status, devices = [], opts = {}) {

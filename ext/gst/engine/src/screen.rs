@@ -13,11 +13,22 @@
 //!   `mode` are not applied there yet, and the record says so in the engine status (`display.placement`).
 //!
 //! `gst/status#display` reports `{ available, placement, screens }`: whether a screen output can open at all, and
-//! the monitors ordered left to right, then top to bottom (the index a screen output's `display` names).
+//! the monitors ordered left to right, then top to bottom.
+//!
+//! **A picture is never shown on another monitor than the chosen one.** `display` names a monitor by its `id`, which
+//! stays when monitors are moved, added or unplugged (macOS: the display's UUID), or by its place in the list. One
+//! that is not connected is an error, which the engine retries. macOS moves the windows of an unplugged monitor to
+//! one that is left, so the engine looks at its windows at every change of the monitors ([`changes`], [`Window::stands`])
+//! and takes down what has lost its monitor; the output opens again when the monitor is back.
 
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+/// Counts the changes of the monitors (see [`changes`]).
+static CHANGES: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::new(0));
 
 /// Whether windows can open: set by `main` once the macOS event loop is about to run (see [`set_event_loop`]).
 static EVENT_LOOP: AtomicBool = AtomicBool::new(false);
@@ -33,14 +44,47 @@ pub enum Mode {
     Window,
 }
 
+/// Which monitor a window is for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Display {
+    /// Its place in [`screens`], whichever monitor that is now.
+    Index(u32),
+    /// The [`ScreenInfo::id`] of one monitor.
+    Id(String),
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self::Index(0)
+    }
+}
+
+impl std::fmt::Display for Display {
+    /// As an operator knows it: `monitor 2`, or `the monitor "EPSON PJ"`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Index(index) => write!(f, "monitor {}", u64::from(*index) + 1),
+            Self::Id(id) => write!(f, "the monitor {:?}", id.rsplit_once('#').map_or(id.as_str(), |(name, _)| name)),
+        }
+    }
+}
+
+/// Whether two ids are of one monitor. The name before the `#` is for people: macOS numbers the names of monitors of one
+/// model by what is connected.
+fn same_monitor(a: &str, b: &str) -> bool {
+    let key = |id: &str| id.rsplit_once('#').map_or(id, |(_, key)| key).to_ascii_uppercase();
+    key(a) == key(b)
+}
+
 /// The window part of a screen consumer spec: `{ mode, display, width, height, title }`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct WindowSpec {
     #[serde(default)]
     pub mode: Mode,
-    /// The monitor: an index into [`screens`]. One that is not connected opens on the primary monitor.
+    /// The monitor. One that is not connected is an error: the picture waits for it.
     #[serde(default)]
-    pub display: u32,
+    pub display: Display,
     #[serde(default = "default_width")]
     pub width: u32,
     #[serde(default = "default_height")]
@@ -60,6 +104,7 @@ fn default_height() -> u32 {
 pub const MIN_SIZE: u32 = 16;
 pub const MAX_SIZE: u32 = 7680;
 pub const MAX_TITLE: usize = 200;
+pub const MAX_ID: usize = 300;
 
 impl WindowSpec {
     pub fn validate(&self, id: &str) -> anyhow::Result<()> {
@@ -73,6 +118,12 @@ impl WindowSpec {
             self.title.chars().count() <= MAX_TITLE,
             "consumer {id:?}: the title is longer than {MAX_TITLE} characters"
         );
+        if let Display::Id(monitor) = &self.display {
+            anyhow::ensure!(
+                !monitor.is_empty() && monitor.chars().count() <= MAX_ID,
+                "consumer {id:?}: a monitor's id has from 1 to {MAX_ID} characters"
+            );
+        }
         Ok(())
     }
 }
@@ -81,6 +132,9 @@ impl WindowSpec {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ScreenInfo {
     pub index: u32,
+    /// The monitor itself, `<name>#<UUID>`, wherever it stands in the list. None where the platform names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     /// The monitor's frame in points, origin at the top-left of the primary monitor, y down.
     pub x: f64,
@@ -151,17 +205,43 @@ pub fn ordered(mut list: Vec<ScreenInfo>) -> Vec<ScreenInfo> {
     list
 }
 
-/// The `display` index of `spec` resolved against `list`: that monitor, else the primary, else the first.
-pub fn pick(list: &[ScreenInfo], display: u32) -> Option<&ScreenInfo> {
-    list.get(display as usize)
-        .or_else(|| list.iter().find(|s| s.primary))
-        .or_else(|| list.first())
+/// The monitor `display` names, when it is connected.
+pub fn pick<'a>(list: &'a [ScreenInfo], display: &Display) -> Option<&'a ScreenInfo> {
+    match display {
+        Display::Index(index) => list.get(*index as usize),
+        Display::Id(id) => list.iter().find(|screen| screen.id.as_deref().is_some_and(|other| same_monitor(other, id))),
+    }
+}
+
+/// Whether the monitor a window was opened on is still there, with the same place and size. A monitor without an id counts
+/// by its name.
+fn still_there(opened: &ScreenInfo, now: &[ScreenInfo]) -> bool {
+    now.iter().any(|screen| {
+        let same = match (&opened.id, &screen.id) {
+            (Some(a), Some(b)) => same_monitor(a, b),
+            _ => opened.name == screen.name,
+        };
+        same && (opened.x, opened.y, opened.width, opened.height) == (screen.x, screen.y, screen.width, screen.height)
+    })
+}
+
+/// Called when the monitors have changed: one came or went, or they were arranged anew.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn changed() {
+    CHANGES.send_modify(|count| *count += 1);
+}
+
+/// Has news at every change of the monitors. Only macOS tells.
+pub fn changes() -> watch::Receiver<u64> {
+    CHANGES.subscribe()
 }
 
 /// An open window. Dropping it closes the window (after the pipeline stopped drawing into it).
 pub struct Window {
     /// The native view handle the sink draws into (`GstVideoOverlay::set_window_handle`), if the engine owns one.
     handle: Option<usize>,
+    /// The monitor it was opened on, if the engine placed it.
+    screen: Option<ScreenInfo>,
     #[cfg(target_os = "macos")]
     native: Option<macos::NativeWindow>,
 }
@@ -169,6 +249,19 @@ pub struct Window {
 impl Window {
     pub fn handle(&self) -> Option<usize> {
         self.handle
+    }
+
+    /// Whether its monitor is among `now` and has not moved. A window that the engine did not place always stands.
+    pub fn stands(&self, now: &[ScreenInfo]) -> bool {
+        self.screen.as_ref().is_none_or(|screen| still_there(screen, now))
+    }
+
+    /// Takes the window off the screen at once; the pipeline may go on drawing into it.
+    pub fn hide(&self) {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            macos::hide(native);
+        }
     }
 }
 
@@ -189,16 +282,17 @@ pub fn open(spec: &WindowSpec, id: &str) -> anyhow::Result<Window> {
     );
     #[cfg(target_os = "macos")]
     {
-        let native = macos::open(spec, id)?;
+        let (native, screen) = macos::open(spec, id)?;
         Ok(Window {
             handle: Some(native.view),
+            screen: Some(screen),
             native: Some(native),
         })
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = spec;
-        Ok(Window { handle: None })
+        Ok(Window { handle: None, screen: None })
     }
 }
 
@@ -211,9 +305,34 @@ mod macos {
         NSBackingStoreType, NSColor, NSMainMenuWindowLevel, NSScreen, NSWindow,
         NSWindowCollectionBehavior, NSWindowStyleMask,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_core_foundation::{CFRetained, CFString, CFUUID};
+    use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, NSString};
 
     use super::{Mode, ScreenInfo, WindowSpec, ordered, pick};
+
+    #[link(name = "ColorSync", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> Option<std::ptr::NonNull<CFUUID>>;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFUUIDCreateString(allocator: *const std::ffi::c_void, uuid: &CFUUID) -> Option<std::ptr::NonNull<CFString>>;
+    }
+
+    /// The UUID macOS gives the display behind `screen`. It stays with the display across restarts, other ports and other
+    /// arrangements, as far as displays can be told apart.
+    fn uuid(screen: &NSScreen) -> Option<String> {
+        let number = screen.deviceDescription().objectForKey(&NSString::from_str("NSScreenNumber"))?;
+        let display = number.downcast::<NSNumber>().ok()?.unsignedIntValue();
+        // SAFETY: both are plain C functions that return NULL or an object the caller owns (the Create rule), which the
+        // CFRetained releases; the null allocator is the default one.
+        unsafe {
+            let uuid = CFRetained::from_raw(CGDisplayCreateUUIDFromDisplayID(display)?);
+            let text = CFRetained::from_raw(CFUUIDCreateString(std::ptr::null(), &uuid)?);
+            Some(text.to_string())
+        }
+    }
 
     pub struct NativeWindow {
         window: MainThreadBound<Retained<NSWindow>>,
@@ -232,10 +351,12 @@ mod macos {
         let mut out = Vec::new();
         for (i, screen) in all.iter().enumerate() {
             let frame = screen.frame();
+            let name = screen.localizedName().to_string();
             out.push((
                 ScreenInfo {
                     index: 0,
-                    name: screen.localizedName().to_string(),
+                    id: uuid(&screen).map(|uuid| format!("{name}#{uuid}")),
+                    name,
                     x: frame.origin.x,
                     y: primary_height - (frame.origin.y + frame.size.height),
                     width: frame.size.width,
@@ -255,15 +376,15 @@ mod macos {
         run_on_main(|mtm| ordered(read(mtm).into_iter().map(|(info, _)| info).collect()))
     }
 
-    pub fn open(spec: &WindowSpec, id: &str) -> anyhow::Result<NativeWindow> {
+    /// Opens the window; also returns the monitor it is on.
+    pub fn open(spec: &WindowSpec, id: &str) -> anyhow::Result<(NativeWindow, ScreenInfo)> {
         let spec = spec.clone();
         let id = id.to_string();
         run_on_main(move |mtm| {
             let found = read(mtm);
             let infos = ordered(found.iter().map(|(info, _)| info.clone()).collect());
-            let chosen = pick(&infos, spec.display).ok_or_else(|| {
-                anyhow::anyhow!("consumer {id:?}: the machine reports no monitor")
-            })?;
+            let chosen = pick(&infos, &spec.display)
+                .ok_or_else(|| anyhow::anyhow!("{} is not connected", spec.display))?;
             // `ordered` renumbered a copy: find the NSScreen with the same frame.
             let screen = found
                 .iter()
@@ -333,11 +454,16 @@ mod macos {
             })?;
             let view = Retained::as_ptr(&view) as usize;
             window.orderFrontRegardless();
-            Ok(NativeWindow {
+            let native = NativeWindow {
                 window: MainThreadBound::new(window, mtm),
                 view,
-            })
+            };
+            Ok((native, chosen.clone()))
         })
+    }
+
+    pub fn hide(native: &NativeWindow) {
+        run_on_main(|mtm| native.window.get(mtm).orderOut(None));
     }
 
     pub fn close(native: NativeWindow) {
@@ -357,6 +483,7 @@ mod tests {
     fn screen(name: &str, x: f64, y: f64, primary: bool) -> ScreenInfo {
         ScreenInfo {
             index: 99,
+            id: Some(format!("{name}#{}-UUID", name.to_uppercase())),
             name: name.into(),
             x,
             y,
@@ -372,7 +499,7 @@ mod tests {
     fn a_spec_defaults_to_full_screen_on_the_first_monitor() {
         let spec: WindowSpec = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(spec.mode, Mode::Fullscreen);
-        assert_eq!(spec.display, 0);
+        assert_eq!(spec.display, Display::Index(0));
         assert_eq!((spec.width, spec.height), (1280, 720));
         spec.validate("out").unwrap();
     }
@@ -407,15 +534,61 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_that_is_not_connected_falls_back_to_the_primary() {
+    fn a_monitor_is_found_by_its_id_wherever_it_stands() {
+        let desk = screen("desk", 0.0, 0.0, true);
+        let wall = screen("wall", -1920.0, 0.0, false);
+        let id = Display::Id(wall.id.clone().unwrap());
+        let both = ordered(vec![desk.clone(), wall.clone()]);
+        assert_eq!(pick(&both, &id).unwrap().index, 0);
+        let mut moved = wall.clone();
+        moved.x = 1920.0;
+        assert_eq!(pick(&ordered(vec![desk.clone(), moved]), &id).unwrap().index, 1);
+        // macOS numbers the names of two monitors of one model.
+        let renamed = Display::Id("wall (2)#wall-uuid".into());
+        assert_eq!(pick(&both, &renamed).unwrap().name, "wall");
+        assert!(pick(&[desk], &id).is_none(), "it never opens on another monitor");
+    }
+
+    #[test]
+    fn a_place_in_the_list_without_a_monitor_is_none() {
         let list = ordered(vec![
             screen("left", -1920.0, 0.0, false),
             screen("main", 0.0, 0.0, true),
         ]);
-        assert_eq!(pick(&list, 0).unwrap().name, "left");
-        assert_eq!(pick(&list, 1).unwrap().name, "main");
-        assert_eq!(pick(&list, 7).unwrap().name, "main");
-        assert!(pick(&[], 0).is_none());
+        assert_eq!(pick(&list, &Display::Index(0)).unwrap().name, "left");
+        assert_eq!(pick(&list, &Display::Index(1)).unwrap().name, "main");
+        assert!(pick(&list, &Display::Index(2)).is_none());
+        assert!(pick(&[], &Display::Index(0)).is_none());
+    }
+
+    #[test]
+    fn a_window_stands_while_its_monitor_is_where_it_was() {
+        let wall = screen("wall", 1920.0, 0.0, false);
+        let desk = screen("desk", 0.0, 0.0, true);
+        let window = |screen| Window {
+            handle: None,
+            screen,
+            #[cfg(target_os = "macos")]
+            native: None,
+        };
+        let open = window(Some(wall.clone()));
+        assert!(open.stands(&[desk.clone(), wall.clone()]));
+        assert!(!open.stands(std::slice::from_ref(&desk)), "unplugged");
+        let mut moved = wall.clone();
+        moved.x = -1920.0;
+        assert!(!open.stands(&[desk.clone(), moved]), "arranged anew");
+        assert!(window(None).stands(&[desk]), "the sink's own window");
+    }
+
+    #[test]
+    fn a_monitor_is_named_as_an_operator_knows_it() {
+        assert_eq!(Display::Index(1).to_string(), "monitor 2");
+        assert_eq!(Display::Id("EPSON PJ#37D8832A".into()).to_string(), "the monitor \"EPSON PJ\"");
+        let spec: WindowSpec = serde_json::from_value(serde_json::json!({ "display": "EPSON PJ#37D8832A" })).unwrap();
+        assert_eq!(spec.display, Display::Id("EPSON PJ#37D8832A".into()));
+        spec.validate("out").unwrap();
+        let empty: WindowSpec = serde_json::from_value(serde_json::json!({ "display": "" })).unwrap();
+        assert!(empty.validate("out").is_err());
     }
 
     #[test]

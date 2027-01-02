@@ -10,17 +10,20 @@
 //!   application `GstGLContext`. Without this, every pipeline creates its own context and an `intersink`
 //!   between a Channel branch and its mixer falls back to a CPU copy (or refuses to link at all).
 //!
-//! `configure_pipeline_gl` answers the two context requests GStreamer posts on the bus
+//! `configure_pipeline` answers the two context requests GStreamer posts on the bus
 //! (`gst.gl.GLDisplay` and `gst.gl.app_context`) from that one pair, and also sets the application context on
 //! the pipeline's GL elements directly once it is created, so an element that never asks still gets it.
 //!
+//! - **Threads that wake up in time.** macOS lets a thread that waits for a moment sleep up to 5 ms longer, to wake several at
+//!   once. Every frame and every sound buffer waits so, often in several pipelines after another. The threads of the
+//!   pipelines ask for 1 ms (`wake_in_time`). It is no higher priority.
+//!
 //! Creating the GL pair needs a window system on some platforms. When it cannot be made the engine keeps
-//! running on per-pipeline contexts (`init` logs it, `configure_pipeline_gl` returns the error once); a show
+//! running on per-pipeline contexts (`init` logs it); a show
 //! using GL memory then pays the copy, but nothing is fatal.
 
 use std::sync::OnceLock;
 
-use anyhow::Context;
 use glib::translate::{ToGlibPtr, from_glib_full};
 use gstreamer as gst;
 use gstreamer_gl as gst_gl;
@@ -92,50 +95,64 @@ pub fn gl_context() -> Option<&'static gst_gl::GLContext> {
     gl_objects().ok().map(|(_, context)| context)
 }
 
-/// Answers the GL context requests of `pipeline`'s bus from the engine's shared pair, so every GL element in
-/// every pipeline renders on the same display and context. The bus handler also passes every message on to the
-/// ordinary watch.
-pub fn configure_pipeline_gl(pipeline: &gst::Pipeline) -> anyhow::Result<()> {
-    let (display, context) = gl_objects().map_err(anyhow::Error::msg)?;
-    let bus = pipeline
-        .bus()
-        .context("a pipeline without a bus cannot receive the GL context")?;
-    let display = display.clone();
-    let context = context.clone();
+/// Asks macOS to wake this thread within 1 ms of the moment it waits for. Linux and Windows do so anyway.
+fn wake_in_time() {
+    #[cfg(target_os = "macos")]
+    {
+        // LATENCY_QOS_TIER_0 of <mach/thread_policy.h>, which libc lacks.
+        let mut policy = libc::thread_latency_qos_policy { thread_latency_qos_tier: (0xff << 16) | 1 };
+        // SAFETY: the calling thread's own port, which `pthread_mach_thread_np` only lends, and a policy of the size given.
+        unsafe {
+            libc::thread_policy_set(
+                libc::pthread_mach_thread_np(libc::pthread_self()),
+                libc::THREAD_LATENCY_QOS_POLICY as _,
+                (&raw mut policy).cast(),
+                libc::THREAD_LATENCY_QOS_POLICY_COUNT,
+            );
+        }
+    }
+}
+
+/// Gives `element` the context it asks for from the engine's shared pair, so every GL element in every pipeline renders on
+/// the same display and context.
+fn answer(element: &gst::Element, context_type: &str, (display, context): &(gst_gl::GLDisplay, gst_gl::GLContext)) {
+    if context_type == "gst.gl.GLDisplay" {
+        let mut owned = gst::Context::new("gst.gl.GLDisplay", true);
+        if let Some(context) = owned.get_mut() {
+            context.set_gl_display(display);
+        }
+        element.set_context(&owned);
+    } else if context_type == "gst.gl.app_context" {
+        let mut owned = gst::Context::new("gst.gl.app_context", true);
+        if let Some(context_ref) = owned.get_mut() {
+            context_ref.structure_mut().set("context", context);
+        }
+        element.set_context(&owned);
+    }
+}
+
+/// The whole pipeline setup every Producer, Channel and Consumer does before it starts: the shared clock, threads that wake up
+/// in time and, when it exists, the shared GL pair. Every message goes on to the ordinary bus watch.
+pub fn configure_pipeline(pipeline: &gst::Pipeline) {
+    configure_pipeline_clock(pipeline);
+    let Some(bus) = pipeline.bus() else { return };
+    let gl = gl_objects();
+    if let Err(err) = &gl {
+        tracing::debug!(%err, "the pipeline runs without the shared GL context");
+    }
     bus.set_sync_handler(move |_, message| {
-        if let gst::MessageView::NeedContext(need) = message.view() {
-            let context_type = need.context_type();
-            if let Some(element) = message
-                .src()
-                .and_then(|src| src.downcast_ref::<gst::Element>())
-            {
-                if context_type == "gst.gl.GLDisplay" {
-                    let mut owned = gst::Context::new("gst.gl.GLDisplay", true);
-                    if let Some(context) = owned.get_mut() {
-                        context.set_gl_display(&display);
-                    }
-                    element.set_context(&owned);
-                } else if context_type == "gst.gl.app_context" {
-                    let mut owned = gst::Context::new("gst.gl.app_context", true);
-                    if let Some(context_ref) = owned.get_mut() {
-                        context_ref.structure_mut().set("context", &context);
-                    }
-                    element.set_context(&owned);
+        match message.view() {
+            // Each thread says this itself as it starts.
+            gst::MessageView::StreamStatus(status) if status.get().0 == gst::StreamStatusType::Enter => wake_in_time(),
+            gst::MessageView::NeedContext(need) => {
+                if let (Ok(gl), Some(element)) = (&gl, message.src().and_then(|src| src.downcast_ref::<gst::Element>())) {
+                    answer(element, need.context_type(), gl);
                 }
             }
+            _ => {}
         }
         gst::BusSyncReply::Pass
     });
-    Ok(())
-}
-
-/// The whole pipeline setup every Producer, Channel and Consumer does before it starts: the shared clock and,
-/// when it exists, the shared GL pair. A GL failure is logged here and never fails the pipeline.
-pub fn configure_pipeline(pipeline: &gst::Pipeline) {
-    configure_pipeline_clock(pipeline);
-    if let Err(err) = configure_pipeline_gl(pipeline) {
-        tracing::debug!(%err, "the pipeline runs without the shared GL context");
-    }
 }
 
 #[cfg(test)]

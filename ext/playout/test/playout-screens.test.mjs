@@ -8,6 +8,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desiredKeys } from '../server/derive.js';
+import { monitorChoices, pinned } from '../monitors.js';
+import { createInput, createOutput } from '../server/records.js';
 import { consumerSpec, outputRecordProblem, screenSettings } from '../server/templates.js';
 
 const CHANNEL = { name: 'Program', order: 0, width: 1920, height: 1080, frameRate: 50, sampleRate: 48000, audioChannels: 2, background: '#000000', tally: true };
@@ -15,6 +17,34 @@ const STATUS = {
   display: { available: true, placement: 'native', screens: [{ index: 0, name: 'Built-in', x: 0, y: 0, width: 1512, height: 982, scale: 2, primary: true }] },
   elements: { glimagesink: true, autoaudiosink: true },
 };
+const DESK = { index: 0, id: 'Built-in#AAAA-1', name: 'Built-in', x: 0, y: 0, width: 1512, height: 982, primary: true };
+const WALL = { index: 1, id: 'EPSON PJ#BBBB-2', name: 'EPSON PJ', x: 1512, y: 0, width: 1920, height: 1080, primary: false };
+
+test('screen: a number becomes the monitor that has it, and only where the engine gives it an id', () => {
+  assert.equal(pinned([DESK, WALL], 1), WALL.id);
+  assert.equal(pinned([DESK], 1), 1, 'a monitor that is not there yet');
+  assert.equal(pinned([DESK], WALL.id), WALL.id, 'an id stays');
+  assert.equal(pinned(STATUS.display.screens, 0), 0, 'an engine without ids');
+  assert.equal(createOutput({ channel: 'main', kind: 'screen', screens: [DESK, WALL], schema: { schema: { properties: { display: { default: 0 } } } } }).record.display, DESK.id);
+  assert.equal(createInput({ kind: 'screen', screens: [DESK, WALL], schema: { schema: { properties: { display: { default: 0 } } } } }).record.display, DESK.id);
+});
+
+test('screen: the picker offers the monitors, and the chosen one by its name while it is away', () => {
+  const words = { monitor: 'Display', primary: 'Primary', missing: 'not connected' };
+  const both = monitorChoices([DESK, WALL], WALL.id, words);
+  assert.deepEqual(both.values, [DESK.id, WALL.id]);
+  assert.equal(both.labels[DESK.id], '1: Built-in · 1512×982 (Primary)');
+  // macOS renumbers the names of two monitors of one model; the record keeps the id it has.
+  assert.deepEqual(monitorChoices([DESK, WALL], 'EPSON PJ (2)#BBBB-2', words).values, [DESK.id, 'EPSON PJ (2)#BBBB-2']);
+  const away = monitorChoices([DESK], WALL.id, words);
+  assert.deepEqual(away.values, [DESK.id, WALL.id]);
+  assert.equal(away.labels[WALL.id], 'EPSON PJ (not connected)');
+  assert.equal(monitorChoices([], WALL.id, words).labels[WALL.id], 'EPSON PJ', 'without an engine nobody knows');
+});
+
+test('screen: the consumer names the chosen monitor whether or not it is connected: the engine waits for it', () => {
+  assert.equal(consumerSpec('main', 'wall', { name: 'Wall', kind: 'screen', display: WALL.id }, STATUS).value.kind.display, WALL.id);
+});
 
 test('screen: the settings default to full screen on the first monitor, silent', () => {
   assert.deepEqual(screenSettings({ kind: 'screen' }), { display: 0, mode: 'fullscreen', width: 1280, height: 720, sound: false });
@@ -31,6 +61,8 @@ test('screen: a bad monitor, mode, size or sound is refused at the write', () =>
   assert.equal(outputRecordProblem({ name: 'x', kind: 'screen' }), null);
   assert.match(outputRecordProblem({ name: 'x', kind: 'screen', display: -1 }), /display/);
   assert.match(outputRecordProblem({ name: 'x', kind: 'screen', display: 1.5 }), /display/);
+  assert.match(outputRecordProblem({ name: 'x', kind: 'screen', display: '' }), /display/);
+  assert.equal(outputRecordProblem({ name: 'x', kind: 'screen', display: WALL.id }), null);
   assert.match(outputRecordProblem({ name: 'x', kind: 'screen', screenMode: 'kiosk' }), /screenMode/);
   assert.match(outputRecordProblem({ name: 'x', kind: 'screen', width: 8 }), /width/);
   assert.match(outputRecordProblem({ name: 'x', kind: 'screen', height: 9000 }), /height/);

@@ -410,6 +410,142 @@ async fn the_first_seek_of_a_clip_waits_for_its_picture() {
     pipeline.set_state(gst::State::Null).unwrap();
 }
 
+#[test]
+fn the_uniforms_of_a_shader_wait_for_its_producer() {
+    let (mut engine, _writes) = engine();
+    engine.producer_uniforms("in=bg", Some(json!({ "isf_p_speed": 0.5, "isf_p_mode": 2, "name": "x" })));
+    assert_eq!(engine.uniforms["in=bg"], [("isf_p_mode".to_string(), 2.0), ("isf_p_speed".to_string(), 0.5)].into());
+    engine.producer_uniforms("in=bg", None);
+    assert!(engine.uniforms.is_empty());
+}
+
+/// A clip with the streams `pipeline` names, which ends in `filesink name=out`.
+fn write_clip(name: &str, pipeline: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::temp_dir().join(format!("gst-host-loop-{}-{name}", std::process::id()));
+    let writer = gst::parse::launch(pipeline).ok()?;
+    writer.downcast_ref::<gst::Bin>()?.by_name("out")?.set_property("location", path.to_str()?);
+    writer.set_state(gst::State::Playing).ok()?;
+    let end = writer.bus()?.timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos, gst::MessageType::Error]);
+    writer.set_state(gst::State::Null).ok()?;
+    matches!(end?.view(), gst::MessageView::Eos(_)).then_some(path)
+}
+
+const LOOP_VIDEO: &str = "videotestsrc num-buffers=25 ! video/x-raw,width=64,height=64,framerate=25/1 ! x264enc speed-preset=ultrafast key-int-max=10 ! h264parse ! m.";
+const LOOP_AUDIO: &str = "audiotestsrc num-buffers=50 samplesperbuffer=960 ! audio/x-raw,rate=48000,channels=2";
+
+#[tokio::test]
+async fn a_loop_of_sound_goes_on_without_a_gap() {
+    goes_on_without_a_gap("sound.wav", &format!("{LOOP_AUDIO} ! wavenc ! filesink name=out"), false, true);
+}
+
+#[tokio::test]
+async fn a_loop_of_a_silent_clip_goes_on_without_a_gap() {
+    goes_on_without_a_gap("silent.mp4", &format!("mp4mux name=m ! filesink name=out {LOOP_VIDEO}"), true, false);
+}
+
+#[tokio::test]
+async fn a_loop_of_picture_and_sound_goes_on_without_a_gap() {
+    goes_on_without_a_gap("both.mkv", &format!("matroskamux name=m ! filesink name=out {LOOP_VIDEO} {LOOP_AUDIO} ! m."), true, true);
+}
+
+/// A loop plays on over its end: every stream goes on without a gap and without a flush, and each round begins exactly when
+/// the hub clock says. Switched off, the loop plays its round to the end and holds the last frame.
+fn goes_on_without_a_gap(name: &str, pipeline: &str, has_video: bool, has_audio: bool) {
+    gst::init().unwrap();
+    let Some(file) = write_clip(name, pipeline) else {
+        eprintln!("SKIPPED: {name} cannot be written here");
+        return;
+    };
+    let (mut engine, _writes, mut inputs) = engine_with_inputs();
+    engine.clock = watch::channel(Some(ClockSample { offset_ms: 0.0, rtt_ms: 0.0 })).1;
+    let id = format!("ly={name}=1=a").replace('.', "-");
+    let key = UnitKey::Producer(id.clone());
+    let spec = json!({ "id": id, "has_video": has_video, "has_audio": has_audio, "pipeline": format!("uridecodebin3 uri=\"file://{}\"", file.display()) });
+    let producer = Producer::spawn(&serde_json::from_value(spec.clone()).unwrap()).unwrap();
+    let pipeline = producer.pipeline().clone();
+    // The running time of each buffer of the source's streams, and the flushes.
+    let (seen, flushes) = (Arc::new(Mutex::new(BTreeMap::<String, Vec<f64>>::new())), Arc::new(Mutex::new(0)));
+    for (sink, real) in [("vout", has_video), ("aout", has_audio)] {
+        if !real {
+            continue;
+        }
+        let (seen, flushes) = (seen.clone(), flushes.clone());
+        let segment = Mutex::new(gst::FormattedSegment::<gst::ClockTime>::new());
+        pipeline.by_name(sink).unwrap().static_pad("sink").unwrap().add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM | gst::PadProbeType::EVENT_FLUSH,
+            move |_, info| {
+                match info.event().map(|event| event.view()) {
+                    Some(gst::EventView::Segment(event)) => *segment.lock().unwrap() = event.segment().clone().downcast().unwrap(),
+                    Some(gst::EventView::FlushStop(_)) => {
+                        *flushes.lock().unwrap() += 1;
+                        seen.lock().unwrap().remove(sink);
+                    }
+                    _ => {}
+                }
+                if let Some(pts) = info.buffer().and_then(|buffer| buffer.pts())
+                    && let Some(at) = segment.lock().unwrap().to_running_time(pts)
+                {
+                    seen.lock().unwrap().entry(sink.into()).or_default().push(at.nseconds() as f64 / 1e9);
+                }
+                gst::PadProbeReturn::Ok
+            },
+        );
+    }
+    let mut unit = Unit::new(spec, None, 0, 0);
+    engine.watch(&key, &pipeline, 0, &unit);
+    producer.set_state(gst::State::Paused).unwrap();
+    unit.live = Some(Live::Producer(producer));
+    engine.units.insert(key.clone(), unit);
+    let started = local_ms();
+    let mut record = json!({ "paused": false, "position": 0, "startedAt": started, "speed": 1, "loop": true });
+    engine.transport(&id, Some(record.clone()));
+    let mut run = |engine: &mut Engine, ms: u64, until: &dyn Fn(&Engine) -> bool| {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < deadline && !until(engine) {
+            match inputs.try_recv() {
+                Ok(Input::Pipeline { unit, generation, message }) => engine.pipeline_message(&unit, generation, message),
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    };
+    run(&mut engine, 3600, &|_| false);
+    assert!(!engine.transports[&id].plain, "{name}: the rounds fit together");
+    assert!(engine.transports[&id].playing.is_some(), "{name}: {:?} {:?}", engine.transports[&id], engine.units[&key].duration());
+    // The next round may be on its way when the loop goes off: then it is the last one.
+    record["loop"] = json!(false);
+    engine.transport(&id, Some(record));
+    run(&mut engine, 3000, &|engine| engine.transports[&id].at_end);
+    assert!(engine.transports[&id].at_end, "{name}: the loop ends and is held");
+    let took = (local_ms() - started) / 1000.0;
+    pipeline.set_state(gst::State::Null).unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert!((took - took.round()).abs() < 0.3, "{name}: it ends with a round, after {took} s");
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(*flushes.lock().unwrap(), seen.len(), "{name}: only the first seek flushes");
+    assert_eq!(seen.len(), usize::from(has_video) + usize::from(has_audio));
+    for (sink, times) in seen.iter() {
+        let longest = times.windows(2).map(|pair| pair[1] - pair[0]).fold(0.0, f64::max);
+        let back = times.windows(2).any(|pair| pair[1] < pair[0]);
+        assert!(longest < 0.045 && !back, "{name} {sink}: a gap of {longest} s, backwards: {back}");
+        assert!(times.last().unwrap() - times[0] > 3.5, "{name} {sink}: {} s", times.last().unwrap() - times[0]);
+    }
+}
+
+/// A source whose rounds end elsewhere than asked loops as before, by a flushing seek.
+#[test]
+fn an_inexact_demuxer_plays_no_rounds() {
+    gst::init().unwrap();
+    for (pipeline, rounds) in [("videotestsrc", true), ("filesrc ! qtdemux", true), ("filesrc ! tsdemux", false), ("souphttpsrc ! qtdemux", false)] {
+        let spec = json!({ "id": "ly=rounds", "pipeline": format!("{pipeline} ! queue"), "has_video": true, "has_audio": false });
+        match Producer::spawn(&serde_json::from_value(spec).unwrap()) {
+            Ok(producer) => assert_eq!(producer.plays_rounds(), rounds, "{pipeline}"),
+            Err(err) => eprintln!("SKIPPED: {pipeline}: {err:#}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn ready_waits_for_the_initial_replay_barrier() {
     let (mut engine, _writes) = engine();

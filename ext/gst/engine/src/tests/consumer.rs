@@ -222,7 +222,7 @@ fn a_screen_spec_names_its_window() {
         panic!("a screen kind");
     };
     assert_eq!(window.mode, screen::Mode::Window);
-    assert_eq!((window.display, window.width, window.height), (1, 960, 540));
+    assert_eq!((&window.display, window.width, window.height), (&screen::Display::Index(1), 960, 540));
     assert_eq!(window.title, "Program");
     // A screen without video has nothing to show.
     let audio_only = spec(serde_json::json!({

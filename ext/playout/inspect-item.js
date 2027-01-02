@@ -15,10 +15,11 @@
 import { applyAtPath, deref, emptyValue, pathKey } from '@studio/schema-registry';
 import { liveControls } from '@studio/live-controls';
 import { createParamLinks } from '@studio/param-links';
-import { recordForm } from '@studio/schema-form';
+import { createFilePicker, recordForm } from '@studio/schema-form';
 import { schemaFor } from '@studio/schemas';
 import { parseMeterFrame } from './audio.js';
 import { playoutSelection } from './selection.js';
+import { monitorChoices, monitorsOf } from './monitors.js';
 import { watchNode } from './node.js';
 import { kindLabel, inputStateLabel, stateLabel } from './common.js';
 import { isObj } from '@studio/util';
@@ -240,7 +241,7 @@ export function mount(container, ctx) {
   }
 
   /** One section with a schema form over one record key; edits merge into the latest record. */
-  function recordSection(key, title, { transform = null, level = null } = {}) {
+  function recordSection(key, title, { transform = null, level = null, filePicker = null } = {}) {
     const sec = ctx.ui.Section({ title: title || undefined, 'data-inspector-record': key, ...(title ? { 'aria-label': title } : {}) });
     const hit = schemaFor(key);
     if (!hit) {
@@ -273,6 +274,7 @@ export function mount(container, ctx) {
       root: formSchema,
       t,
       idPrefix: `px-${sanitize(ctx.instanceId)}-${sanitize(key)}`,
+      filePicker,
       level, // thresholds marked x-ui.meter show the layer's live level
       // Every field can follow another value or be driven by a Logic function (public/param-links.js).
       // A record nobody has written yet is written as shown (its defaults) before a link writes into it.
@@ -298,9 +300,47 @@ export function mount(container, ctx) {
     });
   }
 
+  /** A record's `display` as a picker over the engine's monitors; a number to type while there are none to pick from. */
+  function displayField(schema, current) {
+    if (!screens.length && typeof current !== 'string') return schema;
+    const { values, labels } = monitorChoices(screens, current, { monitor: t('schemas.output.display'), primary: t('outputs.screen.primary'), missing: t('outputs.screen.missing') });
+    return { ...schema, enum: values, gddOptions: { labels } };
+  }
+
+  // What the backend says of the shader files: a control for each parameter needs to know the file.
+  const shaders = new Map(); // url → { schema } | { error }, or undefined while it is asked for
+  let included = []; // the shaders that come with playout
+  function askShader(file, { again = false } = {}) {
+    if (!file || (shaders.has(file) && !again)) return;
+    if (!shaders.has(file)) shaders.set(file, undefined);
+    ctx.bus
+      .request('playout/@shader', { file }, { timeout: 5000 })
+      .then((reply) => {
+        if (disposed) return;
+        if (Array.isArray(reply?.included)) included = reply.included;
+        const news = JSON.stringify(shaders.get(file)?.schema) !== JSON.stringify(reply?.schema);
+        shaders.set(file, reply ?? {});
+        const key = `playout/input/${selection.get().id}`;
+        if (news && selection.get().kind === 'input' && ctx.kv.get(key)?.shader === file && !typing()) renderSelection();
+      })
+      .catch(() => shaders.delete(file)); // asked again with the next change
+  }
+  const typing = () => body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
+  const shaderPicker = createFilePicker(ctx.files, {
+    folder: 'shaders',
+    uploadLabel: t('shader.upload'),
+    groupLabel: t('shader.own'),
+    included: () => ({ group: t('shader.included'), items: included }),
+    onError: (err) => ctx.toast?.(err.message, 'error'),
+  });
+  const offFiles = ctx.files.onChange(({ path = '' }) => {
+    for (const file of shaders.keys()) if (file === ctx.files.url(path)) askShader(file, { again: true });
+  });
+
   /** The input's record form: the backend's capture-device catalog becomes the device field's enum when known. */
   function inputSection(key) {
     recordSection(key, t('inputs.details'), {
+      filePicker: shaderPicker,
       transform(formSchema) {
         const record = ctx.kv.get(key);
         const properties = { ...formSchema.properties };
@@ -318,17 +358,18 @@ export function mount(container, ctx) {
           if (modes.length) properties.deviceMode = { ...properties.deviceMode, enum: modes };
           changed = true;
         }
+        // A control for every parameter of the shader, named by the shader itself.
+        if (record?.kind === 'shader') {
+          askShader(record.shader);
+          const { params } = properties;
+          delete properties.params;
+          const own = shaders.get(record.shader)?.schema;
+          if (Object.keys(own?.properties ?? {}).length) properties.params = { ...params, ...own };
+          changed = true;
+        }
         // A screen input's display is picked from the engine's monitors, like a screen output's.
-        if (record?.kind === 'screen' && isObj(properties.display) && screens.length) {
-          const values = screens.map((_s, i) => i);
-          const labels = Object.fromEntries(
-            screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.input.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
-          );
-          if (Number.isInteger(record.display) && !values.includes(record.display)) {
-            values.push(record.display);
-            labels[record.display] = String(record.display + 1);
-          }
-          properties.display = { ...properties.display, enum: values, gddOptions: { labels } };
+        if (record?.kind === 'screen' && isObj(properties.display)) {
+          properties.display = displayField(properties.display, record.display);
           changed = true;
         }
         // The media channels a media input can follow; the picker lists the channel records the Media extension
@@ -356,18 +397,8 @@ export function mount(container, ctx) {
   function outputSection(key) {
     recordSection(key, t('outputs.details'), {
       transform(formSchema) {
-        const current = ctx.kv.get(key)?.display;
-        const values = screens.map((_s, i) => i);
-        const labels = Object.fromEntries(
-          screens.map((s, i) => [i, `${i + 1}: ${s.name || t('schemas.output.display')} · ${s.width}×${s.height}${s.primary ? ` (${t('outputs.screen.primary')})` : ''}`]),
-        );
-        if (Number.isInteger(current) && !values.includes(current)) {
-          values.push(current);
-          labels[current] = String(current + 1);
-        }
-        if (!values.length) return formSchema;
         const { display } = formSchema.properties;
-        return { ...formSchema, properties: { ...formSchema.properties, display: { ...display, enum: values, gddOptions: { labels } } } };
+        return { ...formSchema, properties: { ...formSchema.properties, display: displayField(display, ctx.kv.get(key)?.display) } };
       },
     });
   }
@@ -397,6 +428,15 @@ export function mount(container, ctx) {
     if (sel.kind === 'input') {
       const key = `playout/input/${sel.id}`;
       watch(key, { clear: true });
+      let shader = ctx.kv.get(key)?.shader;
+      offs.push(
+        ctx.kv.watch(key, (_key, rec) => {
+          if (rec?.kind !== 'shader' || rec.shader === shader) return;
+          shader = rec.shader; // another file has other parameters
+          if (shaders.get(shader) && !typing()) renderSelection();
+          else askShader(shader);
+        }),
+      );
       watch(`${key}/status`, { set: false });
       watch(`${key}/tally`, { set: false });
       liveSection(key);
@@ -451,8 +491,8 @@ export function mount(container, ctx) {
   // `watchNode` hands over a status it already has at once, so this waits until everything a rebuild uses is there.
   let screensSig = '[]';
   const offDisplays = watchNode(ctx.kv, 'status', (value) => {
-    const list = isObj(value?.display) && Array.isArray(value.display.screens) ? value.display.screens.filter(isObj) : [];
-    const sig = JSON.stringify(list.map((s) => [s.name, s.x, s.y, s.width, s.height, s.primary]));
+    const list = monitorsOf(value);
+    const sig = JSON.stringify(list.map((s) => [s.id, s.name, s.x, s.y, s.width, s.height, s.primary]));
     if (sig === screensSig) return;
     screens = list;
     screensSig = sig;
@@ -467,6 +507,7 @@ export function mount(container, ctx) {
   // write the last debounced edit while the scope is still alive.
   return () => {
     disposed = true;
+    offFiles();
     offSelection();
     mediaChannels.stop();
     offDisplays();

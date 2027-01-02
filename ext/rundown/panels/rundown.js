@@ -21,9 +21,11 @@
  *    in place of the duration, and has ■; the header's ■ (a second click confirms) stops them all.
  *    A planned cue shows the time it fires by itself; the header counts down to the next one and holds them.
  *  - Groups (../groups.js): a group's subcues are set in under it, numbered 3.1, 3.2…, and folded away with its chevron
- *    (or ←/→; what is folded is this panel's own view). A cue dropped
+ *    (or ←/→; what is folded is this panel's own view); the icon beside it says how the group runs. A cue dropped
  *    on the middle of a group's row goes into it, picture, video and sound files from the computer are uploaded and become
- *    its subcues, and its + does both. A group that plays by itself has ‹ ⏸ › in its row and says how far it is.
+ *    its subcues, and its + does both. A group has ■ in its row, one that plays by itself ‹ › as well, dimmed
+ *    while there is nothing to stop or step. Its row fills as its subcues go: a group that plays by itself over all of them,
+ *    any other with the running one that has the longest to go.
  *    The list scrolls itself to keep the next cue in view. When the engine stops answering, the list
  *    stays visible and the transport is disabled.
  *
@@ -44,7 +46,7 @@ import { mediaThumb } from '@studio/media-thumb';
 import { DEFAULT_TRANSITION_SECONDS } from '@studio/rundown-format';
 import { formatLength, formatRunningTime, formatTimeOfDay } from '@studio/schema-form';
 import { onAirOf } from '../cues.js';
-import { groupOf, holdOf, isGroup, nextIndex, subcuesOf } from '../groups.js';
+import { groupOf, holdOf, isGroup, nextIndex, roundOf, subcuesOf } from '../groups.js';
 import { addressOfAction, clipLength, cueIncomplete, cueItemFor, cueSelection, detailOf, formatCountdown, formatWait, iconOf, mediaOfCue, nameOf, ownDuration, rundown, summaryOf, targetOf, targetsOfAction } from '../common.js';
 
 const SIZES = ['compact', 'normal', 'large']; // the heights of a row (common.js CSS)
@@ -182,7 +184,10 @@ export function mount(el, ctx) {
 
   const runOf = (id) => running.rawVal.find((r) => r.cue === id && r.list === activeId.val) ?? null;
   const runTick = setInterval(() => {
-    for (const r of running.val) if (r.list === activeId.val) runShown.get(r.cue)?.();
+    const ids = new Set(); // what runs, and the groups it is in
+    for (const r of running.val) if (r.list === activeId.val) ids.add(r.cue).add(items().find((c) => c.id === r.cue)?.parent);
+    for (const g of playing.val) if (g.list === activeId.val) ids.add(g.group);
+    for (const id of ids) runShown.get(id)?.();
   }, 250);
   ctx.addDisposer(() => clearInterval(runTick));
 
@@ -225,6 +230,7 @@ export function mount(el, ctx) {
     const next = active() ? nextIndex(active(), liveIndex) : -1; // the engine's own rule (groups.js)
     playheadCache = {
       key,
+      grouped: arr.some(isGroup), // the rows leave room for a group's chevron beside its icon
       pics: new Set(arr.filter(pictureOf).map((x) => x.parent ?? '')), // where a cue has a thumbnail: its group, or '' for the list
       liveIndex,
       liveId: liveIndex >= 0 ? arr[liveIndex]?.id ?? null : null,
@@ -417,7 +423,7 @@ export function mount(el, ctx) {
   };
 
   // ── groups ──
-  const GROUP_ICON = { step: 'list', playlist: 'loop', together: 'tiles' };
+  const GROUP_ICON = { step: 'list', playlist: 'playlist', together: 'tiles' };
   /** A new group; one that plays by itself goes round and round, one picture fading into the next, like a slideshow. */
   const newGroup = (mode) => ({ group: mode, ...(mode === 'playlist' ? { loop: true, transition: 'fade', transitionDuration: DEFAULT_TRANSITION_SECONDS } : {}), actions: [] });
   const groupMenu = (make) => Object.entries(GROUP_ICON).map(([mode, icon]) => ({ icon, label: t(`group.${mode}`), title: t(`group.${mode}.hint`), onClick: () => make(newGroup(mode)) }));
@@ -617,6 +623,28 @@ export function mount(el, ctx) {
     const url = mediaOfCue(c, R.cues.list());
     return ownDuration(c) || (['video', 'audio'].includes(mediaKindOfFile(url)) ? clipLength(c, knownDuration(url), R.cues.list()) : holdOf(groupIn(c)));
   };
+  /**
+   * How far a group is, like progressOf, or null when that cannot be told: one that plays by itself in its round of all its
+   * subcues, any other as far as the running subcue with the longest to go.
+   */
+  const groupProgressOf = (c) => {
+    if (c.group === 'playlist') {
+      const play = playOf(c);
+      const cue = play?.followDuration ? subcues(c).find((x) => x.id === play.cue) : null;
+      if (!cue) return null;
+      const { at, total, moving } = progressOf(cue, runOf(cue.id));
+      const round = roundOf(items(), c, { id: cue.id, secs: at, length: total }, lengthOf);
+      return round && { ...round, moving, loop: c.loop === true, rate: 1 };
+    }
+    const left = (p) => (p.total - p.at) / p.rate;
+    return subcues(c)
+      .filter((x) => runOf(x.id))
+      .map((x) => progressOf(x, runOf(x.id)))
+      .filter((p) => p.total && !p.loop)
+      .reduce((a, b) => (a && left(a) >= left(b) ? a : b), null);
+  };
+  /** The time gone and, unless it goes round and round, the time left. */
+  const timesOf = ({ at, total, loop }) => `${formatRunningTime(at)}${total && !loop ? ` / −${formatRunningTime(Math.ceil(total - at))}` : ''}`;
   let dragged = null; // the cue a drag inside the list moves
   const Row = (c) => {
     let row;
@@ -646,6 +674,7 @@ export function mount(el, ctx) {
         'rd-cue',
         group && 'group',
         c.parent && 'sub',
+        !c.parent && p.grouped && 'grouped',
         p.pics.has(c.parent ?? '') && 'pics',
         isHidden(c) && 'folded',
         !group && !(c.actions ?? []).length && 'note',
@@ -712,11 +741,10 @@ export function mount(el, ctx) {
     const runFlag = span({ class: 'rd-time', hidden: true });
     const fill = span({ class: 'rd-fill', 'aria-hidden': 'true', hidden: true });
     const stopBtn = ctx.ui.IconBtn({ class: 'rd-act stop', icon: 'stop', title: t('cue.stop'), onClick: (e) => (e.stopPropagation(), stop(c)) });
-    stopBtn.hidden = true;
+    stopBtn.hidden = !group; // a group keeps its buttons, dimmed while they have nothing to do
     // A group that plays by itself is driven from its own row, also while the show is somewhere else.
     const steer = (command, icon, title) => ctx.ui.IconBtn({ class: 'rd-act steer', icon, title: t(title), onClick: (e) => (e.stopPropagation(), ctx.commands.run(`rundown.${command}`, c.id)) });
     const steers = c.group === 'playlist' ? [steer('prev', 'chevronLeft', 'group.previous'), steer('next', 'chevronRight', 'group.next')] : [];
-    for (const b of steers) b.hidden = true;
     const addBtn = group && ctx.ui.IconBtn({ class: 'rd-act', icon: 'plus', title: t('group.add'), onClick: (e) => (e.stopPropagation(), openMenu(e.currentTarget, addItems(), { fromKeyboard: e.detail === 0 })) });
     let does = 'fire'; // what the button shows, and so does
     const mainBtn = ctx.ui.IconBtn({ class: 'rd-act fire', icon: 'play', title: t('cue.fire'), onClick: (e) => (e.stopPropagation(), main(c, does)) });
@@ -742,6 +770,15 @@ export function mount(el, ctx) {
         () => ctx.ui.iconEl(folded.val.has(c.id) ? 'chevronRight' : 'chevronDown', { size: 12 }),
       );
     let shown = null; // what the fill was drawn from
+    /** Fill the row as far as `p` (progressOf) says; nothing without a length. */
+    const drawFill = (p) => {
+      fill.hidden = !p?.total;
+      if (fill.hidden) return;
+      const ms = (s) => Math.round((s * 1000) / p.rate);
+      fill.style.animation = 'none'; // the same animation again starts over only after it was off
+      void fill.offsetWidth;
+      fill.style.animation = `rd-fill ${ms(p.total)}ms linear ${-ms(p.at)}ms ${p.loop ? 'infinite' : 1} both ${p.moving ? 'running' : 'paused'}`;
+    };
     /**
      * A running cue: its times in place of the duration, and the row filled as far as it is. The fill is one CSS
      * animation set off at the cue's position, drawn again only when that changes (a pause, a seek); the times tick.
@@ -760,38 +797,35 @@ export function mount(el, ctx) {
         rowLabel(row, numberOf(c));
         return;
       }
-      const { at: secs, total, moving, loop, rate } = progressOf(c, run);
-      const left = total && !loop ? ` / −${formatRunningTime(Math.ceil(total - secs))}` : '';
-      runFlag.textContent = `${formatRunningTime(secs)}${left}`;
-      const drawn = JSON.stringify([run, total, playOf(groupIn(c))]);
+      const p = progressOf(c, run);
+      runFlag.textContent = timesOf(p);
+      const drawn = JSON.stringify([run, p.total, playOf(groupIn(c))]);
       if (shown === drawn) return;
       shown = drawn;
       const file = run.clock?.file;
       if (file && knownDuration(file) === undefined) probeDuration(file).then(() => row?.isConnected && showRun());
-      fill.hidden = !total;
-      if (total) {
-        const ms = (s) => Math.round((s * 1000) / rate);
-        fill.style.animation = 'none'; // the same animation again starts over only after it was off
-        void fill.offsetWidth;
-        fill.style.animation = `rd-fill ${ms(total)}ms linear ${-ms(secs)}ms ${loop ? 'infinite' : 1} both ${moving ? 'running' : 'paused'}`;
-      }
+      drawFill(p);
       row.title = tooltip();
       rowLabel(row, numberOf(c));
     }
-    /** A group: how far it is ("3/12") while it plays, else how many cues it has and how long they take. */
+    /** A group: how far it is ("3/12 · 0:41") while it plays, else how long its cues take. */
     function showGroup() {
       if (!row) return;
       const play = playOf(c);
       const subs = subcues(c);
-      const on = isRunning(c);
-      durFlag.hidden = !!play;
-      runFlag.hidden = !play;
-      stopBtn.hidden = !on;
+      const p = groupProgressOf(c);
+      durFlag.hidden = !!(play || p);
+      runFlag.hidden = !durFlag.hidden;
+      stopBtn.disabled = !isRunning(c);
       loopFlag.hidden = c.group !== 'playlist' || c.loop !== true;
-      for (const b of steers) b.hidden = !play;
-      if (play) runFlag.textContent = `${subs.findIndex((x) => x.id === play.cue) + 1}/${subs.length}`;
+      for (const b of steers) b.disabled = !play;
+      runFlag.textContent = [play && `${subs.findIndex((x) => x.id === play.cue) + 1}/${subs.length}`, p && timesOf(p)].filter(Boolean).join(' · ');
       const secs = c.group === 'playlist' ? subs.filter((x) => x.enabled !== false).reduce((sum, x) => sum + lengthOf(x), 0) : 0;
-      durFlag.textContent = [t('group.count', { n: subs.length }), formatLength(secs)].filter(Boolean).join(' · ');
+      durFlag.textContent = formatLength(secs);
+      const drawn = JSON.stringify([play, p?.total, subs.map((x) => runOf(x.id)), durFlag.textContent]);
+      if (shown === drawn) return;
+      shown = drawn;
+      drawFill(p);
       rowLabel(row, numberOf(c));
     }
     /** The cue's own duration, else its media file's length (probed once per file, then the row redraws). */
@@ -800,7 +834,7 @@ export function mount(el, ctx) {
       const own = ownDuration(c);
       const url = own ? null : mediaOfCue(c, R.cues.list());
       const known = url ? knownDuration(url) : undefined;
-      if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && showDuration());
+      if (url && known === undefined) probeDuration(url).then(() => row?.isConnected && (showDuration(), runShown.get(c.parent)?.()));
       const secs = own || clipLength(c, known, R.cues.list()) || (isPlayed(c) && !noLength() ? holdOf(groupIn(c)) : 0);
       // A cue whose file is gone says so before it is fired, not when nothing comes on air.
       const gone = !!url && known !== undefined && mediaMissing(url);
@@ -888,7 +922,7 @@ export function mount(el, ctx) {
       fill,
       countdownBar(c),
       span({ class: 'rd-n' }, numberOf(c)),
-      group ? foldBtn() : span({ class: 'rd-ico' }, pictureOf(c) ? mediaThumb(media, { size: 12 }) : ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
+      group ? div({ class: 'rd-lead' }, foldBtn(), span({ class: 'rd-ico', role: 'img', title: t(`group.${c.group}`), 'aria-label': t(`group.${c.group}`) }, ctx.ui.iconEl(GROUP_ICON[c.group], { size: 12 }))) : span({ class: 'rd-ico' }, pictureOf(c) ? mediaThumb(media, { size: 12 }) : ctx.ui.iconEl(iconOf(c, R.cues.list()), { size: 12 })),
       // One line: its name, where it goes, its length. What the content is, the icon says; the tooltip says it all.
       div({ class: 'rd-main' }, div({ class: 'rd-t' }, cueName(c)), target ? span({ class: 'rd-to' }, target) : null, durFlag, runFlag),
       div(

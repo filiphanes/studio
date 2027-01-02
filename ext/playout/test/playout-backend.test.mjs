@@ -715,6 +715,28 @@ test('backend: a restart prunes an output .on/.status whose record is gone', asy
   }
 });
 
+test('backend: a screen output that counts its monitor gets the id of it, once the engine lists one', async () => {
+  const b = await startBackend({
+    'channel/playout/main': CHANNEL,
+    'playout/main/output/wall': { name: 'Wall', kind: 'screen', display: 1 },
+    'playout/input/desk': { name: 'Desk', kind: 'screen' },
+  });
+  try {
+    const screens = (...names) => ({ elements: {}, display: { available: true, placement: 'native', screens: names.map((name, index) => ({ index, id: `${name}#${name}-id`, name })) } });
+    b.kv.store('gst/main/status', screens('Desk'));
+    await until(() => b.kv.stored.get('playout/input/desk')?.display === 'Desk#Desk-id', { what: 'the input on its monitor' });
+    assert.equal(b.kv.stored.get('playout/main/output/wall').display, 1, 'the second monitor is not there yet');
+    b.kv.store('gst/main/status', screens('Desk', 'Wall'));
+    await until(() => b.kv.stored.get('playout/main/output/wall')?.display === 'Wall#Wall-id', { what: 'the output on its monitor' });
+    b.kv.store('gst/main/status', screens('New', 'Desk', 'Wall'));
+    const made = await b.served.get('playout/@create')({ type: 'output', channel: 'main', kind: 'screen' });
+    assert.equal(made.record.display, 'New#New-id', 'a new one starts on the first monitor');
+    assert.equal(b.kv.stored.get('playout/main/output/wall').display, 'Wall#Wall-id');
+  } finally {
+    b.stop();
+  }
+});
+
 test('backend: playout/@create and @remove make channels, inputs and outputs, and an output removal drops on and status', async () => {
   const b = await startBackend({
     'channel/playout/main': CHANNEL,

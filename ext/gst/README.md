@@ -117,7 +117,7 @@ too).
   `settled` (false when the wait ran out, with the last status of the write so far, or null). Other
   requests are not held up meanwhile. Each unit status names the spec revision it describes (`revision`), and a write of the
   same spec again gets a status with its revision too.
-- **Below a spec** a client may write `/transport` and `/volume` (producers) and the runtime records
+- **Below a spec** a client may write `/transport`, `/volume` and `/uniforms` (producers) and the runtime records
   `gst/channel/<c>/layer/<n>` and `gst/channel/<c>/master`; see [Layer runtime and tweens](#layer-runtime-and-tweens).
   Nothing else below a unit can be written.
 
@@ -192,6 +192,12 @@ A camera shown in the room it films must not lag, so its picture never waits for
   a layer while the channel is on air) announces its latency, and the engine's bus watch has the pipeline calculate it again.
   Without that the audio mixers wait as long as they did for an empty channel, get every buffer too late and drop it: the
   picture shows, the sound is silent.
+- **The sound mixers wait 5 ms longer than that.** A buffer is never there at the very moment it is due: the thread that
+  brings it wakes up a little later. Without the 5 ms the mix had holes of up to 5 ms, several times a second, with any
+  source whose buffers do not fit the mixer's blocks (AAC, MP3). The blocks are 5 ms instead of GStreamer's 10, so the sound
+  is no later for it. A machine that stalls for longer than that still makes a hole.
+- **Threads wake up in time.** macOS lets a waiting thread sleep up to 5 ms too long to save power; the engine's threads ask
+  for 1 ms (`engine_context.rs`), which helps pictures too.
 - **Outputs keep lip-sync by timestamps.** A sink that follows the clock holds each picture until the sound beside
   it, or a card's own buffer, is due. A Consumer's video queue holds a second for that; a sink that does not wait
   leaves it empty.
@@ -343,6 +349,15 @@ a branch a Channel hot-plugs gets the current record when it appears. RTSP mount
   direct value removes the property's binding first, so an older tween stops; a property that is not
   controllable gets its final value.
 
+## Shaders
+
+A Producer whose pipeline has a `glshader name=shader` takes the uniforms of that shader from `gst/producer/<id>/uniforms`,
+`{ name: number }` (each a GLSL `float`). A new value shows in the next frame and builds nothing anew, so a slider can drive it.
+The key is the whole set: a uniform that it no longer names is 0. The engine adds the time: `isf_time` (seconds since the
+shader's first frame), `isf_delta`, `isf_frame`, and `isf_date_0` to `isf_date_3` (year, month, day, seconds of the day).
+`glshader`'s own `time` is the running time of the engine. A 32-bit float cannot tell its frames apart after some hours, so
+motion made from it begins to stutter. Playout's [shader inputs](../playout/README.md#shaders) are made this way.
+
 ## Transport following
 
 `gst/producer/<id>/transport` has the shape and meaning of `public/media-channel.js` (`{ paused, position,
@@ -379,15 +394,26 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   `transport drift; seeking again` and re-seeks. It is off by default, so a position query that lands late
   never makes a playing show jump backwards; the ticks still report the status position. A loop compares the
   phase across its boundary (the `mediaSync` rule) when the check is on.
+- **A loop has no gap.** A playing loop of half a second or more is a chain of rounds: segment seeks without a flush, each
+  sent when the demuxer says that it has read the one before to its end (`SEGMENT_DONE`), while that still plays. The
+  running time goes on across them, so picture and sound follow without a pause and every round begins when `mediaElapsed`
+  wraps. If sound and picture of a file differ in length, the longer one sets the round and the other waits for it.
+  - It works with MP4, MOV, MKV, WebM, AVI, WAV, AIFF, MP3 and FLAC. **MPEG-TS, FLV and Ogg loop with a pause of about
+    0.1 s**: their demuxers do not end a round where they are told to. So does a clip that this machine has not copied yet
+    and reads over HTTP, and one whose rounds turn out not to fit (the log says "loops with a pause").
+  - The next round is committed when the one before has been read, up to some seconds ahead. A new `start`, `end` or `loop`
+    that comes without a seek holds from the round after that.
+  - An in point far behind a key frame has to be decoded from there at every wrap, which a slow machine may not manage in
+    time. Cut such a clip, or encode it with short GOPs.
 - **Limit.** A seek target at or past the limit without `loop` lands 1 ms before the limit (the last frame)
-  and pauses there. At end of stream, `loop` seeks to the wrapped target (`start` plus the overshoot), and the status shows
-  no `eos`. Without `loop`, the Producer goes to PAUSED on its last frame and its status says `eos`. A Producer held at its
+  and pauses there. At end of stream, a `loop` that does not play in rounds seeks to the wrapped target (`start` plus the
+  overshoot), and the status shows no `eos`. Without `loop`, the Producer goes to PAUSED on its last frame and its status says `eos`. A Producer held at its
   limit seeks again once the record no longer puts it there (a loop or a later out point written since).
 - **What readers see of the end.** Never an end of stream: the flush of the next seek does not cross the inter link, so a
   reader that got one would stand still for good. The picture's readers get the event `studio-clip-end` behind the last
   frame (`CLIP_END`), and more frames may follow. A Channel keeps that frame on the layer until the clip loops, is rewound or
-  gives way to another, and does not wait for it (`hold_the_last_frame` in `channel.rs`). A loop pauses on it for a moment:
-  the seek aims 100 ms ahead.
+  gives way to another, and does not wait for it (`hold_the_last_frame` in `channel.rs`). Between the rounds
+  of a loop there is no such end.
 - **Deleting the key** forgets the transport and leaves the Producer as it is: no seek, no change of state,
   and later statuses carry no `position`. The key is `persist:false` (the manifest); the engine stores the
   record only in memory (`Engine::transports`, one `Follow` per Producer).
@@ -398,7 +424,8 @@ engine's own "at the limit" is `mediaEnded` without its `file` check (a transpor
   or a changed duration. A clip playing at speed 1 is written twice a second; a paused one is written once.
   A Producer with no transport key never gets a `position`.
 
-The tests in `src/transport/` also cover the seek plan, the loop wrap and the held limit
+The tests in `src/tests/domain.rs` loop clips and measure every stream across the wraps (`goes_on_without_a_gap`); those in
+`src/tests/transport.rs` also cover the seek plan, the loop wrap and the held limit
 (`a_plan_aims_ahead_wraps_a_loop_and_stops_short_of_the_limit`, `a_loop_compares_the_phase_across_its_boundary`,
 `a_held_transport_pauses_a_playing_graph_only`).
 
@@ -440,14 +467,19 @@ autoaudiosink` on `in_a`), and links the channel to it like any other consumer. 
 window the sink draws into (`src/screen.rs`), so the picture lands on the chosen monitor.
 
 ```json
-{ "type": "screen", "mode": "fullscreen", "display": 0, "title": "Program" }
+{ "type": "screen", "mode": "fullscreen", "display": "EPSON PJ#9D1C5A3E-4B7F-4E0A-8C2D-6F1B7A90C4E2", "title": "Program" }
 ```
 
 - **Fields.** `mode` is `fullscreen` (the default: a borderless window covering the whole monitor, above the
   menu bar and on every Space) or `window` (a titled `width`×`height` window, default 1280×720, centred on the
-  monitor); `display` indexes `gst/status#display.screens`; `title` names the window. A size from 16 to 7680 and
+  monitor); `display` is the `id` of a monitor in `gst/status#display.screens`, or its index there (the default is
+  0); `title` names the window. A size from 16 to 7680 and
   a title of up to 200 characters are accepted; anything else is a spec error. `stream` is `video` or
   `audio_video` (a screen without video is a spec error).
+- **A picture never goes to another monitor than the chosen one.** A monitor that is not connected is an error, which
+  is retried like any other. macOS moves the windows of an unplugged monitor to one that is left, so at every change of
+  the monitors the engine takes down each window whose monitor went or moved, and builds its Consumer again. The `id`
+  is `<name>#<display UUID>`; only the part after the `#` is compared, the name is for an operator who looks for it.
 - **Only macOS places the window.** On Linux and Windows the sink opens its own (`gst/status#display.placement` is
   `sink`), the list of monitors is empty, and `display` and `mode` are not applied yet.
 - **The window (macOS).** AppKit windows and the `glimagesink` Cocoa view live on the main thread, so `main`
@@ -460,9 +492,9 @@ window the sink draws into (`src/screen.rs`), so the picture lands on the chosen
 - **Clock.** Without audio the sink is not clock-synced: it shows each frame as the channel mixes it, and its
   queue holds two frames, so a slow display drops pictures instead of falling behind. With audio both sinks are
   synced for lip-sync ([Delay](#delay)).
-- **Status.** `gst/status#display` is `{ available, placement, screens: [{ index, name, x, y, width, height,
+- **Status.** `gst/status#display` is `{ available, placement, screens: [{ index, id?, name, x, y, width, height,
   scale, primary, captureIndex? }] }`, the monitors in points, top-left origin, ordered left to right then top to
-  bottom, read again every 5 s (a monitor plugged in shows up). On macOS `captureIndex` is the monitor's NSScreen
+  bottom, read again when macOS tells of a change, and every 5 s. On macOS `captureIndex` is the monitor's NSScreen
   index, which `avfvideosrc`'s screen capture takes as its `device-index`. Without a window server `available` is
   false, a screen Consumer fails with "no window server", and playout reports the output `unavailable` with code
   `window-server` instead of writing it.

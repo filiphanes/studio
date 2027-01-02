@@ -427,9 +427,10 @@ export class LayoutEngine {
 
   /**
    * Bring a panel to the front: activate its tab if it is in the layout, else add it to the
-   * focused pane. `state` is merged into the tab's state (the panel is remounted to pick it up).
+   * focused pane (`first`: the layout's first pane). `state` is merged into the tab's state (the panel is
+   * remounted to pick it up). Returns whether the panel is shown (false when locked and not in the layout).
    */
-  reveal(panelId, { state } = {}) {
+  reveal(panelId, { state, first = false } = {}) {
     let found = null;
     this.#walk(this.tree, (n) => {
       const tab = !found && n.type === 'pane' && n.tabs.find((t) => t.panel === panelId);
@@ -444,11 +445,13 @@ export class LayoutEngine {
       const el = this.root.querySelector(`.pane[data-pane="${CSS.escape(found.pane.id)}"]`);
       el?.classList.add('flash');
       setTimeout(() => el?.classList.remove('flash'), 700);
-      return;
+      return true;
     }
-    let target = this.focusPane && this.#find(this.focusPane)?.node;
+    let target = !first && this.focusPane && this.#find(this.focusPane)?.node;
     if (!target || target.type !== 'pane') this.#walk(this.tree, (n) => !target && n.type === 'pane' && (target = n));
+    if (!target || this.locked) return false;
     this.addTab(target.id, panelId, state);
+    return true;
   }
 
   toggleSolo(paneId) {

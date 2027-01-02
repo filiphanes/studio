@@ -86,5 +86,22 @@
   "library.rows": "Show as rows",
   "library.cards": "Show as cards",
   "commands.searchLibrary": "Search the library",
-  "commands.searchLibrary.description": "Move the cursor to the search of the Library panel"
+  "commands.searchLibrary.description": "Move the cursor to the search of the Library panel",
+  "settings.title": "Settings",
+  "settings.station": "This station",
+  "settings.language": "Language",
+  "settings.view": "View",
+  "settings.dock": "Docking",
+  "settings.tile": "Tiling",
+  "settings.hub": "Hub",
+  "settings.dev": "Dev mode",
+  "settings.network": "Listening addresses and ports",
+  "settings.http": "Web",
+  "settings.zenoh": "Zenoh TCP port",
+  "settings.websocket": "Zenoh WebSocket port",
+  "settings.rest": "Zenoh REST port",
+  "settings.namespace": "Session namespace",
+  "settings.off": "Off",
+  "settings.on": "On",
+  "settings.noHub": "Hub not reachable yet."
 }

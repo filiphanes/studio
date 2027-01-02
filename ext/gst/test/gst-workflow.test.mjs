@@ -255,6 +255,23 @@ test('gst: a screen consumer opens a glimagesink window on a monitor, windowed o
     assert.equal(full.length, 1, `the windowed one is closed, and GStreamer opened none of its own: ${JSON.stringify(full)}`);
   }
 
+  // By the id of the monitor the same; an id of none that is connected opens no window anywhere.
+  const { id } = display.screens?.[0] ?? {};
+  if (process.platform === 'darwin') assert.match(id ?? '', /#[0-9A-F]{8}-[0-9A-F-]{27}$/, 'macOS names its monitors');
+  if (id) {
+    await bus.kv.put(KEY, spec({ mode: 'window', width: 640, height: 360, display: 'Projector#00000000-0000-0000-0000-000000000000' }));
+    const gone = await until(async () => {
+      const rec = await bus.kv.fetch(`${KEY}/status`);
+      return rec?.state === 'error' ? rec : null;
+    }, { timeout: LIMIT.playing, what: 'the missing monitor reported' }).catch(fail);
+    assert.match(JSON.stringify(gone.error), /the monitor .*Projector.* is not connected/);
+    await wait(500);
+    const none = engineWindows(engine.pid);
+    if (none) assert.deepEqual(none, [], `the picture is on no other monitor: ${JSON.stringify(none)}`);
+    await bus.kv.put(KEY, spec({ mode: 'window', width: 640, height: 360, display: `Renamed#${id.split('#').pop()}` }));
+    await until(async () => (await bus.kv.fetch(`${KEY}/status`))?.state === 'playing', { timeout: LIMIT.playing, what: 'the monitor found by its id' }).catch(fail);
+  }
+
   // Removing the consumer closes its window; the engine keeps running.
   await bus.kv.delete(KEY);
   await until(async () => !(await bus.kv.fetch(`${KEY}/status`)), { timeout: LIMIT.playing, what: 'the consumer status removed' }).catch(fail);

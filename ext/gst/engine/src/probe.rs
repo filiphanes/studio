@@ -226,8 +226,8 @@ pub fn engine_status(
 }
 
 /// `gst/status#display`: whether a screen output can open a window (`available`), whether the engine places it
-/// on the chosen monitor or the sink opens its own (`placement`: `native` or `sink`), and the monitors in the
-/// order a screen output's `display` counts them.
+/// on the chosen monitor or the sink opens its own (`placement`: `native` or `sink`), and the monitors, left to right,
+/// each with the `id` a screen output's `display` names.
 pub fn display_status() -> serde_json::Value {
     json!({
         "available": crate::screen::available(),
@@ -236,7 +236,7 @@ pub fn display_status() -> serde_json::Value {
     })
 }
 
-/// How often the monitors are read again (a monitor plugged in or out shows up within this).
+/// How often the monitors are read again where the system does not tell of a change (`screen::changes`).
 const DISPLAY_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Writes `gst/status` now, whenever the hub clock's best sample changes and whenever the display changes.
@@ -250,6 +250,7 @@ pub async fn run(
             .await
             .unwrap_or(serde_json::Value::Null)
     };
+    let mut changes = crate::screen::changes();
     let mut display = read_display().await;
     let mut written: Option<serde_json::Value> = None;
     let mut poll = tokio::time::interval(DISPLAY_POLL);
@@ -269,6 +270,7 @@ pub async fn run(
                     return;
                 }
             }
+            Ok(()) = changes.changed() => display = read_display().await,
             _ = poll.tick() => display = read_display().await,
         }
     }

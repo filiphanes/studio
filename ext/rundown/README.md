@@ -126,6 +126,9 @@ A cue with `group` holds other cues, its subcues: each an ordinary cue whose `pa
 ▶ on a subcue fires it, whatever the mode. A group that plays by itself goes on from there, and the playhead stays where the show is
 when the group was playing already.
 
+A group's row keeps its buttons, dimmed while it does not run, and fills as its cues go: a group that plays by itself over the lengths
+of all its cues that are on (not while one of them is unknown), any other with the running cue that has the longest to go.
+
 **Pictures from the computer:** drop picture, video or sound files on a group (the middle of its row), between two cues, or use its
 **+**. They are uploaded to the media store and become cues in the order of their names, on the channel the group's others go to. A
 file already there (name and size) is used again; another one of that name gets a new name. What a browser cannot show (HEIC photos) is

@@ -9,5 +9,13 @@
       "description": "Vlastné nástroje shellu ako panely: hodiny a časovač vysielania, monitor zbernice, strom celého stavu, stav systému, rozšírenia, webové stránky a príkazy."
     }
   },
+  "contributes": {
+    "shell.inspector": {
+      "settings": {
+        "kinds": ["shell.settings"],
+        "module": "inspect-settings.js"
+      }
+    }
+  },
   "author": "Studio"
 }

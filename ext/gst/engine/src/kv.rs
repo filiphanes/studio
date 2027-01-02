@@ -501,7 +501,7 @@ pub fn settable(key: &str) -> Result<(), Refusal> {
     }
     match chunks[..] {
         ["gst", "producer" | "channel" | "consumer" | "capture" | "sampler", _]
-        | ["gst", "producer", _, "transport" | "volume"]
+        | ["gst", "producer", _, "transport" | "volume" | "uniforms"]
         | ["gst", "channel", _, "master"]
         | ["gst", "channel", _, "layer", _] => Ok(()),
         ["gst", "status" | "devices"] | ["gst", "producer" | "channel" | "consumer" | "capture" | "sampler", _, "status"] => {

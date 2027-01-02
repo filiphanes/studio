@@ -7,7 +7,7 @@
  *   Consumer  `gst/consumer/out=<c>=<o>`                                 an output
  *   Sampler   `gst/sampler/px=<ext>=<entry>=<id>`                       colors another extension asked for (samplers.js)
  *
- * Below a spec: `/transport` and `/volume` (producers), `/layer/<n>` and `/master` (channels, the typed mixer
+ * Below a spec: `/transport`, `/volume` and `/uniforms` (producers), `/layer/<n>` and `/master` (channels, the typed mixer
  * runtime). The engine writes `gst/*\/status`; derive never touches it.
  *
  * The read-only statuses `playout/input/<i>/status` and `playout/<c>/output/<o>/status` are derived keys too: a
@@ -32,6 +32,7 @@ import {
   DECKLINK_DEFAULT_OUTPUT_MODE,
   GraphError,
   inputProducer,
+  inputUniforms,
   layerProducer,
   OWNER,
   sideSource,
@@ -83,7 +84,7 @@ function primitiveKey(key) {
 }
 
 /** The keys below a primitive derive may write (never `/status`, the engine's). */
-const isDerivedRest = (rest) => rest === '' || rest === 'transport' || rest === 'volume' || rest === 'master' || rest.startsWith('layer/');
+const isDerivedRest = (rest) => ['', 'transport', 'volume', 'uniforms', 'master'].includes(rest) || rest.startsWith('layer/');
 
 /**
  * A key derive writes and may delete. WHEP consumers (`wr=…`) are owned by the backend's session table, and
@@ -136,7 +137,7 @@ function readState(snapshot) {
  * `runtimes` (a Map the caller keeps between calls) holds the layer runtime records, over half of the work: one is used
  * again while the layer's entries and its mixer are the same objects. The owner replaces both and never changes them.
  */
-export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, samplers = [], now = Date.now, runtimes = null } = {}) {
+export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs, mediaAudio, shaders = new Map(), samplers = [], now = Date.now, runtimes = null } = {}) {
   const st = readState(snapshot);
   const at = now();
   const status = snapshot.get('gst/status')?.value ?? null;
@@ -242,7 +243,11 @@ export function desiredKeys(snapshot, { httpUrl, platform, mixers, activeInputs,
     const file = isObj(live) ? live.file : undefined;
     const hasAudio = mediaAudio ? (typeof file === 'string' && mediaAudio.get(file) === true) : true;
     const refused = problems.length;
-    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, live, hasAudio, platform }));
+    const shader = isObj(record) && record.kind === 'shader' ? shaders.get(record.shader) : undefined;
+    const graphs = build(where, () => inputProducer(id, record, status, devices, { httpUrl, live, hasAudio, platform, shader }));
+    // Ahead of the graph, so that its first frame already has them.
+    const uniforms = graphs.length ? inputUniforms(id, record, shader) : null;
+    if (uniforms) put(uniforms.key, uniforms.value);
     for (const g of graphs) put(g.key, g.value);
     const t = inputTransport(record, live, at);
     if (t) {
@@ -427,7 +432,7 @@ function attempt(op, key, run, done) {
 }
 
 /**
- * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio, samplers })`
+ * The derive step over an injected kv (see the header). `sync(snapshot, { mixers, activeInputs, mediaAudio, shaders, samplers })`
  * writes what changed and deletes what it wrote before and no longer wants, and returns the `events` the changed
  * statuses make (`statusEvent`); `forget(keys)` makes the next sync write them again.
  */

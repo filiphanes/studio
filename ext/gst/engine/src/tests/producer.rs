@@ -568,3 +568,52 @@ fn an_av_file_links_both_pads_and_tears_down_without_a_thread_panic() {
     producer.set_state(gst::State::Null).unwrap();
     producer.teardown();
 }
+
+/// A shader takes its values from the producer's uniforms while it runs, and the time from its own first frame.
+#[test]
+fn a_shader_follows_its_uniforms_and_its_own_time() {
+    gst::init().unwrap();
+    if !crate::engine_context::init() {
+        eprintln!("SKIPPED: no GL context here");
+        return;
+    }
+    let id = format!("in=shader-{}", std::process::id());
+    let producer = Producer::spawn(&spec(serde_json::json!({
+        "id": id,
+        "pipeline": "gltestsrc is-live=true pattern=black ! video/x-raw(memory:GLMemory),format=RGBA,width=32,height=32,framerate=25/1 \
+            ! glshader name=shader fragment=\"#version 100\nprecision highp float;\nuniform float level, isf_time, isf_frame;\nvoid main() { gl_FragColor = vec4(level, isf_time / 10.0, isf_frame / 255.0, 1.0); }\" \
+            ! gldownload",
+        "has_video": true,
+        "has_audio": false
+    })))
+    .unwrap();
+    producer.set_uniforms([("level".to_string(), 0.2)].into());
+    let reader = gst::parse::launch(&format!(
+        "intersrc producer-name=prod={id}=v ! videoconvert ! video/x-raw,format=RGBA ! appsink name=sink sync=false"
+    ))
+    .unwrap()
+    .downcast::<gst::Pipeline>()
+    .unwrap();
+    crate::engine_context::configure_pipeline(&reader);
+    let sink = reader.by_name("sink").unwrap().downcast::<gstreamer_app::AppSink>().unwrap();
+    reader.set_state(gst::State::Playing).unwrap();
+    start(&producer);
+    let pixel = || {
+        let sample = sink.try_pull_sample(gst::ClockTime::from_seconds(5)).expect("a frame");
+        let data = sample.buffer().unwrap().map_readable().unwrap();
+        [data[0], data[1], data[2]]
+    };
+    let near = |value: u8, want: f32| (f32::from(value) - want * 255.0).abs() < 3.0;
+    let first = pixel();
+    assert!(near(first[0], 0.2), "the first frame has the values set before: {first:?}");
+    assert!(first[1] < 20, "the time starts with the shader, not with the engine: {first:?}");
+    producer.set_uniforms([("level".to_string(), 0.8)].into());
+    let mut last = first;
+    for _ in 0..25 {
+        last = pixel();
+    }
+    assert!(near(last[0], 0.8), "{last:?}");
+    let (seconds, frames) = (f32::from(last[1]) / 25.5, f32::from(last[2]));
+    assert!(frames > 20.0 && (seconds - frames / 25.0).abs() < 0.1, "after {frames} frames it says {seconds} s");
+    reader.set_state(gst::State::Null).unwrap();
+}

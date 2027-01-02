@@ -139,6 +139,25 @@ fn a_plan_aims_ahead_wraps_a_loop_and_stops_short_of_the_limit() {
 }
 
 #[test]
+fn a_playing_loop_with_a_known_end_has_rounds() {
+    let live = json!({ "loop": true, "start": 1, "end": 4, "speed": 2, "startedAt": 1 });
+    let round = Round::of(&live, 10.0).unwrap();
+    assert_eq!(round, Round { start: 1.0, stop: 4.0, rate: 2.0 });
+    assert_eq!(round.seconds(), 1.5);
+    assert!(round.same(&Round { stop: 4.0004, ..round }) && !round.same(&Round { stop: 4.1, ..round }));
+    for (why, change) in [
+        ("no loop", json!({ "loop": false })),
+        ("paused", json!({ "paused": true })),
+        ("the held end of a media input", json!({ "start": 3.96 })),
+    ] {
+        let mut other = live.clone();
+        other.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        assert_eq!(Round::of(&other, 10.0), None, "{why}");
+    }
+    assert_eq!(Round::of(&json!({ "loop": true }), 0.0), None, "no known end");
+}
+
+#[test]
 fn a_held_transport_pauses_a_playing_graph_only() {
     assert_eq!(effective(gst::State::Playing, true), gst::State::Paused);
     assert_eq!(effective(gst::State::Playing, false), gst::State::Playing);

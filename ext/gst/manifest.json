@@ -310,6 +310,9 @@
                     "type": "integer",
                     "minimum": 0
                   },
+                  "id": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -604,8 +607,13 @@
           ]
         },
         "display": {
-          "type": "integer",
-          "minimum": 0
+          "type": [
+            "integer",
+            "string"
+          ],
+          "minimum": 0,
+          "minLength": 1,
+          "maxLength": 300
         },
         "width": {
           "type": "integer",
@@ -866,6 +874,15 @@
       "minimum": 0,
       "maximum": 10,
       "persist": false
+    },
+    "gst/*/producer/*/uniforms": {
+      "type": "object",
+      "titleKey": "schemas.producer.uniforms",
+      "descriptionKey": "schemas.producer.uniforms.description",
+      "persist": false,
+      "additionalProperties": {
+        "type": "number"
+      }
     },
     "gst/*/channel/*/layer/*": {
       "type": "object",

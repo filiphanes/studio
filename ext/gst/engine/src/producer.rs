@@ -31,6 +31,9 @@
 //! that got it would have ended for good, because the flush of a seek does not cross the link. Readers of the picture
 //! get `CLIP_END` instead, behind the last frame, and more frames may follow it.
 //!
+//! **Shaders.** A `glshader` named `shader` in the pipeline takes its uniforms from `gst/producer/<id>/uniforms` while it runs,
+//! and the time, counted from its first frame, from the harness ([`drive_shader`]).
+//!
 //! Dynamic pads are the classic leak: `uridecodebin3` announces pads before their caps, so a `notify::caps`
 //! handler links them when they become known. The handler is disconnected the moment the pad is linked; it
 //! must not stay on a streaming pad for the life of the stream.
@@ -46,7 +49,7 @@ use gstreamer as gst;
 use gstreamer_base as gst_base;
 use serde::Deserialize;
 
-use crate::engine_context;
+use crate::{engine_context, transport};
 
 /// The video format list the tails accept: what the channel mixer's `sink_%u` pads take from system memory
 /// so a Channel can glupload any of them without a CPU `videoconvert` in front.
@@ -123,6 +126,10 @@ impl ProducerSpec {
     }
 }
 
+/// The demuxers whose segments end where the seek said, measured over several rounds. MPEG-TS and FLV are off by tenths of a
+/// second, Ogg by some milliseconds a round. A file without one (MP3, FLAC) is exact.
+const EXACT_DEMUXERS: [&str; 5] = ["qtdemux", "matroskademux", "avidemux", "wavparse", "aiffparse"];
+
 /// A built Producer: its pipeline, the user bin and the pads it linked.
 pub struct Producer {
     spec: ProducerSpec,
@@ -132,9 +139,17 @@ pub struct Producer {
     #[cfg_attr(not(test), allow(dead_code))]
     targets: Arc<Targets>,
     delivered: Arc<Mutex<Delivered>>,
+    /// The sinks of the streams that come from the source.
+    sinks: Vec<gst::Element>,
+    /// Live black or silence for a stream the source does not have: its source, and its sink.
+    fillers: Vec<(gst::Element, gst::Element)>,
     /// Every element of the producer by name: the user bin's elements and the tails, for prop groups.
     elements: BTreeMap<String, gst::Element>,
+    uniforms: Arc<Mutex<Uniforms>>,
 }
+
+/// The uniforms of a Producer's shader by name.
+pub type Uniforms = BTreeMap<String, f32>;
 
 impl Producer {
     /// Parses and builds `spec` at NULL. The caller attaches its bus watch and then calls `start`; a parse
@@ -199,11 +214,16 @@ impl Producer {
         let video_fallback = spec.has_video == Some(false);
         let audio_fallback = spec.has_audio == Some(false);
         // Fallbacks are attached first: a source with no such pad still leaves a complete producer.
+        let (mut sinks, mut fillers) = (Vec::new(), Vec::new());
         if video_fallback {
-            attach_black(&pipeline, &targets.video.sink)?;
+            fillers.push((attach_black(&pipeline, &targets.video.sink)?, video.sink.clone()));
+        } else {
+            sinks.push(video.sink.clone());
         }
         if audio_fallback {
-            attach_silence(&pipeline, &targets.audio.sink)?;
+            fillers.push((attach_silence(&pipeline, &targets.audio.sink)?, audio.sink.clone()));
+        } else {
+            sinks.push(audio.sink.clone());
         }
         let awaited: Vec<&gst::Pad> = [(&video.entry, video_fallback), (&audio.entry, audio_fallback)]
             .into_iter()
@@ -218,6 +238,10 @@ impl Producer {
         }
         let mut elements = BTreeMap::new();
         collect_named(&user, &mut elements);
+        let uniforms = Arc::new(Mutex::new(Uniforms::new()));
+        if let Some(shader) = elements.get("shader").filter(|shader| shader.factory().is_some_and(|factory| factory.name() == "glshader")) {
+            drive_shader(shader, uniforms.clone())?;
+        }
         for name in ["vout", "aout"] {
             if let Some(element) = pipeline.by_name(name) {
                 elements.insert(name.to_string(), element);
@@ -230,7 +254,10 @@ impl Producer {
             user,
             targets,
             delivered,
+            sinks,
+            fillers,
             elements,
+            uniforms,
         };
         Ok(producer)
     }
@@ -278,12 +305,60 @@ impl Producer {
     }
 
     pub fn position(&self) -> Option<f64> {
-        // The pipeline's position is the running one (a live filler does not give it a duration, but it does
-        // not stop the clock). The user bin is the fallback for a source that only reports position locally.
-        self.pipeline
-            .query_position::<gst::ClockTime>()
+        // Of what plays, not of a filler, which goes on past the end of a loop. The user bin is the fallback for a source that
+        // only reports position locally.
+        self.sinks
+            .iter()
+            .filter_map(|sink| sink.query_position::<gst::ClockTime>())
+            .max()
+            .or_else(|| self.pipeline.query_position::<gst::ClockTime>())
             .or_else(|| self.user.query_position::<gst::ClockTime>())
             .map(|time| time.nseconds() as f64 / 1e9)
+    }
+
+    /// Whether the source can play a loop in rounds: its demuxer ends a segment exactly where it was told to, and the file is
+    /// here (read over HTTP, a demuxer has no segments).
+    pub fn plays_rounds(&self) -> bool {
+        !self.sinks.is_empty()
+            && self.user.iterate_recurse().into_iter().filter_map(Result::ok).filter_map(|element| element.factory()).all(|factory| {
+                let class = factory.metadata("klass").unwrap_or_default();
+                !class.contains("Network") && (!class.contains("Demuxer") || class.contains("Metadata") || EXACT_DEMUXERS.contains(&factory.name().as_str()))
+            })
+    }
+
+    /// Starts a loop: a flush to `seek`, which plays to the end of its round and then has the next one follow
+    /// ([`Self::play_round`]). Returns the number of the seek.
+    pub fn start_rounds(&self, seek: &transport::Seek) -> anyhow::Result<gst::Seqnum> {
+        transport::set_offset(&self.pipeline, seek.offset);
+        let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
+        // A filler is live and would say that it is done only when it has played: it runs on past the rounds.
+        for (_, sink) in &self.fillers {
+            sink.send_event(transport::seek_event(seek.rate, flags, seek.position, None));
+        }
+        self.seek_sinks(transport::seek_event(seek.rate, flags | gst::SeekFlags::SEGMENT, seek.position, seek.stop))
+    }
+
+    /// The next round of a loop, behind the one that has been read to its end.
+    pub fn play_round(&self, round: &transport::Round) -> anyhow::Result<gst::Seqnum> {
+        let flags = gst::SeekFlags::ACCURATE | gst::SeekFlags::SEGMENT;
+        self.seek_sinks(transport::seek_event(round.rate, flags, round.start, Some(round.stop)))
+    }
+
+    /// The end of a loop, behind the round that has been read: its last frame once more, and then the end of stream.
+    pub fn end_rounds(&self, round: &transport::Round) -> anyhow::Result<()> {
+        for (source, _) in &self.fillers {
+            source.send_event(gst::event::Eos::new());
+        }
+        let last = transport::last_frame(round.stop);
+        self.seek_sinks(transport::seek_event(round.rate, gst::SeekFlags::ACCURATE, last, Some(round.stop))).map(|_| ())
+    }
+
+    /// One event to every stream of the source, which the demuxer knows by its number.
+    fn seek_sinks(&self, event: gst::Event) -> anyhow::Result<gst::Seqnum> {
+        for sink in &self.sinks {
+            ensure!(sink.send_event(event.clone()), "producer {:?}: {} refused a seek", self.spec.id, sink.name());
+        }
+        Ok(event.seqnum())
     }
 
     /// The pads the harness linked, by kind (`video`, `audio`). A dynamic pad appears here once it is known.
@@ -304,6 +379,11 @@ impl Producer {
             .ok_or_else(|| anyhow!("producer {:?}: no audio fader", self.spec.id))?;
         fader.set_property("volume", linear);
         Ok(())
+    }
+
+    /// The uniforms of its shader, from the next frame on.
+    pub fn set_uniforms(&self, uniforms: Uniforms) {
+        *self.uniforms.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = uniforms;
     }
 
     /// Every element of the producer by name (the user pipeline's and the tails').
@@ -359,6 +439,47 @@ fn tail(
         .add(&bin)
         .context("the producer tail cannot be added")?;
     Ok(Tail { bin, entry, sink })
+}
+
+/// Gives `shader`, a `glshader`, its uniforms ahead of every frame: `uniforms`, and the time. `isf_time` is the seconds since its
+/// first frame: its own `time` is the running time of the engine, which a shader cannot resolve to a frame after some hours (a
+/// 32-bit float). `isf_delta` is the time since the frame before, `isf_frame` counts them, and `isf_date_0…3` are the year, the
+/// month, the day and the seconds of the day.
+fn drive_shader(shader: &gst::Element, uniforms: Arc<Mutex<Uniforms>>) -> anyhow::Result<()> {
+    let clock = Mutex::new((None::<(gst::ClockTime, gst::ClockTime)>, 0u32)); // the first frame and the last one; how many
+    shader
+        .static_pad("sink")
+        .ok_or_else(|| anyhow!("the glshader has no sink pad"))?
+        .add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+            let (Some(shader), Some(pts)) = (pad.parent_element(), info.buffer().and_then(|buffer| buffer.pts())) else {
+                return gst::PadProbeReturn::Ok;
+            };
+            let (time, delta, frame) = {
+                let mut clock = clock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let (first, last) = clock.0.unwrap_or((pts, pts));
+                let frame = clock.1;
+                *clock = (Some((first, pts)), frame.wrapping_add(1));
+                (pts.saturating_sub(first), pts.saturating_sub(last), frame)
+            };
+            let seconds = |time: gst::ClockTime| (time.nseconds() as f64 / 1e9) as f32;
+            let mut all = gst::Structure::builder("uniforms")
+                .field("isf_time", seconds(time))
+                .field("isf_delta", seconds(delta))
+                .field("isf_frame", frame as f32);
+            if let Ok(now) = glib::DateTime::now_local() {
+                let of_day = f64::from(now.hour() * 3600 + now.minute() * 60) + now.seconds();
+                let date = [now.year() as f32, now.month() as f32, now.day_of_month() as f32, of_day as f32];
+                for (i, value) in date.into_iter().enumerate() {
+                    all = all.field(format!("isf_date_{i}"), value);
+                }
+            }
+            for (name, value) in uniforms.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+                all = all.field(name.as_str(), *value);
+            }
+            shader.set_property("uniforms", all.build());
+            gst::PadProbeReturn::Ok
+        });
+    Ok(())
 }
 
 /// Sends `CLIP_END` to the readers of `sink`, an `intersink`, ahead of its own end of stream.
@@ -624,7 +745,7 @@ fn collect_named(bin: &gst::Bin, out: &mut BTreeMap<String, gst::Element>) {
 }
 
 /// A live black filler for a producer that has no video, linked straight to the video tail's queue.
-fn attach_black(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<()> {
+fn attach_black(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<gst::Element> {
     let src = gst::ElementFactory::make("videotestsrc")
         .property("is-live", true)
         .property_from_str("pattern", "black")
@@ -648,11 +769,11 @@ fn attach_black(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<()>
         .expect("capsfilter src")
         .link(sink)
         .map_err(|err| anyhow!("the black filler cannot link: {err:?}"))?;
-    Ok(())
+    Ok(src)
 }
 
 /// Live silence for a producer that has no audio, linked to the audio tail.
-fn attach_silence(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<()> {
+fn attach_silence(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<gst::Element> {
     let src = gst::ElementFactory::make("audiotestsrc")
         .property("is-live", true)
         .property_from_str("wave", "silence")
@@ -664,7 +785,7 @@ fn attach_silence(pipeline: &gst::Pipeline, sink: &gst::Pad) -> anyhow::Result<(
         .expect("audiotestsrc src")
         .link(sink)
         .map_err(|err| anyhow!("the silence filler cannot link: {err:?}"))?;
-    Ok(())
+    Ok(src)
 }
 
 #[cfg(test)]

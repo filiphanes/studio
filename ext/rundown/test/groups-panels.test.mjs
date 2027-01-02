@@ -61,6 +61,7 @@ test('rundown groups: files dropped, folded, dragged, played and edited', { time
   const inKv = async () => (await readRundown(bus.kv, 'show')).items.map((c) => (c.parent ? `${c.parent}/` : '') + (c.title ?? decodeURIComponent(c.actions[0]?.value.split('/').pop() ?? ''))).join(' ');
 
   await shows(['1 Doors open', '2 Announcements', '3 Welcome', '4 Songs', '4.1 First song', '5 End'].map((x) => (x.startsWith('1 ') ? `>${x}` : x)));
+  await page.shot('groups-0-plain');
 
   await t.test('pictures dropped on a group are uploaded and become its cues, in name order', async () => {
     assert.equal(await drag(null, 'Announcements', 0.5, [['10 thanks.png', '#a33'], ['2 cafe.png', '#3a3'], ['1 hello.png', '#33a'], ['photo.heic', '#000']]), 'drop-into');
@@ -104,6 +105,17 @@ test('rundown groups: files dropped, folded, dragged, played and edited', { time
   });
 
   await t.test('it plays by itself beside the show, and is driven from its row', async () => {
+    /** The buttons a group's row shows, a dimmed one in brackets. */
+    const shown = (name) => page.eval(`[...${row(name)}.querySelectorAll('.rd-acts button')].filter((b) => b.offsetWidth).map((b) => (b.disabled ? '(' + b.title.split(/[ :]/)[0] + ')' : b.title.split(/[ :]/)[0])).join(' ')`);
+    const idle = await shown('Announcements');
+    assert.match(idle, /^Add \(Previous\) \(Next\) \(Stop\) Go$/);
+    assert.match(await shown('Songs'), /^Add \(Stop\) Go$/);
+    // Its icon says how it runs; beside its name only how long it takes, not how many cues it has.
+    const icon = (name) => page.eval(`${row(name)}.querySelector('.rd-lead .rd-ico').title`);
+    assert.deepEqual([await icon('Announcements'), await icon('Songs')], ['Plays by itself', 'Step with GO']);
+    const length = (name) => page.eval(`${row(name)}.querySelector('.rd-dur').textContent`);
+    assert.doesNotMatch(await length('Announcements'), /cue/);
+    assert.equal(await length('Songs'), '');
     await button('Announcements', 'Go');
     await shows(['1 Doors open', '2 2 cafe 2.png', '*3 Announcements', '*3.1 10 thanks.png', '3.2 1 hello.png', '3.3 2 cafe.png', '>4 Welcome', '5 Songs', '5.1 First song', '6 End']);
     await shows(['1 Doors open', '2 2 cafe 2.png', '*3 Announcements', '3.1 10 thanks.png', '*3.2 1 hello.png', '3.3 2 cafe.png', '>4 Welcome', '5 Songs', '5.1 First song', '6 End']);
@@ -113,11 +125,17 @@ test('rundown groups: files dropped, folded, dragged, played and edited', { time
     await page.shot('groups-2-playing');
     await wait(1700);
     await shows(['1 Doors open', '2 2 cafe 2.png', '*3 Announcements', '3.1 10 thanks.png', '*3.2 1 hello.png', '3.3 2 cafe.png', '4 Welcome', '5 Songs', '>5.1 First song', '6 End']);
-    assert.equal(await page.eval(`${row('Announcements')}.querySelector('.rd-time').textContent`), '2/3');
+    assert.match(await page.eval(`${row('Announcements')}.querySelector('.rd-time').textContent`), /^2\/3 · [12]$/);
+    assert.match(await shown('Announcements'), /^Add Previous Next Stop Let$/);
+    // It fills over all three pictures: held at the second one, it is in its middle third.
+    const filled = await page.eval(`(() => { const r = ${row('Announcements')}; return r.querySelector('.rd-fill').getBoundingClientRect().width / r.getBoundingClientRect().width; })()`);
+    assert.ok(filled > 0.33 && filled < 0.67, `filled ${filled}`);
     await button('Announcements', 'Next');
     await shows(['1 Doors open', '2 2 cafe 2.png', '*3 Announcements', '3.1 10 thanks.png', '3.2 1 hello.png', '*3.3 2 cafe.png', '4 Welcome', '5 Songs', '>5.1 First song', '6 End']);
     await button('Announcements', 'Stop');
     await shows(['1 Doors open', '2 2 cafe 2.png', '3 Announcements', '3.1 10 thanks.png', '3.2 1 hello.png', '3.3 2 cafe.png', '4 Welcome', '5 Songs', '>5.1 First song', '6 End']);
+    assert.equal(await shown('Announcements'), idle);
+    assert.equal(await page.eval(`${row('Announcements')}.querySelector('.rd-fill').hidden`), true);
   });
 
   await t.test('the Inspector: a group has its mode, loop and hold; its picture says the length it takes', async () => {

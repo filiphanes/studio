@@ -105,6 +105,8 @@
   "schemas.propGroup.tween.easing": "Easing",
   "schemas.propGroup.tween.from": "From",
   "schemas.producer.volume": "Volume (linear)",
+  "schemas.producer.uniforms": "Shader values",
+  "schemas.producer.uniforms.description": "The uniforms of the glshader named \"shader\" in the pipeline, by name. A new value shows in the next frame, without a new pipeline.",
   "schemas.engineStatus.display": "Screen output",
   "schemas.engineStatus.display.description": "Whether a screen output can open a window on this machine, and its monitors.",
   "schemas.engineStatus.display.available": "Available",

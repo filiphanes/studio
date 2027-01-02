@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sequenceOf } from '@studio/sequence';
-import { lengthIn, nextIndex, seek, subcueFrom } from '../groups.js';
+import { lengthIn, nextIndex, roundOf, seek, subcueFrom } from '../groups.js';
 import { nextPlanned } from '../planned.js';
 import { arrange, assemble, placeIn, split } from '../store.js';
 
@@ -25,6 +25,18 @@ test('GO steps through a step group; it takes any other group as one cue', () =>
   assert.equal(run({ items: [{ id: 'g', group: 'step' }, { id: 'z' }] }), 'g z', 'an empty group is a note');
   assert.equal(list('step').items[seek(list('step').items, 5, -1)].id, 'g3', 'back goes into the group');
   assert.equal(nextIndex(list('playlist'), 4), 5, 'from a subcue taken by hand');
+});
+
+test('how far a playing group is: over all its subcues that are on, unknown when one of them is', () => {
+  const { items } = list('playlist');
+  const lengths = { g1: 10, g2: 99, g3: 20 };
+  const round = (id, secs, length, of = lengths) => roundOf(items, items[1], { id, secs, length }, (x) => of[x.id]);
+  assert.deepEqual(round('g1', 4, 10), { at: 4, total: 30 });
+  assert.deepEqual(round('g3', 5, 20), { at: 15, total: 30 }, 'what is off takes no time');
+  assert.deepEqual(round('g2', 5, 7), { at: 15, total: 37 }, 'unless it was taken by hand');
+  assert.deepEqual(round('g3', 99, 20), { at: 30, total: 30 });
+  assert.equal(round('g1', 4, 10, { g1: 10, g3: 0 }), null, 'a clip of unknown length');
+  assert.equal(round('gone', 4, 10), null);
 });
 
 test('a playing group goes over what is off, round the end only when it loops', () => {
